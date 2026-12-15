@@ -315,10 +315,14 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
       .waitForFunction((s) => !(document.body.textContent || "").includes(s), sig, { timeout: timeoutMs, polling })
       .then(() => true, () => false);
   /** 界面是否中文（定位器按中文界面编写）。用标题栏左区那枚「设置 / Settings」钮判断——工作区与设置页都有。
-   *  只读它的文字、不管它可见不可见：侧栏收起时那一块是 inert 的，界面语言并不会跟着变。 */
+   *  认它身上的固定记号（data-titlebar-settings），读它显示的字；只有图标的时候字在悬浮提示里。不管它可见不可见：
+   *  侧栏收起时那一块是 inert 的，界面语言并不会跟着变。 */
   const isChineseUI = async () => {
-    const name = await page.locator("[data-titlebar-left-full] button").first().textContent({ timeout: 5000 }).catch(() => "");
-    return (name || "").trim() === "设置";
+    const name = await page
+      .locator("[data-titlebar-left-full] [data-titlebar-settings]")
+      .evaluate((b) => (b.textContent || b.getAttribute("title") || "").trim(), undefined, { timeout: 5000 })
+      .catch(() => "");
+    return name === "设置";
   };
 
   /** 导航后语义落点校验（防「点对元素但进错页面」——actionability 管不到这层）。 */
@@ -362,8 +366,9 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
 
   // ── 侧栏与导航 ──
   const sidebar = () => page.locator(".chat-sidebar");
-  /** 侧栏顶部显示的项目名（切项目标签后的落点锚；含同排按钮文字）。 */
-  const sidebarProjectName = () => sidebar().evaluate((sb) => (sb.firstElementChild?.textContent || "").trim().slice(0, 40));
+  /** 侧栏里显示的项目名（切项目标签后的落点锚）：写在会话列表顶上的那一行标题里。收起后那一块只是藏起来、还在页面里，照样读得到。 */
+  const sidebarProjectName = () =>
+    sidebar().evaluate((sb) => ((sb.querySelector("[data-sidebar-list-header] > span")?.textContent) || "").trim().slice(0, 40));
   /** 标题栏「当前项目」标签显示名（未停在项目工作区时为空串）。 */
   const currentProjectName = () =>
     page.evaluate(() => {

@@ -89,10 +89,9 @@ export const taskRow = (ctx, id) => taskNav(ctx).locator(`button[data-task-id="$
 export const taskDetail = (ctx, id) => ccPage(ctx).locator(`main [data-task-id="${id}"]`);
 const stepCard = (ctx, stepId) => ccPage(ctx).locator(`li[data-step-id="${stepId}"]`);
 const attentionPanel = (ctx) => ccPage(ctx).locator('aside[aria-label="需要你处理"], aside[aria-label="Needs your attention"]');
-/** 左栏的设置钮：点了直达插件中心「任务指挥台」卡的「设置」页（属性不随界面语言变）。 */
-const settingsTrigger = (ctx) => ccPage(ctx).locator('[data-sidebar-action="settings"]:visible');
-/** 看板右上角那一排里的设置钮（选中任务、详情读到了才画）。 */
-const boardSettingsTrigger = (ctx) => ccPage(ctx).locator("[data-board-settings-button]");
+/** 「指挥台设置」的入口：标题栏任务条最右边那一枚（和「看板 / 会话」切换在同一个框里，进了指挥台就一直在）。
+ *  点了直达插件中心「任务指挥台」卡的「设置」页（属性不随界面语言变）。左栏里和看板右上角都没有这一枚。 */
+const settingsTrigger = (ctx) => ctx.page.locator("[data-board-settings-button]");
 /** 「分派方案」确认面板（任务停在「待确认方案」时出现）。 */
 const planPanel = (ctx, id) => ccPage(ctx).locator(`section[data-plan-confirm="${id}"]`);
 const runningActions = (ctx, id) => taskDetail(ctx, id).locator('[data-task-actions="running"]');
@@ -486,13 +485,13 @@ export async function ccRestore(ctx) {
  * 打开指挥台的设置 = 插件中心「任务指挥台」卡的「设置」页签。默认走左栏的设置钮（没选任务时也在）；
  * 给 `fromBoard` 走看板右上角那一排里的设置钮（选中任务、详情读到了才画）。返回详情弹窗。
  *
- * 已经在指挥台里就不重进（修过的缺陷）：重进会落回默认的「会话」页签，
- * 停在看板上的调用方（notes 的 ON-1：先 selectTask 落到看板）就找不到看板那一排的设置钮了——
- * 从 SF-1 的产品改动起 ON-1 一直红着。从别的页来的（管理页、会话工作区）才走 openCommand。
+ * 已经在指挥台里就不重进（修过的缺陷）：重进会落回默认的「会话」页签。
+ * 入口在标题栏任务条上，停在看板还是「会话」页签、有没有选中任务都在；`fromBoard` 这个老参数留着不认。
+ * 从别的页来的（管理页、会话工作区）才走 openCommand。
  */
-export async function openSettings(ctx, { fromBoard = false } = {}) {
+export async function openSettings(ctx) {
   if (!(await ccPage(ctx).count())) await openCommand(ctx);
-  const trigger = fromBoard ? boardSettingsTrigger(ctx) : settingsTrigger(ctx);
+  const trigger = settingsTrigger(ctx);
   await expect(trigger).toBeVisible({ timeout: 8000 });
   await trigger.click();
   // 弹窗里的设置项要等插件清单读到才有：开发实例上清单慢的时候 8 秒不够，和 openCommand 同一口径给 20 秒。
@@ -842,7 +841,7 @@ async function walkEnglish(ctx) {
   };
   await openCommand(ctx);
   const ccSidebar = ccPage(ctx).locator('[data-sidebar-mode="tasks"]');
-  await grab(ccSidebar.locator("[data-sidebar-title-row]"), "名称行");
+  await grab(ccSidebar.locator("[data-sidebar-list-header]"), "列表标题");
   await grab(ccSessionsEntry(ctx), "会话入口");
   await grab(newTaskButton(ctx), "新建");
   texts.push(`搜索的占位文字=${await ccSidebar.locator("input").getAttribute("placeholder")}`);
@@ -889,17 +888,17 @@ export const commandCenterCases = [
     id: "CC-1",
     name: "顶级入口",
     feature: "左栏「任务指挥台」入口 / 列表分组 / 右栏只在有事时出现",
-    steps: "（记下此刻是否停在项目上）→ 点左栏「任务指挥台」→ 看页面布局（左栏名称行与任务列表 + 右栏任务详情，没有任务时是新会话页 + 最右「需要你处理」栏）→ 点左栏「会话工作区」",
+    steps: "（记下此刻是否停在项目上）→ 点左栏「任务指挥台」→ 看页面布局（左栏的任务列表——顶上的标题写「任务指挥台」——加右栏任务详情，没有任务时是新会话页 + 最右「需要你处理」栏）→ 点左栏「会话工作区」",
     expect: "不需先选项目即可进入；左栏任务列表 + 右栏任务详情（没有任务时是新会话页）齐备，列表按「需要你处理 / 进行中 / 已结束」分组、空组不显示；最右「需要你处理」栏仅在有需要人决定的事时出现；点「会话工作区」回到会话",
     needs: "none",
-    // 判别线：没有项目时进不去 / 页面签名或左栏缺失 / 名称行不对 / 分组顺序不对或出现空组 / 行数与清单不符 / 不需要人处理时右栏出现了、需要时右栏没出现 / 回不到工作区 —— 会红
+    // 判别线：没有项目时进不去 / 页面签名或左栏缺失 / 列表顶上的标题不对 / 分组顺序不对或出现空组 / 行数与清单不符 / 不需要人处理时右栏出现了、需要时右栏没出现 / 回不到工作区 —— 会红
     run: async (ctx) => {
       const { page } = ctx;
       await settleWorkspace(ctx);
       const project = await ctx.app.currentProjectName();
       await entryButton(ctx).click();
       await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
-      await expect(ccPage(ctx).locator('[data-sidebar-mode="tasks"] [data-sidebar-title-row]')).toContainText("任务指挥台");
+      await expect(ccPage(ctx).locator('[data-sidebar-mode="tasks"] [data-sidebar-list-header]')).toContainText("任务指挥台");
       await expect(taskNav(ctx)).toBeVisible();
       const tasks = await listTasks(ctx);
       await expect(taskNav(ctx).locator("button[data-task-id]")).toHaveCount(tasks.length, { timeout: 10000 });
@@ -1264,7 +1263,7 @@ export const commandCenterCases = [
           };
         };
         return {
-          primary: pick(root.querySelector("[data-sidebar-title-row] + div > button:first-child")),
+          primary: pick(root.querySelector("[data-sidebar-actions] > button:first-child")),
           entry: pick(root.querySelector('[data-command-center-entry="sidebar"]')),
         };
       });
@@ -1279,11 +1278,11 @@ export const commandCenterCases = [
   {
     id: "CF-4",
     name: "任务侧栏与会话侧栏是同一副骨架",
-    feature: "左上角名称行的呈现 / 左栏宽度与各行位置",
-    steps: "回到会话工作区 → 量左栏宽度与名称行、动作行、入口行的位置 → 点左栏「任务指挥台」→ 再量一遍 → 看名称行写的是什么",
-    expect: "两个工作区的左栏同宽，名称行 / 动作行 / 入口行的位置相同；任务侧栏的名称行写「任务指挥台」与徽标「全部空间」，不写空间名（任务指挥台不挂在空间下）",
+    feature: "列表区顶上的标题的呈现 / 左栏宽度与各行位置",
+    steps: "回到会话工作区 → 量左栏宽度与动作行、入口行、列表区顶上那一行标题的位置、四个图标的左沿 → 点左栏「任务指挥台」→ 再量一遍 → 看列表区顶上的标题写的是什么",
+    expect: "两个工作区的左栏同宽，动作行 / 入口行 / 列表区顶上的标题的位置相同；两边各自的新建按钮、入口、搜索、列表标题四个图标在同一条左沿上；任务侧栏的标题写「任务指挥台」与徽标「全部空间」，不写空间名（任务指挥台不挂在空间下）",
     needs: "none",
-    // 判别线：宽度或某一行位置不一样 / 名称行写了空间名、或没写「任务指挥台」「全部空间」—— 会红
+    // 判别线：宽度或某一行位置不一样 / 列表区顶上的标题写了空间名、或没写「任务指挥台」「全部空间」—— 会红
     run: async (ctx) => {
       const { page } = ctx;
       await settleWorkspace(ctx);
@@ -1294,38 +1293,56 @@ export const commandCenterCases = [
             const r = el.getBoundingClientRect();
             return { x: r.left, y: r.top, w: r.width, h: r.height };
           };
-          const title = root.querySelector("[data-sidebar-title-row]");
-          const spans = title.querySelectorAll("span");
+          const actions = root.querySelector("[data-sidebar-actions]");
+          const header = root.querySelector("[data-sidebar-list-header]");
+          const spans = header.querySelectorAll("span");
+          // 四个图标的左沿（主动作 / 入口 / 搜索 / 列表区顶上的标题）要在同一条线上
+          const iconX = (el) => (el ? Math.round(el.getBoundingClientRect().x * 100) / 100 : null);
           return {
             mode: root.getAttribute("data-sidebar-mode"),
             root: box(root),
-            title: box(title),
-            actions: box(title.nextElementSibling),
+            actions: box(actions),
             entry: box(root.querySelector("[data-workspace-entry]")),
-            searchX: box(title.parentElement.lastElementChild).x,
-            titleText: spans[0]?.textContent.trim() ?? "",
+            searchX: box(actions.parentElement.lastElementChild).x,
+            header: box(header),
+            headerText: spans[0]?.textContent.trim() ?? "",
             badge: (spans[1]?.textContent ?? "").trim(),
+            iconX: {
+              primary: iconX(actions.querySelector(":scope > button:first-child svg")),
+              entry: iconX(root.querySelector("[data-workspace-entry] svg")),
+              search: iconX(root.querySelector("[data-sidebar-search] svg")),
+              header: iconX(header.querySelector("svg")),
+            },
           };
         });
       const sessions = await measure();
+      // 当前项目名在进指挥台之前记：进了指挥台，左栏换成任务侧栏，读「侧栏项目名」读到的会是它的标题
+      const spaceName = await ctx.app.sidebarProjectName().catch(() => "");
+      if (spaceName && sessions.headerText !== spaceName) throw new Error(`会话侧栏列表区顶上的标题写的不是当前项目：${sessions.headerText}（应为 ${spaceName}）`);
       await entryButton(ctx).click();
       await expect(ccPage(ctx)).toBeVisible({ timeout: 10000 });
       await expect(taskNav(ctx)).toBeVisible({ timeout: 10000 });
       const tasks = await measure();
       await ctx.shot("CF4-任务侧栏");
       if (sessions.mode !== "sessions" || tasks.mode !== "tasks") throw new Error(`侧栏模式标记不对：${sessions.mode} / ${tasks.mode}`);
-      for (const key of ["root", "title", "actions", "entry"]) {
+      for (const key of ["root", "actions", "entry", "header"]) {
         for (const axis of ["x", "y", "w", "h"]) {
           if (Math.abs(sessions[key][axis] - tasks[key][axis]) > 0.5) throw new Error(`${key} 的 ${axis} 不一致：会话 ${sessions[key][axis]}，任务 ${tasks[key][axis]}`);
         }
       }
       if (Math.abs(sessions.searchX - tasks.searchX) > 0.5) throw new Error(`搜索行的横向位置不一致：会话 ${sessions.searchX}，任务 ${tasks.searchX}`);
-      if (tasks.titleText !== "任务指挥台" || tasks.badge !== "全部空间") throw new Error(`任务侧栏的名称行不对：${tasks.titleText} / ${tasks.badge}`);
-      const spaceName = await ctx.app.sidebarProjectName().catch(() => "");
-      if (spaceName && tasks.titleText === spaceName) throw new Error(`任务侧栏的名称行写了空间名「${spaceName}」`);
+      // 两边各自：主动作、入口、搜索、列表标题四个图标的左沿在同一条线上
+      for (const [name, m] of [["会话", sessions], ["任务", tasks]]) {
+        const xs = Object.values(m.iconX);
+        if (xs.some((v) => v === null)) throw new Error(`${name}侧栏里没量到四个图标（${JSON.stringify(m.iconX)}）——结构变了，这条用例要跟着改`);
+        if (Math.max(...xs) - Math.min(...xs) > 0.5) throw new Error(`${name}侧栏的四个图标没对齐：${JSON.stringify(m.iconX)}`);
+      }
+      if (sessions.iconX.primary !== tasks.iconX.primary) throw new Error(`两个工作区的图标左沿不一样：会话 ${sessions.iconX.primary}，任务 ${tasks.iconX.primary}`);
+      if (tasks.headerText !== "任务指挥台" || tasks.badge !== "全部空间") throw new Error(`任务侧栏列表区顶上的标题不对：${tasks.headerText} / ${tasks.badge}`);
+      if (spaceName && tasks.headerText === spaceName) throw new Error(`任务侧栏列表区顶上的标题写了空间名「${spaceName}」`);
       await ccSessionsEntry(ctx).click();
       await expect(ctx.app.composer()).toBeVisible({ timeout: 10000 });
-      return { 左栏宽: tasks.root.w, 名称行: `${tasks.titleText} · ${tasks.badge}`, 各行位置: "与会话侧栏一致" };
+      return { 左栏宽: tasks.root.w, 列表标题: `${tasks.headerText} · ${tasks.badge}`, 各行位置: "与会话侧栏一致" };
     },
   },
   {
@@ -1437,8 +1454,8 @@ export const commandCenterCases = [
     id: "CF-8",
     name: "任务侧栏可收起",
     feature: "左栏收起态",
-    steps: "进任务视图 → 点动作行最右的收起钮 → 看左栏变成图标栏 → 点图标栏最上面的「展开侧栏」→ 看左栏恢复",
-    expect: "收起后左栏只剩图标栏（展开 / 新建任务 / 会话工作区 / 搜索 / 指挥台设置五个钮），列表与搜索都不显示；展开后恢复",
+    steps: "进任务视图 → 点标题栏左区的「收起侧栏」→ 看左栏变成图标栏 → 点图标栏最上面的「展开侧栏」→ 看左栏恢复",
+    expect: "收起后左栏只剩图标栏（展开 / 新建任务 / 会话工作区 / 搜索 / 设置五个钮；最下面那枚是系统「设置」），列表与搜索都不显示；展开后恢复",
     needs: "none",
     // 判别线：收起后宽度没变 / 列表还显示 / 窄条里没有新建任务的图标钮 / 展开后没恢复 —— 会红
     run: async (ctx) => {
@@ -1447,7 +1464,8 @@ export const commandCenterCases = [
       const sidebar = ccPage(ctx).locator(".chat-sidebar");
       const width = async () => (await sidebar.boundingBox())?.width ?? 0;
       const wide = await width();
-      await sidebar.locator("[data-sidebar-title-row] + div > button").last().click();
+      // 收起钮在标题栏左区（和左栏同一块面板），不在侧栏自己的范围里
+      await page.locator('[data-titlebar-left] button[title="收起侧栏"]').first().click();
       await expect.poll(width, { timeout: 5000 }).toBeLessThan(wide / 2);
       await expect(taskNav(ctx)).toBeHidden();
       await expect(newTaskButton(ctx)).toBeVisible();

@@ -183,10 +183,10 @@ describe("会话列表只占 Tab 的一站——E-4", () => {
     resetPins();
     const long = mountWithComposer(many);
     expect(tabPressesTo(long)).toBe(shortPresses);
-    // 不靠「跳到主内容」硬按过去的账：跳过链接 1 + 侧栏固定控件 5（新对话 / 刷新 / 收起 / 指挥台 / 搜索）
-    // + 三个分区标题 + 一行 = 11（v0.10.1 需求11：外面那层「常规会话」的总标题没有了，少一站）。
+    // 不靠「跳到主内容」硬按过去的账：跳过链接 1 + 侧栏固定控件 4（新对话 / 刷新 / 指挥台 / 搜索；收起侧栏在标题栏，
+    // 这份侧栏里没有它）+ 三个分区标题 + 一行 = 10（v0.10.1 需求11：外面那层「常规会话」的总标题没有了，少一站）。
     // 列表再长也只多出这一行
-    expect(shortPresses).toBe(11);
+    expect(shortPresses).toBe(10);
   });
 
   it("「跳到主内容」是页面上的第一站：点了焦点落在输入框上——按一次 Tab、一个回车就到", () => {
@@ -194,7 +194,7 @@ describe("会话列表只占 Tab 的一站——E-4", () => {
     const skip = document.querySelector("[data-skip-to-main]") as HTMLButtonElement;
     expect(tabStops(document)[0]).toBe(skip);
     // 不用跳的话要按很多次才到输入框
-    expect(tabPressesTo(composer)).toBeGreaterThan(10);
+    expect(tabPressesTo(composer)).toBeGreaterThan(9);
     fireEvent.click(skip);
     expect(document.activeElement).toBe(composer);
   });

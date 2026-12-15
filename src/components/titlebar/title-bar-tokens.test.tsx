@@ -4,10 +4,11 @@
  * ③ 拖拽区：整排能拖动窗口，按钮都在不让拖的那一层里；④ 折叠时左区跟着侧栏换内容；⑤ 当前标签是抬起的卡；
  * ⑥ 侧栏收起后左区里看不见的按钮不进 Tab（整块 inert，和侧栏本体同一个做法）。
  * 真实的像素和颜色由场景包 `v0101-ui` 的 UL-22 在开发实例上量；左栏怎么报、标题栏怎么跟的实测在 left-column.test.tsx。
+ * 左区左边是标志 + 软件名（Jishu Hub），右边是两枚图标钮：「收起侧栏」（左栏报了怎么收起才有）和系统「设置」。
  */
 import fs from "node:fs";
 import path from "node:path";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { tabStops } from "@/lib/tab-order";
 import type { LeftColumnStage } from "./left-column";
@@ -71,16 +72,19 @@ describe("标题栏窗框融合", () => {
     expect([...bar().querySelectorAll("*")].filter((el) => appRegion(el) === "drag").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("TB-4 展开态是标志 + 设置；外观并进设置页以后左上角不再有「外观」入口，收起后这一块是空的（设置在图标栏里）；样式表认折叠阶段", () => {
+  it("TB-4 展开态左边是标志 + 软件名、右边是按钮：「设置」一枚（没有会折叠的左栏在报时只有它）；外观并进设置页以后左上角不再有「外观」入口，收起后这一块是空的（设置在图标栏里）；样式表认折叠阶段", () => {
     renderBar();
     const full = document.querySelector("[data-titlebar-left-full]") as HTMLElement;
+    // 左边：标志 + Jishu Hub（项目名不在这里，写在会话列表顶上）
     expect(full.querySelector("img")).toBeTruthy();
+    expect(full.querySelector("span")?.textContent).toBe("Jishu Hub");
     expect(within(full).getByRole("button", { name: "设置" })).toBeTruthy();
     // v0.10.1 用户裁决：外观并进了设置页——展开态没有「外观」，收起态原来那一枚「外观」小钮也跟着去掉
     expect(within(full).queryByRole("button", { name: "外观" })).toBeNull();
     expect(within(full).queryByTitle("外观设置")).toBeNull();
     expect(document.querySelector("[data-titlebar-left-compact]")).toBeNull();
-    expect([...full.querySelectorAll("button")].map((el) => el.textContent?.trim())).toEqual(["设置"]);
+    // 没有会折叠的左栏在报（或者报的是管理页那种不会折的）：没有「收起侧栏」
+    expect(leftButtonNames()).toEqual(["设置"]);
 
     const css = read("index.css");
     // 宽度和侧栏一起滑；侧栏那一块面：同底、同一条右缘线。
@@ -118,12 +122,35 @@ describe("标题栏窗框融合", () => {
     }
   });
 
-  it("TB-8 左区只有「设置」一枚：不缩、不省字（并排的「外观」去掉以后，左区再没有放不下要省的东西）", () => {
+  it("TB-8 「设置」只剩图标：名字在悬浮提示和读屏名字里；不缩（并排的「外观」去掉以后，左区再没有放不下要省的东西）", () => {
     renderBar();
     const full = document.querySelector("[data-titlebar-left-full]") as HTMLElement;
     const manage = within(full).getByRole("button", { name: "设置" });
+    expect(manage.getAttribute("title")).toBe("设置");
+    expect(manage.getAttribute("aria-label")).toBe("设置");
+    // 按钮上没有字：名字只给悬浮提示和读屏
+    expect(manage.textContent).toBe("");
     expect(manage.className).toMatch(/\bshrink-0\b/);
     expect(within(full).queryByText("外观")).toBeNull();
+  });
+
+  it("TB-13 标志 + 软件名在左区最左边，按钮在右区头：整块撑满左区，软件名占中间、把按钮推到右边", () => {
+    renderBar();
+    const full = document.querySelector("[data-titlebar-left-full]") as HTMLElement;
+    const cls = (el: Element) => (el.getAttribute("class") ?? "").split(/\s+/);
+    expect(cls(full)).toContain("flex-1");
+    // 顺序：标志、软件名、按钮
+    const kinds = [...full.children].map((el) => el.tagName.toLowerCase());
+    expect(kinds).toEqual(["img", "span", "div"]);
+    const name = full.querySelector("span") as HTMLElement;
+    for (const token of ["flex-1", "min-w-0", "truncate", "text-sm", "font-semibold"]) expect(cls(name), token).toContain(token);
+    const buttons = full.querySelector("div") as HTMLElement;
+    for (const token of ["shrink-0"]) expect(cls(buttons), token).toContain(token);
+    // 右边留一点，按钮不贴着左区的右缘线
+    expect(cls(full)).toContain("pr-2");
+    // 按钮都在不让拖窗口的那一层里（标志和软件名留在能拖的那一层：空白处照样能拖动窗口）
+    for (const button of buttons.querySelectorAll("button")) expect(insideNoDrag(button, bar())).toBe(true);
+    expect(insideNoDrag(name, bar())).toBe(false);
   });
 
   /** 一个「左栏」替身：只做上报（多宽、哪一块面、折叠到哪一步），不画东西。 */
@@ -138,8 +165,8 @@ describe("标题栏窗框融合", () => {
     </>
   );
   const fullContent = () => document.querySelector("[data-titlebar-left-full]") as HTMLElement;
-  /** 左区里展开态那一块中，Tab 会停下的按钮上的字。 */
-  const stopsInFull = () => tabStops(fullContent()).map((el) => el.textContent?.trim());
+  /** 左区里展开态那一块中，Tab 会停下的按钮的名字（只有图标的按钮名字在读屏名字里）。 */
+  const stopsInFull = () => tabStops(fullContent()).map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "");
 
   it("TB-9 侧栏收起以后，标题栏左区里看不见的「设置」不在 Tab 的站里、读屏也不读；展开回来又是", () => {
     // 样式表在这三步把这一块藏起来（只淡出 + 鼠标点不到，拿不掉可聚焦）——这里用 inert 补上
@@ -173,5 +200,57 @@ describe("标题栏窗框融合", () => {
     expect(stopsInFull()).toEqual([]);
     view.rerender(<TitleBar currentPage="manage" onNavigate={() => {}} />);
     expect(stopsInFull()).toEqual(["设置"]);
+  });
+
+  /** 一个会折叠的「左栏」替身：除了上报，还报「怎么收起」。 */
+  function FoldableLeftColumn({ stage, onCollapse }: { stage: LeftColumnStage; onCollapse?: () => void }) {
+    useTitlebarLeftColumn({ width: "var(--sidebar-width)", surface: "sidebar", stage, onCollapse });
+    return null;
+  }
+  /** 左区里按钮的读屏名字（悬浮提示），没有提示的取文字。 */
+  const leftButtonNames = () =>
+    [...fullContent().querySelectorAll("button")].map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "");
+
+  it("TB-11 会折叠的左栏在报：右边的按钮是「收起侧栏」+「设置」，前一枚按下去就是左栏报上来的收起动作；管理页那种不会折的左栏没有这一枚", () => {
+    const collapseCalls: string[] = [];
+    /** 不给 `onCollapse` = 管理页那种不会折叠的左栏。 */
+    const mount = (stage: LeftColumnStage, onCollapse?: () => void) => (
+      <>
+        <FoldableLeftColumn stage={stage} onCollapse={onCollapse} />
+        <TitleBar currentPage="chat" onNavigate={() => {}} tabs={<span data-tabs>标签条</span>} />
+      </>
+    );
+    const view = render(mount("expanded", () => collapseCalls.push("第一次")));
+    expect(leftButtonNames()).toEqual(["收起侧栏", "设置"]);
+    const collapse = within(fullContent()).getByRole("button", { name: "收起侧栏" });
+    // 和「设置」一样：不让拖窗口的那一层里、不缩
+    expect(insideNoDrag(collapse, bar())).toBe(true);
+    expect(collapse.className).toMatch(/\bshrink-0\b/);
+    fireEvent.click(collapse);
+    expect(collapseCalls).toEqual(["第一次"]);
+    // 左栏后来换了收起动作（调用方每次渲染给新的内联函数）：按的时候用的是最新的那一个
+    view.rerender(mount("expanded", () => collapseCalls.push("第二次")));
+    fireEvent.click(within(fullContent()).getByRole("button", { name: "收起侧栏" }));
+    expect(collapseCalls).toEqual(["第一次", "第二次"]);
+
+    // 收起的过程中这一枚跟着整块藏起来：读屏读不到、按不了
+    view.rerender(mount("collapsing", () => collapseCalls.push("不该被按到")));
+    expect(within(fullContent()).queryByRole("button", { name: "收起侧栏" })).toBeNull();
+
+    // 换到管理页（左栏不会折叠、不报收起动作）：这一枚不画
+    view.rerender(mount("expanded"));
+    expect(leftButtonNames()).toEqual(["设置"]);
+  });
+
+  it("TB-12 报着收起动作的左栏卸载以后，这一枚跟着没有了", () => {
+    const view = render(
+      <>
+        <FoldableLeftColumn stage="expanded" onCollapse={() => {}} />
+        <TitleBar currentPage="chat" onNavigate={() => {}} />
+      </>,
+    );
+    expect(leftButtonNames()).toEqual(["收起侧栏", "设置"]);
+    view.rerender(<TitleBar currentPage="chat" onNavigate={() => {}} />);
+    expect(leftButtonNames()).toEqual(["设置"]);
   });
 });

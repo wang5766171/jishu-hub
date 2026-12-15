@@ -96,7 +96,7 @@ describe("侧栏行系统：类名与样式表", () => {
     const sessions = renderSessions().container.querySelector("[data-sidebar-mode='sessions']") as HTMLElement;
     const tasks = (await renderTasks()).container.querySelector("[data-sidebar-mode='tasks']") as HTMLElement;
     for (const root of [sessions, tasks]) {
-      const primary = root.querySelector("[data-sidebar-title-row] + div > button:first-child") as HTMLElement;
+      const primary = root.querySelector("[data-sidebar-actions] > button:first-child") as HTMLElement;
       const cls = norm(primary.className);
       for (const token of ["h-(--sidebar-primary-h)", "rounded-(--sidebar-primary-radius)", "bg-layer-4", "shadow-panel", "font-medium"]) {
         expect(has(cls, token), `${root.dataset.sidebarMode}：${cls}`).toBe(true);
@@ -108,7 +108,7 @@ describe("侧栏行系统：类名与样式表", () => {
     const sessions = renderSessions().container.querySelector("[data-sidebar-mode='sessions']") as HTMLElement;
     const tasks = (await renderTasks()).container.querySelector("[data-sidebar-mode='tasks']") as HTMLElement;
     for (const root of [sessions, tasks]) {
-      for (const button of root.querySelectorAll("[data-sidebar-title-row] + div > button:not(:first-child)")) {
+      for (const button of root.querySelectorAll("[data-sidebar-actions] > button:not(:first-child)")) {
         expect(has(button.className, "h-(--control-h-sm)"), button.className).toBe(true);
         expect(has(button.className, "w-(--control-h-sm)"), button.className).toBe(true);
         expect(has(button.className, "rounded-md"), button.className).toBe(true);
@@ -117,33 +117,39 @@ describe("侧栏行系统：类名与样式表", () => {
       expect(has(entry.className, "h-(--row-h)")).toBe(true);
       expect(has(entry.className, "rounded-md")).toBe(true);
       expect(root.querySelector("[data-sidebar-entries]")).not.toBeNull();
-      expect(has(root.querySelector('[data-sidebar-title-row] ~ div:nth-child(4) input')!.className, "border-l3")).toBe(true);
+      expect(has(root.querySelector('[data-sidebar-search] input')!.className, "border-l3")).toBe(true);
     }
   });
 
-  it("「新对话」和「任务指挥台」两行的左边让得一样多（图标、文字左沿对齐）", async () => {
-    // jsdom 里没有布局：两行各自所在的容器用同一条留白规则、按钮自己的左内边距相同，左边就对齐。
+  it("「新对话」「任务指挥台」和搜索框三行的左边让得一样多（盒子左右对齐，图标落在同一条左沿上）", async () => {
+    // jsdom 里没有布局：三行各自所在的容器用同一条留白规则、按钮自己的左内边距相同，左边就对齐。
     const css = fs.readFileSync(path.resolve(__dirname, "../../index.css"), "utf8");
-    expect(css).toMatch(/\.chat-sidebar \[data-sidebar-actions\],\s*\.chat-sidebar \[data-sidebar-entries\]\s*\{\s*padding-inline:\s*calc\(0\.75rem \+ var\(--sidebar-paint-inset\)\);/);
+    expect(css).toMatch(
+      /\.chat-sidebar \[data-sidebar-actions\],\s*\.chat-sidebar \[data-sidebar-entries\],\s*\.chat-sidebar \[data-sidebar-search\]\s*\{\s*padding-inline:\s*calc\(0\.75rem \+ var\(--sidebar-paint-inset\)\);/,
+    );
     for (const root of [renderSessions().container, (await renderTasks()).container]) {
-      const actions = root.querySelector("[data-sidebar-title-row] + div") as HTMLElement;
-      const entries = root.querySelector("[data-sidebar-title-row] ~ div:nth-child(3)") as HTMLElement;
-      expect(actions.hasAttribute("data-sidebar-actions")).toBe(true);
-      expect(entries.hasAttribute("data-sidebar-entries")).toBe(true);
-      // 这两个容器自己不再另写横向留白（px-*），留白只来自上面那条规则
-      for (const el of [actions, entries]) expect(norm(el.className)).not.toMatch(/(^|\s)p(x|l|r)-/);
+      const actions = root.querySelector("[data-sidebar-actions]") as HTMLElement;
+      const entries = root.querySelector("[data-sidebar-entries]") as HTMLElement;
+      const search = root.querySelector("[data-sidebar-search]") as HTMLElement;
+      expect(actions).not.toBeNull();
+      expect(entries).not.toBeNull();
+      expect(search).not.toBeNull();
+      // 这三个容器自己不再另写横向留白（px-*），留白只来自上面那条规则
+      for (const el of [actions, entries, search]) expect(norm(el.className)).not.toMatch(/(^|\s)p(x|l|r)-/);
       const primary = actions.querySelector(":scope > button:first-child") as HTMLElement;
       const entry = entries.querySelector("[data-workspace-entry]") as HTMLElement;
       const leftOf = (cls: string) => norm(cls).split(" ").filter((c) => /^p[lx]-/.test(c)).join(" ");
       expect(leftOf(primary.className)).toBe("pl-2.5");
       expect(leftOf(entry.className)).toBe("pl-2.5");
+      // 放大镜离搜索框左边也是 10px
+      expect(norm(search.querySelector("svg")!.getAttribute("class")).split(" ")).toContain("left-2.5");
     }
   });
 
   it("样式表：行色块缩进、入口行对齐、安静滚动条、底部渐隐、折叠过渡的规则都在", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "../../index.css"), "utf8");
     expect(css).toMatch(/\.chat-sidebar \[data-sidebar-list\]\s*\{[^}]*padding-inline:\s*var\(--sidebar-paint-inset\)/);
-    expect(css).toMatch(/\.chat-sidebar \[data-sidebar-entries\]\s*\{[^}]*calc\(0\.75rem \+ var\(--sidebar-paint-inset\)\)/);
+    expect(css).toMatch(/\.chat-sidebar \[data-sidebar-search\]\s*\{[^}]*calc\(0\.75rem \+ var\(--sidebar-paint-inset\)\)/);
     expect(css).toMatch(/\[data-sidebar-list-fade\]\s*\{[^}]*linear-gradient\(to bottom, transparent, var\(--color-layer-2\)\)/);
     expect(css).toMatch(/@property --sidebar-scrollbar\s*\{[^}]*syntax:\s*"<color>"/);
     expect(css).toMatch(/\.chat-sidebar \[data-sidebar-list\]\s*\{[^}]*--sidebar-scrollbar:\s*transparent[^}]*transition:\s*--sidebar-scrollbar var\(--dur\) linear 500ms/);

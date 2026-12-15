@@ -24,7 +24,6 @@ import {
   GitBranch,
   ListChecks,
   LogIn,
-  PanelLeftClose,
   Pencil,
   PictureInPicture2,
   Pin,
@@ -51,6 +50,7 @@ import {
   SidebarEntriesBlock,
   SidebarHeaderBlock,
   SidebarIconButton,
+  SidebarListHeader,
   SidebarListPanel,
   SidebarListRow,
   SidebarPrimaryAction,
@@ -59,7 +59,6 @@ import {
   SidebarRowCheck,
   SidebarRowLight,
   SidebarSearchBox,
-  SidebarTitleRow,
   WorkspaceSidebarRoot,
 } from "@/components/sidebar/workspace-sidebar";
 import {
@@ -280,23 +279,10 @@ export function ChatSidebar(props: ChatSidebarProps) {
     };
   }, [projectPathForBadge]);
   return (
-    <WorkspaceSidebarRoot collapsed={sidebarCollapsed} mode="sessions">
+    <WorkspaceSidebarRoot collapsed={sidebarCollapsed} mode="sessions" onCollapse={() => setSidebarCollapsed(true)}>
       <SidebarHeaderBlock>
-        {/* Project card */}
-        {/* v0.7.3 需求2：项目切换移至输入区 footer（目录旁左右箭头），左上角仅展示项目名 */}
-        <SidebarTitleRow
-          icon={
-            <FolderOpen
-              className={cn("h-5 w-5 shrink-0 ml-1", currentProject ? "text-[var(--icon-folder)]" : "text-muted-foreground/40")}
-            />
-          }
-          label={currentProject ? projectDisplayName : t("sessions.noProject")}
-          labelTitle={currentProject ? projectDisplayName : undefined}
-          muted={!currentProject}
-          badge={isDefaultWorkspace ? t("sessions.defaultWorkspaceBadge") : null}
-          badgeTitle={isDefaultWorkspace ? t("sessions.defaultWorkspaceBadge") : undefined}
-        />
-        {/* Actions */}
+        {/* 软件名在标题栏左区；这份列表属于哪个项目写在列表区顶上（下面的 SidebarListHeader） */}
+        {/* Actions：收起侧栏在标题栏左区（跟着左栏同一块面板） */}
         <SidebarActionsRow>
           <SidebarPrimaryAction
             icon={<SquarePen className="h-3.5 w-3.5 shrink-0 text-[var(--icon-action)]" />}
@@ -307,9 +293,6 @@ export function ChatSidebar(props: ChatSidebarProps) {
           />
           <SidebarIconButton title={t("sessions.refresh")} onClick={handleRefresh}>
             <RotateCw className="h-3.5 w-3.5" />
-          </SidebarIconButton>
-          <SidebarIconButton title={t("nav.collapseSidebar")} onClick={() => setSidebarCollapsed(true)}>
-            <PanelLeftClose className="h-3.5 w-3.5" />
           </SidebarIconButton>
         </SidebarActionsRow>
         <SidebarEntriesBlock>
@@ -382,8 +365,19 @@ export function ChatSidebar(props: ChatSidebarProps) {
         </SidebarRailActionButton>
       </SidebarCollapsedRail>
 
-      {/* Session list: expanded */}
-      <SidebarListPanel>
+      {/* Session list: expanded. 列表区顶上写这份列表属于哪个项目（项目切换在输入区 footer，这里只展示） */}
+      <SidebarListPanel
+        header={
+          <SidebarListHeader
+            icon={<FolderOpen className={cn("h-3.5 w-3.5 shrink-0", currentProject ? "text-[var(--icon-folder)]" : "text-muted-foreground/40")} />}
+            label={currentProject ? projectDisplayName : t("sessions.noProject")}
+            labelTitle={currentProject ? projectDisplayName : undefined}
+            muted={!currentProject}
+            badge={isDefaultWorkspace ? t("sessions.defaultWorkspaceBadge") : null}
+            badgeTitle={isDefaultWorkspace ? t("sessions.defaultWorkspaceBadge") : undefined}
+          />
+        }
+      >
         {/* v0.10.1 需求11：原来外面那层「常规会话 (N)」的标题去掉了（会话只有这一类），
             打开就是 置顶 / 今天 / 昨天 / 本周 / 更早，最下面是「已归档」。 */}
         {selection.active && (

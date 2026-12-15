@@ -1182,9 +1182,11 @@ select option {
 .chat-sidebar [data-sidebar-list] {
   padding-inline: var(--sidebar-paint-inset);
 }
-/* 动作行与入口行：12px 让位 + 3px 缩进，两行的图标与文字左沿对齐 */
+/* 动作行、入口行、搜索行：12px 让位 + 3px 缩进，三行的盒子左右对齐；盒子里的图标都留 10px 左内边距，
+   所以「新对话」「任务指挥台」「搜索」的图标落在同一条左沿上（列表区顶上的标题的图标也照这条线放） */
 .chat-sidebar [data-sidebar-actions],
-.chat-sidebar [data-sidebar-entries] {
+.chat-sidebar [data-sidebar-entries],
+.chat-sidebar [data-sidebar-search] {
   padding-inline: calc(0.75rem + var(--sidebar-paint-inset));
 }
 /* 列表底部的渐隐：还能往下滚时盖在最后 24px 上，渐到侧栏底色 */

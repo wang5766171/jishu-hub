@@ -2,9 +2,14 @@
  * 侧栏外壳与各行（v0.10.0 用户实测反馈轮）——会话工作区与任务工作区共用。
  *
  * 左栏在两个工作区里是同一个：位置、宽度、行序、字号、悬停与选中态都只在这里定。
- * 会话模式往里放空间名 / 新对话 / 会话列表，任务模式往里放任务指挥台 / 新建任务 /
- * 任务列表；放什么由调用方决定，长什么样不由调用方决定——免得再各抄一份、抄走样
+ * 左栏自己从动作行开始（软件名和「收起侧栏」「设置」在标题栏左区，和左栏是同一块面板）；
+ * 会话模式往里放新对话 / 会话列表（列表区顶上的标题是项目名），任务模式往里放新建任务 / 任务列表
+ * （列表区顶上的标题是「任务指挥台」+ 范围徽标）；
+ * 放什么由调用方决定，长什么样不由调用方决定——免得再各抄一份、抄走样
  * （侧栏入口字号比「新对话」小一档，就是各抄一份抄出来的）。
+ *
+ * 图标的左沿：动作行、入口行、搜索行的图标都在「盒子的留白 + 10px 内边距」的地方（0.75rem 让位 + 缩进 + 0.625rem），
+ * 列表区顶上的标题的图标也在这一条线上。
  *
  * 只管外观与几何，不含业务状态。这里的类名原先写在 chat-sidebar.tsx 里，逐字搬过来。
  */
@@ -74,15 +79,18 @@ function motionMs(token: string, fallback: number): number {
  *   收起：内容淡出 → 宽度滑到图标栏的宽度 → 图标栏淡入；
  *   展开：图标栏淡出 → 宽度滑回 → 内容淡入。
  * 目标在过渡中途反过来，就从现在这一步接着走（宽度过渡自己会反向）。系统开着「减少动画」时不做过渡、直接到位。
+ * `onCollapse`：怎么把这一栏收起——报给标题栏，左区那一枚「收起侧栏」按的就是它。
  */
 export function WorkspaceSidebarRoot({
   collapsed,
   mode,
+  onCollapse,
   children,
 }: {
   collapsed: boolean;
   /** 当前放的是哪一类内容（给样式钩子与自动化测试认）。 */
   mode: "sessions" | "tasks";
+  onCollapse: () => void;
   children: ReactNode;
 }) {
   const [stage, setStage] = useState<SidebarFoldStage>(collapsed ? "collapsed" : "expanded");
@@ -124,8 +132,8 @@ export function WorkspaceSidebarRoot({
     return wanted;
   }, []);
   const fold = useMemo<SidebarFold>(() => ({ stage, wantSearchFocus, takeSearchFocus }), [stage, wantSearchFocus, takeSearchFocus]);
-  // 窗框融合（v0.10.1 需求1 B2-2）：告诉标题栏「我多宽、折叠到哪一步」，它的左区跟着同宽、同一步调
-  useTitlebarLeftColumn({ width: slim ? "var(--sidebar-rail-width)" : "var(--sidebar-width)", surface: "sidebar", stage });
+  // 窗框融合（v0.10.1 需求1 B2-2）：告诉标题栏「我多宽、折叠到哪一步、怎么收起」，它的左区跟着同宽、同一步调
+  useTitlebarLeftColumn({ width: slim ? "var(--sidebar-rail-width)" : "var(--sidebar-width)", surface: "sidebar", stage, onCollapse });
   return (
     <SidebarFoldContext.Provider value={fold}>
       <div
@@ -140,7 +148,7 @@ export function WorkspaceSidebarRoot({
 }
 
 /**
- * 展开态的头部块（名称行、动作行、入口、搜索都在里面，同一层底色）。
+ * 展开态的头部块（动作行、入口、搜索都在里面，同一层底色）。
  * 收起时只是藏起来、不卸载；过渡中与收起后对辅助技术隐藏、不可聚焦（停稳在展开态才活）。
  */
 export function SidebarHeaderBlock({ children }: { children: ReactNode }) {
@@ -154,56 +162,12 @@ export function SidebarHeaderBlock({ children }: { children: ReactNode }) {
 }
 
 /**
- * 名称行：回答「下面这份列表属于谁」。会话模式是空间名，任务模式是「任务指挥台」。
- * 图标 20px；名称 14px 加粗；徽标占右侧那个小槽（会话模式的「默认」、任务模式的「全部空间」）。
- */
-export function SidebarTitleRow({
-  icon,
-  label,
-  labelTitle,
-  muted = false,
-  badge,
-  badgeTitle,
-}: {
-  icon: ReactNode;
-  label: string;
-  labelTitle?: string;
-  /** 没有内容可显示时（如还没选空间）：名称用弱化色。 */
-  muted?: boolean;
-  badge?: string | null;
-  badgeTitle?: string;
-}) {
-  return (
-    <div data-sidebar-title-row className="flex items-center gap-2 px-3 h-10 border-b border-l1">
-      {icon}
-      <span
-        className={cn(
-          "truncate text-sm font-semibold flex-1 min-w-0 leading-none pt-[1px] pb-[4px]",
-          muted ? "text-muted-foreground" : "text-foreground",
-        )}
-        title={labelTitle}
-      >
-        {label}
-      </span>
-      {badge && (
-        <span
-          className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-2xs leading-none text-muted-foreground"
-          title={badgeTitle}
-        >
-          {badge}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/**
- * 动作行：一个撑满的主动作（新对话 / 新建任务）加几个小图标钮；高度跟着主动作走。
- * 左右留白和下面的入口行一样多 3px 缩进（样式在 index.css 的侧栏一节）——「新对话」和「任务指挥台」
- * 两行的图标、文字左沿才对得齐（v0.10.0 用户实测反馈轮的裁决）。
+ * 动作行：头部块的第一行。一个撑满的主动作（新对话 / 新建任务）加几个小图标钮；高度跟着主动作走。
+ * 左右留白和下面的入口行、搜索行一样多 3px 缩进（样式在 index.css 的侧栏一节）——「新对话」和「任务指挥台」
+ * 两行的图标、文字左沿才对得齐（v0.10.0 用户实测反馈轮的裁决）。上面多留一点：它紧挨着标题栏那一排。
  */
 export function SidebarActionsRow({ children }: { children: ReactNode }) {
-  return <div data-sidebar-actions="" className="flex items-center gap-1.5 py-1">{children}</div>;
+  return <div data-sidebar-actions="" className="flex items-center gap-1.5 pt-2.5 pb-1">{children}</div>;
 }
 
 /**
@@ -324,6 +288,7 @@ export function SidebarEntryButton({
 
 /**
  * 搜索行：放大镜 + 输入框 + 右侧清除钮；`children` 是叠在输入框上的附加控件。
+ * 左右留白和动作行、入口行出自同一条规则（样式在 index.css 的侧栏一节），放大镜落在和它们同一个图标左沿上。
  * 图标栏上的「搜索」会把侧栏展开，展开停稳后输入框拿到焦点（见 SidebarRailSearchButton）。
  */
 export function SidebarSearchBox({
@@ -344,9 +309,9 @@ export function SidebarSearchBox({
     if (fold.stage === "expanded" && fold.takeSearchFocus()) inputRef.current?.focus();
   }, [fold]);
   return (
-    <div className="px-3 pt-0.5 pb-2">
+    <div data-sidebar-search="" className="pt-0.5 pb-2">
       <div className="relative h-(--row-h)">
-        <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--icon-search)]" />
+        <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--icon-search)]" />
         <Input
           ref={inputRef}
           value={value}
@@ -354,7 +319,7 @@ export function SidebarSearchBox({
           placeholder={placeholder}
           // 占位放不下时（英文比中文长）鼠标放上去看得到全称
           title={placeholder}
-          className="h-full pl-8 pr-7 !text-sm !leading-none shadow-none rounded-lg border-l3 truncate"
+          className="h-full pl-9 pr-7 !text-sm !leading-none shadow-none rounded-lg border-l3 truncate"
         />
         {value && (
           <button
@@ -583,12 +548,63 @@ export function SidebarListRow({
 }
 
 /**
- * 列表区（v0.10.1 需求1 B2-1）：滚动的容器 + 底部渐隐。还能往下滚时，列表最下面 24px 渐隐到侧栏底色，
- * 滚到底就收起。量的是三个滚动位置读数（scrollTop / clientHeight / scrollHeight），结果没变就不重画；
+ * 列表区顶上的标题：回答「下面这份列表属于谁」——会话模式是项目（目录）名，任务模式是「任务指挥台」+ 范围徽标。
+ * 固定在列表区顶上、不跟着列表滚：列表再长，也看得出这是哪个项目的会话。
+ * 图标 14px，左沿和上面几行（新对话 / 任务指挥台 / 搜索）的图标在同一条线上：留白和那三行的盒子一样多
+ * （0.75rem 让位 + 缩进），再加 10px（0.625rem，和按钮里的左内边距一样多）——和它们用同一套单位，根字号变了也对得齐。
+ * 上面多留一截，不贴着头部块的下沿。
+ */
+export function SidebarListHeader({
+  icon,
+  label,
+  labelTitle,
+  muted = false,
+  badge,
+  badgeTitle,
+}: {
+  icon: ReactNode;
+  label: string;
+  labelTitle?: string;
+  /** 还没有内容可显示时（如还没选项目）：名称用弱化色。 */
+  muted?: boolean;
+  badge?: string | null;
+  badgeTitle?: string;
+}) {
+  return (
+    <div
+      data-sidebar-list-header=""
+      className="flex shrink-0 items-center gap-2 pt-2.5 pb-0.5 pr-3 pl-[calc(1.375rem+var(--sidebar-paint-inset))]"
+    >
+      {icon}
+      <span
+        className={cn(
+          "truncate text-xs font-semibold flex-1 min-w-0 leading-none pt-[1px] pb-[2px]",
+          muted ? "text-muted-foreground" : "text-foreground",
+        )}
+        title={labelTitle}
+      >
+        {label}
+      </span>
+      {badge && (
+        <span
+          className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-2xs leading-none text-muted-foreground"
+          title={badgeTitle}
+        >
+          {badge}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 列表区（v0.10.1 需求1 B2-1）：顶上的标题（`header`，给了才有）+ 滚动的容器 + 底部渐隐。
+ * 标题不滚，滚的是下面的容器。还能往下滚时，列表最下面 24px 渐隐到侧栏底色，滚到底就收起。
+ * 量的是三个滚动位置读数（scrollTop / clientHeight / scrollHeight），结果没变就不重画；
  * 滚动事件本来就一帧最多一次，尺寸变化由 ResizeObserver 补一次，内容增减在每次重画后量。
  * 安静滚动条与行色块的左右缩进在 index.css 的侧栏一节。
  */
-export function SidebarListPanel({ children }: { children: ReactNode }) {
+export function SidebarListPanel({ header, children }: { header?: ReactNode; children: ReactNode }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const { stage } = useSidebarFold();
   const live = stage === "expanded";
@@ -613,8 +629,9 @@ export function SidebarListPanel({ children }: { children: ReactNode }) {
     };
   }, [measure]);
   return (
-    <div data-sidebar-fold={stage} inert={!live} aria-hidden={!live || undefined} className="relative flex-1 min-h-0">
-      <div ref={scrollerRef} data-sidebar-list="" className="h-full overflow-y-auto">
+    <div data-sidebar-fold={stage} inert={!live} aria-hidden={!live || undefined} className="relative flex flex-1 min-h-0 flex-col">
+      {header}
+      <div ref={scrollerRef} data-sidebar-list="" className="min-h-0 flex-1 overflow-y-auto">
         {children}
       </div>
       {fade && (

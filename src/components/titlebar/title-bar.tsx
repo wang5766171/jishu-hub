@@ -1,12 +1,13 @@
 /**
- * 标题栏：左边跟着页面左栏的那一块（标志、管理 / 外观），中间项目标签条或任务条（窗口拖拽区），右边窗口键。
+ * 标题栏：左边跟着页面左栏的那一块（标志 + 软件名，右边是「收起侧栏」「设置」两枚图标钮），中间项目标签条或任务条
+ * （窗口拖拽区），右边窗口键。
  * v0.10.1 需求1 B2-2：从 app.tsx 搬到这里（只搬位置），和标签条、新标签按钮放在同一个目录。
  */
 import { useState, useEffect, useRef } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { useTranslation } from "react-i18next";
-import { Copy, Minus, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X } from "lucide-react";
+import { Copy, Minus, PanelLeftClose, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X } from "lucide-react";
 import logoSvg from "@/assets/logo.svg";
 import logoLightSvg from "@/assets/logo-light.svg";
 import { Github } from "@/components/icons/github";
@@ -16,7 +17,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
 import { useTheme, isBuiltinTheme, type BuiltinTheme } from "@/hooks/use-theme";
-import { useTitlebarLeftStage } from "@/components/titlebar/left-column";
+import { useTitlebarLeftCollapse, useTitlebarLeftStage } from "@/components/titlebar/left-column";
 import type { Page } from "@/types";
 
 
@@ -56,6 +57,8 @@ export function TitleBar({
   // 但拿不掉「能被 Tab 停到、被读屏读到」——所以照侧栏本体同一个做法整块 inert（v0.10.1 评审 ⑧：
   // 以前键盘按 Tab 会在两个看不见的按钮上停两站）。收起态那枚小钮由样式表 display: none 管，本来就停不到。
   const leftContentLive = useTitlebarLeftStage() === "expanded";
+  // 左区那一枚「收起侧栏」：按的是当前左栏报上来的收起动作；管理页那种不会折叠的左栏没有，这一枚就不画
+  const collapseLeft = useTitlebarLeftCollapse();
   const aboutRef = useRef<HTMLDivElement>(null);
   const aboutTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -210,6 +213,8 @@ export function TitleBar({
           （认根元素上的 data-left-col-*）。 */}
       {/* v0.10.1 需求1（2026-12-13 用户裁决）：外观并进了设置页，左上角只留「设置」一枚——原来并排的「外观」
           只是跳到设置里的外观页，去掉；侧栏收起后那一枚「外观」小钮一起去掉（设置在图标栏里）。 */}
+      {/* v0.10.1 需求1（2026-12-15 用户反馈）：左区左边是标志 + 软件名，右边是两个图标钮——「收起侧栏」（左栏报怎么收起，
+          见 left-column.ts；没有会折叠的左栏就不画）和「设置」（只剩图标，名字在悬浮提示里）。项目（目录）名写在会话列表顶上。 */}
       <div
         data-titlebar-left=""
         className="relative flex h-full shrink-0 items-center overflow-hidden border-r border-l1"
@@ -220,26 +225,42 @@ export function TitleBar({
           data-titlebar-left-full=""
           inert={!leftContentLive}
           aria-hidden={!leftContentLive || undefined}
-          className="flex min-w-0 items-center gap-1 pl-3"
+          className="flex min-w-0 flex-1 items-center gap-2 pl-3 pr-2"
         >
-        <img src={logo} alt="" draggable={false} className="pointer-events-none ml-1 h-6 w-6 shrink-0 rounded-md shadow-sm" />
-        <div className="flex min-w-0 items-center gap-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
-        <button
-          // v0.10.0 需求2：各入口只去自己的页面（原先在会话页 / 管理页之间来回切换——
-          // 指挥台页上点「设置」必须能到设置页）。
-          onClick={disabled ? undefined : () => onNavigate("manage")}
-          className={cn(
-            "h-7 px-3 rounded-md flex shrink-0 items-center gap-1.5 text-xs transition-fast",
-            disabled && "pointer-events-none opacity-50",
-            currentPage === "manage"
-              ? "bg-active text-foreground font-medium shadow-sm"
-              : "text-muted-foreground hover:bg-hover hover:text-foreground"
-          )}
-        >
-          <Settings className="h-3.5 w-3.5 text-[var(--icon-config)]" />
-          <span>{t("nav.config")}</span>
-        </button>
-        </div>
+          <img src={logo} alt="" draggable={false} className="pointer-events-none ml-1 h-5 w-5 shrink-0 rounded-md shadow-sm" />
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold leading-none pt-[1px] pb-[4px]">Jishu Hub</span>
+          <div className="flex shrink-0 items-center gap-1" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+            {collapseLeft && (
+              <button
+                type="button"
+                data-titlebar-collapse=""
+                onClick={collapseLeft}
+                title={t("nav.collapseSidebar")}
+                aria-label={t("nav.collapseSidebar")}
+                className="h-7 w-7 rounded-md flex shrink-0 items-center justify-center text-xs transition-fast text-muted-foreground hover:bg-hover hover:text-foreground"
+              >
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              data-titlebar-settings=""
+              // v0.10.0 需求2：各入口只去自己的页面（原先在会话页 / 管理页之间来回切换——
+              // 指挥台页上点「设置」必须能到设置页）。
+              onClick={disabled ? undefined : () => onNavigate("manage")}
+              title={t("nav.config")}
+              aria-label={t("nav.config")}
+              className={cn(
+                "h-7 w-7 rounded-md flex shrink-0 items-center justify-center text-xs transition-fast",
+                disabled && "pointer-events-none opacity-50",
+                currentPage === "manage"
+                  ? "bg-active text-foreground font-medium shadow-sm"
+                  : "text-muted-foreground hover:bg-hover hover:text-foreground"
+              )}
+            >
+              <Settings className="h-3.5 w-3.5 text-[var(--icon-config)]" />
+            </button>
+          </div>
         </div>
       </div>
       {/* 补充⑧修复：中间容器显式 drag——tab 区（no-drag）按内容收缩后，

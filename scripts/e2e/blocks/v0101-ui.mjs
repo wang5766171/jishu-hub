@@ -490,8 +490,8 @@ export const v0101UiCases = [
     id: "UL-11",
     name: "侧栏行系统：32px 行、色块缩进、重按钮、安静滚动条、底部渐隐",
     feature: "会话页 / 指挥台的左栏（紧凑工作台）",
-    steps: "打开一个会话 → 量侧栏：会话行的高、左右缩进、圆角、有没有分隔线；分组标题有没有底色和边线；「新对话」的高、圆角、投影；小图标钮的尺寸 → 鼠标进列表前后再进列表，读滚动条拇指的颜色 → 把窗口压矮让列表能滚，看底部渐隐在不在、滚到底还在不在 → 窗口恢复",
-    expect: "会话行高 32px、左右各缩进 3px、圆角 10px、没有分隔线；分组标题是说明字（没有底色和边线）；「新对话」38px 高、12px 圆角、有投影；小图标钮 28px 正方；滚动条拇指平时透明、指针进列表后有颜色、离开半秒后淡走；列表还能往下滚时底部有渐隐，滚到底没有",
+    steps: "打开一个会话 → 量侧栏：会话行的高、左右缩进、圆角、有没有分隔线；分组标题有没有底色和边线；「新对话」的高、圆角、投影；小图标钮的尺寸；「新对话」「任务指挥台」「搜索」「目录名」四个图标的左沿在不在同一条线上、目录名离它上面那条边够不够远 → 鼠标进列表前后再进列表，读滚动条拇指的颜色 → 把窗口压矮让列表能滚，看底部渐隐在不在、滚到底还在不在 → 窗口恢复",
+    expect: "会话行高 32px、左右各缩进 3px、圆角 10px、没有分隔线；分组标题是说明字（没有底色和边线）；「新对话」38px 高、12px 圆角、有投影；小图标钮 28px 正方；四个图标的左沿在同一条线上（差不超过 0.5px）、目录名离上边不少于 8px；滚动条拇指平时透明、指针进列表后有颜色、离开半秒后淡走；列表还能往下滚时底部有渐隐，滚到底没有",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -508,9 +508,13 @@ export const v0101UiCases = [
           const sidebar = document.querySelector(".chat-sidebar");
           const rows = [...sidebar.querySelectorAll("[data-sidebar-list] button.flex-col.items-start")];
           const header = sidebar.querySelector("[data-sidebar-group]");
-          const primary = sidebar.querySelector("[data-sidebar-title-row] + div > button:first-child");
-          const icons = [...sidebar.querySelectorAll("[data-sidebar-title-row] + div > button:not(:first-child)")];
+          const primary = sidebar.querySelector("[data-sidebar-actions] > button:first-child");
+          const icons = [...sidebar.querySelectorAll("[data-sidebar-actions] > button:not(:first-child)")];
           const scroller = sidebar.querySelector("[data-sidebar-list]");
+          // 四个图标的左沿（新对话 / 任务指挥台 / 搜索 / 目录名）要在同一条线上；目录名离它上面那条边要有间距
+          const iconX = (el) => (el ? Math.round(el.getBoundingClientRect().x * 100) / 100 : null);
+          const listHeader = sidebar.querySelector("[data-sidebar-list-header]");
+          const headerBlock = sidebar.querySelector(":scope > [data-sidebar-fold]");
           return {
             sidebar: box(sidebar),
             scroller: box(scroller),
@@ -522,6 +526,14 @@ export const v0101UiCases = [
             header: { ...box(header), cls: header.className },
             primary: box(primary),
             icons: icons.map(box),
+            iconX: {
+              primary: iconX(primary.querySelector("svg")),
+              entry: iconX(sidebar.querySelector("[data-workspace-entry] svg")),
+              search: iconX(sidebar.querySelector("[data-sidebar-search] svg")),
+              listHeader: iconX(listHeader?.querySelector("svg")),
+            },
+            // 目录名那一行自己带着上留白：量的是「看得到的东西」（图标）离上面那条边多远
+            headerGap: listHeader && headerBlock && listHeader.querySelector("svg") ? Math.round((listHeader.querySelector("svg").getBoundingClientRect().top - headerBlock.getBoundingClientRect().bottom) * 100) / 100 : null,
             thumb: getComputedStyle(scroller, "::-webkit-scrollbar-thumb").backgroundColor,
           };
         }, box.toString());
@@ -545,6 +557,15 @@ export const v0101UiCases = [
       for (const icon of g1.icons) {
         if (!near(icon.w, 28, 1) || !near(icon.h, 28, 1)) bad.push(`小图标钮 ${icon.w.toFixed(1)}×${icon.h.toFixed(1)}px（应为 28×28）`);
       }
+      // 四个图标在同一条左沿上；目录名离上面那条边留够间距
+      const iconNames = { primary: "新对话", entry: "任务指挥台", search: "搜索", listHeader: "目录名" };
+      const iconXs = Object.values(g1.iconX);
+      if (iconXs.some((v) => v === null)) bad.push(`侧栏里没量到四个图标（${JSON.stringify(g1.iconX)}）——结构变了，这条用例要跟着改`);
+      else if (Math.max(...iconXs) - Math.min(...iconXs) > 0.5) {
+        bad.push(`四个图标没对齐：${Object.entries(g1.iconX).map(([k, v]) => `${iconNames[k]} ${v}px`).join("、")}`);
+      }
+      if (g1.headerGap === null) bad.push("没量到目录名离它上面那条边的距离——结构变了，这条用例要跟着改");
+      else if (g1.headerGap < 8) bad.push(`目录名离上边太近：${g1.headerGap}px（应不少于 8）`);
       await ctx.shot("UL-11-侧栏行系统");
 
       // 安静滚动条：先把指针挪到消息区（刚才点会话行，指针还停在列表上）→ 拇指淡走 → 进列表有颜色 → 离开半秒后淡走
@@ -602,7 +623,7 @@ export const v0101UiCases = [
     name: "侧栏折叠：先淡出再滑动，收起后是带五个钮的图标栏",
     feature: "会话页 / 指挥台的左栏折叠（紧凑工作台）",
     steps: "打开一个会话 → 在页面里挂一个逐帧采样器 → 点「收起侧栏」→ 看采样：内容先变淡、宽度后变、图标栏最后才出现 → 量收起后的侧栏和图标栏的五个钮 → 点图标栏上的「搜索」：侧栏展开、搜索框拿到焦点 → 再收起、点「展开侧栏」→ 到指挥台把收起 / 展开再做一遍",
-    expect: "淡出开始到宽度开始变不少于 60 毫秒；图标栏在宽度滑到头之后才出现；收起后侧栏宽 56px、图标栏五个钮（展开 / 新对话 / 任务指挥台 / 搜索 / 管理）都有名字、都是 32px 正方；点「搜索」展开后焦点在搜索框；指挥台那边的图标栏是「展开 / 新建任务 / 会话工作区 / 搜索 / 指挥台设置」",
+    expect: "淡出开始到宽度开始变不少于 60 毫秒；图标栏在宽度滑到头之后才出现；收起后侧栏宽 56px、图标栏五个钮（展开 / 新对话 / 任务指挥台 / 搜索 / 管理）都有名字、都是 32px 正方；点「搜索」展开后焦点在搜索框；指挥台那边的图标栏是「展开 / 新建任务 / 会话工作区 / 搜索 / 设置」（最下面那枚是系统「设置」；指挥台设置的入口在标题栏任务条上）",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -709,7 +730,7 @@ export const v0101UiCases = [
         w: el.parentElement.getBoundingClientRect().width,
         titles: [...el.querySelectorAll("button")].map((b) => b.getAttribute("title")),
       }));
-      const wantTaskTitles = ["展开侧栏", "新建任务", "会话工作区", "搜索会话", "指挥台设置"];
+      const wantTaskTitles = ["展开侧栏", "新建任务", "会话工作区", "搜索会话", "设置"];
       if (taskRail.titles.join("|") !== wantTaskTitles.join("|")) bad.push(`指挥台的图标栏是「${taskRail.titles.join("、")}」（应为「${wantTaskTitles.join("、")}」）`);
       if (Math.abs(taskRail.w - 56.25) > 1) bad.push(`指挥台收起后侧栏宽 ${taskRail.w.toFixed(1)}px（应约 56）`);
       await ctx.shot("UL-12-图标栏-指挥台");
@@ -2053,8 +2074,9 @@ export const v0101UiCases = [
       checkCommon(expanded, "展开", expanded.sidebar);
       if (expanded.regions.tabZone !== "drag") bad.push(`标签区的空白不能拖动窗口了（${expanded.regions.tabZone}）`);
       if (expanded.left.bg !== expanded.sidebar.headerBg) bad.push(`展开时左区的底色 ${expanded.left.bg} 不是侧栏紧挨着的那一块 ${expanded.sidebar.headerBg}`);
-      // 外观并进了设置页：左区只有「设置」一枚（收起后一枚都没有——设置在图标栏里）
-      if (expanded.leftButtons.join("、") !== "设置") bad.push(`展开时左区里是「${expanded.leftButtons.join("、")}」（应是 设置）`);
+      // 左区只放按钮：「收起侧栏」+「设置」（收起后一枚都没有——设置在图标栏里）。会折叠的左栏在报才有「收起侧栏」
+      const LEFT_BUTTONS = "收起侧栏、设置";
+      if (expanded.leftButtons.join("、") !== LEFT_BUTTONS) bad.push(`展开时左区里是「${expanded.leftButtons.join("、")}」（应是 ${LEFT_BUTTONS}）`);
       checkTabStart(expanded, "展开");
       for (const t of expanded.tabs) near(t.bottom, expanded.bar.bottom, 0.6, "标签贴着这一排的底边");
       if (!expanded.newTab) throw new Error("标题栏里没有「+」——这一半没量到");
@@ -2078,7 +2100,7 @@ export const v0101UiCases = [
       const again = await measure();
       near(again.left.right, expanded.left.right, 0.6, "展开回来后左区右缘");
       if (again.left.bg !== expanded.left.bg) bad.push(`展开回来后左区的底色 ${again.left.bg} 和原来 ${expanded.left.bg} 不一样`);
-      if (again.leftButtons.join("、") !== "设置") bad.push(`展开回来后左区里是「${again.leftButtons.join("、")}」（应是 设置）`);
+      if (again.leftButtons.join("、") !== LEFT_BUTTONS) bad.push(`展开回来后左区里是「${again.leftButtons.join("、")}」（应是 ${LEFT_BUTTONS}）`);
 
       // 指挥台：任务侧栏
       await page.locator('[data-workspace-entry="command-center"]').first().click();
@@ -2086,6 +2108,7 @@ export const v0101UiCases = [
       await page.waitForTimeout(1500);
       const command = await measure();
       checkCommon(command, "指挥台", command.sidebar);
+      if (command.leftButtons.join("、") !== LEFT_BUTTONS) bad.push(`指挥台左区里是「${command.leftButtons.join("、")}」（应是 ${LEFT_BUTTONS}）`);
       await ctx.shot("UL22-指挥台");
       await page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]').first().click();
       await page.locator('[data-page="command-center"]').first().waitFor({ state: "hidden", timeout: 15000 }).catch(() => {});

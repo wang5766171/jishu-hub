@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 /**
  * 窗框融合：标题栏左边那一块和页面左边那一栏是同一块面板。
@@ -12,6 +12,9 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
  * 折叠阶段除了写给样式表，还经一个小小的外部仓库告诉标题栏（useTitlebarLeftStage）：样式表只会把左区里的内容淡出去、
  * 让鼠标点不到，拿不掉「能被 Tab 停到、被读屏读到」——那一样要 React 在元素上写 inert（v0.10.1 评审 ⑧）。
  * 两处写的是同一个值、在同一个效果里一起写，源头只有左栏报上来的那一个。
+ *
+ * 会折叠的左栏还报「怎么收起」（onCollapse）：标题栏左区那一枚「收起侧栏」按的就是它（useTitlebarLeftCollapse）。
+ * 收起后的状态只有左栏自己知道，标题栏不替它存；不会折叠的左栏不报，那一枚就不画。
  */
 export type LeftColumnStage = "expanded" | "collapsing" | "collapsed" | "expanding";
 
@@ -22,6 +25,8 @@ export interface TitlebarLeftColumn {
   surface: "sidebar" | "panel";
   /** 只有侧栏会折叠；不会折叠的左栏一直是 expanded。 */
   stage: LeftColumnStage;
+  /** 会折叠的左栏：怎么收起。不会折叠的左栏（管理页那种）不给。 */
+  onCollapse?: () => void;
 }
 
 /** 现在折叠到哪一步。没有左栏在报（还没挂上、或者换到了没有左栏的页面）= expanded：左区按内容宽，内容露着。 */
@@ -41,25 +46,55 @@ const subscribeStage = (listener: () => void) => {
   };
 };
 
-/** 标题栏左区读它：只有停稳在展开态，里面的「管理 / 外观」才看得见、点得到。 */
+/** 标题栏左区读它：只有停稳在展开态，里面的按钮才看得见、点得到。 */
 export function useTitlebarLeftStage(): LeftColumnStage {
   return useSyncExternalStore(subscribeStage, () => currentStage, () => currentStage);
 }
 
+/** 当前左栏报上来的收起动作；没有会折叠的左栏在报就是 null。 */
+let currentCollapse: (() => void) | null = null;
+const collapseListeners = new Set<() => void>();
+
+function publishCollapse(next: (() => void) | null): void {
+  if (currentCollapse === next) return;
+  currentCollapse = next;
+  for (const listener of collapseListeners) listener();
+}
+
+const subscribeCollapse = (listener: () => void) => {
+  collapseListeners.add(listener);
+  return () => {
+    collapseListeners.delete(listener);
+  };
+};
+
+/** 标题栏左区那一枚「收起侧栏」按下去做什么：当前左栏报上来的收起动作；没有会折叠的左栏就是 null（那一枚不画）。 */
+export function useTitlebarLeftCollapse(): (() => void) | null {
+  return useSyncExternalStore(subscribeCollapse, () => currentCollapse, () => null);
+}
+
 export function useTitlebarLeftColumn(report: TitlebarLeftColumn) {
-  const { width, surface, stage } = report;
+  const { width, surface, stage, onCollapse } = report;
+  /** 调用方多半每次渲染都给一个新的函数（内联箭头）：登记出去的那一个不跟着换，按的时候再取最新的。 */
+  const collapseRef = useRef(onCollapse);
+  useEffect(() => {
+    collapseRef.current = onCollapse;
+  });
+  const hasCollapse = onCollapse !== undefined;
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--titlebar-left-w", width);
     root.dataset.leftColSurface = surface;
     root.dataset.leftColStage = stage;
     publishStage(stage);
+    publishCollapse(hasCollapse ? () => collapseRef.current?.() : null);
     return () => {
       root.style.removeProperty("--titlebar-left-w");
       delete root.dataset.leftColSurface;
       delete root.dataset.leftColStage;
       // 和根元素上的属性一起清掉：标题栏回到「没有左栏」的样子
       publishStage("expanded");
+      publishCollapse(null);
     };
-  }, [width, surface, stage]);
+  }, [width, surface, stage, hasCollapse]);
 }

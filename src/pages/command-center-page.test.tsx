@@ -92,12 +92,12 @@ describe("CommandCenterPage", () => {
     installBackend(invokeMock);
   });
 
-  it("左栏：名称行写「任务指挥台」与「全部空间」；「会话工作区」回到会话；设置入口可寻；没有任务时两个页签各是「新建」的一副样子", async () => {
+  it("左栏：列表区顶上写「任务指挥台」与「全部空间」；「会话工作区」回到会话；左栏里没有设置齿轮，入口在看板右上角；没有任务时两个页签各是「新建」的一副样子", async () => {
     installBackend(invokeMock, { tasks: [] });
     const { onBack } = renderPage();
 
     const sidebar = screen.getByRole("navigation", { name: "任务列表" }).closest("[data-sidebar-mode='tasks']") as HTMLElement;
-    // 名称行回答「下面这份列表属于谁」：任务不属于任何空间，所以不写空间名，用徽标说明范围。
+    // 列表区顶上的标题回答「下面这份列表属于谁」：任务不属于任何空间，所以不写空间名，用徽标说明范围。
     expect(within(sidebar).getByText("任务指挥台")).toBeInTheDocument();
     expect(within(sidebar).getByText("全部空间")).toBeInTheDocument();
     const back = within(sidebar).getByRole("button", { name: "会话工作区" });
@@ -105,7 +105,9 @@ describe("CommandCenterPage", () => {
     fireEvent.click(back);
     expect(onBack).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByRole("button", { name: "指挥台设置" })).toBeInTheDocument();
+    // 左栏里不放指挥台设置的齿轮（标题栏左区有一枚系统「设置」，两处挨着的齿轮分不清各管什么）
+    expect(within(sidebar).queryByRole("button", { name: "指挥台设置" })).toBeNull();
+    expect(within(sidebar).queryByText("指挥台设置")).toBeNull();
 
     // 没有任务：默认在「会话」页签，右栏是常规新会话页（发起页，装包后第七轮反馈第 1 条）；左栏列表「暂无任务」，
     // 「需要你处理」栏不出现。
@@ -114,6 +116,7 @@ describe("CommandCenterPage", () => {
     expect(within(sidebar).getByText("暂无任务")).toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "需要你处理" })).toBeNull();
     // 切到看板页签：直接是新建任务表单（第八轮反馈第 4 条；不再有「还没有任务」的引导）。
+    // （指挥台设置的入口在标题栏任务条上，不在这一页里——见 task-bar.test.tsx。）
     await showBoardWithoutTask();
     expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "开始任务" })).toBeInTheDocument();
