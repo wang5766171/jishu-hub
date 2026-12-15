@@ -163,6 +163,24 @@ describe("会话头只读模型名的数据来源", () => {
     expect(assistants.map((m) => m.model)).toEqual(["glm-5.3", "glm-5.3"]);
   });
 
+  it("带问答卡的回合（智能体问了一句、人答了）：提交的助手消息也带着这一轮的模型", () => {
+    streamStore.start("s1", "问");
+    replyModel("s1", "zhipu", "glm-5.3");
+    textDelta("s1", "先答复一段");
+    emit("s1", { kind: "interaction_request", request_id: "ask_tool:1", prompt: "要继续吗？", options: [] });
+    expect(streamStore.recordInteractionResponse("s1", "ask_tool:1", "继续")).toBe(true);
+    textDelta("s1", "接着做");
+    turnComplete("s1");
+    const committedNow = committed().slice(2);
+    // 走的是带问答卡那条提交路：卡片在提交里
+    expect(JSON.stringify(committedNow)).toContain("要继续吗？");
+    const assistants = committedNow.filter((m) => m.role === "assistant");
+    expect(assistants.length).toBeGreaterThan(0);
+    expect(assistants.filter((m) => m.provider === "zhipu" && m.model === "glm-5.3")).toHaveLength(assistants.length);
+    // 回合结束后右上角读的就是它：最后一条带模型的助手消息是这一轮的
+    expect(lastAssistant()?.model).toBe("glm-5.3");
+  });
+
   it("没报过模型的回合（别家智能体的传输）：提交的助手消息不带这两个字段", () => {
     streamStore.start("s1", "问");
     textDelta("s1", "答");

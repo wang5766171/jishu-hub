@@ -644,4 +644,64 @@ export const conversationCases = [
       return { 切走前: before, 回来后: back, 选的: chosen, 答完还写着未回答的卡: unanswered, 答完还在进行中: stillStopping > 0 };
     },
   },
+  {
+    id: "C11",
+    name: "智能体问了、人答了的那一轮结束以后：右上角的模型名还是这一轮用的模型",
+    feature: "会话头只读模型名",
+    steps: "新对话 → 先用甲答一句短的 → 输入框里换成乙 → 让智能体用提问工具问一个问题（答完复述）→ 活卡出来时读右上角 → 选第一项提交 → 等回合结束 → 再读右上角",
+    expect: "活卡出来时右上角是乙；答完、回合结束以后还是乙——不退回上一轮的甲。这一轮走的是「带问答卡」那条提交路。模型清单里只有一个模型时如实跳过；模型没有调提问工具时如实跳过",
+    needs: "model",
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await app.gone("正在初始化智能体引擎", 120000);
+      await app.ensureWorkspace();
+      await app.closeGuideCards();
+      await settleWorkspace(ctx);
+      const trigger = page.locator('button[aria-label="选择模型"], button[aria-label="Active model"], button[aria-label="Pick model"]').first();
+      await expect(trigger).toBeEnabled({ timeout: 20000 });
+      await trigger.click();
+      await app.sleep(600);
+      const labels = await page.evaluate(() =>
+        [...document.querySelectorAll("button[title]")]
+          .filter((b) => (b.getAttribute("title") ?? "").includes("/") && b.getBoundingClientRect().height > 0)
+          .map((b) => (b.textContent || "").trim())
+          .filter((text) => text.length > 0));
+      await page.keyboard.press("Escape");
+      // 带提问卡的那一轮用 flash；另一个模型只答一句短的，为的是会话里有一条「上一个模型的回复」
+      const b = labels.find((text) => /flash/i.test(text));
+      const a = labels.find((text) => text !== b);
+      if (!a || !b) ctx.skip(`模型清单里凑不出两个模型（${labels.join("、") || "空"}）`);
+      const header = async () =>
+        ((await page.locator("[data-active-model-label]").first().textContent().catch(() => null)) ?? "").trim() || null;
+      await app.newConversation();
+      await expect(page.locator("textarea").first()).toBeEditable({ timeout: 15000 });
+      await pickChatModel(ctx, { label: a });
+      await app.send("请只回复两个字：收到");
+      await app.waitTurn({ budgetMs: 120000 });
+      await app.waitIdle(3000, 60000);
+      const afterA = await header();
+      if (afterA !== a) throw new Error(`准备这一步就不对：用甲答完，右上角是「${afterA}」，应为「${a}」`);
+      await pickChatModel(ctx, { label: b });
+      const card = page.locator("[data-interaction-composer]").first();
+      await app.send("请调用 ask_user_question 工具问我一个问题：喜欢红色还是蓝色？给我两个选项。等我回答以后，把我的选择复述一遍，不要做别的事。");
+      const raised = await card.waitFor({ state: "visible", timeout: 60000 }).then(() => true, () => false);
+      if (!raised) {
+        await app.waitTurn({ budgetMs: 120000 }).catch(() => {});
+        ctx.skip("模型没有调提问工具，活卡没出来");
+      }
+      await app.sleep(500);
+      const whileAsking = await header();
+      await card.locator("button[aria-pressed]").first().click();
+      await card.locator("button").filter({ hasText: /提交|Submit/ }).first().click();
+      await app.waitTurn({ budgetMs: 120000 });
+      await app.waitIdle(3000, 60000);
+      const afterAnswer = await header();
+      await ctx.shot("C11-带提问卡的一轮答完");
+      const bad = [];
+      if (whileAsking !== b) bad.push(`活卡出来时右上角是「${whileAsking}」，应为「${b}」`);
+      if (afterAnswer !== b) bad.push(`带提问卡的这一轮答完，右上角是「${afterAnswer}」，应还是「${b}」`);
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 甲: a, 乙: b, 甲答完: afterA, 提问时: whileAsking, 带提问卡的一轮答完: afterAnswer };
+    },
+  },
 ];

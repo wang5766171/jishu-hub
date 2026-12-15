@@ -65,6 +65,30 @@ describe("commitAssistantThenDeferredUser", () => {
 });
 
 describe("commitAssistantWithInteractions", () => {
+  it("writes the reply's provider / model onto the assistant segments, not onto the steer messages between them", () => {
+    const result = commitAssistantWithInteractions({
+      assistantContent: [{ type: "text", text: "先答复一段" }, { type: "text", text: "接着做" }],
+      interactionInsertions: [],
+      steerInsertions: [{ index: 1, text: "补一句" }],
+      reply: { provider: "zhipu", model: "glm-5.3" },
+      timestamp: 1000,
+    });
+    expect(result.messages.map((message) => [message.role, message.provider, message.model])).toEqual([
+      ["assistant", "zhipu", "glm-5.3"],
+      ["user", undefined, undefined],
+      ["assistant", "zhipu", "glm-5.3"],
+    ]);
+  });
+
+  it("leaves the two fields out when no reply model is given", () => {
+    const result = commitAssistantWithInteractions({
+      assistantContent: [{ type: "text", text: "答" }],
+      interactionInsertions: [],
+    });
+    expect("provider" in result.messages[0]).toBe(false);
+    expect("model" in result.messages[0]).toBe(false);
+  });
+
   it("derives the source tool id from normalized interaction request ids", () => {
     expect(interactionToolIdFromRequestId("call-1:architecture")).toBe("call-1");
     expect(interactionToolIdFromRequestId("call_002:1")).toBe("call_002");

@@ -916,6 +916,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
                 text: steerTexts[i],
               })),
               error: state?.error,
+              reply: replyFields,
             });
             newMessages.push(...committed.messages);
             // v0.10.1 需求9：已注入条目在 steer_injected 到达时已被

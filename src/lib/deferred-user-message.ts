@@ -149,6 +149,8 @@ interface CommitAssistantWithInteractionsInput {
   steerInsertions?: SteerInsertion[];
   error?: string | null;
   timestamp?: number;
+  /** 这一段回复用的渠道 / 模型（引擎报的那一个）：写进它提交的每一条助手消息，中间的引导消息不带。 */
+  reply?: Pick<Message, "provider" | "model">;
 }
 
 interface CommitAssistantWithInteractionsResult {
@@ -256,6 +258,7 @@ export function commitAssistantWithInteractions({
   steerInsertions = [],
   error,
   timestamp = Date.now(),
+  reply,
 }: CommitAssistantWithInteractionsInput): CommitAssistantWithInteractionsResult {
   const content = [...assistantContent];
 
@@ -360,7 +363,7 @@ export function commitAssistantWithInteractions({
   for (const steer of sortedSteers) {
     const segmentContent = buildAssistantSegment(previousIndex, steer.index);
     if (segmentContent.length > 0) {
-      messages.push({ role: "assistant", content: segmentContent, timestamp });
+      messages.push({ role: "assistant", content: segmentContent, timestamp, ...reply });
     }
     messages.push({
       role: "user",
@@ -375,7 +378,7 @@ export function commitAssistantWithInteractions({
     tailContent.push({ type: "text", text: error });
   }
   if (tailContent.length > 0) {
-    messages.push({ role: "assistant", content: tailContent, timestamp });
+    messages.push({ role: "assistant", content: tailContent, timestamp, ...reply });
   }
 
   return {

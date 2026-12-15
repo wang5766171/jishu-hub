@@ -107,7 +107,7 @@ const fixround = [...fixRoundViewCases, ...fixRoundCases, ...fixRoundReloadCases
 
 export const SUITES = {
   smoke: { name: "基础冒烟", desc: "不需要模型与网络；C4c 会切换访问权限档位（用例内切回并读回）", cases: smoke },
-  conversation: { name: "对话", desc: "需要可用模型；在当前项目新建测试会话（测试会话留着）。C6 让智能体写一个 html 文件并用 preview_html 预览它，那个文件也留在项目里；C7 让模型输出一段读不出来的 jishu-plan 代码块；C8 回合在别的页面上跑完、回到会话页马上回车，这句话要直接发出去；C9 会话头右上角的模型名是正在回答的模型（要两个模型，其中一轮不是 flash）；C10 提问卡挂着的时候切到别的页面再回来：活卡还在、答得了、回合接着走（模型不调提问工具时如实跳过）", cases: conversationCases },
+  conversation: { name: "对话", desc: "需要可用模型；在当前项目新建测试会话（测试会话留着）。C6 让智能体写一个 html 文件并用 preview_html 预览它，那个文件也留在项目里；C7 让模型输出一段读不出来的 jishu-plan 代码块；C8 回合在别的页面上跑完、回到会话页马上回车，这句话要直接发出去；C9 会话头右上角的模型名是正在回答的模型（要两个模型，其中一轮不是 flash）；C10 提问卡挂着的时候切到别的页面再回来：活卡还在、答得了、回合接着走（模型不调提问工具时如实跳过）；C11 智能体问了、人答了的那一轮结束以后，右上角的模型名还是这一轮用的模型（要两个模型，其中一轮不是 flash；模型不调提问工具时如实跳过）", cases: conversationCases },
   market: { name: "市场安装", desc: "需要联网；真实安装扩展，装完即卸", cases: orderedMarket },
   fixround: {
     name: "十条修复的界面验证",

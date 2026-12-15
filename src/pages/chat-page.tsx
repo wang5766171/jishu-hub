@@ -2384,6 +2384,10 @@ export function ChatPage({
                         text: injectedSteerTexts[i],
                       })),
                       error: state.error,
+                      // 这一段回复用的模型也写进提交的助手消息（和回合正常收口同一条规矩）
+                      reply: state.replyModel
+                        ? { provider: state.replyModel.provider, model: state.replyModel.model }
+                        : undefined,
                     });
                     newMessages.push(...committed.messages);
                     // v0.10.1 需求9：已注入 steer 的队列消费归 steer_injected
