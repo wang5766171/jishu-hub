@@ -297,28 +297,11 @@ pub(crate) fn handle_prompt(
         .join("、");
     let allowed = trigger.allowed(last_chance);
     let has = |action: &HandleAction| allowed.contains(action);
-    // 结尾的纠正括注：有就多一个空行 + 「（……）」，没有就什么都不添。
-    let corrective_tail = corrective
-        .map(|note| format!("\n（{note}）"))
-        .unwrap_or_default();
-    render(
-        &internal_prompts::PROMPT_TASK_HANDLE,
+    let is_stuck = matches!(trigger, HandleTrigger::Stuck { .. });
+    // 公共段（逐字不变的句子只住在一个文件里）：执行者最后的回复那一小块、判定规则里三句各出现两三次的话。
+    let executor_reply_block = render(
+        &internal_prompts::PROMPT_TASK_EXECUTOR_REPLY,
         &[
-            ("stuck", matches!(trigger, HandleTrigger::Stuck { .. })),
-            ("blocked", matches!(trigger, HandleTrigger::Blocked { .. })),
-            ("failed", matches!(trigger, HandleTrigger::Failed { .. })),
-            (
-                "deps_blocked",
-                matches!(trigger, HandleTrigger::DepsBlocked { .. }),
-            ),
-            (
-                "no_progress",
-                matches!(trigger, HandleTrigger::Stuck { .. }) && recent_progress.is_empty(),
-            ),
-            (
-                "has_progress",
-                matches!(trigger, HandleTrigger::Stuck { .. }) && !recent_progress.is_empty(),
-            ),
             (
                 "empty_output",
                 matches!(
@@ -327,6 +310,36 @@ pub(crate) fn handle_prompt(
                 ) && !has_output,
             ),
             ("has_output", has_output),
+        ],
+        &[("executor_reply", executor_reply.as_str())],
+    );
+    let rule_instruct = render(
+        &internal_prompts::PROMPT_TASK_RULE_INSTRUCT,
+        &[("can_hear", is_stuck)],
+        &[],
+    );
+    let rule_interrupt =
+        internal_prompts::prompt_body(internal_prompts::PROMPT_TASK_RULE_INTERRUPT.id)
+            .unwrap_or_default();
+    let rule_escalate =
+        internal_prompts::prompt_body(internal_prompts::PROMPT_TASK_RULE_ESCALATE.id)
+            .unwrap_or_default();
+    // 结尾的纠正括注：有就多一个空行 + 「（……）」，没有就什么都不添。
+    let corrective_tail = corrective
+        .map(|note| format!("\n（{note}）"))
+        .unwrap_or_default();
+    render(
+        &internal_prompts::PROMPT_TASK_HANDLE,
+        &[
+            ("stuck", is_stuck),
+            ("blocked", matches!(trigger, HandleTrigger::Blocked { .. })),
+            ("failed", matches!(trigger, HandleTrigger::Failed { .. })),
+            (
+                "deps_blocked",
+                matches!(trigger, HandleTrigger::DepsBlocked { .. }),
+            ),
+            ("no_progress", is_stuck && recent_progress.is_empty()),
+            ("has_progress", is_stuck && !recent_progress.is_empty()),
             (
                 "has_dependents",
                 !dependents.is_empty() && !matches!(trigger, HandleTrigger::DepsBlocked { .. }),
@@ -336,18 +349,9 @@ pub(crate) fn handle_prompt(
             ("can_interrupt", has(&HandleAction::Interrupt)),
             ("can_replan", has(&HandleAction::Replan)),
             ("can_escalate", has(&HandleAction::Escalate)),
-            (
-                "rules_stuck_last",
-                matches!(trigger, HandleTrigger::Stuck { .. }) && last_chance,
-            ),
-            (
-                "rules_stuck",
-                matches!(trigger, HandleTrigger::Stuck { .. }) && !last_chance,
-            ),
-            (
-                "rules_other",
-                !matches!(trigger, HandleTrigger::Stuck { .. }),
-            ),
+            ("rules_stuck_last", is_stuck && last_chance),
+            ("rules_stuck", is_stuck && !last_chance),
+            ("rules_other", !is_stuck),
         ],
         &[
             ("json_only", json_only.as_str()),
@@ -360,10 +364,13 @@ pub(crate) fn handle_prompt(
             ("since_secs", since_secs.as_str()),
             ("question", question.as_str()),
             ("reason", reason.as_str()),
-            ("executor_reply", executor_reply.as_str()),
+            ("executor_reply_block", executor_reply_block.as_str()),
             ("dep_title", dep_title.as_str()),
             ("happened", happened),
             ("dependents", dependents_line.as_str()),
+            ("rule_interrupt", rule_interrupt.as_str()),
+            ("rule_instruct", rule_instruct.as_str()),
+            ("rule_escalate", rule_escalate.as_str()),
             ("corrective_tail", corrective_tail.as_str()),
         ],
     )

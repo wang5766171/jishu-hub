@@ -347,7 +347,7 @@ pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
 /// `{{#rules_stuck}}` / `{{#rules_other}}`（判定规则三选一）。
 pub const PROMPT_TASK_HANDLE: VersionedPrompt = VersionedPrompt {
     id: "task-handle",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-handle.md"),
 };
 
@@ -381,7 +381,7 @@ pub const PROMPT_TASK_RELAY: VersionedPrompt = VersionedPrompt {
 /// （审核档三选一）。
 pub const PROMPT_TASK_EXECUTOR: VersionedPrompt = VersionedPrompt {
     id: "task-executor",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-executor.md"),
 };
 
@@ -567,6 +567,39 @@ pub const PROMPT_TASK_RECEIPT_INSTRUCT_FAILED: VersionedPrompt = VersionedPrompt
     body: include_str!("../../resources/prompts/task-receipt-instruct-failed.md"),
 };
 
+// ---- 任务指挥台「引擎请模型做事」话术的公共段（第二步去重）：几份整卷模板里逐字相同的段落只住在这里，
+// 谁用谁渲染后填进自己的占位符。四份都是单行 / 片段，文件**不带尾换行**（拼在整卷的行里）。----
+
+/// 处置判定规则里「打断」那一条（疑似卡住的两种情形各用一次）。无占位符。
+pub const PROMPT_TASK_RULE_INTERRUPT: VersionedPrompt = VersionedPrompt {
+    id: "task-rule-interrupt",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-rule-interrupt.md"),
+};
+
+/// 处置判定规则里「交给人」那一条（三种情形各用一次）。无占位符。
+pub const PROMPT_TASK_RULE_ESCALATE: VersionedPrompt = VersionedPrompt {
+    id: "task-rule-escalate",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-rule-escalate.md"),
+};
+
+/// 处置判定规则里「补一句话」那一条。裁剪片段 `{{#can_hear}}`：这一步还在执行、它还收得到话
+/// （疑似卡住）时多出「，而它还收得到话」。
+pub const PROMPT_TASK_RULE_INSTRUCT: VersionedPrompt = VersionedPrompt {
+    id: "task-rule-instruct",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-rule-instruct.md"),
+};
+
+/// 【出了什么事】里执行者最后的回复那一小块（受阻 / 失败两种状况各用一次）。占位符 `{{executor_reply}}`；
+/// 裁剪片段 `{{#empty_output}}`（这一轮没有任何文字回复）、`{{#has_output}}`（有回复）。
+pub const PROMPT_TASK_EXECUTOR_REPLY: VersionedPrompt = VersionedPrompt {
+    id: "task-executor-reply",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-executor-reply.md"),
+};
+
 // ---- v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（`<JISHU-AGENT-HANDOFF>`）----
 //
 // 两种情形各一份：接手别的智能体做过的会话、切回自己之前做过的会话（说的是「它不在的这段时间里」的事）。
@@ -654,6 +687,10 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_RECEIPT_INSTRUCT,
         &PROMPT_TASK_RECEIPT_INSTRUCT_MISSING,
         &PROMPT_TASK_RECEIPT_INSTRUCT_FAILED,
+        &PROMPT_TASK_RULE_INTERRUPT,
+        &PROMPT_TASK_RULE_ESCALATE,
+        &PROMPT_TASK_RULE_INSTRUCT,
+        &PROMPT_TASK_EXECUTOR_REPLY,
         // v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（接手 / 切回两种）。
         &PROMPT_AGENT_HANDOFF,
         &PROMPT_AGENT_HANDOFF_RETURN,
@@ -1088,6 +1125,10 @@ mod tests {
                     "{{#rules_stuck_last}}",
                     "{{#rules_stuck}}",
                     "{{#rules_other}}",
+                    "{{executor_reply_block}}",
+                    "{{rule_interrupt}}",
+                    "{{rule_instruct}}",
+                    "{{rule_escalate}}",
                     "{{corrective_tail}}",
                 ],
             ),
@@ -1112,8 +1153,8 @@ mod tests {
                     "{{#has_prior}}",
                     "{{#has_note}}",
                     "{{#tier_auto}}",
-                    "{{#tier_smart}}",
-                    "{{#tier_manual}}",
+                    "{{#tier_review}}",
+                    "{{tier_handoff}}",
                     "{{completion}}",
                 ],
             ),
@@ -1182,6 +1223,11 @@ mod tests {
             (
                 &PROMPT_TASK_RECEIPT_INSTRUCT_FAILED,
                 vec!["{{position}}", "{{title}}", "{{reason}}"],
+            ),
+            (&PROMPT_TASK_RULE_INSTRUCT, vec!["{{#can_hear}}"]),
+            (
+                &PROMPT_TASK_EXECUTOR_REPLY,
+                vec!["{{#empty_output}}", "{{executor_reply}}", "{{#has_output}}"],
             ),
         ] {
             let body = prompt.body();

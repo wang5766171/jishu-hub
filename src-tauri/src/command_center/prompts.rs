@@ -549,14 +549,22 @@ pub fn executor_step_prompt(
     let note = note.trim();
     let position = step.position.to_string();
     let completion = completion_seg(report);
+    // 智能审核 / 人工审核两档的要求只差「谁来处理」：同一句，`{{tier_handoff}}` 人工审核时是「转交用户」。
+    let tier_handoff = if task.tier == Tier::ManualReview {
+        "转交用户"
+    } else {
+        ""
+    };
     render(
         &internal_prompts::PROMPT_TASK_EXECUTOR,
         &[
             ("has_prior", !prior.is_empty()),
             ("has_note", !note.is_empty()),
             ("tier_auto", task.tier == Tier::FullAuto),
-            ("tier_smart", task.tier == Tier::SmartReview),
-            ("tier_manual", task.tier == Tier::ManualReview),
+            (
+                "tier_review",
+                matches!(task.tier, Tier::SmartReview | Tier::ManualReview),
+            ),
         ],
         &[
             ("goal", goal.as_str()),
@@ -565,6 +573,7 @@ pub fn executor_step_prompt(
             ("title", step.title.as_str()),
             ("instruction", step.instruction.trim()),
             ("note", note),
+            ("tier_handoff", tier_handoff),
             ("completion", completion.as_str()),
         ],
     )

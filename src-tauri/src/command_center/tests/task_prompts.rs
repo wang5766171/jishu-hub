@@ -704,3 +704,37 @@ fn snapshot_fixtures_are_all_covered_by_cases() {
     on_disk.sort();
     assert_eq!(covered, on_disk, "夹具与用例要对得上");
 }
+
+/// 去重之后不许再抄回去：处置判定规则里那三句在全部在册话术里各只出现在自己的公共段文件里。
+/// 上面的逐字节对照证明的是「渲染结果没变」，这条守的是「模板里确实不再重复」。
+#[test]
+fn shared_rule_sentences_live_in_one_prompt_file_only() {
+    for (sentence, home) in [
+        ("选 interrupt，写清楚让它怎么继续", "task-rule-interrupt"),
+        ("选 escalate，把理由写清楚", "task-rule-escalate"),
+        ("选 instruct，把话说具体", "task-rule-instruct"),
+    ] {
+        let holders: Vec<&str> = crate::agent::internal_prompts::registered_prompts()
+            .iter()
+            .filter(|prompt| prompt.body_raw().contains(sentence))
+            .map(|prompt| prompt.id)
+            .collect();
+        assert_eq!(holders, vec![home], "「{sentence}」应当只在 {home} 里");
+    }
+    // 智能审核 / 人工审核那一句在执行者考卷里只有一份（两个档的差别是填进去的）。
+    let executor = crate::agent::internal_prompts::PROMPT_TASK_EXECUTOR.body_raw();
+    assert_eq!(executor.matches("会由任务分派者").count(), 1, "{executor}");
+    assert!(executor.contains("{{tier_handoff}}"), "{executor}");
+    // 处置考卷里执行者最后的回复那一块也只画一次（受阻 / 失败两种状况引用同一份）。
+    let handle = crate::agent::internal_prompts::PROMPT_TASK_HANDLE.body_raw();
+    assert_eq!(
+        handle.matches("【执行者最后的回复】").count(),
+        0,
+        "{handle}"
+    );
+    assert_eq!(
+        handle.matches("{{executor_reply_block}}").count(),
+        2,
+        "{handle}"
+    );
+}

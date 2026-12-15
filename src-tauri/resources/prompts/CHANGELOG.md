@@ -144,6 +144,11 @@
   实际结果说——以前先回「已交给引擎」、这一轮结束才去做，做不成（那一步已经做完）时
   原因只进任务的时间线，主智能体接着说「已经转给执行者了」（用户 2026-12-14 公司体验
   反馈第 7 条）。做成了的那句前面拼 `LEAD_ACTION_ACCEPTED`（读会话按这个开头认）。
+- 2026-12-15 话术模板化第二步·去重（渲染结果逐字节不变，46 份搬前对照原样通过）：task-handle v2、
+  task-executor v2；新增 4 个公共段 v1（task-rule-interrupt / task-rule-escalate / task-rule-instruct /
+  task-executor-reply）。处置考卷里判定规则三变体重复的「打断」「交给人」「补一句话」三条、受阻与
+  失败两种状况各画一遍的「执行者最后的回复」，执行者考卷里智能审核与人工审核只差四个字的一句，
+  都改成引用公共段。只改模板与取料，不改任何一句的意思。
 
 ## 各话术占位符
 
@@ -177,11 +182,11 @@
 | task-replan | 1 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{projects}}`、`{{agents}}`；裁剪片段 `{{#corrective}}`、`{{#no_steps}}`；输出格式样例（含 redo）内联在正文里 | 同上（分派者·调整方案考卷） |
 | task-batch | 1 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`（前面的批次，抬头句在正文里）、`{{projects}}`、`{{agents}}`；裁剪片段 `{{#corrective}}` | 同上（分派者·安排下一批考卷） |
 | task-review | 1 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步） |
-| task-handle | 1 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{executor_reply}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#empty_output}}`/`{{#has_output}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}` | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
+| task-handle | 2 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}` | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
 | task-decide | 1 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
 | task-escalate | 1 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}` | 同上（分派者·转述给用户） |
 | task-relay | 1 | `{{json_only}}`、`{{step}}`、`{{request}}`、`{{user_answer}}` | 同上（分派者·转达给执行者） |
-| task-executor | 1 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{completion}}`；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_smart}}`/`{{#tier_manual}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板） |
+| task-executor | 2 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{tier_handoff}}`（人工审核时是「转交用户」，其余为空）、`{{completion}}`；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_review}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板） |
 | task-rework | 1 | `{{title}}`、`{{note}}`、`{{rework_instruction}}`、`{{reminder}}`；裁剪片段 `{{#has_note}}` | command_center::prompts::executor_turn_prompt（执行者·返工） |
 | task-follow-up | 1 | `{{title}}`、`{{message}}`、`{{reminder}}` | 同上（执行者·推进） |
 | task-resume | 1 | `{{title}}`、`{{idle_secs}}`、`{{instruction}}`、`{{reminder}}` | 同上（执行者·打断续跑） |
@@ -206,5 +211,9 @@
 | task-receipt-instruct | 1 | `{{position}}`、`{{title}}` | command_center::talk::land_handed_instruct_tool（补的话已送到执行者·前面拼「已交给引擎」） |
 | task-receipt-instruct-missing | 1 | `{{step}}`、`{{steps}}` | 同上（任务里没有这一步） |
 | task-receipt-instruct-failed | 1 | `{{position}}`、`{{title}}`、`{{reason}}` | 同上（话没送到执行者） |
+| task-rule-interrupt | 1 | （无；单行，不带换行收尾） | command_center::handle::handle_prompt（判定规则·打断，两种疑似卡住的情形各引用一次） |
+| task-rule-escalate | 1 | （无；单行，不带换行收尾） | 同上（判定规则·交给人，三种情形各引用一次） |
+| task-rule-instruct | 1 | 裁剪片段 `{{#can_hear}}`（单行，不带换行收尾） | 同上（判定规则·补一句话） |
+| task-executor-reply | 1 | `{{executor_reply}}`；裁剪片段 `{{#empty_output}}`、`{{#has_output}}`（不带换行收尾） | 同上（【出了什么事】里执行者最后的回复，受阻 / 失败各引用一次） |
 > image-dispatch 的自定义话术（识图路由插件 `session.image-dispatch` 配置）为
 > 用户数据，不入本台账。

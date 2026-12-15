@@ -12,14 +12,8 @@
 {{/has_progress}}它多半正停在最近这一步上等结果：一条不会自己返回的命令（等输入、起了不退出的服务、卡在网络或连接上）
 时，往这一轮里补一句话它也收不到——只能打断这一轮再让它继续。
 {{/stuck}}{{#blocked}}执行者停下来了，说需要有人决定：{{question}}
-{{#empty_output}}（执行者这一轮没有任何文字回复）
-{{/empty_output}}{{#has_output}}【执行者最后的回复】
-{{executor_reply}}
-{{/has_output}}{{/blocked}}{{#failed}}这一步失败了：{{reason}}
-{{#empty_output}}（执行者这一轮没有任何文字回复）
-{{/empty_output}}{{#has_output}}【执行者最后的回复】
-{{executor_reply}}
-{{/has_output}}{{/failed}}{{#deps_blocked}}这一步还没开始，也没法开始：它依赖的「{{dep_title}}」{{happened}}。要让它能继续，只能调整方案（改掉或去掉这个依赖、换一种做法），或者交给人。
+{{executor_reply_block}}{{/blocked}}{{#failed}}这一步失败了：{{reason}}
+{{executor_reply_block}}{{/failed}}{{#deps_blocked}}这一步还没开始，也没法开始：它依赖的「{{dep_title}}」{{happened}}。要让它能继续，只能调整方案（改掉或去掉这个依赖、换一种做法），或者交给人。
 {{/deps_blocked}}{{#has_dependents}}注意：还等着这一步的步骤有{{dependents}}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。
 {{/has_dependents}}
 
@@ -33,21 +27,21 @@
 
 【判定规则】
 - 这一步的自动处置次数已经用完，这是最后一次：之后它再出状况就要交给用户了，所以这次不能再选 wait，必须给出真正的处置。
-- 它停在最近这一步上很久、最近的进展看起来是一条不会自己返回的命令：选 interrupt，写清楚让它怎么继续（引擎会停掉这一轮，紧接着把这句话发给它，之前做完的都还在）。
-- 缺的只是一句明确的指示、一个可以自己做的决定，而它还收得到话：选 instruct，把话说具体。
-- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。
+- {{rule_interrupt}}
+- {{rule_instruct}}
+- {{rule_escalate}}
 {{/rules_stuck_last}}{{#rules_stuck}}
 
 【判定规则】
 - 等的时间不长、这一步本来就有要跑很久的命令（编译、全量测试、等待窗口）：选 wait。
-- 它停在最近这一步上很久、最近的进展看起来是一条不会自己返回的命令：选 interrupt，写清楚让它怎么继续（引擎会停掉这一轮，紧接着把这句话发给它，之前做完的都还在）。
-- 缺的只是一句明确的指示、一个可以自己做的决定，而它还收得到话：选 instruct，把话说具体。
+- {{rule_interrupt}}
+- {{rule_instruct}}
 - 这一步依赖的东西确实没了：选 escalate 说明情况（疑似卡住不能调整方案）。
-- 拿不准就别选 wait；涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。
+- 拿不准就别选 wait；{{rule_escalate}}
 {{/rules_stuck}}{{#rules_other}}
 
 【判定规则】
-- 缺的只是一句明确的指示、一个可以自己做的决定：选 instruct，把话说具体。
+- {{rule_instruct}}
 - 这一步依赖的东西确实没了：选 replan。
-- 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。
+- {{rule_escalate}}
 {{/rules_other}}{{corrective_tail}}
