@@ -22,9 +22,10 @@ const srcRoot = join(__dirname);
 
 /** 不是「取消 / 关闭」的例外：键是相对 `src/` 的路径，值是文字（须原样出现）和理由。 */
 const ALLOW: Record<string, Array<{ label: string; reason: string }>> = {
+  // 管理页这一枚按来处有两个样子（「返回工作区」「返回任务指挥台」）；扫描认有条件表达式时登记第一种
   "pages/manage-page.tsx": [
     {
-      label: "返回工作区",
+      label: "返回任务指挥台",
       reason: "管理页左栏的第一行，是导航菜单里的一项：和下面的菜单项同宽、同样悬浮才有底色。它不收起任何东西，是换一页",
     },
   ],
