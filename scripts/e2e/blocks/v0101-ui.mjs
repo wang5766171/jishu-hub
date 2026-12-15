@@ -3336,6 +3336,59 @@ export const v0101UiCases = [
       return { 原来的标签: from, 点的是: other, 落在: "新对话页", 失效记录清掉了: true };
     },
   },
+  {
+    id: "UL-34",
+    name: "会话头：「智能体 · 模型」和操作钮之间有一道分界线，两边各留出间距",
+    feature: "会话页 · 会话头",
+    steps: "打开一个会话 → 量会话头右半边：分界线在模型名（或智能体）之后、第一枚操作钮之前，1px 宽、16px 高；线到左边身份那段不少于 8px、到右边第一枚钮不少于 8px；分界线只画一条、不给读屏念",
+    expect: "「谁在回答」（智能体 + 模型）和「操作钮」（悬浮 / 刷新 / 终端 / 重命名 / 插件动作）之间有一道竖线，两边各不少于 8px；线上下居中于那一排",
+    needs: "none",
+    // 判别线：没有分界线 / 线的位置不对（不在身份之后、操作钮之前）/ 线紧贴着哪一边（不到 8px）—— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      if (!(await openASession(ctx))) ctx.skip("当前项目一个标题唯一的会话都没有");
+      await ctx.app.sleep(400);
+      const m = await page.evaluate(() => {
+        const divider = document.querySelector("[data-session-head-divider]");
+        if (!divider) return null;
+        const r = divider.getBoundingClientRect();
+        const left = divider.previousElementSibling; // 模型名（第三方智能体没有模型清单时是智能体）
+        const right = divider.nextElementSibling; // 第一枚操作钮
+        const lr = left?.getBoundingClientRect();
+        const rr = right?.getBoundingClientRect();
+        const header = divider.closest("[data-session-title]")?.parentElement?.parentElement;
+        const hr = header?.getBoundingClientRect();
+        return {
+          w: r.width,
+          h: r.height,
+          top: r.top,
+          bottom: r.bottom,
+          bg: getComputedStyle(divider).backgroundColor,
+          gapLeft: lr ? r.left - lr.right : null,
+          gapRight: rr ? rr.left - r.right : null,
+          leftKind: left?.hasAttribute("data-active-model-label") ? "model" : left?.hasAttribute("data-handoff-switcher") ? "switcher" : (left?.tagName ?? null),
+          rightTitle: right?.getAttribute("title"),
+          headerCenter: hr ? (hr.top + hr.bottom) / 2 : null,
+          dividers: document.querySelectorAll("[data-session-head-divider]").length,
+          ariaHidden: divider.getAttribute("aria-hidden"),
+        };
+      });
+      if (!m) throw new Error("会话头里没有分界线（data-session-head-divider）——结构变了，这条用例要跟着改");
+      const bad = [];
+      if (m.w < 0.6 || m.w > 1.1) bad.push(`分界线宽 ${m.w.toFixed(2)}px（应 1px）`);
+      if (Math.abs(m.h - 16) > 1) bad.push(`分界线高 ${m.h.toFixed(1)}px（应 16）`);
+      if (m.gapLeft === null || m.gapLeft < 8) bad.push(`分界线离左边的身份那段 ${m.gapLeft}px（应不少于 8）`);
+      if (m.gapRight === null || m.gapRight < 8) bad.push(`分界线离右边第一枚操作钮 ${m.gapRight}px（应不少于 8）`);
+      if (!["model", "switcher"].includes(m.leftKind)) bad.push(`分界线左边不是模型名 / 智能体（是 ${m.leftKind}）`);
+      if (!m.rightTitle) bad.push("分界线右边不是操作钮（没有悬浮提示）");
+      if (m.headerCenter !== null && Math.abs((m.top + m.bottom) / 2 - m.headerCenter) > 1) bad.push("分界线没有落在会话头那一排的正中");
+      if (m.dividers !== 1) bad.push(`会话头里有 ${m.dividers} 道分界线（应 1 道）`);
+      if (m.ariaHidden !== "true") bad.push("分界线没有对读屏隐藏");
+      await ctx.shot("UL-34-会话头分界线");
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 线: `${m.w.toFixed(2)}×${m.h.toFixed(1)}px`, 离左边: m.gapLeft, 离右边: m.gapRight, 左边是: m.leftKind, 右边是: m.rightTitle };
+    },
+  },
 ];
 
 /** 行为页上把「缓存保温」选成 mode 并点页头「保存」，等后端落盘、页面重读（下拉显示的就是 mode）。 */

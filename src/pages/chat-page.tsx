@@ -2018,6 +2018,9 @@ export function ChatPage({
                   {/* 会话头右上角：智能体旁只读地摆上正在回答的模型（要换去输入框的模型菜单；
                       换了没发出去，这里不变）；第三方智能体没有模型清单时不显示。 */}
                   <ActiveModelLabel label={headerModelLabel} />
+                  {/* 分界线：左边是「谁在回答」（智能体 + 模型，只读），右边是操作钮（悬浮 / 刷新 / 终端 / 重命名 / 插件动作）。
+                      以前只隔 4px、没有线，两样挤成一团，分不清哪段是身份、哪段是按钮（v0.10.1 需求1，用户 2026-12-15 晚）。 */}
+                  <span className="mx-1.5 h-4 w-px shrink-0 bg-l2" aria-hidden="true" data-session-head-divider="" />
                   <Button
                     variant="ghost"
                     size="icon-xs"
