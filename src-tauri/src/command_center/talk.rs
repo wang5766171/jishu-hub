@@ -136,7 +136,11 @@ pub(crate) fn talk_context_block_with(
 ) -> String {
     let mut out = String::new();
     out.push_str(crate::agent::internal_prompts::TASK_TALK_OPEN);
-    out.push_str(&talk_part(&internal_prompts::PROMPT_TASK_TALK_OPENING));
+    out.push_str(&talk_line(
+        &internal_prompts::PROMPT_TASK_TALK_OPENING,
+        &[],
+        &[],
+    ));
     out.push_str(&super::prompts::goal_seg(
         &task.goal,
         task.acceptance.as_deref(),
@@ -161,20 +165,13 @@ pub(crate) fn talk_context_block_with(
         .map(str::trim)
         .filter(|a| !a.is_empty())
         .unwrap_or("（未指定）");
-    match task.executor_mode {
-        ExecutorMode::Unified => {
-            out.push_str(
-                &talk_part(&internal_prompts::PROMPT_TASK_TALK_EXECUTORS_UNIFIED)
-                    .replace("{{default}}", default_executor),
-            );
-        }
-        ExecutorMode::PerStep => {
-            out.push_str(
-                &talk_part(&internal_prompts::PROMPT_TASK_TALK_EXECUTORS_PER_STEP)
-                    .replace("{{default}}", default_executor),
-            );
-        }
-    }
+    // 统一 / 分步指定两句住同一份话术，留一个裁剪片段。
+    let per_step = task.executor_mode == ExecutorMode::PerStep;
+    out.push_str(&talk_line(
+        &internal_prompts::PROMPT_TASK_TALK_EXECUTORS,
+        &[("unified", !per_step), ("per_step", per_step)],
+        &[("default", default_executor)],
+    ));
     out.push_str("【现在的方案】\n");
     if steps.is_empty() {
         out.push_str("（还没有步骤）\n");
@@ -220,48 +217,72 @@ pub(crate) fn talk_context_block_with(
     // 措辞都在话术文件里（终审 Z-P1-8：`resources/prompts/task-talk-*.md`，登记见 `internal_prompts`）；
     // 这里只做拼装。任务目标、任务现状、步骤清单按档案算，上面已经写完。
     //
-    // 【怎么回答】：动作怎么交有两种措辞。动作块曾经被模型执行成写文件（装包后产物中心里多出
+    // 动作怎么交有两种措辞（调 jishu_action 工具 / 回复最后写动作块），同一份话术里各是一个裁剪片段，
+    // 由接入层的判定选。动作块曾经被模型执行成写文件（装包后产物中心里多出
     // `…/dispatcher/nul`，用户：「我想查的是为何他会写一个 nul，能不能解决，而不是不让他有写的权限」），
     // 所以两种措辞都说清动作是回复文字、引擎不读文件；带工具的那家（用户选定「给它一个交动作
     // 的工具」）走 jishu_action 工具，不再要求它在回复里写代码块。
-    let how = match handoff {
-        LeadHandoff::Tool => &internal_prompts::PROMPT_TASK_TALK_HOW_TO_ANSWER_TOOL,
-        LeadHandoff::Text => &internal_prompts::PROMPT_TASK_TALK_HOW_TO_ANSWER,
-    };
-    out.push_str(&talk_part(how));
+    let handoff_clips: [(&str, bool); 2] = [
+        ("tool", handoff == LeadHandoff::Tool),
+        ("text", handoff == LeadHandoff::Text),
+    ];
+    out.push_str(&talk_line(
+        &internal_prompts::PROMPT_TASK_TALK_HOW_TO_ANSWER,
+        &handoff_clips,
+        &[],
+    ));
     if task.status == TaskStatus::Pending {
         // 在会话里发起的任务（v0.10.0 需求2 装包后第七轮反馈第 1 条、第八轮反馈第 2 条）：还没有方案时的
-        // 起手规则。第 2、5 条随交动作的措辞变，从话术文件里取出来填进模板。
-        let (plan_step, after_answer) = match handoff {
-            LeadHandoff::Tool => (
-                &internal_prompts::PROMPT_TASK_TALK_PLAN_STEP_TOOL,
-                &internal_prompts::PROMPT_TASK_TALK_ASKED_TOOL,
-            ),
-            LeadHandoff::Text => (
-                &internal_prompts::PROMPT_TASK_TALK_PLAN_STEP,
-                &internal_prompts::PROMPT_TASK_TALK_ASKED,
-            ),
-        };
-        let start = talk_part(&internal_prompts::PROMPT_TASK_TALK_START);
-        out.push_str(
-            &start
-                .replace("{{plan_step}}\n", &talk_part(plan_step))
-                .replace("{{after_answer_step}}\n", &talk_part(after_answer))
-                // 出方案要用的材料和要求（v0.10.1 第三段 1）：与考卷提示词同一份内容，拼在起手规则
-                // 后面——主智能体在这一轮里就把完整方案交上来，考卷上的材料它得先拿得到。
-                .replace("{{plan_brief}}\n", &plan_brief_block(plan_materials, task)),
+        // 起手规则。第 2、5 条随交动作的措辞变，是同一份话术里的片段。
+        let plan_step = talk_seg(
+            &internal_prompts::PROMPT_TASK_TALK_PLAN_STEP,
+            &handoff_clips,
+            &[],
         );
+        let after_answer = talk_seg(
+            &internal_prompts::PROMPT_TASK_TALK_ASKED,
+            &handoff_clips,
+            &[],
+        );
+        // 出方案要用的材料和要求（v0.10.1 第三段 1）：与考卷提示词同一份内容，拼在起手规则
+        // 后面——主智能体在这一轮里就把完整方案交上来，考卷上的材料它得先拿得到。
+        let brief = plan_brief_block(plan_materials, task);
+        out.push_str(&talk_line(
+            &internal_prompts::PROMPT_TASK_TALK_START,
+            &[],
+            &[
+                ("plan_step", plan_step.as_str()),
+                ("after_answer_step", after_answer.as_str()),
+                ("plan_brief", brief.trim_end()),
+            ],
+        ));
     }
     out.push_str(crate::agent::internal_prompts::TASK_TALK_CLOSE);
     out
 }
 
-/// 说明块里的一段话术：从话术文件读（登记在 [`crate::agent::internal_prompts`]），补上结尾的换行
-/// （话术正文读出来时去掉了尾随空白；说明块里每一段都以一个换行收尾）。
-fn talk_part(prompt: &internal_prompts::VersionedPrompt) -> String {
-    let body = internal_prompts::prompt_body(prompt.id)
-        .unwrap_or_else(|| panic!("话术没有登记：{}", prompt.id));
-    format!("{body}\n")
+/// 说明块里的一段话术：登记在册的模板经统一渲染（先裁片段、后填占位符，和引擎那些轮次同一个
+/// 渲染函数）后去掉尾随空白。占位符的值也先去掉尾随空白再填——模板里占位符后面那个换行就是
+/// 这一段的结尾，值自己不带。
+fn talk_seg(
+    prompt: &'static internal_prompts::VersionedPrompt,
+    clips: &[(&str, bool)],
+    fills: &[(&str, &str)],
+) -> String {
+    super::prompt_render::render(prompt, clips, fills)
+        .trim_end()
+        .to_string()
+}
+
+/// [`talk_seg`] 再补上结尾的换行：说明块里每一段都以一个换行收尾。
+fn talk_line(
+    prompt: &'static internal_prompts::VersionedPrompt,
+    clips: &[(&str, bool)],
+    fills: &[(&str, &str)],
+) -> String {
+    let mut line = talk_seg(prompt, clips, fills);
+    line.push('\n');
+    line
 }
 
 /// 出方案要用的材料（考卷提示词里那几样：可用项目、是否限定了范围；v0.10.1「出方案改成一段」
@@ -1922,8 +1943,8 @@ impl CommandCenterService {
                 let position = next.position.to_string();
                 Ok(format!(
                     "{LEAD_ACTION_ACCEPTED}：{}",
-                    super::prompts::receipt(
-                        &internal_prompts::PROMPT_TASK_RECEIPT_INSTRUCT,
+                    super::prompts::instruct_receipt(
+                        super::prompts::InstructReceipt::Ok,
                         &[
                             ("position", position.as_str()),
                             ("title", next.title.as_str())
@@ -1942,8 +1963,8 @@ impl CommandCenterService {
                             .map(|s| format!("第 {} 步「{}」", s.position, s.title))
                             .collect::<Vec<_>>()
                             .join("、");
-                        super::prompts::receipt(
-                            &internal_prompts::PROMPT_TASK_RECEIPT_INSTRUCT_MISSING,
+                        super::prompts::instruct_receipt(
+                            super::prompts::InstructReceipt::Missing,
                             &[("step", step.as_str()), ("steps", listed.as_str())],
                         )
                     }
@@ -1953,8 +1974,8 @@ impl CommandCenterService {
                         reason,
                     } => {
                         let position = position.to_string();
-                        super::prompts::receipt(
-                            &internal_prompts::PROMPT_TASK_RECEIPT_INSTRUCT_FAILED,
+                        super::prompts::instruct_receipt(
+                            super::prompts::InstructReceipt::Failed,
                             &[
                                 ("position", position.as_str()),
                                 ("title", title.as_str()),

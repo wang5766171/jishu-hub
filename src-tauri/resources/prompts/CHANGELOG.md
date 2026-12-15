@@ -149,6 +149,19 @@
   task-executor-reply）。处置考卷里判定规则三变体重复的「打断」「交给人」「补一句话」三条、受阻与
   失败两种状况各画一遍的「执行者最后的回复」，执行者考卷里智能审核与人工审核只差四个字的一句，
   都改成引用公共段。只改模板与取料，不改任何一句的意思。
+- 2026-12-15 话术模板化第三步·同族话术并成一份（渲染结果逐字节不变：46 份整卷对照、6 份说明块对照原样通过）：
+  成对 / 成组的变体并进同一份话术、各留一个裁剪片段——task-talk-how-to-answer v2（并入
+  task-talk-how-to-answer-tool）、task-talk-plan-step v1（并入 task-talk-plan-step-text / -tool）、
+  task-talk-asked v1（并入 task-talk-asked-text / -tool）、task-talk-executors v1（并入
+  task-talk-executors-unified / -per-step）、task-completion v1（并入 task-completion-text / -tool）、
+  task-reminder v1（并入 task-reminder-text / -tool）、task-notes v1（并入 task-note-retry /
+  -restart-session / -restart-fresh / -resume / -redo / -redo-no-reason）、task-receipt-instruct v2
+  （并入 -missing / -failed）。新增公共段 task-choice-values v1（裁决与转述两份考卷里逐字相同的四个
+  选项值），task-decide v2、task-escalate v2 引用它；task-request v2 里四个逐行占位符并成一个
+  `{{approval_lines}}`。说明块（`<JISHU-TASK-TALK>`）的拼装也改走 `prompt_render::render`，不再对正文
+  做字符串替换；模型回话的解析与方案校验从 `prompts.rs` 挪到 `reply_parse.rs`（名字按原路径转出）。
+  另新增公共段 task-reasons v1（方案校验回给分派者的原因：步骤的项目不在可用项目清单里，任务限定 / 没限定
+  项目范围两种说法各一个片段；原先内联在校验代码里）。只改模板与取料，不改任何一句的意思。话术文件 47 → 36。
 
 ## 各话术占位符
 
@@ -166,15 +179,11 @@
 | session-pinned-resend | 1 | （无） | memory_inject::render_session_pinned（补发形态的块首状态行） |
 | memory-guide-empty-note | 1 | （无） | memory_inject::render_memory_guide（「无记忆只有指令」形态的说明行） |
 | task-talk-opening | 1 | （无） | command_center::talk::talk_context_block_with（说明块第一句） |
-| task-talk-how-to-answer | 1 | （无） | 同上（【怎么回答】：回复最后写动作块） |
-| task-talk-how-to-answer-tool | 1 | （无） | 同上（【怎么回答】：调用 jishu_action 工具） |
-| task-talk-start | 2 | `{{plan_step}}`、`{{after_answer_step}}`、`{{plan_brief}}` | 同上（任务还没有方案时的起手规则：一轮交出完整方案；前两个占位符按交动作的措辞选，`{{plan_brief}}` 由 `command_center::talk::plan_brief_block` 拼——【可用项目】【拆分要求】【每一步怎么写】，与考卷提示词同一份内容） |
-| task-talk-plan-step-text | 2 | （无） | 同上（起手规则第 2 条：这一轮把完整方案写在回复最后的动作块里，校验不过带批注重问） |
-| task-talk-plan-step-tool | 2 | （无） | 同上（起手规则第 2 条：这一轮把完整方案用 jishu_action 工具交齐，校验结果回给主智能体） |
-| task-talk-asked-text | 2 | （无） | 同上（起手规则第 5 条：答完直接交完整方案，写动作块） |
-| task-talk-asked-tool | 2 | （无） | 同上（起手规则第 5 条：答完直接交完整方案，调工具） |
-| task-talk-executors-unified | 1 | `{{default}}` | 同上（【执行者方式】：统一执行者的任务，v0.10.1 需求4） |
-| task-talk-executors-per-step | 1 | `{{default}}` | 同上（【执行者方式】：分步指定的任务，v0.10.1 需求4） |
+| task-talk-how-to-answer | 2 | （无） | 同上（【怎么回答】；裁剪片段 `{{#tool}}` 调 jishu_action 工具 / `{{#text}}` 回复最后写动作块，由接入层的判定二选一） |
+| task-talk-start | 2 | `{{plan_step}}`、`{{after_answer_step}}`、`{{plan_brief}}` | 同上（任务还没有方案时的起手规则：一轮交出完整方案；前两个是同一份话术按交动作措辞裁出来的那一段，`{{plan_brief}}` 由 `command_center::talk::plan_brief_block` 拼——【可用项目】【拆分要求】【每一步怎么写】，与考卷提示词同一份内容） |
+| task-talk-plan-step | 1 | （无） | 同上（起手规则第 2 条；裁剪片段 `{{#tool}}` 用 jishu_action 工具交齐 / `{{#text}}` 写在回复最后的动作块里） |
+| task-talk-asked | 1 | （无） | 同上（起手规则第 5 条：答完直接交完整方案；裁剪片段 `{{#tool}}` / `{{#text}}`） |
+| task-talk-executors | 1 | `{{default}}`；裁剪片段 `{{#unified}}` / `{{#per_step}}` | 同上（【执行者方式】：统一执行者 / 分步指定的任务，v0.10.1 需求4） |
 | agent-handoff | 2 | `{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、`{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；另含裁剪片段标记 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}`（按情形才出的文字，不出时整段去掉） | session_handoff::prompt::render（切换智能体时给接手的智能体的那段内部提示词，v0.10.1 需求6） |
 | agent-handoff-return | 2 | `{{from_agent}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；裁剪片段标记 `{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}` | 同上（切回之前用过的智能体：说的是它不在的这段时间里的事） |
 
@@ -183,8 +192,10 @@
 | task-batch | 1 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`（前面的批次，抬头句在正文里）、`{{projects}}`、`{{agents}}`；裁剪片段 `{{#corrective}}` | 同上（分派者·安排下一批考卷） |
 | task-review | 1 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步） |
 | task-handle | 2 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}` | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
-| task-decide | 1 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
-| task-escalate | 1 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}` | 同上（分派者·转述给用户） |
+| task-decide | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}`、`{{choice_values}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
+| task-escalate | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{choice_values}}` | 同上（分派者·转述给用户） |
+| task-reasons | 1 | `{{id}}`、`{{name}}`；裁剪片段 `{{#project_locked}}` / `{{#project_open}}` | command_center::prompts::reason_project_not_listed（方案校验没过时回给分派者的原因，填进考卷的纠正说明） |
+| task-choice-values | 1 | （无；正文不带换行收尾——拼在整卷的行里） | command_center::prompts::approval_prompt（裁决 / 转述两份考卷共用的四个选项值） |
 | task-relay | 1 | `{{json_only}}`、`{{step}}`、`{{request}}`、`{{user_answer}}` | 同上（分派者·转达给执行者） |
 | task-executor | 2 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{tier_handoff}}`（人工审核时是「转交用户」，其余为空）、`{{completion}}`；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_review}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板） |
 | task-rework | 1 | `{{title}}`、`{{note}}`、`{{rework_instruction}}`、`{{reminder}}`；裁剪片段 `{{#has_note}}` | command_center::prompts::executor_turn_prompt（执行者·返工） |
@@ -196,21 +207,12 @@
 | task-agents | 1 | `{{default_executor}}`、`{{others}}`；裁剪片段 `{{#unified}}`/`{{#per_step}}`、`{{#has_others}}`/`{{#no_others}}` | command_center::prompts::agents_seg（【执行智能体】块） |
 | task-split-rules | 1 | （无） | command_center::prompts::plain_seg（【拆分要求】五条，考卷与材料共用） |
 | task-plan-format | 1 | （无） | 同上（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用） |
-| task-completion-text | 1 | （无） | command_center::prompts::completion_seg（执行者收尾约定·明文 STEP_RESULT 行） |
-| task-completion-tool | 2 | `{{tool}}` | 同上（收尾约定·调 jishu_step_result 工具上报，含报不成回明文的兜底） |
-| task-reminder-text | 1 | （无；正文不带换行收尾——拼在短轮模板最后一行里） | command_center::prompts::reminder_seg（一轮结尾提醒·明文） |
-| task-reminder-tool | 2 | （无；同上不带换行收尾） | 同上（一轮结尾提醒·工具） |
-| task-request | 1 | `{{approval_kind_line}}`、`{{tool_line}}`、`{{summary_line}}`、`{{payload_line}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |
+| task-completion | 1 | `{{tool}}`；裁剪片段 `{{#tool}}`（调 jishu_step_result 工具上报，含报不成回明文的兜底）/ `{{#text}}`（回复最后一行写 STEP_RESULT 行） | command_center::prompts::completion_seg（执行者收尾约定，按收尾方式二选一） |
+| task-reminder | 1 | （无；渲染后不带换行收尾——拼在短轮模板最后一行里）；裁剪片段 `{{#tool}}` / `{{#text}}` | command_center::prompts::reminder_seg（一轮结尾提醒，同上二选一） |
+| task-request | 2 | `{{approval_lines}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |
 | task-plan-brief | 1 | `{{projects}}`、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段 `{{#agent_unified}}`/`{{#agent_no_others}}`/`{{#agent_others}}` | command_center::talk::plan_brief_block（对话里【出方案的要求】整段，填进 task-talk-start 的 `{{plan_brief}}`） |
-| task-note-retry | 1 | （无） | command_center::engine（发送失败后的自动重试附注） |
-| task-note-restart-session | 1 | （无） | command_center::engine::restart_note（应用重启后自动重试·接回原会话） |
-| task-note-restart-fresh | 1 | （无） | 同上（原会话接不上、从头做） |
-| task-note-resume | 1 | （无） | command_center::engine（重新执行一个已有会话的步骤） |
-| task-note-redo | 1 | `{{reason}}` | command_center::handoff::redo_note（换执行者重做·用户说了不满意哪里） |
-| task-note-redo-no-reason | 1 | （无） | 同上（用户没说不满意哪里） |
-| task-receipt-instruct | 1 | `{{position}}`、`{{title}}` | command_center::talk::land_handed_instruct_tool（补的话已送到执行者·前面拼「已交给引擎」） |
-| task-receipt-instruct-missing | 1 | `{{step}}`、`{{steps}}` | 同上（任务里没有这一步） |
-| task-receipt-instruct-failed | 1 | `{{position}}`、`{{title}}`、`{{reason}}` | 同上（话没送到执行者） |
+| task-notes | 1 | `{{reason}}`（只有换人重做用）；裁剪片段 `{{#retry}}`、`{{#restart_session}}`、`{{#restart_fresh}}`、`{{#resume}}`、`{{#redo}}`、`{{#redo_no_reason}}` | command_center::prompts::note_seg / note_seg_with（执行者步骤指令的附注，六种情形留一个） |
+| task-receipt-instruct | 2 | `{{position}}`、`{{title}}`、`{{step}}`、`{{steps}}`、`{{reason}}`；裁剪片段 `{{#ok}}` / `{{#missing}}` / `{{#failed}}` | command_center::prompts::instruct_receipt（补的话送到了 / 任务里没有这一步 / 话没送到；做成的那句前面拼「已交给引擎」） |
 | task-rule-interrupt | 1 | （无；单行，不带换行收尾） | command_center::handle::handle_prompt（判定规则·打断，两种疑似卡住的情形各引用一次） |
 | task-rule-escalate | 1 | （无；单行，不带换行收尾） | 同上（判定规则·交给人，三种情形各引用一次） |
 | task-rule-instruct | 1 | 裁剪片段 `{{#can_hear}}`（单行，不带换行收尾） | 同上（判定规则·补一句话） |

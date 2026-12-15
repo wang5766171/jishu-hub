@@ -1,11 +1,11 @@
-//! v0.10.0 需求2：任务指挥台——分派者提示词、JSON 提取、方案校验、执行者
-//! 提示词。
+//! v0.10.0 需求2：任务指挥台——引擎请模型做事的话术拼装（分派者各轮考卷、执行者
+//! 各轮指令、步骤附注、补话回执）。
 //!
-//! 分派者（模型）负责语义判断：怎么拆步、一步算不算完成、执行者的请求该
-//! 怎么答。引擎（确定性代码）负责预算与状态。两边的交界就是这里：提示词
-//! 约定「只输出一个 JSON 对象」，解析函数负责把模型可能带上的代码块、前后
-//! 解释文字、多余的逗号容错掉；方案校验（项目是否在清单里、依赖是否存在、
-//! 有没有循环）不信任模型，不合格整份退回。
+//! 话术正文都在 `resources/prompts/task-*.md`（登记见 `agent::internal_prompts`），
+//! 由 `prompt_render::render` 统一「先裁片段、后填占位符」拼装；这里留下的是薄入口
+//! （考卷三合一 / 复核 / 审批三合一 / 执行者两族）与取料函数（拼动态数据行）。
+//! 成对的变体（调工具 / 写动作块、统一 / 分步指定、六种附注、三种补话回执）住在同一份
+//! 话术里，各留一个裁剪片段。
 //!
 //! 执行者提示词的关键约定：执行者只做**一个步骤**，看不到分派者的对话；结束时上报结果。
 //! 上报有两个来处（2026-12-10 反馈第 5 条）：运行时带工具的执行者（今天只有内置 jishu agent）
@@ -14,18 +14,13 @@
 //! `STEP_RESULT: done` 或 `STEP_RESULT: blocked — <原因>`（工具报不成时内置 agent 也按它兜底）。
 //! 分派者决定不复核这一步时、或复核不可用时，引擎就按这两个来处收场（见 `parse_step_marker`）。
 //!
-//! 话术正文都在 `resources/prompts/task-*.md`（登记见 `agent::internal_prompts`），
-//! 由 `prompt_render::render` 统一「先裁片段、后填占位符」拼装；这里留下的是薄入口
-//! （考卷三合一 / 复核 / 审批三合一 / 执行者两族）与取料函数（拼动态数据行）。
+//! 模型回话的解析与方案校验在 `reply_parse.rs`（名字从本模块原路径转出，调用点不用改）。
 //!
 //! 任务批次的提示词（安排一批时给分派者的「前面的批次」、给第 2 批起执行者的「前情」）
 //! 在 `batch_prompts.rs`；这里的公共段渲染对它开放。
 
-use serde::{Deserialize, Serialize};
-
 use super::batches::BatchRecord;
 use super::executor_mode::ExecutorMode;
-use super::model::Decision;
 use super::model::*;
 use super::prompt_render::render;
 use crate::agent::internal_prompts;
@@ -42,13 +37,72 @@ pub(super) fn plain_seg(prompt: &'static internal_prompts::VersionedPrompt) -> S
     render(prompt, &[], &[])
 }
 
-/// 回执这类一句话的话术（主智能体交来「补的一句话」时回给它的）：渲染后去掉尾随空白——
-/// 文件末尾的换行不是内容。
-pub(super) fn receipt(
-    prompt: &'static internal_prompts::VersionedPrompt,
-    fills: &[(&str, &str)],
-) -> String {
-    render(prompt, &[], fills).trim_end().to_string()
+/// 补一句话的回执有三种结果，住同一份话术（`task-receipt-instruct`）、留一个裁剪片段。
+/// 渲染后去掉尾随空白——文件末尾的换行不是内容。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstructReceipt {
+    /// 话送到了执行者那里（`{{position}}`、`{{title}}`）。
+    Ok,
+    /// 任务里没有这一步（`{{step}}`、`{{steps}}`）。
+    Missing,
+    /// 话没送到（`{{position}}`、`{{title}}`、`{{reason}}`）。
+    Failed,
+}
+
+/// 主智能体交来「给某一步补一句话」时回给它的那一句：照实际结果说，渲染后去掉尾随空白。
+pub(super) fn instruct_receipt(kind: InstructReceipt, fills: &[(&str, &str)]) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_RECEIPT_INSTRUCT,
+        &[
+            ("ok", kind == InstructReceipt::Ok),
+            ("missing", kind == InstructReceipt::Missing),
+            ("failed", kind == InstructReceipt::Failed),
+        ],
+        fills,
+    )
+    .trim_end()
+    .to_string()
+}
+
+/// 执行者步骤指令的附注有六种情形，住同一份话术（`task-notes`）、留一个裁剪片段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteKind {
+    /// 上一次发送没有成功启动，这是自动重试。
+    Retry,
+    /// 应用重启后自动重试，接回原来的会话。
+    RestartSession,
+    /// 应用重启后自动重试，原会话接不上、从头做。
+    RestartFresh,
+    /// 重新执行一个已经有会话的步骤。
+    Resume,
+    /// 换执行者重做，用户说了不满意哪里（`reason`）。
+    Redo,
+    /// 换执行者重做，用户没说不满意哪里。
+    RedoNoReason,
+}
+
+/// 步骤指令的附注那一句。只认得出附注是哪一种的调用方用这个；换人重做要带原因，见 [`note_seg_with`]。
+pub(super) fn note_seg(kind: NoteKind) -> String {
+    note_seg_with(kind, "")
+}
+
+/// [`note_seg`] 的本体：`reason` 只有换人重做（用户说了不满意哪里）用得上。
+pub(super) fn note_seg_with(kind: NoteKind, reason: &str) -> String {
+    const ALL: [(&str, NoteKind); 6] = [
+        ("retry", NoteKind::Retry),
+        ("restart_session", NoteKind::RestartSession),
+        ("restart_fresh", NoteKind::RestartFresh),
+        ("resume", NoteKind::Resume),
+        ("redo", NoteKind::Redo),
+        ("redo_no_reason", NoteKind::RedoNoReason),
+    ];
+    render(
+        &internal_prompts::PROMPT_TASK_NOTES,
+        &ALL.map(|(name, kind_of)| (name, kind_of == kind)),
+        &[("reason", reason)],
+    )
+    .trim_end()
+    .to_string()
 }
 
 /// 「只输出一个 JSON 对象…」那一句（分派者各轮考卷的开头；处置考卷在 `handle.rs` 也用）。
@@ -342,8 +396,10 @@ pub fn approval_prompt(kind: ApprovalKind, args: &ApprovalArgs<'_>) -> String {
     let json_only = json_only_seg();
     let request = request_seg(args.view);
     let step = step_seg(args.step_title, args.step_instruction);
-    // decide / escalate 带任务目标（验收标准不填——裁决依据在请求与风险里）；relay 不带。
+    // decide / escalate 带任务目标（验收标准不填——裁决依据在请求与风险里）；relay 不带。两份都带
+    // 同一份「四个选项值」的公共段。
     let goal = goal_seg(args.goal, None);
+    let choice_values = plain_seg(&internal_prompts::PROMPT_TASK_CHOICE_VALUES);
     let mut fills: Vec<(&str, &str)> = vec![
         ("json_only", json_only.as_str()),
         ("step", step.as_str()),
@@ -356,6 +412,7 @@ pub fn approval_prompt(kind: ApprovalKind, args: &ApprovalArgs<'_>) -> String {
         }
         ApprovalKind::Decide | ApprovalKind::Escalate => {
             fills.insert(2, ("goal", goal.as_str()));
+            fills.push(("choice_values", choice_values.as_str()));
             if kind == ApprovalKind::Decide {
                 fills.push(("risk", args.risk));
                 &internal_prompts::PROMPT_TASK_DECIDE
@@ -426,12 +483,7 @@ fn request_seg(view: &RequestView<'_>) -> String {
         render(
             &internal_prompts::PROMPT_TASK_REQUEST,
             &[("approval", true), ("interaction", false)],
-            &[
-                ("approval_kind_line", lines.as_str()),
-                ("tool_line", ""),
-                ("summary_line", ""),
-                ("payload_line", ""),
-            ],
+            &[("approval_lines", lines.as_str())],
         )
     } else {
         let prompt = view.prompt.unwrap_or_default().trim();
@@ -511,29 +563,37 @@ pub fn step_report_line(report: &super::engine::StepToolResult) -> String {
     }
 }
 
-/// 收尾约定（`task-completion-text` / `task-completion-tool`）：按收尾方式选一份。
+/// 收尾约定（`task-completion`）：调工具上报 / 回复最后一行写 STEP_RESULT 行，同一个文件里的两个片段。
 fn completion_seg(report: StepReport) -> String {
-    match report {
-        StepReport::Tool => render(
-            &internal_prompts::PROMPT_TASK_COMPLETION_TOOL,
-            &[],
-            &[("tool", super::talk::STEP_RESULT_TOOL)],
-        ),
-        StepReport::Text => plain_seg(&internal_prompts::PROMPT_TASK_COMPLETION_TEXT),
-    }
+    render(
+        &internal_prompts::PROMPT_TASK_COMPLETION,
+        &report_clips(report),
+        &[("tool", super::talk::STEP_RESULT_TOOL)],
+    )
 }
 
-/// 一轮结尾的提醒（返工 / 推进 / 打断并继续的短指令用）：按收尾方式选。两份模板都不带
-/// 换行收尾——它们拼在短轮模板的最后一行里。
+/// 一轮结尾的提醒（返工 / 推进 / 打断并继续的短指令用）：和收尾约定同一个二选一。拼在短轮模板的
+/// 最后一行里，所以去掉尾随空白。
 fn reminder_seg(report: StepReport) -> String {
-    match report {
-        StepReport::Tool => plain_seg(&internal_prompts::PROMPT_TASK_REMINDER_TOOL),
-        StepReport::Text => plain_seg(&internal_prompts::PROMPT_TASK_REMINDER_TEXT),
-    }
+    render(
+        &internal_prompts::PROMPT_TASK_REMINDER,
+        &report_clips(report),
+        &[],
+    )
+    .trim_end()
+    .to_string()
+}
+
+/// 「调工具 / 写 STEP_RESULT 行」二选一的裁剪片段，收尾约定和结尾提醒共用。
+fn report_clips(report: StepReport) -> [(&'static str, bool); 2] {
+    [
+        ("tool", report == StepReport::Tool),
+        ("text", report == StepReport::Text),
+    ]
 }
 
 /// 给执行者的步骤指令（第 1 批与后续批同一个模板 `task-executor`）。`note` 是附注
-/// （自动重试 / 重新执行等，见 `task-note-*` 那一组模板），可为空。`history` 是这个步骤
+/// （自动重试 / 重新执行等，见 [`note_seg`] 和 `task-notes`），可为空。`history` 是这个步骤
 /// 所属批次之前的各批（第 2 批起带「前情」，`batch_prompts::prior_context` 按档案生成，
 /// 不靠分派者转述；第 1 批传空，不带这一段）。`report` 是收尾方式（2026-12-10 反馈第 5 条，
 /// 见 [`StepReport`]）：运行时带工具的调工具上报，其余照旧在回复最后一行写 STEP_RESULT 行。
@@ -644,477 +704,23 @@ pub fn executor_turn_prompt(
     render(prompt, clips, &fills)
 }
 
-// ── JSON 提取与解析 ──────────────────────────────────────────────────────
+// 模型回话的解析与方案校验在 `reply_parse.rs`（那边是纯读法，不拼话术）；名字从这里按原路径转出，调用点不用改。
+pub use super::reply_parse::{
+    extract_json_object, parse_decision, parse_escalation, parse_json, parse_plan, parse_relay,
+    parse_step_marker, parse_verdict, validate_plan, PlanContext, PlanDoc, PlanStep, PlannedStep,
+    StepMarker, Verdict, VerdictKind,
+};
 
-/// 取出文本里第一个配平的 `{...}`。字符串内部的花括号与转义不算数。
-pub fn extract_json_object(text: &str) -> Option<&str> {
-    let start = text.find('{')?;
-    let mut depth: usize = 0;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (i, b) in text.as_bytes().iter().enumerate().skip(start) {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if *b == b'\\' {
-                escaped = true;
-            } else if *b == b'"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match *b {
-            b'"' => in_string = true,
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    // 只在 ASCII 花括号处切分，不会切坏多字节字符。
-                    return Some(&text[start..=i]);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// 从模型输出里解析出一个 JSON 对象：依次尝试每个配平的 `{...}`，取第一个
-/// 能解析成 `T` 的。于是代码块、前后解释文字、说明里带花括号都不碍事。
-pub fn parse_json<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
-    let mut rest = text;
-    while let Some(candidate) = extract_json_object(rest) {
-        if let Ok(value) = serde_json::from_str::<T>(candidate) {
-            return Some(value);
-        }
-        // 这个对象解析不了：跳过它的起始花括号，往后找下一个。
-        let start = rest.find('{').unwrap_or(0);
-        rest = &rest[start + 1..];
-    }
-    None
-}
-
-/// 「字符串或数组」都当作数组（模型偶尔把 `depends_on` 写成一个字符串）。
-fn string_or_vec<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    use serde::de::Error as _;
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(match value {
-        serde_json::Value::Null => Vec::new(),
-        serde_json::Value::String(s) => vec![s],
-        serde_json::Value::Array(items) => items
-            .into_iter()
-            .filter_map(|v| match v {
-                serde_json::Value::String(s) => Some(s),
-                other => Some(other.to_string()),
-            })
-            .collect(),
-        _ => return Err(D::Error::custom("应为字符串或数组")),
-    })
-}
-
-/// 步骤列表：数组，或以 id 为键的对象（此时键就是 id）。
-fn steps_or_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<PlanStep>, D::Error> {
-    use serde::de::Error as _;
-    let value = serde_json::Value::deserialize(d)?;
-    match value {
-        serde_json::Value::Null => Ok(Vec::new()),
-        serde_json::Value::Array(items) => items
-            .into_iter()
-            .map(|item| serde_json::from_value(item).map_err(D::Error::custom))
-            .collect(),
-        serde_json::Value::Object(map) => {
-            let mut out = Vec::with_capacity(map.len());
-            for (key, item) in map {
-                let mut step: PlanStep = serde_json::from_value(item).map_err(D::Error::custom)?;
-                if step.id.trim().is_empty() {
-                    step.id = key;
-                }
-                out.push(step);
-            }
-            Ok(out)
-        }
-        _ => Err(D::Error::custom("steps 应为数组或以 id 为键的对象")),
-    }
-}
-
-/// 模型给的一份方案。可序列化：方案落地时原样记进时间线（`plan_adopted`），读会话时据此认出
-/// 哪一条回复是落了地的方案、画成方案卡片（装包后第四轮反馈）。带 `Eq`：对话里交上来的完整方案
-/// 挂在动作上（`TalkAction::Plan`，要 `Eq`——`settle_lead_actions` 靠它去重、以后一个为准）。
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct PlanDoc {
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default, deserialize_with = "steps_or_map")]
-    pub steps: Vec<PlanStep>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct PlanStep {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default, alias = "instructions", alias = "description", alias = "task")]
-    pub instruction: String,
-    #[serde(default, alias = "project_path", alias = "path")]
-    pub project: String,
-    #[serde(default, deserialize_with = "string_or_vec")]
-    pub depends_on: Vec<String>,
-    #[serde(default)]
-    pub agent: Option<String>,
-    /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14）：只对已完成的步骤有意义。
-    #[serde(default, deserialize_with = "lenient_bool")]
-    pub redo: bool,
-}
-
-/// 「重做」标记：布尔，也认写成字符串 / 数字的（模型偶尔这么写）；认不出一律按 false。
-fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(match value {
-        serde_json::Value::Bool(flag) => flag,
-        serde_json::Value::String(text) => matches!(
-            text.trim().to_ascii_lowercase().as_str(),
-            "true" | "yes" | "1"
-        ),
-        serde_json::Value::Number(number) => number.as_i64().is_some_and(|n| n != 0),
-        _ => false,
-    })
-}
-
-pub fn parse_plan(text: &str) -> Option<PlanDoc> {
-    parse_json(text)
-}
-
-/// 复核结论。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VerdictKind {
-    Done,
-    Rework,
-    Blocked,
-    /// 分派者决定不复核：按执行者自己的结束标记收场（一页纸批注第 4 条）。
-    Skip,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Verdict {
-    pub kind: VerdictKind,
-    pub note: String,
-    pub rework_instruction: String,
-    pub question: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct VerdictDoc {
-    #[serde(default)]
-    verdict: String,
-    #[serde(default)]
-    note: String,
-    #[serde(default)]
-    rework_instruction: String,
-    #[serde(default)]
-    question: String,
-}
-
-pub fn parse_verdict(text: &str) -> Option<Verdict> {
-    let doc: VerdictDoc = parse_json(text)?;
-    let kind = match doc.verdict.trim().to_lowercase().as_str() {
-        "done" | "complete" | "completed" => VerdictKind::Done,
-        "rework" | "needs_rework" | "retry" => VerdictKind::Rework,
-        "blocked" | "needs_user" | "need_user_decision" => VerdictKind::Blocked,
-        "skip" | "no_review" | "trust" => VerdictKind::Skip,
-        _ => return None,
-    };
-    Some(Verdict {
-        kind,
-        note: doc.note.trim().to_string(),
-        rework_instruction: doc.rework_instruction.trim().to_string(),
-        question: doc.question.trim().to_string(),
-    })
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct DecisionDoc {
-    #[serde(default)]
-    decision: String,
-    #[serde(default)]
-    reply: String,
-}
-
-/// 分派者的裁决与其给执行者的一句话。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedDecision {
-    pub decision: Decision,
-    pub reply: Option<String>,
-}
-
-pub fn parse_decision(text: &str) -> Option<ParsedDecision> {
-    let doc: DecisionDoc = parse_json(text)?;
-    let decision = Decision::parse(&doc.decision)?;
-    let reply = doc.reply.trim();
-    Some(ParsedDecision {
-        decision,
-        reply: (!reply.is_empty()).then(|| reply.to_string()),
-    })
-}
-
-/// 分派者转述给用户的问题与建议。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Escalation {
-    pub summary: String,
-    pub suggestion: Decision,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct EscalationDoc {
-    #[serde(default)]
-    summary: String,
-    #[serde(default)]
-    suggestion: String,
-    #[serde(default)]
-    reason: String,
-}
-
-pub fn parse_escalation(text: &str) -> Option<Escalation> {
-    let doc: EscalationDoc = parse_json(text)?;
-    let summary = doc.summary.trim();
-    if summary.is_empty() {
-        return None;
-    }
-    Some(Escalation {
-        summary: summary.to_string(),
-        suggestion: Decision::lenient(&doc.suggestion),
-        reason: doc.reason.trim().to_string(),
-    })
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct RelayDoc {
-    #[serde(default)]
-    reply: String,
-}
-
-/// 分派者转达给执行者的话。
-pub fn parse_relay(text: &str) -> Option<String> {
-    let doc: RelayDoc = parse_json(text)?;
-    let reply = doc.reply.trim();
-    (!reply.is_empty()).then(|| reply.to_string())
-}
-
-/// 执行者回复末尾的 `STEP_RESULT` 标记。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StepMarker {
-    pub done: bool,
-    /// `blocked` 时执行者写的原因。
-    pub reason: String,
-    /// 去掉标记行之后的正文。
-    pub body: String,
-}
-
-fn is_marker_line(line: &str) -> bool {
-    line.trim_start()
-        .get(..12)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("STEP_RESULT:"))
-}
-
-/// 从执行者回复里找最后一行 `STEP_RESULT:` 标记。找不到返回 `None`。
-pub fn parse_step_marker(text: &str) -> Option<StepMarker> {
-    let last = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .last()?;
-    if !is_marker_line(last) {
-        return None;
-    }
-    let rest = last
-        .trim_start()
-        .get(12..)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let lower = rest.to_lowercase();
-    let body = text
-        .lines()
-        .filter(|l| !is_marker_line(l))
-        .collect::<Vec<&str>>()
-        .join("\n")
-        .trim()
-        .to_string();
-    let (done, reason) = if lower == "done" || lower.starts_with("done ") || lower == "完成" {
-        (true, String::new())
-    } else if lower.starts_with("blocked") {
-        let reason = rest
-            .get(7..)
-            .unwrap_or_default()
-            .trim_matches(|c: char| {
-                c == '—' || c == '-' || c == ':' || c == '：' || c.is_whitespace()
-            })
-            .to_string();
-        (false, reason)
-    } else {
-        return None;
-    };
-    Some(StepMarker { done, reason, body })
-}
-
-// ── 方案校验 ────────────────────────────────────────────────────────────
-
-/// 校验方案时对照的清单。
-pub struct PlanContext<'a> {
-    pub projects: &'a [KnownProject],
-    pub known_agents: &'a [String],
-    /// 任务限定了项目范围：清单是封闭的，打回时不能让分派者去填别的目录。
-    pub projects_locked: bool,
-}
-
-/// 校验通过的一个步骤（`id` / `depends_on` 仍是方案里的 id）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlannedStep {
-    pub id: String,
-    pub title: String,
-    pub instruction: String,
-    /// 清单里的规范路径。
-    pub project_path: String,
-    pub depends_on: Vec<String>,
-    /// 不在可用清单里的智能体一律回落为 `None`（= 默认执行智能体）。
-    pub agent_id: Option<String>,
-    /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14；落库时只对已完成的步骤生效）。
-    pub redo: bool,
-}
-
-/// 校验一整份方案。任何一步不合格都整份退回，错误消息说明是哪一步、为什么。
-///
-/// 校验项：至少一步；id 唯一（缺 id 时按顺序补 `s<n>`）；标题与指令非空；
-/// `project` 必须是清单里的路径；`depends_on` 只能引用方案内的 id、不能依赖
-/// 自己、不能成环。`agent` 不在可用清单里不算错，回落为默认执行智能体。
-pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<PlannedStep>, String> {
-    if doc.steps.is_empty() {
-        return Err("方案里没有任何步骤".to_string());
-    }
-    let mut ids: Vec<String> = Vec::with_capacity(doc.steps.len());
-    for (i, step) in doc.steps.iter().enumerate() {
-        let mut id = step.id.trim().to_string();
-        if id.is_empty() {
-            id = format!("s{}", i + 1);
-        }
-        if ids.contains(&id) {
-            return Err(format!("步骤 id「{id}」重复"));
-        }
-        ids.push(id);
-    }
-    let known_agents: Vec<String> = ctx
-        .known_agents
-        .iter()
-        .map(|a| a.trim().to_string())
-        .filter(|a| !a.is_empty())
-        .collect();
-    let mut out = Vec::with_capacity(doc.steps.len());
-    for (step, id) in doc.steps.iter().zip(&ids) {
-        let title = step.title.trim();
-        if title.is_empty() {
-            return Err(format!("步骤「{id}」缺少标题"));
-        }
-        let instruction = step.instruction.trim();
-        if instruction.is_empty() {
-            return Err(format!("步骤「{id}」缺少给执行者的指令"));
-        }
-        let wanted = normalize_path(&step.project);
-        let project = ctx
-            .projects
-            .iter()
-            .find(|p| normalize_path(&p.path) == wanted)
-            .ok_or_else(|| {
-                let name = step.project.trim();
-                if ctx.projects_locked {
-                    format!("步骤「{id}」的项目「{name}」不在可用项目清单里：这个任务限定了项目范围，请从清单里选")
-                } else {
-                    format!(
-                        "步骤「{id}」的项目「{name}」不在可用项目清单里，也不是本机存在的目录：请从清单里选，或填一个真实存在的目录的完整路径"
-                    )
-                }
-            })?;
-        let mut deps = Vec::new();
-        for dep in &step.depends_on {
-            let dep = dep.trim();
-            if !ids.iter().any(|i| i == dep) {
-                return Err(format!("步骤「{id}」依赖的步骤「{dep}」不存在"));
-            }
-            if dep == id {
-                return Err(format!("步骤「{id}」依赖了它自己"));
-            }
-            if !deps.iter().any(|d| d == dep) {
-                deps.push(dep.to_string());
-            }
-        }
-        let agent_id = step
-            .agent
-            .as_deref()
-            .map(str::trim)
-            .filter(|a| !a.is_empty() && known_agents.iter().any(|k| k.as_str() == *a))
-            .map(str::to_string);
-        out.push(PlannedStep {
-            id: id.clone(),
-            title: title.to_string(),
-            instruction: instruction.to_string(),
-            project_path: project.path.clone(),
-            depends_on: deps,
-            agent_id,
-            redo: step.redo,
-        });
-    }
-    if let Some(cycle) = find_cycle(&out) {
-        return Err(format!("步骤依赖形成了循环：{}", cycle.join(" → ")));
-    }
-    Ok(out)
-}
-
-/// 找依赖环；没有返回 `None`。返回的是环上的步骤 id。
-fn find_cycle(steps: &[PlannedStep]) -> Option<Vec<String>> {
-    let index: std::collections::HashMap<&str, usize> = steps
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.id.as_str(), i))
-        .collect();
-    // 0 = 未访问，1 = 在当前路径上，2 = 已确认无环
-    let mut state = vec![0u8; steps.len()];
-    fn visit(
-        i: usize,
-        steps: &[PlannedStep],
-        index: &std::collections::HashMap<&str, usize>,
-        state: &mut [u8],
-        path: &mut Vec<String>,
-    ) -> Option<Vec<String>> {
-        match state[i] {
-            1 => {
-                let start = path.iter().position(|p| p == &steps[i].id).unwrap_or(0);
-                let mut cycle = path[start..].to_vec();
-                cycle.push(steps[i].id.clone());
-                return Some(cycle);
-            }
-            2 => return None,
-            _ => {}
-        }
-        state[i] = 1;
-        path.push(steps[i].id.clone());
-        for dep in &steps[i].depends_on {
-            if let Some(&j) = index.get(dep.as_str()) {
-                if let Some(cycle) = visit(j, steps, index, state, path) {
-                    return Some(cycle);
-                }
-            }
-        }
-        path.pop();
-        state[i] = 2;
-        None
-    }
-    for i in 0..steps.len() {
-        let mut path = Vec::new();
-        if let Some(cycle) = visit(i, steps, &index, &mut state, &mut path) {
-            return Some(cycle);
-        }
-    }
-    None
+/// 方案校验没过时回给分派者的原因：步骤写的项目不在可用项目清单里（话术 `task-reasons`，任务限定 /
+/// 没限定项目范围两种说法各一个片段）。填进考卷的纠正说明，所以去掉尾随空白。
+pub(super) fn reason_project_not_listed(id: &str, name: &str, locked: bool) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_REASONS,
+        &[("project_locked", locked), ("project_open", !locked)],
+        &[("id", id), ("name", name)],
+    )
+    .trim_end()
+    .to_string()
 }
 
 /// 项目在时间线里的叫法：清单里有名字用名字，否则用路径末段。

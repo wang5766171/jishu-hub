@@ -6,8 +6,5 @@
 【输出格式】
 {"decision": "approve", "reply": "转告执行者的一句话"}
 decision 只能是下面四种之一：
-- "approve"：同意
-- "deny"：拒绝
-- "option:<选项id>"：替用户选一个选项
-- "text:<你的回答>"：用一两句话自由回答
+{{choice_values}}
 工具审批请求只能 approve 或 deny。依据是任务目标与验收标准：有利于完成任务且风险可控就同意，否则拒绝并在 reply 里说明原因。

@@ -222,23 +222,16 @@ pub const PROMPT_TASK_TALK_OPENING: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-talk-opening.md"),
 };
 
-/// 【怎么回答】——动作写在回复最后的措辞（这家智能体的运行时不带 jishu_action 工具，或用户关了
-/// 那个扩展）。无占位符。
+/// 【怎么回答】——动作怎么交有两种措辞，住在同一份里：裁剪片段 `{{#tool}}`（调用 jishu_action 工具）
+/// / `{{#text}}`（回复最后写动作块），由接入层的判定二选一。
 pub const PROMPT_TASK_TALK_HOW_TO_ANSWER: VersionedPrompt = VersionedPrompt {
     id: "task-talk-how-to-answer",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-how-to-answer.md"),
 };
 
-/// 【怎么回答】——调用 jishu_action 工具交动作的措辞。无占位符。
-pub const PROMPT_TASK_TALK_HOW_TO_ANSWER_TOOL: VersionedPrompt = VersionedPrompt {
-    id: "task-talk-how-to-answer-tool",
-    version: 1,
-    body: include_str!("../../resources/prompts/task-talk-how-to-answer-tool.md"),
-};
-
 /// 【现在要做的事】——任务还没有方案时的起手规则（当轮交出**完整方案**：只问一次、没说的细节自己定）。
-/// 占位符 `{{plan_step}}`（第 2 条，按交动作的措辞二选一）、`{{after_answer_step}}`（第 5 条，同上）、
+/// 占位符 `{{plan_step}}`（第 2 条）、`{{after_answer_step}}`（第 5 条）、
 /// `{{plan_brief}}`（出方案要用的材料和要求，`command_center::talk::plan_brief_block` 拼）由
 /// `command_center::talk::talk_context_block_with` 填。
 pub const PROMPT_TASK_TALK_START: VersionedPrompt = VersionedPrompt {
@@ -247,47 +240,26 @@ pub const PROMPT_TASK_TALK_START: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-talk-start.md"),
 };
 
-/// 起手规则第 2 条（定得下来这一轮就把完整方案交出来）——回复最后写动作块的措辞。无占位符。
+/// 起手规则第 2 条（定得下来这一轮就把完整方案交出来）。裁剪片段 `{{#tool}}` / `{{#text}}` 同上。
 pub const PROMPT_TASK_TALK_PLAN_STEP: VersionedPrompt = VersionedPrompt {
-    id: "task-talk-plan-step-text",
-    version: 2,
-    body: include_str!("../../resources/prompts/task-talk-plan-step-text.md"),
+    id: "task-talk-plan-step",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-talk-plan-step.md"),
 };
 
-/// 起手规则第 2 条——调用 jishu_action 工具把完整方案交上来的措辞。无占位符。
-pub const PROMPT_TASK_TALK_PLAN_STEP_TOOL: VersionedPrompt = VersionedPrompt {
-    id: "task-talk-plan-step-tool",
-    version: 2,
-    body: include_str!("../../resources/prompts/task-talk-plan-step-tool.md"),
-};
-
-/// 起手规则第 5 条（人答完不再问第二个，直接交完整方案）——回复最后写动作块的措辞。无占位符。
+/// 起手规则第 5 条（人答完不再问第二个，直接交完整方案）。裁剪片段 `{{#tool}}` / `{{#text}}` 同上。
 pub const PROMPT_TASK_TALK_ASKED: VersionedPrompt = VersionedPrompt {
-    id: "task-talk-asked-text",
-    version: 2,
-    body: include_str!("../../resources/prompts/task-talk-asked-text.md"),
-};
-
-/// 起手规则第 5 条——调用 jishu_action 工具把完整方案交上来的措辞。无占位符。
-pub const PROMPT_TASK_TALK_ASKED_TOOL: VersionedPrompt = VersionedPrompt {
-    id: "task-talk-asked-tool",
-    version: 2,
-    body: include_str!("../../resources/prompts/task-talk-asked-tool.md"),
-};
-
-/// v0.10.1 需求4：说明块里的【执行者方式】——统一执行者的任务怎么跟用户说。占位符 `{{default}}`。
-pub const PROMPT_TASK_TALK_EXECUTORS_UNIFIED: VersionedPrompt = VersionedPrompt {
-    id: "task-talk-executors-unified",
+    id: "task-talk-asked",
     version: 1,
-    body: include_str!("../../resources/prompts/task-talk-executors-unified.md"),
+    body: include_str!("../../resources/prompts/task-talk-asked.md"),
 };
 
-/// v0.10.1 需求4：说明块里的【执行者方式】——分步指定的任务怎么改某一步的执行者。
-/// 占位符 `{{default}}`。
-pub const PROMPT_TASK_TALK_EXECUTORS_PER_STEP: VersionedPrompt = VersionedPrompt {
-    id: "task-talk-executors-per-step",
+/// v0.10.1 需求4：说明块里的【执行者方式】。裁剪片段 `{{#unified}}`（统一执行者）/ `{{#per_step}}`
+/// （分步指定）；占位符 `{{default}}`（默认执行者）。
+pub const PROMPT_TASK_TALK_EXECUTORS: VersionedPrompt = VersionedPrompt {
+    id: "task-talk-executors",
     version: 1,
-    body: include_str!("../../resources/prompts/task-talk-executors-per-step.md"),
+    body: include_str!("../../resources/prompts/task-talk-executors.md"),
 };
 
 // ---- 任务指挥台：引擎请模型做事的轮次话术（`task-*`，D54 第一步「原样搬」）----
@@ -352,19 +324,36 @@ pub const PROMPT_TASK_HANDLE: VersionedPrompt = VersionedPrompt {
 };
 
 /// 分派者·智能裁决。占位符 `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、
-/// `{{risk}}`。
+/// `{{risk}}`、`{{choice_values}}`（四个选项值的公共段）。
 pub const PROMPT_TASK_DECIDE: VersionedPrompt = VersionedPrompt {
     id: "task-decide",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-decide.md"),
 };
 
 /// 分派者·把执行者的请求转述给用户。占位符 `{{json_only}}`、`{{goal}}`、`{{step}}`、
-/// `{{request}}`。
+/// `{{request}}`、`{{choice_values}}`。
 pub const PROMPT_TASK_ESCALATE: VersionedPrompt = VersionedPrompt {
     id: "task-escalate",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-escalate.md"),
+};
+
+/// 公共段：裁决 / 转述两份考卷里逐字相同的四个选项值（approve / deny / option / text）。
+/// 不带尾换行，拼在整卷的行里。
+pub const PROMPT_TASK_CHOICE_VALUES: VersionedPrompt = VersionedPrompt {
+    id: "task-choice-values",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-choice-values.md"),
+};
+
+/// 公共段：方案校验没过时回给分派者的原因——步骤写的项目不在可用项目清单里。占位符 `{{id}}`、
+/// `{{name}}`；裁剪片段 `{{#project_locked}}`（任务限定了项目范围）/ `{{#project_open}}`（没限定）。
+/// 填进考卷的纠正说明（`{{reason}}`），所以也是话术。
+pub const PROMPT_TASK_REASONS: VersionedPrompt = VersionedPrompt {
+    id: "task-reasons",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-reasons.md"),
 };
 
 /// 分派者·把用户的答复转达给执行者。占位符 `{{json_only}}`、`{{step}}`、`{{request}}`、
@@ -452,42 +441,27 @@ pub const PROMPT_TASK_PLAN_FORMAT: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-plan-format.md"),
 };
 
-/// 公共段：执行者收尾约定·明文 STEP_RESULT 行。无占位符。
-pub const PROMPT_TASK_COMPLETION_TEXT: VersionedPrompt = VersionedPrompt {
-    id: "task-completion-text",
+/// 公共段：执行者收尾约定——调 `jishu_step_result` 工具上报（`{{#tool}}`，含报不成时回明文的兜底）
+/// / 回复最后一行写 STEP_RESULT 行（`{{#text}}`），按收尾方式二选一。占位符 `{{tool}}`。
+pub const PROMPT_TASK_COMPLETION: VersionedPrompt = VersionedPrompt {
+    id: "task-completion",
     version: 1,
-    body: include_str!("../../resources/prompts/task-completion-text.md"),
+    body: include_str!("../../resources/prompts/task-completion.md"),
 };
 
-/// 公共段：执行者收尾约定·调 jishu_step_result 工具上报（含报不成时回明文的兜底）。
-/// 占位符 `{{tool}}`。
-pub const PROMPT_TASK_COMPLETION_TOOL: VersionedPrompt = VersionedPrompt {
-    id: "task-completion-tool",
-    version: 2,
-    body: include_str!("../../resources/prompts/task-completion-tool.md"),
-};
-
-/// 公共段：一轮结尾的提醒·明文那一种（不带换行收尾，拼进短轮模板的最后一行）。
-pub const PROMPT_TASK_REMINDER_TEXT: VersionedPrompt = VersionedPrompt {
-    id: "task-reminder-text",
+/// 公共段：一轮结尾的提醒，同样 `{{#tool}}` / `{{#text}}` 二选一（渲染后去掉尾换行，拼进短轮模板的最后一行）。
+pub const PROMPT_TASK_REMINDER: VersionedPrompt = VersionedPrompt {
+    id: "task-reminder",
     version: 1,
-    body: include_str!("../../resources/prompts/task-reminder-text.md"),
-};
-
-/// 公共段：一轮结尾的提醒·工具那一种（不带换行收尾，拼进短轮模板的最后一行）。
-pub const PROMPT_TASK_REMINDER_TOOL: VersionedPrompt = VersionedPrompt {
-    id: "task-reminder-tool",
-    version: 2,
-    body: include_str!("../../resources/prompts/task-reminder-tool.md"),
+    body: include_str!("../../resources/prompts/task-reminder.md"),
 };
 
 /// 公共段：三档审批共用的请求块（工具审批 / 执行者提问两种形态）。占位符
-/// `{{approval_kind_line}}`、`{{tool_line}}`、`{{summary_line}}`、`{{payload_line}}`、
-/// `{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段
-/// `{{#approval}}` / `{{#interaction}}`。
+/// `{{approval_lines}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；
+/// 裁剪片段 `{{#approval}}` / `{{#interaction}}`。
 pub const PROMPT_TASK_REQUEST: VersionedPrompt = VersionedPrompt {
     id: "task-request",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-request.md"),
 };
 
@@ -500,71 +474,27 @@ pub const PROMPT_TASK_PLAN_BRIEF: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-plan-brief.md"),
 };
 
-/// 执行者步骤指令的附注·发送失败自动重试。无占位符。
-pub const PROMPT_TASK_NOTE_RETRY: VersionedPrompt = VersionedPrompt {
-    id: "task-note-retry",
+/// 执行者步骤指令的附注，六种情形住同一份、按情形留一个裁剪片段：`{{#retry}}`（发送失败自动重试）、
+/// `{{#restart_session}}` / `{{#restart_fresh}}`（应用重启后自动重试，接回原会话 / 从头做）、
+/// `{{#resume}}`（重新执行）、`{{#redo}}` / `{{#redo_no_reason}}`（换执行者重做，用户说了 / 没说不满意哪里）。
+/// 占位符 `{{reason}}`（只有 redo 用）。
+pub const PROMPT_TASK_NOTES: VersionedPrompt = VersionedPrompt {
+    id: "task-notes",
     version: 1,
-    body: include_str!("../../resources/prompts/task-note-retry.md"),
-};
-
-/// 执行者步骤指令的附注·应用重启后自动重试（接回原会话）。无占位符。
-pub const PROMPT_TASK_NOTE_RESTART_SESSION: VersionedPrompt = VersionedPrompt {
-    id: "task-note-restart-session",
-    version: 1,
-    body: include_str!("../../resources/prompts/task-note-restart-session.md"),
-};
-
-/// 执行者步骤指令的附注·应用重启后自动重试（原会话接不上、从头做）。无占位符。
-pub const PROMPT_TASK_NOTE_RESTART_FRESH: VersionedPrompt = VersionedPrompt {
-    id: "task-note-restart-fresh",
-    version: 1,
-    body: include_str!("../../resources/prompts/task-note-restart-fresh.md"),
-};
-
-/// 执行者步骤指令的附注·重新执行（步骤有会话号又被重新发起）。无占位符。
-pub const PROMPT_TASK_NOTE_RESUME: VersionedPrompt = VersionedPrompt {
-    id: "task-note-resume",
-    version: 1,
-    body: include_str!("../../resources/prompts/task-note-resume.md"),
-};
-
-/// 执行者步骤指令的附注·换执行者重做（用户说了不满意哪里）。占位符 `{{reason}}`。
-pub const PROMPT_TASK_NOTE_REDO: VersionedPrompt = VersionedPrompt {
-    id: "task-note-redo",
-    version: 1,
-    body: include_str!("../../resources/prompts/task-note-redo.md"),
-};
-
-/// 执行者步骤指令的附注·换执行者重做（用户没说不满意哪里）。无占位符。
-pub const PROMPT_TASK_NOTE_REDO_NO_REASON: VersionedPrompt = VersionedPrompt {
-    id: "task-note-redo-no-reason",
-    version: 1,
-    body: include_str!("../../resources/prompts/task-note-redo-no-reason.md"),
+    body: include_str!("../../resources/prompts/task-notes.md"),
 };
 
 // ---- 主智能体经 `jishu_action` 交来「给某一步补一句话」时回给它的回执（v0.10.1 需求4，2026-12-14
-// 公司体验反馈第 7 条：回执照实际结果说）。做成了的那句前面拼 `talk::LEAD_ACTION_ACCEPTED`；另两份是做不成的原因。
+// 公司体验反馈第 7 条：回执照实际结果说）。做成了的那句前面拼 `talk::LEAD_ACTION_ACCEPTED`；另两句是做不成的原因。
 // 填充方：`command_center::talk::land_handed_instruct_tool`。
 
-/// 回执·补的话已经送到执行者那里。占位符：`{{position}}`、`{{title}}`。
+/// 补话回执，三种结果住同一份、留一个裁剪片段：`{{#ok}}`（占位符 `{{position}}`、`{{title}}`）、
+/// `{{#missing}}`（`{{step}}`、`{{steps}}`：现有的步骤各是第几步、叫什么）、
+/// `{{#failed}}`（`{{position}}`、`{{title}}`、`{{reason}}`）。
 pub const PROMPT_TASK_RECEIPT_INSTRUCT: VersionedPrompt = VersionedPrompt {
     id: "task-receipt-instruct",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-receipt-instruct.md"),
-};
-
-/// 回执·任务里没有这一步。占位符：`{{step}}`、`{{steps}}`（现有的步骤各是第几步、叫什么）。
-pub const PROMPT_TASK_RECEIPT_INSTRUCT_MISSING: VersionedPrompt = VersionedPrompt {
-    id: "task-receipt-instruct-missing",
-    version: 1,
-    body: include_str!("../../resources/prompts/task-receipt-instruct-missing.md"),
-};
-
-/// 回执·话没送到执行者那里。占位符：`{{position}}`、`{{title}}`、`{{reason}}`。
-pub const PROMPT_TASK_RECEIPT_INSTRUCT_FAILED: VersionedPrompt = VersionedPrompt {
-    id: "task-receipt-instruct-failed",
-    version: 1,
-    body: include_str!("../../resources/prompts/task-receipt-instruct-failed.md"),
 };
 
 // ---- 任务指挥台「引擎请模型做事」话术的公共段（第二步去重）：几份整卷模板里逐字相同的段落只住在这里，
@@ -644,15 +574,11 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         // 任务指挥台：人和主智能体商量时的说明块（v0.10.0 终审 Z-P1-8 迁入）。
         &PROMPT_TASK_TALK_OPENING,
         &PROMPT_TASK_TALK_HOW_TO_ANSWER,
-        &PROMPT_TASK_TALK_HOW_TO_ANSWER_TOOL,
         &PROMPT_TASK_TALK_START,
         &PROMPT_TASK_TALK_PLAN_STEP,
-        &PROMPT_TASK_TALK_PLAN_STEP_TOOL,
         &PROMPT_TASK_TALK_ASKED,
-        &PROMPT_TASK_TALK_ASKED_TOOL,
-        // v0.10.1 需求4：说明块里的【执行者方式】（统一 / 分步指定两种措辞）。
-        &PROMPT_TASK_TALK_EXECUTORS_UNIFIED,
-        &PROMPT_TASK_TALK_EXECUTORS_PER_STEP,
+        // v0.10.1 需求4：说明块里的【执行者方式】（统一 / 分步指定，裁剪片段二选一）。
+        &PROMPT_TASK_TALK_EXECUTORS,
         // 引擎请模型做事的轮次话术（D54 第一步「原样搬」：12 整卷 + 公共段 + 附注）。
         &PROMPT_TASK_DISPATCH,
         &PROMPT_TASK_REPLAN,
@@ -672,21 +598,14 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_AGENTS,
         &PROMPT_TASK_SPLIT_RULES,
         &PROMPT_TASK_PLAN_FORMAT,
-        &PROMPT_TASK_COMPLETION_TEXT,
-        &PROMPT_TASK_COMPLETION_TOOL,
-        &PROMPT_TASK_REMINDER_TEXT,
-        &PROMPT_TASK_REMINDER_TOOL,
+        &PROMPT_TASK_COMPLETION,
+        &PROMPT_TASK_REMINDER,
         &PROMPT_TASK_REQUEST,
         &PROMPT_TASK_PLAN_BRIEF,
-        &PROMPT_TASK_NOTE_RETRY,
-        &PROMPT_TASK_NOTE_RESTART_SESSION,
-        &PROMPT_TASK_NOTE_RESTART_FRESH,
-        &PROMPT_TASK_NOTE_RESUME,
-        &PROMPT_TASK_NOTE_REDO,
-        &PROMPT_TASK_NOTE_REDO_NO_REASON,
+        &PROMPT_TASK_NOTES,
         &PROMPT_TASK_RECEIPT_INSTRUCT,
-        &PROMPT_TASK_RECEIPT_INSTRUCT_MISSING,
-        &PROMPT_TASK_RECEIPT_INSTRUCT_FAILED,
+        &PROMPT_TASK_CHOICE_VALUES,
+        &PROMPT_TASK_REASONS,
         &PROMPT_TASK_RULE_INTERRUPT,
         &PROMPT_TASK_RULE_ESCALATE,
         &PROMPT_TASK_RULE_INSTRUCT,
@@ -1139,12 +1058,18 @@ mod tests {
                     "{{step}}",
                     "{{request}}",
                     "{{risk}}",
+                    "{{choice_values}}",
                     "\"decision\"",
                 ],
             ),
             (
                 &PROMPT_TASK_ESCALATE,
-                vec!["{{request}}", "\"summary\"", "\"suggestion\""],
+                vec![
+                    "{{request}}",
+                    "{{choice_values}}",
+                    "\"summary\"",
+                    "\"suggestion\"",
+                ],
             ),
             (&PROMPT_TASK_RELAY, vec!["{{user_answer}}", "\"reply\""]),
             (
@@ -1190,12 +1115,17 @@ mod tests {
                     "{{default_executor}}",
                 ],
             ),
-            (&PROMPT_TASK_COMPLETION_TOOL, vec!["{{tool}}"]),
+            (
+                &PROMPT_TASK_COMPLETION,
+                vec!["{{#tool}}", "{{#text}}", "{{tool}}"],
+            ),
+            (&PROMPT_TASK_REMINDER, vec!["{{#tool}}", "{{#text}}"]),
             (
                 &PROMPT_TASK_REQUEST,
                 vec![
                     "{{#approval}}",
                     "{{#interaction}}",
+                    "{{approval_lines}}",
                     "{{question}}",
                     "{{options_block}}",
                     "{{custom}}",
@@ -1211,18 +1141,54 @@ mod tests {
                     "{{#agent_others}}",
                 ],
             ),
-            (&PROMPT_TASK_NOTE_REDO, vec!["{{reason}}"]),
+            (
+                &PROMPT_TASK_NOTES,
+                vec![
+                    "{{#retry}}",
+                    "{{#restart_session}}",
+                    "{{#restart_fresh}}",
+                    "{{#resume}}",
+                    "{{#redo}}",
+                    "{{#redo_no_reason}}",
+                    "{{reason}}",
+                ],
+            ),
             (
                 &PROMPT_TASK_RECEIPT_INSTRUCT,
-                vec!["{{position}}", "{{title}}"],
+                vec![
+                    "{{#ok}}",
+                    "{{#missing}}",
+                    "{{#failed}}",
+                    "{{position}}",
+                    "{{title}}",
+                    "{{step}}",
+                    "{{steps}}",
+                    "{{reason}}",
+                ],
             ),
             (
-                &PROMPT_TASK_RECEIPT_INSTRUCT_MISSING,
-                vec!["{{step}}", "{{steps}}"],
+                &PROMPT_TASK_CHOICE_VALUES,
+                vec!["\"approve\"", "\"text:<你的回答>\""],
             ),
             (
-                &PROMPT_TASK_RECEIPT_INSTRUCT_FAILED,
-                vec!["{{position}}", "{{title}}", "{{reason}}"],
+                &PROMPT_TASK_REASONS,
+                vec![
+                    "{{#project_locked}}",
+                    "{{#project_open}}",
+                    "{{id}}",
+                    "{{name}}",
+                ],
+            ),
+            // 说明块里按情形二选一的几份：两种措辞住在同一份里，靠片段标记裁。
+            (
+                &PROMPT_TASK_TALK_HOW_TO_ANSWER,
+                vec!["{{#tool}}", "{{#text}}"],
+            ),
+            (&PROMPT_TASK_TALK_PLAN_STEP, vec!["{{#tool}}", "{{#text}}"]),
+            (&PROMPT_TASK_TALK_ASKED, vec!["{{#tool}}", "{{#text}}"]),
+            (
+                &PROMPT_TASK_TALK_EXECUTORS,
+                vec!["{{#unified}}", "{{#per_step}}", "{{default}}"],
             ),
             (&PROMPT_TASK_RULE_INSTRUCT, vec!["{{#can_hear}}"]),
             (

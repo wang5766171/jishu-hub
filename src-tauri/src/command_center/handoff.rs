@@ -110,6 +110,7 @@ impl CommandCenterService {
         if current.agent_id != agent_id || !current.handoff_pending {
             return None;
         }
+        // 措辞在话术文件里（`task-notes` 的换人重做两句）。
         Some(
             match current
                 .reason
@@ -117,13 +118,10 @@ impl CommandCenterService {
                 .map(str::trim)
                 .filter(|r| !r.is_empty())
             {
-                // 措辞在话术文件里（`task-note-redo` / `task-note-redo-no-reason`）。
-                Some(reason) => super::prompt_render::render(
-                    &crate::agent::internal_prompts::PROMPT_TASK_NOTE_REDO,
-                    &[],
-                    &[("reason", reason)],
-                ),
-                None => crate::agent::internal_prompts::PROMPT_TASK_NOTE_REDO_NO_REASON.body(),
+                Some(reason) => {
+                    super::prompts::note_seg_with(super::prompts::NoteKind::Redo, reason)
+                }
+                None => super::prompts::note_seg(super::prompts::NoteKind::RedoNoReason),
             },
         )
     }

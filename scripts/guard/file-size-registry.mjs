@@ -72,7 +72,6 @@ export const FILE_SIZE_REGISTRY = [
   {"file": "src-tauri/src/agent_runtime_init.rs", "lines": 1160, "kind": "产品", "duty": "pi 运行时按需初始化：zip 安装重试、版本记录、spawn 门、运行时换装", "verdict": "不拆", "reason": "单一初始化域；INIT_IN_PROGRESS / SPAWN_GATE / RUNTIME_SWAPPING 状态门相互咬合，边界问不过", "plan": ""},
   {"file": "src-tauri/src/cli/commands/memo.rs", "lines": 1150, "kind": "产品", "duty": "jishu-cli memo 子命令：层解析、内容来源、增删改查与校验", "verdict": "不拆", "reason": "同 cli/commands/plugins.rs：子命令一函数的 CLI 分派结构，同一域", "plan": ""},
   {"file": "src-tauri/src/extension_deploy.rs", "lines": 1145, "kind": "产品", "duty": "内置 pi 扩展部署/注册/状态同步（启动幂等）", "verdict": "不拆", "reason": "单一部署域（自带自 task_plan.rs 拆出的处置说明）；职责问不过", "plan": ""},
-  {"file": "src-tauri/src/command_center/prompts.rs", "lines": 1143, "kind": "产品", "duty": "分派者/执行者提示词模板 + JSON 提取容错 + 方案校验", "verdict": "不拆", "reason": "提示词与解析互为表里（同一「分派者协议」域），拆开两处容易对不齐；职责问不过", "plan": ""},
   {"file": "src-tauri/src/agent/mod.rs", "lines": 1121, "kind": "产品", "duty": "agent 域入口：AgentRegistry（探测/健康/安装登记）+ 能力面类型词汇 + 子模块声明", "verdict": "不拆", "reason": "域入口 + 注册表（架构上入口文件保持注册表与状态）；能力面枚举与注册表返回类型同域耦合；职责问勉强过但收益问不足", "plan": ""},
   {"file": "src-tauri/src/command_center/tests/support.rs", "lines": 1121, "kind": "测试", "duty": "测试基建：FakeLauncher / FakeClock / Harness 与异步驱动", "verdict": "不拆", "reason": "本身是测试共享支撑模块，再拆会碎", "plan": ""},
   {"file": "src-tauri/src/memory_files/tests.rs", "lines": 1090, "kind": "测试", "duty": "分层记忆文件仓单测（自 memory_files.rs 纯移动而来）", "verdict": "不拆", "reason": "测试文件默认不拆", "plan": ""},

@@ -3127,34 +3127,72 @@ fn a_task_with_a_plan_has_no_plan_materials_in_its_talk_block() {
 }
 
 #[test]
-fn the_five_talk_prompts_are_registered_at_version_2() {
+fn the_talk_prompts_are_registered_and_each_variant_pair_shares_one_file() {
     use crate::agent::internal_prompts::{
-        prompt_body, PROMPT_TASK_TALK_ASKED, PROMPT_TASK_TALK_ASKED_TOOL,
-        PROMPT_TASK_TALK_PLAN_STEP, PROMPT_TASK_TALK_PLAN_STEP_TOOL, PROMPT_TASK_TALK_START,
+        prompt_body, PROMPT_TASK_TALK_ASKED, PROMPT_TASK_TALK_EXECUTORS,
+        PROMPT_TASK_TALK_HOW_TO_ANSWER, PROMPT_TASK_TALK_PLAN_STEP, PROMPT_TASK_TALK_START,
     };
-    for (prompt, id) in [
-        (&PROMPT_TASK_TALK_START, "task-talk-start"),
-        (&PROMPT_TASK_TALK_PLAN_STEP, "task-talk-plan-step-text"),
-        (&PROMPT_TASK_TALK_PLAN_STEP_TOOL, "task-talk-plan-step-tool"),
-        (&PROMPT_TASK_TALK_ASKED, "task-talk-asked-text"),
-        (&PROMPT_TASK_TALK_ASKED_TOOL, "task-talk-asked-tool"),
+    for (prompt, id, version) in [
+        (&PROMPT_TASK_TALK_START, "task-talk-start", 2),
+        (&PROMPT_TASK_TALK_PLAN_STEP, "task-talk-plan-step", 1),
+        (&PROMPT_TASK_TALK_ASKED, "task-talk-asked", 1),
+        (
+            &PROMPT_TASK_TALK_HOW_TO_ANSWER,
+            "task-talk-how-to-answer",
+            2,
+        ),
+        (&PROMPT_TASK_TALK_EXECUTORS, "task-talk-executors", 1),
     ] {
-        assert_eq!(prompt.version, 2, "{id} 的版本号");
+        assert_eq!(prompt.version, version, "{id} 的版本号");
         assert_eq!(prompt.id, id);
         assert!(prompt_body(id).is_some(), "{id} 登记在册");
     }
-    // 新占位符真的在话术里、新要求也在。
+    // 两种交动作的措辞、统一 / 分步指定的措辞，各自住在同一份话术里（片段标记裁），不再各登记一份。
+    for (id, tool_name, text_name) in [
+        ("task-talk-plan-step", "tool", "text"),
+        ("task-talk-asked", "tool", "text"),
+        ("task-talk-how-to-answer", "tool", "text"),
+        ("task-talk-executors", "unified", "per_step"),
+    ] {
+        let body = prompt_body(id).unwrap();
+        assert!(
+            body.contains(&format!("{{{{#{tool_name}}}}}"))
+                && body.contains(&format!("{{{{/{tool_name}}}}}")),
+            "{id} 缺 {tool_name} 片段：{body}"
+        );
+        assert!(
+            body.contains(&format!("{{{{#{text_name}}}}}"))
+                && body.contains(&format!("{{{{/{text_name}}}}}")),
+            "{id} 缺 {text_name} 片段：{body}"
+        );
+    }
+    for retired in [
+        "task-talk-plan-step-text",
+        "task-talk-plan-step-tool",
+        "task-talk-asked-text",
+        "task-talk-asked-tool",
+        "task-talk-how-to-answer-tool",
+        "task-talk-executors-unified",
+        "task-talk-executors-per-step",
+    ] {
+        assert!(
+            prompt_body(retired).is_none(),
+            "{retired} 已并进同一份话术，不该再单独登记"
+        );
+    }
+    // 占位符真的在话术里、要求也在。
     let start = prompt_body("task-talk-start").unwrap();
     assert!(start.contains("{{plan_brief}}"), "{start}");
     assert!(start.contains("{{plan_step}}") && start.contains("{{after_answer_step}}"));
     assert!(start.contains("不交动作"), "{start}");
-    let plan_step_tool = prompt_body("task-talk-plan-step-tool").unwrap();
+    let plan_step = prompt_body("task-talk-plan-step").unwrap();
     assert!(
-        plan_step_tool.contains("title") && plan_step_tool.contains("steps"),
-        "{plan_step_tool}"
+        plan_step.contains("title") && plan_step.contains("steps"),
+        "{plan_step}"
     );
-    let asked_text = prompt_body("task-talk-asked-text").unwrap();
-    assert!(asked_text.contains("回复最后的动作块文字"), "{asked_text}");
+    let asked = prompt_body("task-talk-asked").unwrap();
+    assert!(asked.contains("回复最后的动作块文字"), "{asked}");
+    assert!(asked.contains("一次 jishu_action 调用"), "{asked}");
 }
 
 #[tokio::test]

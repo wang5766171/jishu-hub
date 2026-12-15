@@ -738,3 +738,96 @@ fn shared_rule_sentences_live_in_one_prompt_file_only() {
         "{handle}"
     );
 }
+
+/// 同族话术并成一份之后，六种步骤附注和三种补话回执逐字不变（对照是并之前各自文件里的那一句）；
+/// 成对的变体也不再各自登记。
+#[test]
+fn notes_and_receipts_read_exactly_as_before_the_merge() {
+    use crate::command_center::prompts::{
+        instruct_receipt, note_seg, note_seg_with, InstructReceipt, NoteKind,
+    };
+    for (kind, before) in [
+        (
+            NoteKind::Retry,
+            "上一次发送没有成功启动，这是一次自动重试。请照常执行本步骤。",
+        ),
+        (
+            NoteKind::RestartSession,
+            "上一轮执行被应用重启打断，这一轮是自动重试：接着这个会话做。先确认你已经做到哪一步（已经完成的部分不要重做），再把本步骤做完。",
+        ),
+        (
+            NoteKind::RestartFresh,
+            "上一轮执行被应用重启打断，原来的会话接不上了，这一轮是自动重试：从头把本步骤做完。先看一眼现场，已经落盘的部分不要重做。",
+        ),
+        (
+            NoteKind::Resume,
+            "上一轮执行没有做完就停了，这一轮是重新执行：接着这个会话做。先确认你已经做到哪一步（已经完成的部分不要重做），再把本步骤做完。",
+        ),
+        (
+            NoteKind::RedoNoReason,
+            "用户把这一步改由你重做。先看随这条指令附上的接力说明，了解上一位执行者做到哪了，接着往下做。",
+        ),
+    ] {
+        assert_eq!(note_seg(kind), before, "{kind:?}");
+    }
+    assert_eq!(
+        note_seg_with(NoteKind::Redo, "登录页没做"),
+        "用户对上一次执行不满意（登录页没做），这一步改由你重做。先看随这条指令附上的接力说明，了解上一位执行者做到哪了，再把它没做好的地方改对。"
+    );
+    for (kind, fills, before) in [
+        (
+            InstructReceipt::Ok,
+            vec![("position", "2"), ("title", "写登录接口")],
+            "第 2 步「写登录接口」的执行者已收到这句话，会带着它接着做。",
+        ),
+        (
+            InstructReceipt::Missing,
+            vec![("step", "9"), ("steps", "第 1 步「甲」、第 2 步「乙」")],
+            "这个任务里没有第 9 步。它现在有：第 1 步「甲」、第 2 步「乙」。",
+        ),
+        (
+            InstructReceipt::Failed,
+            vec![
+                ("position", "2"),
+                ("title", "写登录接口"),
+                ("reason", "引擎没起来"),
+            ],
+            "第 2 步「写登录接口」的执行者没收到这句话：引擎没起来",
+        ),
+    ] {
+        assert_eq!(instruct_receipt(kind, &fills), before, "{kind:?}");
+    }
+    // 并进去的那些不再各自登记（不许再抄回去成第二份）。
+    for retired in [
+        "task-note-retry",
+        "task-note-restart-session",
+        "task-note-restart-fresh",
+        "task-note-resume",
+        "task-note-redo",
+        "task-note-redo-no-reason",
+        "task-receipt-instruct-missing",
+        "task-receipt-instruct-failed",
+        "task-completion-text",
+        "task-completion-tool",
+        "task-reminder-text",
+        "task-reminder-tool",
+    ] {
+        assert!(
+            crate::agent::internal_prompts::prompt_body(retired).is_none(),
+            "{retired} 已并进同一份话术，不该再单独登记"
+        );
+    }
+}
+
+/// 有意改话术的时候用它把对照夹具整体重写一遍（改完逐份看 diff）；平时不跑。
+/// `cargo test --manifest-path src-tauri/Cargo.toml --lib rewrite_snapshot_fixtures -- --ignored`
+#[test]
+#[ignore]
+fn rewrite_snapshot_fixtures() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/command_center/tests/fixtures/task-prompts");
+    for (name, text) in cases() {
+        std::fs::write(dir.join(format!("{name}.txt")), text)
+            .unwrap_or_else(|e| panic!("写夹具 {name}.txt 失败：{e}"));
+    }
+}

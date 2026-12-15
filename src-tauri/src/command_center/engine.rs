@@ -33,7 +33,6 @@ use super::launcher::{AskTurn, Role};
 use super::model::*;
 use super::prompts::{self, Verdict, VerdictKind};
 use super::service::{CommandCenterService, Continuation};
-use crate::agent::internal_prompts;
 
 /// 一步最多发起 3 次（首次 + 2 次自动重试）。
 pub(crate) const MAX_ATTEMPTS: u32 = 3;
@@ -44,12 +43,13 @@ const RETRY_DELAYS_MS: [u64; 2] = [10_000, 30_000];
 /// 最近进展时刻落库的最小间隔（毫秒）：不必每个事件都写库。
 const PROGRESS_PERSIST_INTERVAL_MS: i64 = 30_000;
 
-// 步骤指令附注的措辞都在话术文件里（`task-note-*`，登记见 `agent::internal_prompts`）：
-// 自动重试、应用重启后的自动重试（接回原会话 / 从头做）、重新执行。
+// 步骤指令附注的措辞都在话术文件里（`task-notes`，登记见 `agent::internal_prompts`，六种情形各一个
+// 裁剪片段）：自动重试、应用重启后的自动重试（接回原会话 / 从头做）、重新执行。取料统一走
+// `prompts::note_seg`，这里只决定是哪一种。
 
 /// 发送失败后的自动重试附注。
 fn retry_note() -> String {
-    internal_prompts::PROMPT_TASK_NOTE_RETRY.body()
+    super::prompts::note_seg(super::prompts::NoteKind::Retry)
 }
 
 /// 应用重启后自动重新执行的一轮附的说明（v0.10.0 一页纸批注第 7 条，用户：「改成自动重试」）。
@@ -57,17 +57,18 @@ fn retry_note() -> String {
 /// 引擎不替它猜。步骤还没有会话号（重启发生在这一轮刚发出、会话号还没记下来的时候）用另一句：
 /// 这一轮会开新会话，执行者看不到上一轮——让它从头做，先看现场。
 pub(super) fn restart_note(step: &Step) -> String {
-    match resumable_session(step) {
-        Some(_) => internal_prompts::PROMPT_TASK_NOTE_RESTART_SESSION.body(),
-        None => internal_prompts::PROMPT_TASK_NOTE_RESTART_FRESH.body(),
-    }
+    super::prompts::note_seg(if resumable_session(step).is_some() {
+        super::prompts::NoteKind::RestartSession
+    } else {
+        super::prompts::NoteKind::RestartFresh
+    })
 }
 
 /// 重试 / 重新执行一个已经有会话的步骤附的说明（v0.10.0 装包后第七轮反馈第 5 条：执行者的引擎
 /// 中途被结束，重试要接回原来的会话）。步骤有会话号又被重新发起，说明它上一轮在这个会话里
 /// 没做完——接着做，别从头来。
 fn resume_note() -> String {
-    internal_prompts::PROMPT_TASK_NOTE_RESUME.body()
+    super::prompts::note_seg(super::prompts::NoteKind::Resume)
 }
 
 /// 步骤接得上的会话号。空串不算；临时号（`pending-…`）也不算——那是新会话真实会话号到手前
