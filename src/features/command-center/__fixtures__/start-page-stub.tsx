@@ -113,6 +113,8 @@ export function StartPageStub({ adapter, leading, pendingTitle }: { adapter: Sta
           ))}
         </div>
       )}
+      {/* 和真输入框一致：那枚胶囊后面紧跟的一颗（指挥台发起页的「执行设置」）；没有就不画。 */}
+      {adapter.afterChip}
       <button type="submit" aria-label={START_SEND_NAME} disabled={!hasContent || blocked}>
         {START_SEND_NAME}
       </button>

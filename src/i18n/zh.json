@@ -2617,7 +2617,15 @@
       "placeholder": "例如：给登录页加验证码，并补上测试",
       "noAgent": "还没有能用于任务的智能体：先在设置里安装或启用一个。",
       "needGoal": "先写一句要做什么，再发起任务。",
-      "notReady": "还在准备发起任务要用的智能体和模型，稍等一下再发。"
+      "notReady": "还在准备发起任务要用的智能体和模型，稍等一下再发。",
+      "executionSettings": "执行设置",
+      "executionSettingsHint": "这一次任务怎么执行：执行者方式、执行者、方案出来后要不要直接开始执行",
+      "summaryPerStep": "分步",
+      "summaryAutoRun": "直接执行",
+      "scopeAny": "不限项目",
+      "scopeCount": "{{count}} 个项目",
+      "scopeSearch": "搜索项目",
+      "scopeNoMatch": "没有对得上的项目"
     },
     "detail": {
       "settings": "任务设置",

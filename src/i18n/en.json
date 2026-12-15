@@ -2628,7 +2628,15 @@
       "placeholder": "e.g. Add a captcha to the login page, with tests",
       "noAgent": "No agent can run tasks yet: install or enable one in Settings first.",
       "needGoal": "Write a sentence about what to do before starting a task.",
-      "notReady": "Still getting the agents and models ready for starting a task. Try again in a moment."
+      "notReady": "Still getting the agents and models ready for starting a task. Try again in a moment.",
+      "executionSettings": "Execution settings",
+      "executionSettingsHint": "How this task runs: executor mode, executor, and whether it starts right after the plan",
+      "summaryPerStep": "per step",
+      "summaryAutoRun": "auto-run",
+      "scopeAny": "Any project",
+      "scopeCount": "{{count}} projects",
+      "scopeSearch": "Search projects",
+      "scopeNoMatch": "No matching project"
     },
     "detail": {
       "settings": "Task settings",

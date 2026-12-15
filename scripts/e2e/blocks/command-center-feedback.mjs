@@ -160,14 +160,15 @@ async function openChatTab(ctx, taskId) {
 export const commandCenterFeedbackCases = [
   {
     id: "FB-1",
-    name: "点「新建任务」落到会话页签的新会话页（什么都不选）；点列表里刚才那个任务回得去；切到看板是新建表单，取消回新会话页",
+    name: "点「新建任务」在哪儿点就留在哪儿：停在看板出来的是新建任务表单、停在会话出来的是发起页（都是什么都不选）；点列表里刚才那个任务回得去；表单上取消回新会话页",
     feature: "新建任务 / 任务列表（可以通过会话直接发起任务）",
-    steps: "进指挥台 → 点列表里第一个任务（看板）→ 点左栏「新建任务」→ 看右栏 → 再点列表里刚才那个任务 → 再点「新建任务」→ 点页签「看板」→ 点「取消」",
-    expect: "点「新建任务」后：落回会话页签、列表里没有选中的行，右栏是常规新会话页（发起页）；点刚才那个任务回到它（列表里它选中）；新会话页 → 切「看板」→ 新建任务表单 → 取消后回到新会话页（会话页签）",
+    steps: "进指挥台 → 点列表里第一个任务（看板）→ 点左栏「新建任务」→ 看右栏（还是看板、是新建表单）→ 再点列表里刚才那个任务 → 再点「新建任务」→ 点「取消」→ 回到会话页签的发起页 → 再点「新建任务」→ 看右栏",
+    expect: "停在看板点「新建任务」：页签不动、列表里没有选中的行，右栏是新建任务表单；点刚才那个任务回到它（列表里它选中）；表单 → 取消后回到新会话页（会话页签）；停在会话页签点「新建任务」：右栏是常规新会话页（发起页）",
     needs: "none",
     // 半路失败时表单可能开着（草稿在页面内存里，只有「取消」和建成功才清）：经界面看一眼，有填的字就点「取消」。
     restore: (ctx) => clearFormDraftViaCancel(ctx),
-    // 判别线：点「新建任务」直接开了表单 / 还停在看板 / 列表里原来那行还高亮 / 点原任务回不去 / 看板页签里不是表单 / 取消表单后不是新会话页 —— 会红
+    // 判别线：停在看板点「新建任务」页签被拨到会话 / 右栏不是表单 / 列表里原来那行还高亮 / 点原任务回不去 / 取消表单后不是新会话页 /
+    // 停在会话页签点「新建任务」出来的不是发起页 —— 会红
     run: async (ctx) => {
       const tasks = await listTasks(ctx);
       if (!tasks.length) ctx.skip("档案里没有任务，没法点");
@@ -177,26 +178,119 @@ export const commandCenterFeedbackCases = [
 
       // 照真人那样直接点左栏的「新建任务」（不经 openCreateForm——它会先绕去会话工作区再回来，
       // 指挥台页重挂载、选中态清零，测的就不是「同一个页面里点了新建再点回去」）。
+      // 在看板上点：留在看板，出来的是新建任务表单。
       await newTaskButton(ctx).click();
-      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
-      await expect(taskDetail(ctx, id)).toHaveCount(0);
-      await expect(taskRow(ctx, id)).not.toHaveAttribute("data-selected", "true");
+      await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
       await expect(ctx.page.locator('[data-task-view="board"]')).toHaveCount(0);
-      await ctx.shot("FB1-新建任务落到新会话页");
+      await expect(startPage(ctx)).toHaveCount(0);
+      await expect(taskRow(ctx, id)).not.toHaveAttribute("data-selected", "true");
+      await ctx.shot("FB1-看板上点新建任务是表单");
       await taskRow(ctx, id).click();
-      await expect(startPage(ctx)).toHaveCount(0, { timeout: 5000 });
+      await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
       await expect(taskDetail(ctx, id)).toBeVisible({ timeout: 5000 });
       await expect(taskRow(ctx, id)).toHaveAttribute("data-selected", "true");
       await ctx.shot("FB1-点原任务后回到它");
 
       await newTaskButton(ctx).click();
-      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
-      await openFormFromStarter(ctx);
-      await ctx.shot("FB1-切到看板是新建表单");
+      await expect(ctx.page.locator("#command-center-create-goal")).toBeVisible({ timeout: 8000 });
       await ccPage(ctx).getByRole("button", { name: /^(取消|Cancel)$/ }).click();
       await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 5000 });
       await expect(startPage(ctx)).toBeVisible({ timeout: 5000 });
-      return { 任务: id.slice(0, 8), 点新建任务后: "会话页签的新会话页，什么都不选", 点原任务后: "回到它", 看板页签: "新建任务表单；取消回新会话页" };
+
+      // 停在会话页签点「新建任务」：还是发起页（页签不动）。
+      await newTaskButton(ctx).click();
+      await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
+      await expect(ctx.page.locator('[data-task-view="board"]')).toHaveCount(0);
+      return { 任务: id.slice(0, 8), 看板上点新建任务后: "停在看板，新建任务表单，什么都不选", 点原任务后: "回到它", 取消表单后: "回会话页签的新会话页", 会话页签点新建任务后: "发起页" };
+    },
+  },
+  {
+    id: "FB-29",
+    name: "发起页的「执行设置」和项目范围多选：审批方式右边一枚「执行设置」，里面是执行者方式 / 执行者 / 方案出来后直接开始执行；项目范围能勾几个、能搜索",
+    feature: "发起页 / 会话模式对齐看板（执行设置 + 项目范围多选）",
+    steps: "进指挥台（默认落会话页）→ 点左栏「新建任务」（停在会话页签就是发起页）→ 看输入框下面那一行胶囊的次序 → 点「执行设置」看里面三样 → 点「分步指定执行者」看按钮上的字、看「直接开始执行」→ 切回「统一执行者」→ 点底行的项目范围：勾两个、搜一个 → 选「不限项目」清空",
+    expect: "胶囊的次序是 审批方式 → 执行设置，没动过时写「执行设置」；点开有执行者方式（默认统一执行者）、执行者（智能体 + 模型）、「方案出来后直接开始执行」；选了分步：按钮上写「执行设置 · 分步」，「直接开始执行」灰着、下面写明原因；项目范围：勾两个底行写「2 个项目」、两个都打着勾，搜索后只剩对得上的，点「不限项目」清空",
+    needs: "none",
+    restore: async (ctx) => {
+      const chip = ctx.page.locator("[data-execution-settings-chip]");
+      if (await chip.count()) {
+        await ctx.page.keyboard.press("Escape").catch(() => {});
+        if ((await chip.getAttribute("data-executor-mode")) === "per_step") {
+          await chip.click();
+          await ctx.page.locator('[data-execution-settings-popover] [data-executor-mode="unified"]').click().catch(() => {});
+          await ctx.page.keyboard.press("Escape").catch(() => {});
+        }
+      }
+      await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
+    },
+    // 判别线：没有「执行设置」/ 它不在审批方式右边 / 点开缺哪一样 / 选了分步按钮上的字没变、「直接开始执行」还能勾 /
+    // 项目范围点一个就收起（选不了第二个）/ 底行不写几个 / 搜索不筛 / 「不限项目」清不掉 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openCommand(ctx);
+      // 进来时最近有动静的任务会自动选中：停在会话页签点「新建任务」，发起页就出来了（什么都不选）。
+      await newTaskButton(ctx).click();
+      await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
+      await expect.poll(async () => (await page.locator("[data-execution-settings-chip]").count()), { timeout: 10000 }).toBe(1);
+      const chip = page.locator("[data-execution-settings-chip]");
+      const tier = page.locator("[data-access-mode-status]");
+      const tierBox = await tier.boundingBox();
+      const chipBox = await chip.boundingBox();
+      if (!tierBox || !chipBox || chipBox.x < tierBox.x + tierBox.width - 1 || Math.abs(chipBox.y - tierBox.y) > 2) {
+        throw new Error(`「执行设置」没有排在审批方式右边同一行：审批方式 x=${tierBox?.x} y=${tierBox?.y}，执行设置 x=${chipBox?.x} y=${chipBox?.y}`);
+      }
+      const idle = (await chip.textContent())?.trim();
+      if (idle !== "执行设置") throw new Error(`没动过时按钮上写的是「${idle}」（应是 执行设置）`);
+      await chip.click();
+      const popover = page.locator("[data-execution-settings-popover]");
+      await expect(popover).toBeVisible({ timeout: 5000 });
+      await expect(popover.getByRole("radiogroup", { name: "执行者方式" })).toBeVisible();
+      await expect(popover.locator('[role="radio"][aria-checked="true"][data-executor-mode="unified"]')).toHaveCount(1);
+      await expect(popover.locator("[data-role-picker='executor']")).toHaveCount(1);
+      const auto = popover.getByRole("checkbox", { name: /方案出来后直接开始执行/ });
+      await expect(auto).toBeEnabled();
+      await expect(auto).not.toBeChecked();
+      await ctx.shot("FB29-执行设置");
+      await popover.locator('[data-executor-mode="per_step"]').click();
+      await expect(chip).toHaveText(/执行设置 · 分步/);
+      await expect(auto).toBeDisabled();
+      await expect(popover.locator("[data-start-auto-run-off]")).toContainText(/分步指定的任务要先为每一步选执行者/);
+      await ctx.shot("FB29-执行设置-分步");
+      await popover.locator('[data-executor-mode="unified"]').click();
+      await expect(chip).toHaveText(/^执行设置$/);
+      await page.keyboard.press("Escape");
+      await expect(popover).toBeHidden({ timeout: 5000 });
+
+      // 项目范围：可多选、能搜索、「不限项目」清空
+      const scope = page.locator("[data-picker='scope']");
+      const scopeLabel = page.locator("[data-command-center-start] [data-composer-footer-item='scope']");
+      await expect(scopeLabel).toContainText("不限项目");
+      await scope.click();
+      const list = page.locator("[data-scope-popover]");
+      await expect(list).toBeVisible({ timeout: 5000 });
+      const options = list.locator("[role='option']");
+      // 项目清单可能还在读：等到有东西再数（发起页「能发」只看智能体和模型到没到，不看项目）
+      await expect.poll(async () => (await options.count()), { timeout: 15000 }).toBeGreaterThan(1);
+      const count = await options.count();
+      if (count < 4) ctx.skip(`项目清单只有 ${count - 1} 个项目，不够勾两个`);
+      await options.nth(1).click();
+      // 点一个不收起：弹层还在，才谈得上选第二个
+      await expect(list).toBeVisible({ timeout: 3000 });
+      await options.nth(2).click();
+      await expect(scopeLabel).toContainText("2 个项目");
+      const picked = (await scope.getAttribute("data-value")) ?? "";
+      if (picked.split("|").filter(Boolean).length !== 2) throw new Error(`选了两个，记录的却是「${picked}」`);
+      await expect(list.locator("[role='option'][aria-selected='true']")).toHaveCount(2);
+      await ctx.shot("FB29-项目范围-选了两个");
+      // 搜索：填一个几乎对不上任何项目的词，清单只剩「不限项目」
+      await list.locator("[data-scope-search]").fill("zz-no-such-project-zz");
+      await expect.poll(async () => (await options.count()), { timeout: 5000 }).toBe(1);
+      await list.locator("[data-scope-search]").fill("");
+      await options.filter({ hasText: "不限项目" }).first().click();
+      await expect(list).toBeHidden({ timeout: 5000 });
+      await expect(scopeLabel).toContainText("不限项目");
+      if ((await scope.getAttribute("data-value")) !== "") throw new Error("点了「不限项目」没有清空");
+      return { 次序: "审批方式 → 执行设置", 没动过: idle, 分步时: "执行设置 · 分步；直接开始执行灰着", 项目范围: `勾了两个（清单 ${count - 1} 个项目）；搜索、清空都对` };
     },
   },
   {

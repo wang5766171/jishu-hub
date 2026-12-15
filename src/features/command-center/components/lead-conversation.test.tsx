@@ -166,11 +166,20 @@ describe("会话页签", () => {
     for (const dictionary of [zh, en]) {
       const keys = keysOf(dictionary);
       expect(keys.filter((key) => key.includes("skipAcceptance"))).toEqual([]);
+      // 发起页这一组的全部键：v0.10.1 需求4 批次08 加了「执行设置」和项目范围多选的八个
       expect(keys.filter((key) => /commandCenter\.start\./.test(key)).sort()).toEqual([
+        "commandCenter.start.executionSettings",
+        "commandCenter.start.executionSettingsHint",
         "commandCenter.start.needGoal",
         "commandCenter.start.noAgent",
         "commandCenter.start.notReady",
         "commandCenter.start.placeholder",
+        "commandCenter.start.scopeAny",
+        "commandCenter.start.scopeCount",
+        "commandCenter.start.scopeNoMatch",
+        "commandCenter.start.scopeSearch",
+        "commandCenter.start.summaryAutoRun",
+        "commandCenter.start.summaryPerStep",
         "commandCenter.start.title",
       ]);
     }

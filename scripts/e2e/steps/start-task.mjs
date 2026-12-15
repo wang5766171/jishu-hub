@@ -40,16 +40,36 @@ async function ensureStarterUsesFlash(ctx) {
 }
 
 /**
+ * 在发起页的「执行设置」里选「分步指定执行者」（审批方式右边那枚胶囊）。
+ * 选完按钮上带「分步」，「方案出来后直接开始执行」灰着；弹层按 Esc 收起。
+ */
+async function pickPerStepOnStarter(ctx) {
+  const chip = starter(ctx).locator("[data-execution-settings-chip]");
+  await expect(chip).toBeVisible({ timeout: 10000 });
+  await chip.click();
+  // 弹层画在页面顶层的传送门里，不在发起页自己的范围里
+  const popover = ctx.page.locator("[data-execution-settings-popover]");
+  await expect(popover).toBeVisible({ timeout: 5000 });
+  await popover.locator('[data-executor-mode="per_step"]').click();
+  await expect(chip).toHaveText(/分步/, { timeout: 5000 });
+  await expect(popover.getByRole("checkbox", { name: /方案出来后直接开始执行/ })).toBeDisabled();
+  await ctx.page.keyboard.press("Escape");
+  await expect(popover).toBeHidden({ timeout: 5000 });
+}
+
+/**
  * 在会话里一句话发起任务（真人路径：左栏「新建任务」→ 新会话页的输入框里打字 → 回车）。返回新任务。
  * 打字之前先把发起页的分派模型换成 flash（测试一律用 flash）；刚建完顺手核对会话上方没有飘着的按钮。
  * 建完把任务号记在 `ctx.state.sfTaskId`（等主智能体回答的功能脚本用它盯着这一轮有没有正常收场）。
+ * `picks.perStep`：打字之前先在「执行设置」里选「分步指定执行者」。
  */
-export async function startFromConversation(ctx, goal) {
+export async function startFromConversation(ctx, goal, { perStep = false } = {}) {
   await openCommand(ctx);
   const before = new Set((await listTasks(ctx)).map((t) => t.id));
   await newTaskButton(ctx).click();
   await expect(startPage(ctx)).toBeVisible({ timeout: 8000 });
   await ensureStarterUsesFlash(ctx);
+  if (perStep) await pickPerStepOnStarter(ctx);
   const input = starterInput(ctx);
   await expect(input).toBeEditable({ timeout: 15000 });
   await input.fill(goal);

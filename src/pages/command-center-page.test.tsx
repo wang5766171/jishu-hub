@@ -195,20 +195,21 @@ describe("CommandCenterPage", () => {
     expect(screen.queryByText(/给登录页加图形验证码\s+并补上测试/)).toBeNull();
   });
 
-  it("在看板上点「新建任务」：落回会话页签、什么都不选，新会话页出来；点列表里的任务回去，停在会话页签", async () => {
+  it("在看板上点「新建任务」：停在看板、什么都不选，出来的是新建任务表单（在哪儿点的新建就留在哪儿）；表单上「取消」回新会话页；点列表里的任务回去，停在会话页签", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": makeDetail() } });
     renderPage();
     await showBoard("task-1");
+    // v0.10.1 需求4 批次08（用户 2026-12-15 晚：「在看板页面，点击新建任务进的是会话页面，这个改成一致逻辑吧，
+    // 在看板新建就进看板」）：以前一律切到会话页签。
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
-    expect(getViewMode()).toBe("chat");
-    expect(screen.getByRole("button", { name: /给登录页加验证码/ })).not.toHaveAttribute("data-selected", "true");
-    // 切到看板页签是新建表单；取消回新会话页。
-    await showBoardWithoutTask();
     expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    expect(getViewMode()).toBe("board");
+    expect(screen.getByRole("button", { name: /给登录页加验证码/ })).not.toHaveAttribute("data-selected", "true");
+    // 表单上的「取消」：回会话页签的新会话页。
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
-    // 点列表里的任务回去：停在会话页签（「新建任务」把页签切到了会话）。
+    expect(getViewMode()).toBe("chat");
+    // 点列表里的任务回去：停在会话页签（「取消」把页签切到了会话）。
     fireEvent.click(screen.getByRole("button", { name: /给登录页加验证码/ }));
     await waitFor(() => expect(document.querySelector('[data-task-view="chat"][data-task-id="task-1"]')).not.toBeNull());
     expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull();
@@ -368,7 +369,7 @@ describe("CommandCenterPage", () => {
     expect(project).toHaveAttribute("title", "D:\\work\\jishu-hub");
   });
 
-  it("点「新建任务」：落回会话页签的新会话页、什么都不选；再点列表里刚才那个任务回得去（v0.10.0 公司实测反馈第 5 条 + 装包后第七轮反馈第 1 条）", async () => {
+  it("点「新建任务」：什么都不选，页签不动（停在看板就是新建表单）；再点列表里刚才那个任务回得去（v0.10.0 公司实测反馈第 5 条 + 装包后第七轮反馈第 1 条 + v0.10.1 需求4 批次08）", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": makeDetail() } });
     renderPage();
     const row = await screen.findByRole("button", { name: /给登录页加验证码/ });
@@ -377,16 +378,17 @@ describe("CommandCenterPage", () => {
     expect(await screen.findByText(/给登录页加图形验证码\s+并补上测试/)).toBeInTheDocument();
     expect(row).toHaveAttribute("data-selected", "true");
 
-    // 点「新建任务」：什么都不选（列表里没有高亮的行），页签落回会话、右栏换成新会话页；原任务的详情不在。
+    // 点「新建任务」：什么都不选（列表里没有高亮的行），页签不动（还在看板，v0.10.1 需求4 批次08）——
+    // 右栏换成新建任务表单；原任务的详情不在。
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
-    expect(getViewMode()).toBe("chat");
+    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    expect(getViewMode()).toBe("board");
     expect(screen.queryByText(/给登录页加图形验证码\s+并补上测试/)).toBeNull();
     expect(row).not.toHaveAttribute("data-selected", "true");
 
     // 看板页签里是新建任务表单，同样没有选中任务。
     await showBoardWithoutTask();
-    expect(await screen.findByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "要做成什么" })).toBeInTheDocument();
     expect(row).not.toHaveAttribute("data-selected", "true");
 
     // 再点刚才那个任务：表单收起、回到它的详情（还是刚才那个任务，页签不动：留在看板）。
@@ -396,10 +398,10 @@ describe("CommandCenterPage", () => {
     expect(row).toHaveAttribute("data-selected", "true");
 
     // 表单上的「取消」（从看板页签进的表单）：回新会话页，还是什么都不选。
+    // （点「新建任务」时停在看板：出来的是表单，页签不动。）
     fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-    await screen.findByRole("textbox", { name: START_INPUT_NAME });
-    await showBoardWithoutTask();
     await screen.findByRole("textbox", { name: "要做成什么" });
+    expect(getViewMode()).toBe("board");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "要做成什么" })).toBeNull());
     expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();

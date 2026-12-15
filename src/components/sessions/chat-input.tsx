@@ -275,6 +275,8 @@ interface ChatInputProps {
   /** 这个胶囊里的图标（「+」右边那个）。缺省是钥匙（工具权限）；换一个含义的选择器可以换图标
    *  （v0.10.0 需求2 装包后第八轮反馈第 3 条：指挥台发起页在这个位置选审批方式）。 */
   accessModeIcon?: ReactNode;
+  /** 紧跟在那个胶囊后面再画的一颗（v0.10.1 需求4 批次08：指挥台发起页的「执行设置」）。缺省不画。 */
+  afterAccessChip?: ReactNode;
   interactionRequest?: ConversationInteractionRequest | null;
   onInteractionSubmit?: (submission: ConversationInteractionSubmission) => void | Promise<void>;
   /** Called when user clicks "guide" on a staged message during streaming.
@@ -350,6 +352,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   accessModeStatus = "ready",
   onAccessModeChange,
   accessModeIcon,
+  afterAccessChip,
   interactionRequest = null,
   onInteractionSubmit,
   onGuideStaged,
@@ -2526,6 +2529,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                   )}
                 </div>
               )}
+              {/* 紧跟在那枚胶囊后面的一颗（指挥台发起页的「执行设置」）：长相由给的那一边定，这里只管排在它后面 */}
+              {afterAccessChip}
             </div>
           </div>
 

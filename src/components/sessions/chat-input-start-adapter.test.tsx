@@ -449,6 +449,19 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     expect(chip.querySelector("[data-chip-icon='shield']")).not.toBeNull();
     expect(chip.querySelector(".lucide-key-round")).toBeNull();
   });
+
+  it("EC-G6i 那枚胶囊后面还能紧跟一颗（指挥台发起页的「执行设置」）：和它同一行、排在它后面；不给就没有", async () => {
+    await act(async () => {
+      mount({ accessModeLabel: "全托管", accessModeTitle: "审批方式", afterAccessChip: <button type="button" data-after-chip="">执行设置</button> });
+      await settle();
+    });
+    const chip = screen.getByTitle("审批方式");
+    const after = document.querySelector("[data-after-chip]") as HTMLElement;
+    expect(after).not.toBeNull();
+    // 同一行：胶囊自己包着一层定位用的壳，它外面那一行才是这一排
+    expect(after.parentElement).toBe(chip.parentElement?.parentElement);
+    expect(chip.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });
 
 describe("stripToolTokens", () => {

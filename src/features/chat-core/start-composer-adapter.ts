@@ -40,6 +40,11 @@ export interface StartComposerAdapter {
   /** 输入框下面那一行（常规是「项目路径 + 切换」和智能体切换器）。 */
   footer: ReactNode;
   chip: StartComposerChip;
+  /**
+   * 紧跟在那枚胶囊后面的又一颗（v0.10.1 需求4 批次08：指挥台发起页的「执行设置」）。不给就没有；
+   * 长相由给的那一边自己定（和前一颗粒用同一组胶囊类名）。
+   */
+  afterChip?: ReactNode;
   /** 模型选择：常规会写回智能体的全局默认；这里选的只是这一次发起的参数，交给外面。 */
   model: {
     options: ModelPickerOption[];

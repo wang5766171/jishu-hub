@@ -2302,6 +2302,8 @@ export function ChatPage({
               accessModeStatus={startAdapter ? "ready" : accessModeStatus}
               onAccessModeChange={startAdapter?.chip.onChange ?? handleAccessModeChange}
               accessModeIcon={startAdapter?.chip.icon}
+              // 那枚胶囊后面紧跟的一颗（指挥台发起页的「执行设置」）；常规会话没有。
+              afterAccessChip={startAdapter?.afterChip}
               interactionRequest={activeInteraction?.request}
               onInteractionSubmit={handleInteractionSubmit}
               onAbort={async () => {

@@ -32,6 +32,7 @@ import { readCreateTaskDraft } from "@/features/command-center/create-task-draft
 import { COMMAND_CENTER_PLUGIN_ID } from "@/features/session-kernel/plugins/builtin/command-center-plugin";
 import { __resetConfigCacheForTest, setPluginConfigForTest } from "@/features/session-kernel/plugins/config-plane";
 import { makeDetail, makeTask, sampleModelOptions } from "@/features/command-center/__fixtures__/test-data";
+import { pickerTrigger } from "@/features/command-center/__fixtures__/picker-helpers";
 import { TIER_LABEL_KEY } from "@/features/command-center/labels";
 import { getThinkingHandover, resetThinkingHandoverForTests } from "@/features/chat-core/use-thinking-level";
 
@@ -875,6 +876,105 @@ describe("落在哪个页签：默认页签在选中任务那一刻定，只在�
     });
 
     expect(getViewMode()).toBe("board");
+  });
+});
+
+/**
+ * 执行设置 + 项目范围多选（v0.10.1 需求4 批次08：会话模式对齐看板；用户 2026-12-15 晚定的三件事——胶囊放审批方式右边、
+ * 叫「执行设置」、项目范围多选）。经真实页面操作，断言落在发给后端的建任务入参上。
+ */
+describe("执行设置与项目范围多选（会话模式对齐看板）", () => {
+  // 发起成功会记「上次选的」：每个用例从干净的记忆开始，默认值才是内置智能体。
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  const execChip = () => document.querySelector("[data-command-center-start] [data-execution-settings-chip]") as HTMLElement | null;
+  const scopeTrigger = () => document.querySelector("[data-command-center-start] [data-picker='scope']") as HTMLElement;
+  const scopeLabel = () => document.querySelector("[data-command-center-start] [data-composer-footer-item='scope']")?.textContent ?? "";
+
+  it("EX-G1 审批方式右边紧跟一枚「执行设置」，没动过就写「执行设置」；点开是执行者方式、执行者、方案出来后直接开始执行", async () => {
+    backend();
+    renderPage({ agents: ["jishu-self"] });
+    await ready();
+    const tierChip = document.querySelector("[data-command-center-start] [data-chip]") as HTMLElement;
+    expect(execChip()).not.toBeNull();
+    expect(tierChip.compareDocumentPosition(execChip()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(execChip()!.textContent).toBe("执行设置");
+    fireEvent.click(execChip()!);
+    const mode = await screen.findByRole("radiogroup", { name: "执行者方式" });
+    expect(within(mode).getByRole("radio", { name: "统一执行者" })).toHaveAttribute("aria-checked", "true");
+    expect(document.querySelector("[data-role-picker='executor']")).not.toBeNull();
+    expect(screen.getByRole("checkbox", { name: "方案出来后直接开始执行" })).not.toBeChecked();
+  });
+
+  it("EX-G2 选「分步指定执行者」：按钮上写「执行设置 · 分步」，「直接开始执行」勾不了，发起时下发的就是分步", async () => {
+    backend();
+    renderPage({ agents: ["jishu-self"] });
+    await ready();
+    fireEvent.click(execChip()!);
+    const mode = await screen.findByRole("radiogroup", { name: "执行者方式" });
+    fireEvent.click(within(mode).getByRole("radio", { name: "分步指定执行者" }));
+    expect(execChip()!.textContent).toBe("执行设置 · 分步");
+    const auto = screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
+    expect(auto.disabled).toBe(true);
+    expect(document.querySelector("[data-start-auto-run-off]")).not.toBeNull();
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, executorMode: "per_step", autoRun: false });
+    await settle();
+  });
+
+  it("EX-G3 换执行者、勾「直接开始执行」：按钮上带着改过的项，发起时都下发", async () => {
+    backend();
+    renderPage({ agents: ["jishu-self", "claude_code"] });
+    await ready();
+    fireEvent.click(execChip()!);
+    fireEvent.click(pickerTrigger("executor", "agent"));
+    fireEvent.click(await screen.findByRole("option", { name: "Claude Code" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }));
+    expect(execChip()!.textContent).toBe("执行设置 · 直接执行");
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, executorAgentId: "claude_code", autoRun: true });
+    await settle();
+  });
+
+  it("EX-G4 项目范围可多选：勾两个 → 底行写「2 个项目」、入参的 projectScope 是这两个；能搜索", async () => {
+    backend();
+    renderPage({ agents: ["jishu-self"] });
+    await ready();
+    expect(scopeTrigger()).toHaveAttribute("data-value", "");
+    expect(scopeLabel()).toContain("不限项目");
+    fireEvent.click(scopeTrigger());
+    // 多选：点一个不收起，接着点第二个
+    fireEvent.click(await screen.findByRole("option", { name: "alpha" }));
+    fireEvent.click(await screen.findByRole("option", { name: "beta" }));
+    expect(scopeTrigger()).toHaveAttribute("data-value", "D:\\work\\alpha|D:\\work\\beta");
+    expect(scopeLabel()).toContain("2 个项目");
+    // 搜索：只剩对得上的
+    fireEvent.change(document.querySelector("[data-scope-search]") as HTMLElement, { target: { value: "bet" } });
+    expect(screen.queryByRole("option", { name: "alpha" })).toBeNull();
+    expect(screen.getByRole("option", { name: "beta" })).toBeInTheDocument();
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, projectScope: ["D:\\work\\alpha", "D:\\work\\beta"] });
+    await settle();
+  });
+
+  it("EX-G5 选了项目再点「不限项目」：清空（入参的 projectScope 是空的）", async () => {
+    backend();
+    renderPage({ agents: ["jishu-self"] });
+    await ready();
+    fireEvent.click(scopeTrigger());
+    fireEvent.click(await screen.findByRole("option", { name: "alpha" }));
+    expect(scopeLabel()).toContain("1 个项目");
+    fireEvent.click(await screen.findByRole("option", { name: "不限项目" }));
+    expect(scopeTrigger()).toHaveAttribute("data-value", "");
+    await typeAndSend("给登录页加验证码");
+    await waitFor(() => expect(startArgs()).toHaveLength(1));
+    expect(startArgs()[0]).toEqual(DEFAULTS);
+    await settle();
   });
 });
 

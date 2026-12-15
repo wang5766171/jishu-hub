@@ -526,4 +526,56 @@ export const oneTurnCases = [
       };
     },
   },
+  {
+    id: "OT-8",
+    name: "在发起页选「分步指定执行者」一句话发起：建出来的是分步指定的任务，方案出来后会话里的方案卡每一步都带执行者选择",
+    feature: "发起页的「执行设置」· 分步指定执行者（会话模式对齐看板）",
+    steps: "准备一次性项目 → 左栏「新建任务」→ 发起页点「执行设置」选「分步指定执行者」（「方案出来后直接开始执行」灰着）→ 打一句事项明确的话回车 → 等方案落地 → 看会话里的方案卡：每一步后面有执行者选择、选着发起时定的那个执行者 → 取消任务",
+    expect: "建出来的任务是分步指定；任务停在待确认方案（没有直接开始）；方案卡上的步骤数 = 看板上的步骤数，每一步带执行者选择，默认选着发起时的执行者",
+    needs: "model",
+    timeoutMs: 900000,
+    restore: async (ctx) => {
+      try {
+        return await ccRestore(ctx);
+      } finally {
+        ctx.state.otLeadSid = {};
+      }
+    },
+    // 判别线：建出来的任务不是分步指定 / 方案没落地 / 方案卡上有哪一步没有执行者选择 / 哪一步默认选的不是发起时的执行者 —— 会红
+    run: async (ctx) => {
+      await ctx.app.ensureWorkspace();
+      await ensureNotAutoRun(ctx);
+      const [proj] = await prepareProjects(ctx, "e2e-ot8-");
+      const tag = nonce();
+      const goal = `在项目「${proj.name}」里只做一件事：在根目录新建 ot8-${tag}.txt，内容一行 hi。不要创建别的文件。（e2e ${tag}）`;
+      ctx.since = Date.now();
+      const task = await startFromConversation(ctx, goal, { perStep: true });
+      const watched = await watchUntilPlanned(ctx, task.id);
+      if (watched.sawDivider) throw new Error("同一轮出方案期间出现了「正在出方案…」分隔线：卷轴那一轮又来了");
+      await checkLanded(ctx, watched.detail, { shotPrefix: "OT8" });
+      if (watched.detail.task.executor_mode !== "per_step") {
+        throw new Error(`建出来的任务不是分步指定（executor_mode=${watched.detail.task.executor_mode}）`);
+      }
+      // 会话里的方案卡：每一步后面有执行者选择，选着发起时定的那个执行者
+      const latest = latestCard(ctx);
+      const pickers = latest.locator("[data-plan-card-executor-picker]");
+      await expect(pickers).toHaveCount(watched.detail.steps.length, { timeout: 30000 });
+      const shown = (await pickers.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+      const defaults = new Set(shown);
+      if (defaults.size !== 1) throw new Error(`方案卡上各步默认选的执行者不一样：${JSON.stringify(shown)}`);
+      const [only] = defaults;
+      if (!only || /选择|默认执行者$/.test(only) && !/Agent|Code|Claude|Codex|opencode/i.test(only)) {
+        throw new Error(`方案卡上每一步的执行者选择里没有选着一个具体的执行者：「${only}」`);
+      }
+      await ctx.shot(`OT8-方案卡每一步带执行者选择-${tag}`);
+      const before = await finishTask(ctx, task.id);
+      return {
+        执行者方式: watched.detail.task.executor_mode,
+        步骤数: watched.detail.steps.length,
+        每一步的执行者选择: only,
+        状态: "停在待确认方案，没有直接开始",
+        收尾: `${before} → 已取消任务（数据和一次性项目留着）`,
+      };
+    },
+  },
 ];

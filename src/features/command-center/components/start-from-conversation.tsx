@@ -9,36 +9,51 @@
  * （`startAdapter`，见 features/chat-core/start-composer-adapter.ts）：
  * - 智能体、模型 = 分派者与分派模型（底行的智能体切换器、右下的模型菜单；选的只属于这一次发起，不写聊天用的全局默认）；
  * - 「+」右边的胶囊 = 审批方式（这里不选工具权限）；
- * - 底行的「项目」= 项目范围（不限，或者选一个）；
+ * - 底行的「项目」= 项目范围（可多选，和看板表单一样；不选 = 不限）；
  * - 发送 = 按其余默认值建任务，那句话（连同附件、点名的技能）原样发给主智能体，接着落到新任务的会话上。
  * 「+」（附件 / 技能 / MCP / 扩展）、推荐条、草稿、回车发送都是常规会话页自己的，这里不另画。
  *
+ * v0.10.1 需求4 批次08（用户 2026-12-15 晚：「会话模式对齐看板模式的能力，看板可以选择的内容，会话模式均可选择」）：
+ * 审批方式右边多一枚「执行设置」，里面是执行者方式、执行者、「方案出来后直接开始执行」——控件和话术沿用看板的
+ * 新建任务表单。选了分步指定，方案出来后会话里的方案卡每一步后面都有执行者选择。
+ *
  * 数据层面的区分同分派者会话页（lead-conversation.tsx）：会话跑在 hub 自己的目录下，任务还没建时目录问后端要。
  */
-import { useCallback, useContext, useEffect, useMemo, useState, type ContextType } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, type ContextType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, Check, FolderOpen, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, Check, FolderOpen, Search, Settings2, ShieldCheck } from "lucide-react";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
+import { AgentLogo } from "@/agents/AgentLogo";
 import { AgentSwitcher } from "@/agents/AgentSwitcher";
 import { CapabilitySet } from "@/agents/types";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
-import { COMPOSER_FOOTER_TRIGGER_CLASS, ComposerContextFooter, ComposerFooterItem } from "@/components/sessions/composer-context-footer";
+import { COMPOSER_CHIP_HEIGHT_CLASS, COMPOSER_CHIP_ICON_ONLY_CLASS } from "@/components/sessions/composer-chip";
+import {
+  COMPOSER_FOOTER_TRIGGER_CLASS,
+  ComposerContextFooter,
+  ComposerFooterItem,
+} from "@/components/sessions/composer-context-footer";
 import { userFacingError } from "@/lib/user-facing-error";
+import { cn } from "@/lib/utils";
 import type { Project } from "@/types";
 import type { StartComposerAdapter, StartComposerSubmitDetails } from "@/features/chat-core/start-composer-adapter";
 import { markThinkingLevelHandedToLaunch } from "@/features/chat-core/use-thinking-level";
 import { clearCreateTaskDraft } from "../create-task-draft";
 import { getLeadWorkspace } from "../api";
 import { LeadActionStreamShield } from "../lead-action-stream";
-import { isUsableAgent, TIER_DESC_KEY, TIER_LABEL_KEY, TIER_ORDER } from "../labels";
-import type { LeadWorkspace, Tier } from "../types";
+import { isUsableAgent, TIER_DESC_KEY, TIER_LABEL_KEY, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
+import type { CommandCenterAgent, LeadWorkspace, Tier } from "../types";
+import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
 import { useTaskStartPicks } from "../use-task-start-picks";
 import { beginLaunch, bindLaunchTask, clearLaunch, launchTitleOf, useLaunching } from "../lead-first-message";
+import { ExecutorModeSelector } from "./executor-mode-selector";
 import { InlineNotice } from "./inline-notice";
 import { LeadLaunchLeading } from "./lead-first-message-echo";
+import type { PickerOption } from "./picker-menu";
+import { RolePicker } from "./role-picker";
 
 // 给常规会话页的几个回调必须是稳定的：页面里有按它们做依赖的 effect（换项目 / 换智能体时清选中态），
 // 每次渲染给个新的箭头函数，那条 effect 就每次渲染都跑。发起页没有别的会话可去，都是空操作。
@@ -46,70 +61,119 @@ const NO_REFRESH = async () => 0;
 const NO_NAMES = async () => ({}) as Record<string, string>;
 const NO_SWITCH = () => {};
 
-/** 底行的「项目范围」：不限，或者选一个项目。样子和常规那一行的项目一致（图标 + 当前值 + 小圆钮）。 */
-function ScopePicker({ value, onChange }: { value: string | null; onChange: (path: string | null) => void }) {
+type Picks = ReturnType<typeof useTaskStartPicks>;
+
+/**
+ * 底行的「项目范围」（v0.10.1 需求4 批次08 起可多选，和看板表单一样）：不限，或者勾几个。
+ * 点开是一个带搜索的清单（项目多的机器上 324 个，不搜不好找）；选中的排最前。
+ * 样子和常规那一行的项目一致（图标 + 当前值 + 小圆钮）。
+ */
+function ScopePicker({ value, onChange }: { value: string[]; onChange: (paths: string[]) => void }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const caption = t("commandCenter.create.scope");
-  const unlimited = t("commandCenter.detail.scopeUnlimited");
-  const current = value === null ? unlimited : (cc.projectLabel(value) ?? value);
-  const options = [
-    { value: "", label: unlimited, title: t("commandCenter.create.scopeHint") },
-    ...cc.projects.map((project) => ({
-      value: project.path,
-      label: project.display_name || project.name,
-      title: project.path,
-    })),
-  ];
+  const anyLabel = t("commandCenter.start.scopeAny");
+  const summary = value.length === 0 ? anyLabel : t("commandCenter.start.scopeCount", { count: value.length });
+  const nameOf = (project: { display_name?: string; name: string }) => project.display_name || project.name;
+  const names = value
+    .map((path) => cc.projects.find((project) => project.path === path))
+    .filter((project): project is NonNullable<typeof project> => project !== undefined);
+  const needle = query.trim().toLowerCase();
+  const projects = [
+    ...cc.projects.filter((project) => value.includes(project.path)),
+    ...cc.projects.filter((project) => !value.includes(project.path)),
+  ].filter((project) => needle === "" || nameOf(project).toLowerCase().includes(needle) || project.path.toLowerCase().includes(needle));
+  const toggle = (path: string) => {
+    onChange(value.includes(path) ? value.filter((item) => item !== path) : [...value, path]);
+  };
   return (
     <ComposerFooterItem
       item="scope"
       mono={false}
       icon={<FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--icon-folder)]" />}
-      label={`${caption}：${current}`}
-      labelTitle={value ?? options[0]?.title}
+      label={`${caption}：${summary}`}
+      labelTitle={names.length > 0 ? names.map(nameOf).join("\n") : t("commandCenter.create.scopeHint")}
       trigger={
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (!next) setQuery("");
+          }}
+        >
           <PopoverTrigger asChild>
             <button
               type="button"
               aria-label={caption}
               title={caption}
               data-picker="scope"
-              data-value={value ?? ""}
+              data-value={value.join("|")}
               className={COMPOSER_FOOTER_TRIGGER_CLASS}
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" side="top" className="w-64 p-1.5">
+          <PopoverContent align="start" side="top" className="w-72 p-1.5" data-scope-popover="">
+            <div className="relative mb-1">
+              <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("commandCenter.start.scopeSearch")}
+                aria-label={t("commandCenter.start.scopeSearch")}
+                data-scope-search=""
+                className="h-(--row-h) w-full rounded-md border border-l3 bg-transparent pl-7 pr-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-ring"
+              />
+            </div>
             <div role="listbox" aria-label={caption} className="max-h-64 overflow-y-auto">
-              {options.map((option) => {
-                const selected = (option.value || null) === value;
+              <button
+                type="button"
+                role="option"
+                aria-selected={value.length === 0}
+                data-option=""
+                title={t("commandCenter.create.scopeHint")}
+                onClick={() => {
+                  onChange([]);
+                  setOpen(false);
+                }}
+                className={`flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-2.5 text-left text-xs transition-fast hover:bg-hover ${
+                  value.length === 0 ? "font-medium text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+                  {value.length === 0 ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-transparent" />}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{anyLabel}</span>
+              </button>
+              {projects.map((project) => {
+                const on = value.includes(project.path);
                 return (
                   <button
-                    key={option.value}
+                    key={project.path}
                     type="button"
                     role="option"
-                    aria-selected={selected}
-                    data-option={option.value}
-                    title={option.title}
-                    onClick={() => {
-                      onChange(option.value || null);
-                      setOpen(false);
-                    }}
+                    aria-selected={on}
+                    aria-pressed={on}
+                    data-option={project.path}
+                    title={project.path}
+                    onClick={() => toggle(project.path)}
                     className={`flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-2.5 text-left text-xs transition-fast hover:bg-hover ${
-                      selected ? "font-medium text-foreground" : "text-muted-foreground"
+                      on ? "font-medium text-foreground" : "text-muted-foreground"
                     }`}
                   >
                     <span className="flex h-3 w-3 shrink-0 items-center justify-center">
-                      {selected ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-transparent" />}
+                      {on ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-transparent" />}
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                    <span className="min-w-0 flex-1 truncate">{nameOf(project)}</span>
                   </button>
                 );
               })}
+              {projects.length === 0 && (
+                <div className="px-2.5 py-2 text-2xs text-muted-foreground">{t("commandCenter.start.scopeNoMatch")}</div>
+              )}
             </div>
           </PopoverContent>
         </Popover>
@@ -118,10 +182,113 @@ function ScopePicker({ value, onChange }: { value: string | null; onChange: (pat
   );
 }
 
+/** 「执行设置」弹层里的一节：小标题 + 内容。 */
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-xs font-medium text-foreground">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * 「执行设置」胶囊（审批方式右边，v0.10.1 需求4 批次08）：执行者方式、执行者、「方案出来后直接开始执行」都收在这里。
+ * 按钮上的字带出人改过的项（「执行设置 · 分步」「执行设置 · 直接执行」），一样没动过就写「执行设置」。
+ * 长相和左边那枚审批方式胶囊是同一组类名；里面的控件沿用看板的新建任务表单。
+ */
+export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
+  const { t } = useTranslation();
+  const cc = useCommandCenter();
+  const agentLabelOf = useAgentLabel();
+  const [open, setOpen] = useState(false);
+  const perStep = picks.executorMode === "per_step";
+  const base = t("commandCenter.start.executionSettings");
+  const changed = [perStep && t("commandCenter.start.summaryPerStep"), picks.autoRunPicked === true && t("commandCenter.start.summaryAutoRun")]
+    .filter((item): item is string => Boolean(item));
+  const label = changed.length > 0 ? `${base} · ${changed.join(" · ")}` : base;
+  const agentName = (id: string) => agentLabelOf(id) ?? t("commandCenter.unknown.agent");
+  const agentOptionLabel = (agent: CommandCenterAgent) =>
+    isUsableAgent(agent)
+      ? agentName(agent.id)
+      : t(UNUSABLE_OPTION_KEY[agent.unusable_reason ?? "not_installed"], { name: agentName(agent.id) });
+  const agentOptions: PickerOption[] = cc.agents.map((agent) => ({
+    value: agent.id,
+    label: agentOptionLabel(agent),
+    disabled: !isUsableAgent(agent),
+    title: agentOptionLabel(agent),
+    icon: <AgentLogo agentId={agent.id} size={16} />,
+  }));
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={`${label}\n${t("commandCenter.start.executionSettingsHint")}`}
+          aria-label={base}
+          data-execution-settings-chip=""
+          data-executor-mode={picks.executorMode}
+          data-auto-run={picks.autoRun ? "true" : "false"}
+          className={cn(
+            "flex items-center gap-1.5 rounded-md border border-l3 bg-background/80 px-2 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
+            COMPOSER_CHIP_HEIGHT_CLASS,
+            COMPOSER_CHIP_ICON_ONLY_CLASS,
+            changed.length > 0 && "text-foreground",
+          )}
+        >
+          <Settings2 className="h-3.5 w-3.5 shrink-0 text-[var(--icon-config)]" />
+          <span className="max-w-[11rem] truncate @max-[559px]:hidden" data-execution-settings-label="">
+            {label}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" side="top" className="w-80 p-3" data-execution-settings-popover="">
+        <div className="flex flex-col gap-3">
+          <Section title={t("commandCenter.stepExecutors.mode")}>
+            <ExecutorModeSelector value={picks.executorMode} onChange={picks.setExecutorMode} label={t("commandCenter.stepExecutors.mode")} />
+          </Section>
+          <RolePicker
+            role="executor"
+            title={t("commandCenter.create.role.executor")}
+            hint={perStep ? t("commandCenter.stepExecutors.executorAsDefaultHint") : t("commandCenter.create.role.executorHint")}
+            agentCaption={t("commandCenter.create.picker.agent")}
+            modelCaption={t("commandCenter.create.picker.model")}
+            modelDefaultText={t("commandCenter.create.modelDefault")}
+            loadingText={t("commandCenter.loading")}
+            agentId={picks.executorAgentId}
+            agentOptions={agentOptions}
+            agentsDisabled={false}
+            onAgentChange={picks.setExecutorAgentId}
+            models={picks.executorModels}
+          />
+          <div className="flex flex-col gap-1">
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                data-start-auto-run={picks.autoRun ? "true" : "false"}
+                checked={picks.autoRun}
+                disabled={perStep}
+                onChange={(event) => picks.setAutoRun(event.target.checked)}
+              />
+              {t("commandCenter.create.autoRun")}
+            </label>
+            {perStep && (
+              <p className="text-xs text-muted-foreground" data-start-auto-run-off="">
+                {t("commandCenter.stepExecutors.autoRunOffForPerStep")}
+              </p>
+            )}
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function StartFromConversation() {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const agentsApi = useContext(AgentContext);
+  const picks = useTaskStartPicks();
   const {
     ready,
     noUsableAgent,
@@ -134,7 +301,7 @@ export function StartFromConversation() {
     setScope,
     input,
     remember,
-  } = useTaskStartPicks();
+  } = picks;
   const { reloadCandidates } = cc;
 
   // 候选项（项目 / 智能体）进来时重读一次（期间可能新加了），和新建任务表单一样。
@@ -231,7 +398,7 @@ export function StartFromConversation() {
       chatCapabilities: agent ? new CapabilitySet(agent.capabilities) : null,
       setChatAgent: setDispatcherAgentId,
     };
-  }, [agentsApi, usableIds, dispatcherAgentId]);
+  }, [agentsApi, usableIds, dispatcherAgentId, setDispatcherAgentId]);
 
   const notice = noUsableAgent ? (
     <InlineNotice tone="info">{t("commandCenter.start.noAgent")}</InlineNotice>
@@ -303,6 +470,8 @@ export function StartFromConversation() {
       onChange: (value) => setTier(value as Tier),
       icon: <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--icon-config)]" />,
     },
+    // 审批方式右边那枚「执行设置」
+    afterChip: <ExecutionSettingsChip picks={picks} />,
     model: {
       options: dispatcherModels.options,
       value: dispatcherModels.value,

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { showBoard } from "@/features/command-center/__fixtures__/show-board";
+import { getViewMode } from "@/features/command-center/command-center-view";
 import { openCreateFormUi } from "@/features/command-center/__fixtures__/open-create-form";
 import { makeBatch, makeDetail, makeEvent, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import type { CommandCenterStep, StepStatus, TaskDetail } from "@/features/command-center/types";
@@ -769,10 +770,11 @@ describe("任务详情：产物区块与默认看板（v0.10.0 公司实测反�
     expect(document.querySelector('[data-task-view="chat"]')).toBeNull();
   });
 
-  it("在看板上点「新建任务」：落回会话页签的发起框；取消表单回到发起框；点回原来那个任务，还停在会话页签（同一个任务再挂上来不改动页签）", async () => {
+  it("在看板上点「新建任务」：停在看板、出来的是新建表单；取消表单回到会话页签的发起框；点回原来那个任务，还停在会话页签（同一个任务再挂上来不改动页签）", async () => {
     await openBoard();
     await openCreateFormUi();
     await screen.findByRole("textbox", { name: "要做成什么" });
+    expect(getViewMode()).toBe("board");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     // 取消表单：什么都不选，回会话页签的新会话页（发起页）。
     await waitFor(() => expect(document.querySelector("[data-command-center-start] [data-start-page]")).not.toBeNull());

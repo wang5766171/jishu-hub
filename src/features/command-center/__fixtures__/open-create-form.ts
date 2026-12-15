@@ -16,9 +16,14 @@ import { getViewMode, setViewMode } from "../command-center-view";
 
 export async function openCreateFormUi(): Promise<void> {
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
-  // 新会话页出来了（任务清单到了、没有选中任何任务），再切到看板。
-  await screen.findByRole("textbox", { name: START_INPUT_NAME });
-  await showBoardWithoutTask();
+  // 左栏「新建任务」在哪儿点就留在哪儿（v0.10.1 需求4 批次08）：停在看板直接就是新建任务表单；
+  // 停在会话页签是常规新会话页（发起页）——再切到看板。等两副样子里出来哪一副都行。
+  await waitFor(() => {
+    if (!screen.queryByRole("textbox", { name: START_INPUT_NAME }) && !screen.queryByRole("textbox", { name: "要做成什么" })) {
+      throw new Error("点了「新建任务」以后既没有发起页、也没有新建任务表单");
+    }
+  });
+  if (screen.queryByRole("textbox", { name: START_INPUT_NAME })) await showBoardWithoutTask();
 }
 
 /** 没选任务时切到「看板」页签（没有任务视图可等，`show-board` 那套等不到东西）。 */

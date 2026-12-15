@@ -1,14 +1,18 @@
 /**
- * 发起页上人能选的四样，和建任务的其余默认值（v0.10.0 需求2 装包后第八轮反馈第 3 条，用户：「图3选择的智能体和模型
+ * 发起页上人能选的几样，和建任务的入参（v0.10.0 需求2 装包后第八轮反馈第 3 条，用户：「图3选择的智能体和模型
  * 就是分派智能体，将审批方式换到+号旁边这个完全访问……这里选审批方式。+号的功能保留」；第七轮裁决：「是取默认值」）。
  *
- * 规矩和新建任务表单同源（用的是同一批函数 / 同一个设置）：
+ * v0.10.1 需求4 批次08（用户 2026-12-15 晚：「会话模式对齐看板模式的能力，看板可以选择的内容，会话模式均可选择」）：
+ * 执行者方式、执行者、「方案出来后直接开始执行」从这一版起人在发起页上选得到，收在「执行设置」那一枚胶囊里；
+ * 项目范围和看板表单一样可多选。规矩和新建任务表单同源（用的是同一批函数 / 同一个设置）：
  * - 分派者 = 这页上选的智能体，分派模型 = 这页上选的模型（底行的切换器、右下的模型菜单；只属于这一次发起，
- *   不写聊天用的全局默认）；没选之前按表单的默认规则带出来——上次选的 → 内置智能体 → 第一个能用的
- *   （`pickDefaultAgent`），模型是上次选的 → 这个智能体此刻的激活模型（`useAgentModels`）；
- * - 执行者、执行模型：人在这页选不到，照表单的默认规则；
- * - 审批方式：人没动之前跟着设置走（插件中心「任务指挥台」卡），动过以人为准；「自动执行」取设置；
- * - 项目范围：不限，或者人选的那一个。
+ *   不写聊天用的全局默认）；执行者、执行模型在「执行设置」里选。两个角色没选之前都按表单的默认规则带出来——
+ *   上次选的 → 内置智能体 → 第一个能用的（`pickDefaultAgent`），模型是上次选的 → 这个智能体此刻的激活模型
+ *   （`useAgentModels`）；
+ * - 执行者方式：人没动之前是「统一执行者」（和以前一样）；
+ * - 审批方式：「方案出来后直接开始执行」人没动之前跟着设置走（插件中心「任务指挥台」卡），动过以人为准；
+ *   分步指定的任务要先为每一步选执行者，「直接开始执行」对它不成立——勾选框禁用、按没勾下发（和表单同一条规矩）；
+ * - 项目范围：空 = 不限项目，否则是人选的那几个。
  *
  * 候选还没到齐时 `ready` 为假——这时外面不让发（免得带着空值建任务）。智能体没有可选模型时模型两项为空，
  * 和表单一样下发 null（用智能体自己的默认模型），不影响发送。
@@ -21,7 +25,7 @@ import {
 import { usePluginConfig } from "@/features/session-kernel/plugins/config-plane";
 import { isUsableAgent, pickDefaultAgent } from "./labels";
 import { readLastSelection, writeLastSelection } from "./last-selection";
-import type { CreateTaskInput, Tier } from "./types";
+import type { CreateTaskInput, ExecutorMode, Tier } from "./types";
 import { useAgentModels } from "./use-agent-models";
 import { useCommandCenter } from "./use-command-center";
 import { defaultTierOf, splitModelValue } from "./components/create-task-form";
@@ -39,9 +43,21 @@ export function useTaskStartPicks(): {
   dispatcherModels: ReturnType<typeof useAgentModels>;
   tier: Tier;
   setTier: (tier: Tier) => void;
-  /** 项目范围：null = 不限。 */
-  scope: string | null;
-  setScope: (path: string | null) => void;
+  /** 项目范围（可多选，和新建任务表单一样）；空数组 = 不限项目。 */
+  scope: string[];
+  setScope: (paths: string[]) => void;
+  /** 执行者方式（统一 / 分步）：人没动之前是「统一执行者」。 */
+  executorMode: ExecutorMode;
+  setExecutorMode: (mode: ExecutorMode) => void;
+  /** 执行者（智能体）和它的模型候选：没选之前按表单的默认规则带出。 */
+  executorAgentId: string | null;
+  setExecutorAgentId: (id: string | null) => void;
+  executorModels: ReturnType<typeof useAgentModels>;
+  /** 「方案出来后直接开始执行」人动过没有（null = 没动，跟着设置走）。 */
+  autoRunPicked: boolean | null;
+  setAutoRun: (on: boolean) => void;
+  /** 这一刻下发用的值：分步指定的任务恒为否。 */
+  autoRun: boolean;
   /** 建任务的入参；还没到齐时为 null。 */
   input: CreateTaskDefaults | null;
   /** 建成功后记「上次选的两组」，下次打开表单 / 发起页带出来。 */
@@ -64,8 +80,15 @@ export function useTaskStartPicks(): {
   // 审批档：人没动之前跟着设置走（null = 还没动），动过以人为准。
   const [tierPicked, setTier] = useState<Tier | null>(null);
   const tier = tierPicked ?? defaultTierOf(commandCenterConfig.defaultTier as string);
-  const autoRun = commandCenterConfig.autoRunDefault === true;
-  const [scope, setScope] = useState<string | null>(null);
+  // 执行者方式：人没动之前是「统一执行者」，动过以人为准。
+  const [executorModePicked, setExecutorMode] = useState<ExecutorMode | null>(null);
+  const executorMode: ExecutorMode = executorModePicked ?? "unified";
+  const perStep = executorMode === "per_step";
+  // 「方案出来后直接开始执行」：人没动之前跟着设置走；分步指定的任务要先为每一步选执行者，这一项对它不成立——
+  // 禁用、按没勾下发；切回统一执行者时恢复人原来勾的样子（和新建任务表单同一条规矩）。
+  const [autoRunPicked, setAutoRun] = useState<boolean | null>(null);
+  const autoRun = !perStep && (autoRunPicked ?? commandCenterConfig.autoRunDefault === true);
+  const [scope, setScope] = useState<string[]>([]);
 
   // 候选到齐就能发：模型那两项空着不算没到齐——智能体没有可选模型（或读不到候选）时值为空，照表单的规矩
   // 下发 null（用智能体自己的默认模型）。以前把「值为空」当成「没到齐」，这种智能体当默认值时发送钮永远是灰的。
@@ -81,7 +104,7 @@ export function useTaskStartPicks(): {
     const dispatcher = splitModelValue(dispatcherModels.value);
     const executor = splitModelValue(executorModels.value);
     return {
-      projectScope: scope === null ? [] : [scope],
+      projectScope: scope,
       tier,
       dispatcherAgentId,
       dispatcherProvider: dispatcher.provider,
@@ -89,15 +112,14 @@ export function useTaskStartPicks(): {
       executorAgentId,
       executorProvider: executor.provider,
       executorModel: executor.model,
-      // 一句话发起的任务是统一执行者（和以前一样）；要分步指定，到「看板」页签的新建任务表单里选
-      // （v0.10.1 需求4：这一页只选分派者、审批方式和项目范围）。
-      executorMode: "unified",
+      executorMode,
       autoRun,
     };
   }, [
     ready,
     scope,
     tier,
+    executorMode,
     autoRun,
     dispatcherAgentId,
     executorAgentId,
@@ -123,6 +145,14 @@ export function useTaskStartPicks(): {
     setTier,
     scope,
     setScope,
+    executorMode,
+    setExecutorMode,
+    executorAgentId,
+    setExecutorAgentId,
+    executorModels,
+    autoRunPicked,
+    setAutoRun,
+    autoRun,
     input,
     remember,
   };

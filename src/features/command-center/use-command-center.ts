@@ -324,20 +324,26 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     rememberViewedTask(taskId);
   }, []);
   /**
-   * 什么都不选、落回会话页签——那就是发起页（常规新会话页，直接说一句话就能发起任务）；「上次看过哪个任务」
-   * 不动（下次进来的落点还要用它）。之后清单刷新也不把最近的任务选回来。左栏「新建任务」和表单上的「取消」
-   * 都是它（v0.10.0 装包后第七轮反馈第 1 条「可以通过会话直接发起任务」、第八轮反馈第 4 条）。
+   * 什么都不选；「上次看过哪个任务」不动（下次进来的落点还要用它）。之后清单刷新也不把最近的任务选回来
+   * （v0.10.0 装包后第七轮反馈第 1 条「可以通过会话直接发起任务」、第八轮反馈第 4 条）。页签不动——
+   * 停在哪个页签，新建就是哪一副样子（会话页签是发起页，看板页签是新建表单）。
    */
-  const showNothingSelected = useCallback(() => {
+  const deselectForCreate = useCallback(() => {
     stayUnselectedRef.current = true;
     selectedRef.current = null;
     setSelectedTaskId(null);
-    setViewMode("chat");
   }, []);
-  /** 新建表单上的「取消」：丢下表单，回发起页。 */
-  const closeCreateForm = showNothingSelected;
-  /** 左栏「新建任务」：去发起页。要手填验收标准、选执行者的，切到「看板」页签就是新建任务表单。 */
-  const startFromConversation = showNothingSelected;
+  /** 新建表单上的「取消」：丢下表单，回发起页（会话页签的常规新会话页）。 */
+  const closeCreateForm = useCallback(() => {
+    deselectForCreate();
+    setViewMode("chat");
+  }, [deselectForCreate]);
+  /**
+   * 左栏「新建任务」：在哪儿点的新建就留在哪儿（v0.10.1 需求4 批次08，用户 2026-12-15 晚：「在看板页面，
+   * 点击新建任务进的是会话页面，这个改成一致逻辑吧，在看板新建就进看板」）——停在看板就是新建任务表单，
+   * 停在会话就是发起页。以前一律切到会话页签。
+   */
+  const startFromConversation = deselectForCreate;
 
   // ── 顶部任务条要的一行摘要（v0.10.0 公司实测反馈轮第 8 条）：唯一写点在这里 ──
   useEffect(() => {
