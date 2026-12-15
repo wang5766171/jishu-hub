@@ -6,7 +6,6 @@
  * - R5-CG5  git 项目显示徽标（和 `git branch --show-current` 一致，紧挨「+」）
  * - R5-CG6  非 git 项目不显示
  * - R5-CG8  标签栏「+」选已有项目 → 切过去
- * - R5-CG10 停在管理页时「+」仍可见可点
  * - R5-CG11 英文态走查（「+」与分支徽标两处；结束切回中文）
  * - R5-CG1  长命令卡默认三行（在现成会话里找带 ≥4 行命令的卡，点开「已工作」与工具组再量；找不到如实跳过——不为此造会话）
  * - R6-CG1  新对话页的思考档位是「默认」（不带上一个会话的）
@@ -291,23 +290,6 @@ export const requirement5Cases = [
       const after = await ctx.app.currentProjectName();
       if (after === before) throw new Error(`项目名没变（还是「${after}」）`);
       await expect.poll(() => ctx.app.sidebarProjectName(), { timeout: 10000 }).toContain(after);
-    },
-  },
-  {
-    id: "R5-CG10",
-    name: "停在管理页时「+」仍可见可点",
-    feature: "标签栏「新标签」",
-    steps: "进管理页 → 看「+」→ 点开清单 → 按 Esc",
-    expect: "「+」可见；清单弹得出来、收得回去",
-    needs: "none",
-    run: async (ctx) => {
-      const { page } = ctx;
-      await openManage(ctx);
-      await expect(page.locator("[data-tab-new]")).toBeVisible({ timeout: 10000 });
-      await page.locator("[data-tab-new]").click();
-      await expect(page.locator("[data-tab-new-menu]")).toBeVisible({ timeout: 5000 });
-      await page.keyboard.press("Escape");
-      await expect(page.locator("[data-tab-new-menu]")).toHaveCount(0, { timeout: 5000 });
     },
   },
   {

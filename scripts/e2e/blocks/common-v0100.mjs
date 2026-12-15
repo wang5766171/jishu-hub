@@ -598,12 +598,15 @@ export async function openProjectViaPlus(ctx, wanted) {
 }
 /**
  * openProjectViaPlus 的收尾：切回原来的当前项目，这一趟新加成标签的关掉（原先就固定着的不动）。
- * 登记在用例的 restore 上——成败、超时、被中断都会执行。
+ * 登记在用例的 restore 上——成败、超时、被中断都会执行；从哪一页进来都行，先回会话工作区再收。
  */
 export async function restoreTabsAfterPlus(ctx) {
   const saved = ctx.state.tabsBeforePlus;
   if (!saved) return "不需要（没经「+」切过项目）";
   const { page } = ctx;
+  // 标签条只在会话工作区画（设置页不画）：收尾可能从不画标签的页面进来（比如前一步刚在设置页切回界面语言），
+  // 先回工作区再找标签
+  await ctx.app.ensureWorkspace();
   if ((await ctx.app.currentProjectName()) !== saved.fromName) {
     const back = page
       .locator("div[draggable][title]")

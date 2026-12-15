@@ -183,9 +183,9 @@ export const eighthFeedbackCases = [
       await expect(starter(ctx).locator("button[title='访问权限']")).toHaveCount(0);
       await expect(starter(ctx).getByText("完全访问")).toHaveCount(0);
       await expect(starter(ctx).getByRole("button", { name: /^(填写表单新建|Use the form instead)$/ })).toHaveCount(0);
-      // 模型菜单在；没有思考档位下拉（任务的分派模型没有这一项）。
+      // 模型菜单在；思考档位下拉也在（候选跟着分派模型走，内置智能体当分派者时有档位可选）。
       await expect(starter(ctx).locator("[data-model-trigger]")).toBeVisible({ timeout: 20000 });
-      await expect(starter(ctx).locator('button[aria-label="思考深度"], button[aria-label="Thinking depth"]')).toHaveCount(0);
+      await expect(starter(ctx).locator('button[aria-label="思考深度"], button[aria-label="Thinking depth"]')).toHaveCount(1);
       // 底行：项目范围（默认不限）+ 智能体切换器（这页选的智能体就是分派者）。
       await expect(starter(ctx).locator("[data-composer-footer-item='scope']")).toContainText("不限", { timeout: 15000 });
       const switcher = starter(ctx).locator("[data-agent-switcher]");

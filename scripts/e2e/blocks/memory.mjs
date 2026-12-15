@@ -318,9 +318,11 @@ async function openSessionWithMessages(ctx, minRows) {
 }
 /**
  * 在第一条够长的消息行里找一段可右键的文字：select=true 时按用户选区的方式建一个选区（取前 10 个字），
- * 否则清掉选区。返回那一行在视口里的点（给真实的右键点击用）与文字。
+ * 否则清掉选区。skipRows 里的消息行跳过；给了 onlyRow 就只在那一行里找。
+ * 返回那一行在视口里的点（给真实的右键点击用）与文字。每次调用都重新挑：挑中哪一行随视口变，
+ * 要两次右键落在同一条消息上，第二次把 onlyRow 给成第一次的那一行。
  */
-async function pickText({ select, minLength }) {
+async function pickText({ select, minLength, skipRows = [], onlyRow = null }) {
   const visible = (el) => {
     const cs = getComputedStyle(el);
     return cs.visibility !== "hidden" && cs.display !== "none" && el.getClientRects().length > 0;
@@ -328,6 +330,9 @@ async function pickText({ select, minLength }) {
   // 逐行找一段看得见的文字（消息区里有测宽用的隐藏 span，选区落在它上面是空的）
   const rows = [...document.querySelectorAll('[data-turn-scope="main"] [data-message-index]')];
   for (const row of rows) {
+    const rowIndex = Number(row.getAttribute("data-message-index"));
+    if (onlyRow !== null && rowIndex !== onlyRow) continue;
+    if (skipRows.includes(rowIndex)) continue;
     const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const el = n.parentElement;
@@ -1435,20 +1440,22 @@ const mgBlocks2 = [
       if (!picked) ctx.skip("这个会话的消息里没有一段够长的文字可选（只有工具卡 / 图片）");
       await expect(pinNotice(ctx, "pinned")).toBeVisible({ timeout: 6000 });
       await expect(pinNotice(ctx, "pinned")).toHaveText("已钉入");
-      const mark = picked.text.slice(0, 6);
+      // 存进去的是去掉首尾空白以后的选区（选区末尾常带着一个空格或换行）
+      const selected = picked.text.trim();
+      const mark = selected.slice(0, 6);
       ctx.state.memPinSession = fullId;
       ctx.state.memPinMark = mark;
       const items = pinsOf(fullId);
-      const mine = items.find((it) => it.content === picked.text && it.origin === "selection");
+      const mine = items.find((it) => it.content === selected && it.origin === "selection");
       // 钉入是「记忆被写入」：悬浮窗自动弹开、这一条标「刚钉入」。
       await expect(dialogMemoryPanel(ctx)).toBeVisible({ timeout: 8000 });
       await expect(page.locator("[data-memory-just-pinned]")).toHaveCount(1);
       await expect(dialogMemoryPanel(ctx).locator("[data-memory-pin]")).toHaveCount(items.length);
       await ctx.shot("MG11-钉入后悬浮窗自动弹开");
       await closeDialogMemory(ctx);
-      const facts = { 会话: found.title.slice(0, 20), 选中: picked.text, 来自第几行: picked.row, 钉住条数: `${before.pins} → ${items.length}`, 悬浮窗自动弹开: true };
+      const facts = { 会话: found.title.slice(0, 20), 选中: selected, 来自第几行: picked.row, 钉住条数: `${before.pins} → ${items.length}`, 悬浮窗自动弹开: true };
       await ctx.shot("MG11-已钉入");
-      if (!mine) throw new Error(`session-pinned.json 里没有「内容 = 选中文字」的那一条：${JSON.stringify(items.map((i) => i.content.slice(0, 20)))}`);
+      if (!mine) throw new Error(`session-pinned.json 里没有「内容 = 选中文字」的那一条：选中「${JSON.stringify(selected)}」，文件里是 ${JSON.stringify(items.map((i) => ({ 内容: i.content.slice(0, 20), 来源: i.origin })))}`);
       if (JSON.stringify(before.files) !== JSON.stringify(memDirList()) || JSON.stringify(before.overview) !== JSON.stringify(overviewOf(MEM_DIR))) throw new Error("钉入改动了记忆目录或概览（钉入不是持久记忆）");
       return facts;
     },
@@ -1488,16 +1495,21 @@ const mgBlocks2 = [
       if (!found) ctx.skip("当前项目里没有带文字消息的会话——先跑对话场景包或手动聊一句");
       const fullId = (await fullIdOf(ctx, found.head.id)) ?? (await pinnedId(ctx));
       if (!fullId) throw new Error("会话头短号对不上当前项目会话清单里的任何一个");
-      const pinRow = () => rightClickMenu(ctx, { select: false, minLength: 4 }, "[data-pin-message-item]");
       const before = pinsOf(fullId).length;
-      const first = await pinRow();
+      // 挑一条还没钉过的消息（这个会话里原先钉着的不动）；第二次右键落在同一条消息上——
+      // 每次右键都重新按视口挑目标，不限定的话会挑到另一条消息
+      const pinnedRows = pinsOf(fullId).flatMap((it) => {
+        const tail = /:(\d+)$/.exec(String(it.origin_message_id ?? ""));
+        return tail ? [Number(tail[1])] : [];
+      });
+      const first = await rightClickMenu(ctx, { select: false, minLength: 4, skipRows: pinnedRows }, "[data-pin-message-item]");
       if (!first) ctx.skip("这个会话的消息里没有可右键的文字");
       await expect(pinNotice(ctx, "pinned")).toBeVisible({ timeout: 6000 });
       const items = pinsOf(fullId);
       const mine = items.find((it) => it.origin_message_id === `${fullId}:${first.row}`);
       ctx.state.memPinMessage = { fullId, row: first.row };
       if (!mine || !mine.content.trim()) throw new Error(`第一次钉入没有成功：${JSON.stringify(items.map((i) => ({ o: i.origin, m: i.origin_message_id })))}`);
-      await rightClickMenu(ctx, { select: false, minLength: 4 }, "[data-pin-message-item]");
+      await rightClickMenu(ctx, { select: false, minLength: 4, onlyRow: first.row }, "[data-pin-message-item]");
       await expect(pinNotice(ctx, "duplicate")).toBeVisible({ timeout: 6000 });
       await expect(pinNotice(ctx, "duplicate")).toHaveText("已在钉住内容中");
       const after = pinsOf(fullId).length;

@@ -642,8 +642,8 @@ export const ninthFeedbackLiveCases = [
     id: "NF-L8",
     name: "在会话里发起任务：那句话发出去就显示、中途不消失；方案卡片落地就出现、切走再回来还在",
     feature: "会话发起任务 / 方案卡片（反馈 #3、#4）",
-    steps: "「自动执行」弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车，从这一刻起每 50 毫秒看一次这句话在屏幕上看不看得见（发起页顶上、主区、任务的会话页三处都算）→ 等方案出来（期间每 0.4 秒看一次任务的会话页里这句话在不在、会话页有没有被重新挂载）→ 看方案卡片 → 切到看板再切回会话，卡片还在、这句话只出现一次 → 取消任务",
-    expect: "回车之后 1 秒内这句话就出现在屏幕上（发起页顶上先画出来，不等后端把任务建出来），从出现到方案落地一帧都不消失、也不同时出现两份；它进到任务的会话页之后交接前后位置不跳；方案落地时会话页没有被重新挂载（不像整页刷新）；会话里有一张方案卡片；切走再回来卡片还在、这句话只出现一次",
+    steps: "「自动执行」弄成不勾 → 左栏「新建任务」→ 在新会话页打一句事项明确的话 → 回车，从这一刻起每 50 毫秒看一次这句话在屏幕上看不看得见（发起页顶上、主区、任务的会话页三处都算）→ 等方案出来（期间每 0.4 秒看一次任务的会话页里这句话在不在、真的会话页有没有被重新挂载）→ 看方案卡片 → 切到看板再切回会话，卡片还在、这句话只出现一次 → 取消任务",
+    expect: "回车之后 1 秒内这句话就出现在屏幕上（不等后端把任务建出来），从出现到方案落地一帧都不消失、也不同时出现两份；进到真的会话页以后交接前后位置不跳；方案落地时真的会话页没有被重新挂载（不像整页刷新；发起中那一屏换成真的会话页是设计内的）；会话里有一张方案卡片；切走再回来卡片还在、这句话只出现一次",
     needs: "model",
     timeoutMs: 900000,
     restore: async (ctx) => {
@@ -719,19 +719,22 @@ export const ninthFeedbackLiveCases = [
        *  连里面的一起数会把它数成两份。 */
       const textSeen = async () => {
         const view = ccPage(ctx).locator('[data-task-view="chat"]').first();
-        if (!(await view.count())) return { hits: 0, top: null, echo: false, inChatPage: false };
+        if (!(await view.count())) return { hits: 0, top: null, echo: false, inChatPage: false, inRealPage: false };
         return view.evaluate((root, needle) => {
+          // 真的会话页：会话号到了以后挂上来的那一栏。「pending」是主智能体的会话还没建出来时照会话页的样子画的那一屏
+          const inRealPage = !!root.querySelector('[data-lead-conversation]:not([data-lead-conversation="pending"])');
           const marks = '[data-lead-first-message], [data-user-message="true"]';
           const nodes = [...root.querySelectorAll(marks)]
             .filter((n) => (n.textContent || "").includes(needle))
             .filter((n) => !n.parentElement?.closest(marks));
           const first = nodes[0];
-          if (!first) return { hits: 0, top: null, echo: false, inChatPage: false };
+          if (!first) return { hits: 0, top: null, echo: false, inChatPage: false, inRealPage };
           return {
             hits: nodes.length,
             top: Math.round(first.getBoundingClientRect().top),
             echo: first.hasAttribute("data-lead-first-message"),
             inChatPage: !!first.closest("[data-lead-conversation]"),
+            inRealPage,
           };
         }, tag);
       };
@@ -754,15 +757,20 @@ export const ninthFeedbackLiveCases = [
       ctx.state.nfl8TaskId = task.id;
       await ctx.shot(`NF-L8-刚发起时这句话就在-${tag}`);
 
-      // 等方案出来：期间盯着这句话在不在、会话页有没有被重新挂载
+      // 等方案出来：期间盯着这句话在不在、真的会话页有没有被重新挂载
       const conv = leadConv(ctx);
+      /** 真的会话页（会话号到了以后挂上来的那一栏）。发起中那一屏照会话页的样子画，会话号到了按设计换成它——
+       *  记号只做在它上面：换上来以后到方案落地，页面不该再被重新挂载。 */
+      const realConv = ccPage(ctx).locator('[data-lead-conversation]:not([data-lead-conversation="pending"])');
       let marked = false;
       let markKept = true;
       let gaps = 0;
       let doubles = 0;
       let samples = 0;
-      // 会话页挂上来之后、读到这句话之前，先画的那份在消息列表第一行的位置（交接前后比的是这个位置）
+      // 真的会话页里，先画的那份在消息列表第一行的位置，和它换成读出来的那一份时的位置（交接是原位替换，比的是这两个）。
+      // 发起中那一屏不作数（会话头矮一截）；方案流出来以后消息列跟着往下滚，那时的位置也不作数。
       let inListTop = null;
+      let handoffTop = null;
       let detail = await getTask(ctx, task.id);
       const deadline = Date.now() + 300000;
       while (Date.now() < deadline && !(detail.steps.length > 0 && detail.task.status !== "dispatching")) {
@@ -772,11 +780,14 @@ export const ninthFeedbackLiveCases = [
           const seen = await textSeen();
           if (seen.hits === 0) gaps += 1;
           if (seen.hits > 1) doubles += 1;
-          if (inListTop === null && seen.echo && seen.inChatPage) inListTop = seen.top;
+          if (seen.inRealPage && seen.hits > 0) {
+            if (seen.echo && inListTop === null) inListTop = seen.top;
+            if (!seen.echo && inListTop !== null && handoffTop === null) handoffTop = seen.top;
+          }
         }
         if (!marked) {
           // 在会话页里面最外层的那个节点上做个记号：页面被重新挂载，记号就没了
-          marked = await conv
+          marked = await realConv
             .evaluate((el) => {
               const child = el.firstElementChild;
               if (!child) return false;
@@ -785,7 +796,7 @@ export const ninthFeedbackLiveCases = [
             })
             .catch(() => false);
         } else if (markKept) {
-          markKept = await conv.evaluate((el) => !!el.querySelector("[data-nfl8-mark]")).catch(() => false);
+          markKept = await realConv.evaluate((el) => !!el.querySelector("[data-nfl8-mark]")).catch(() => false);
         }
         await app.sleep(400);
         detail = await getTask(ctx, task.id);
@@ -800,9 +811,6 @@ export const ninthFeedbackLiveCases = [
           return [...root.querySelectorAll(marks)].filter((n) => (n.textContent || "").includes(needle) && !n.parentElement?.closest(marks)).length;
         }, tag);
       const userHits = await countText();
-      // 交接前后这句话的位置：会话页挂上来之后先画的那份在消息列表第一行的位置，和读到的那一份落地的位置，
-      // 该是同一个（交接是原位替换）。会话页还没挂上时壳自己画的位置不作数（那时还没有会话头）。
-      const afterTop = (await textSeen()).top;
       await ctx.shot(`NF-L8-方案卡片在会话里-${tag}`);
       // 采样器记到方案落地为止（后面切到看板，这句话本来就不在屏幕上）
       const launch = await ctx.page.evaluate(() => {
@@ -831,8 +839,8 @@ export const ninthFeedbackLiveCases = [
       if (launch?.gaps > 0) bad.push(`从出现到方案落地，这句话在屏幕上消失了 ${launch.gaps} 次（共看了 ${launch.samples} 次）`);
       if (gaps > 0) bad.push(`等方案期间任务的会话页里这句话消失了 ${gaps} 次（共看了 ${samples} 次）`);
       if (doubles > 0) bad.push(`等方案期间这句话同时出现了两份（${doubles} 次，共看了 ${samples} 次）`);
-      if (inListTop !== null && afterTop !== null && Math.abs(afterTop - inListTop) > 8)
-        bad.push(`交接前后这句话的位置跳了 ${afterTop - inListTop} 像素（会话页里先画的在 ${inListTop}，读到的在 ${afterTop}）`);
+      if (inListTop !== null && handoffTop !== null && Math.abs(handoffTop - inListTop) > 8)
+        bad.push(`真的会话页里交接前后这句话的位置跳了 ${handoffTop - inListTop} 像素（先画的在 ${inListTop}，读到的在 ${handoffTop}）`);
       if (marked && !markKept) bad.push("方案出来前后，会话页被重新挂载过（整页刷新的样子）");
       if (!echoGone) bad.push("页面读到的消息里已经有这句话，发出去先画的那一份还没摘掉（会重复）");
       if (userHits !== 1) bad.push(`会话里这句话出现了 ${userHits} 次（应 1 次）`);
@@ -848,8 +856,8 @@ export const ninthFeedbackLiveCases = [
           看了几次: samples,
           消失了几次: gaps,
           同时两份的次数: doubles,
-          这句话的位置: { 会话页挂上之前: firstTop, 会话页里先画的: inListTop ?? "没量到（挂上时已经读到了）", 读到的: afterTop },
-          会话页重新挂载过: marked ? !markKept : "没标上，没量到",
+          这句话的位置: { 会话页挂上之前: firstTop, 真的会话页里先画的: inListTop ?? "没量到（挂上时已经读到了）", 换成读到的: handoffTop ?? "没量到" },
+          真的会话页重新挂载过: marked ? !markKept : "没标上，没量到",
         },
         方案步骤: detail.steps.map((s) => s.title.slice(0, 24)),
         收尾: "已取消任务（数据留着）",

@@ -2874,7 +2874,9 @@ export const v0101UiCases = [
             const found = overlays();
             const overlay = found.outer || found.inner;
             const sidebar = document.querySelector(".chat-sidebar");
-            const label = sidebar ? (sidebar.firstElementChild?.textContent || "").trim() : "";
+            // 目录名在会话列表区顶上的那一行（搜索框下面）；第一块里只有「新对话 / 任务指挥台 / 搜索」
+            const nameRow = sidebar ? sidebar.querySelector("[data-sidebar-list-header]") : null;
+            const label = nameRow ? (nameRow.textContent || "").trim() : "";
             const noProject = (body.innerText || "").includes(NO_PROJECT);
             st.frames += 1;
             if (overlay) { st.overlayFrames += 1; st.overlaySeen = true; }
@@ -2917,7 +2919,7 @@ export const v0101UiCases = [
             chatWithoutProject: st.chatWithoutProject,
             firstChatLabel: st.firstChatLabel,
             timeline: st.timeline.slice(0, 14),
-            label: (document.querySelector(".chat-sidebar")?.firstElementChild?.textContent || "").trim(),
+            label: (document.querySelector(".chat-sidebar [data-sidebar-list-header]")?.textContent || "").trim(),
           };
         });
         await ctx.shot("UL29-启动落定以后");
@@ -2926,9 +2928,8 @@ export const v0101UiCases = [
         if (record.sawNoProject) throw new Error(`启动过程中出现过「${NO_PROJECT}」（${record.noProjectFrames} 拍）：${JSON.stringify(record.timeline)}`);
         if (record.gapFrames > 0) throw new Error(`加载层撤了、会话页还没出来，中间空了 ${record.gapFrames} 拍：${JSON.stringify(record.timeline)}`);
         if (record.innerOnlyFrames > 0) throw new Error(`整屏的加载层撤了以后只剩盖内容区的那一层（标题栏先亮、内容区还在转圈，${record.innerOnlyFrames} 拍）：${JSON.stringify(record.timeline)}`);
-        if (record.chatWithoutProject > 0) throw new Error(`会话页画出来的时候侧栏还没有项目名（${record.chatWithoutProject} 拍）：${JSON.stringify(record.timeline)}`);
-        // 侧栏第一行除了项目名还带着「新对话」「任务指挥台」两个钮的文字：只比开头那一段
-        if (!record.label.startsWith(before)) throw new Error(`落定以后侧栏项目是「${record.label}」，重载前是「${before}」`);
+        if (record.chatWithoutProject > 0) throw new Error(`会话页画出来的时候侧栏列表顶上还没有目录名（${record.chatWithoutProject} 拍）：${JSON.stringify(record.timeline)}`);
+        if (!record.label.startsWith(before)) throw new Error(`落定以后侧栏列表顶上是「${record.label}」，重载前的项目是「${before}」`);
         if (!String(record.firstChatLabel ?? "").startsWith(before)) throw new Error(`会话页第一拍侧栏项目名是「${record.firstChatLabel}」，应是「${before}」`);
         if (!record.timeline.some((step) => step.chat && !step.outer && !step.inner)) throw new Error(`记录里没有「加载层已撤、会话页已画」的一拍：${JSON.stringify(record.timeline)}`);
         return {
