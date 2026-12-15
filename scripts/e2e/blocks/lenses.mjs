@@ -699,14 +699,19 @@ export const lensCases = [
       const bad = [];
       const report = {};
       await switchToEnglish(ctx);
-      // 到处都有的数据：项目标签（项目名）、侧栏会话行的标题、会话头里的标题、模型菜单钮（提供商和模型是用户配置里的名字）、
-      // 消息正文；还有管理页左下角的语言钮——它写的是另一种语言自己的名字（「中文」），是专有名词，不算没翻译。
+      // 到处都有的数据：项目标签（项目名）、侧栏会话行的标题、会话头里的标题、模型菜单钮和会话头右上角的当前模型
+      //（提供商和模型是用户配置里的名字）、消息正文；右栏「对话记忆」里记忆的文件名和摘要（模型写出来的）；还有管理页
+      // 左下角的语言钮——它写的是另一种语言自己的名字（「中文」），是专有名词，不算没翻译。
       // 任务条上不再有任务名（只显示状态 + 进度，都是界面词），不用排除。
       const commonData = [
         "[data-project-tab]",
         ".chat-sidebar button.flex-col.items-start span.truncate[title]",
         "div[class*='h-[44px]'] span.font-medium.text-sm",
         "[data-model-trigger]",
+        "[data-active-model-label]",
+        "[data-memory-just-written-list]",
+        "[data-memory-head] > div > span.font-medium",
+        "[data-memory-head] > p",
         ".message-stream",
         "[data-turn-scope]",
         "button[title='切换到中文']",
