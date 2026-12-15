@@ -127,6 +127,8 @@ mod tests {
             }],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         }
     }
 
@@ -147,6 +149,8 @@ mod tests {
             content: vec![],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         });
         // 旧标记消息（下标 2）不再隐藏：看得见的是 0、1、2、4。
         assert_eq!(visible_indices(&messages), [0, 1, 2, 4]);
@@ -204,6 +208,8 @@ mod tests {
                     .collect(),
                 timestamp: None,
                 unsent: None,
+                provider: None,
+                model: None,
             })
             .collect();
         let expected: Vec<usize> = value["visible"]
@@ -269,6 +275,8 @@ mod tests {
             content: vec![],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         });
         messages.push(text("user", &format!("又一条\n{HANDOFF_OPEN}第二段接力")));
         let visible = visible_indices(&messages);

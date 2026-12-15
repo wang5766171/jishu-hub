@@ -430,6 +430,8 @@ mod tests {
             }],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         };
         let mut messages = vec![
             tool(
@@ -462,6 +464,8 @@ mod tests {
                 }],
                 timestamp: None,
                 unsent: None,
+                provider: None,
+                model: None,
             },
         ];
 

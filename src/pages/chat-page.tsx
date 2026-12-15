@@ -140,6 +140,7 @@ import { USER_BUBBLE_CLASS, USER_BUBBLE_WRAP_CLASS } from "@/components/sessions
 // v0.10.1 反馈#9：待发送引导最多 3 行，看全开「完整消息」浮层（只改呈现，不动队列数据）。
 import { FoldableUserContent } from "@/components/sessions/user-bubble-fold";
 import { ActiveModelLabel } from "@/components/sessions/active-model-label";
+import { replyModelLabel, useReplyModel } from "@/features/chat-core/use-reply-model";
 import { ModelPickerMenu } from "@/components/sessions/model-picker-menu";
 import { commitSessionMessages, useUnsentMessageDismiss } from "@/features/chat-core/session-view-sync";
 import { replaceSessionMessages } from "@/features/chat-core/session-list-sync";
@@ -526,6 +527,8 @@ export function ChatPage({
   // Subscribe to streaming state for the currently-selected session. Drives
   // whether the streaming bubble is rendered and whether the input is in Stop mode.
   const currentStream = useSessionStream(selectedSession);
+  // 会话头右上角只读的模型名读的值：正在回答 / 最近回答用的模型（不是输入框此刻选的——换了没发出去不算）。
+  const replyModel = useReplyModel(selectedSession);
 
   // ── v0.9.8 需求23：搜索态输入（见 use-search-lens）──
   // 搜索域（useMessageSearch）声明在后面；滚动系统、会话选择都要用它，且只在事件与
@@ -1794,6 +1797,10 @@ export function ChatPage({
       ? "menu"
       : "start-empty"
     : modelControlStateOf(pickerOptions, modelPicker.status);
+  // 会话头右上角写哪个模型：这个会话回复过就写正在回答 / 最近回答用的那个；还一条回复都没有（新会话）
+  // 才写输入框此刻选的——那正是下一条回复会用的。第三方智能体没有模型清单时不显示。
+  const headerModelLabel =
+    modelControl === "menu" ? (replyModelLabel(replyModel, labelForModel) ?? (pickerValue ? activeModelLabel : null)) : null;
   // 模型选择器+水位圆环（v0.7.3 需求2 收尾）：移至发送按钮左侧同一行（trailingControls）。
   const modelTrailingControls = (
     supportsModelPicker ? (
@@ -2008,9 +2015,9 @@ export function ChatPage({
                     disabledHint={handoff.finishedSegmentView ? t("sessionHandoff.finishedSegmentHint") : t("sessionHandoff.busyHint")}
                     onSelect={(agentId) => void handoff.switchTo(agentId)}
                   />
-                  {/* 会话头右上角：智能体旁只读地摆上当前运行的模型（要换去输入框的模型菜单）；
-                      第三方智能体没有模型清单时不显示。 */}
-                  <ActiveModelLabel turnActive={Boolean(currentStream?.isStreaming)} label={modelControl === "menu" && pickerValue ? activeModelLabel : null} />
+                  {/* 会话头右上角：智能体旁只读地摆上正在回答的模型（要换去输入框的模型菜单；
+                      换了没发出去，这里不变）；第三方智能体没有模型清单时不显示。 */}
+                  <ActiveModelLabel label={headerModelLabel} />
                   <Button
                     variant="ghost"
                     size="icon-xs"
@@ -2053,7 +2060,8 @@ export function ChatPage({
                 <span className="font-medium text-sm truncate min-w-0" data-session-title="">{launchPending.title}</span>
                 <span className="flex shrink-0 items-center gap-1 pl-3">
                   {active?.display_name && <span className="text-xs text-muted-foreground truncate">{active.display_name}</span>}
-                  <ActiveModelLabel turnActive={false} label={modelControl === "menu" && pickerValue ? activeModelLabel : null} />
+                  {/* 主智能体的会话还没建出来、一条回复也没有：写发起时选的模型（下一条回复会用的那个）。 */}
+                  <ActiveModelLabel label={modelControl === "menu" && pickerValue ? activeModelLabel : null} />
                 </span>
               </div>
             ) : (

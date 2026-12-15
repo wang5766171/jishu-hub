@@ -788,6 +788,12 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           // runs after this turn's drop(cid), so the new stream isn't cleared.
           let guideToSendAfterDrop: SteerQueueItem | null = null;
           const newMessages: Message[] = [];
+          // 这一条回复用的渠道 / 模型：流里记着的（`reply_model` 事件）写进提交的助手消息，和从会话文件
+          // 读出来的助手消息一样带着——会话头右上角只读的模型名读最后一条带它的助手消息。没记到就是空的
+          //（别家智能体的传输没有这个事件）。
+          const replyFields: Pick<Message, "provider" | "model"> = state?.replyModel
+            ? { provider: state.replyModel.provider, model: state.replyModel.model }
+            : {};
           // v0.9.8 评审修复轮 R2（C1）：扩展命令起的流不留用户消息——即使它
           // 以中止收场（用户在命令执行期间点了停止），也只收口、不提交气泡。
           if (state?.pendingUserMessage && !state.extensionCommand) {
@@ -945,7 +951,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
             for (let i = 0; i < midCount; i++) {
               const seg = assistantContent.slice(prevIdx, steerSplits[i]);
               if (seg.length > 0) {
-                newMessages.push({ role: "assistant", content: seg, timestamp: Date.now() });
+                newMessages.push({ role: "assistant", content: seg, timestamp: Date.now(), ...replyFields });
               }
               newMessages.push({
                 role: "user",
@@ -962,7 +968,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
               tail.push({ type: "phase_divider", phase: "error", title: `请求失败：${state.retryFailed.finalError}` });
             } else if (state?.error) tail.push({ type: "text", text: state.error });
             if (tail.length > 0) {
-              newMessages.push({ role: "assistant", content: tail, timestamp: Date.now() });
+              newMessages.push({ role: "assistant", content: tail, timestamp: Date.now(), ...replyFields });
             }
             // v0.10.1 需求9：同上——已注入条目不再二次消费（消费事实归
             // steer_injected 到达时刻），未注入条目交下方 leftover 处理。
@@ -1012,7 +1018,7 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
               });
             }
             if (assistantContent.length > 0) {
-              newMessages.push({ role: "assistant", content: assistantContent, timestamp: Date.now() });
+              newMessages.push({ role: "assistant", content: assistantContent, timestamp: Date.now(), ...replyFields });
             }
             if (queuedSteers.length > 0) {
               if (deps.supportsSteerRef.current && !isAbortedTurn) {

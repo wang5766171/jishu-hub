@@ -170,6 +170,13 @@ pub enum NormalizedEvent {
     ThinkingLevelChanged {
         level: String,
     },
+    /// 这一刻开始回答的模型：引擎在每条助手消息开始时随 `message_start` 报的 `provider` / `model`
+    /// （第一个字还没出来就到了）。会话头右上角只读的模型名跟它走——输入框里换了模型但还没发出去，
+    /// 名字不变；发了、这一轮开始回答了才换。
+    ReplyModel {
+        provider: String,
+        model: String,
+    },
     /// A steering user message was injected mid-turn. Pi emits a
     /// `message_start`/`message_end` pair with `role=user` for the queued
     /// steer at a tool-call gap. Carries the steer text so the frontend can
@@ -271,6 +278,7 @@ impl NormalizedEvent {
             NormalizedEvent::InteractionRequest { .. } => "interaction_request",
             NormalizedEvent::SessionResolved { .. } => "session_resolved",
             NormalizedEvent::ThinkingLevelChanged { .. } => "thinking_level_changed",
+            NormalizedEvent::ReplyModel { .. } => "reply_model",
             NormalizedEvent::SteerInjected { .. } => "steer_injected",
             NormalizedEvent::UserMessage { .. } => "user_message",
             NormalizedEvent::TurnComplete { .. } => "turn_complete",

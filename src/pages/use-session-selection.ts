@@ -33,7 +33,7 @@ import {
 import { isNoSessionSelected } from "@/features/session-kernel/session-placeholder";
 import { filterInvisibleUserMessages } from "./chat-page-utils";
 import type { ScrollAction } from "./use-chat-scroll";
-import type { Message, Project, Session } from "@/types";
+import type { Message, Project, ReplyModel, Session } from "@/types";
 
 /**
  * 读一个会话的消息并显示（见 useSessionSelection 里的实现）。
@@ -257,6 +257,9 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
    * 页面这时才挂上来已经错过了——所以接流的同时问一次「这一轮是不是出方案」，是就把分隔线补上
    * （v0.10.0 需求2 装包后第七轮反馈第 2 条：从看板发起的任务，分派者不出思考、不调工具时，方案出来
    * 之前会话里什么都没有）。这一问失败不影响接流。
+   * 接流的同时还问一次「这一轮正在用哪个模型回答」（`chat_turn_model`）：`reply_model` 事件是这一轮开头发的，
+   * 页面这时才挂上来已经错过了，没有它，会话头右上角的模型名会停在上一条回复的那个上，直到下一条助手
+   * 消息开始。问不到（别家智能体的传输、模型还在想）就照旧，后面的事件到了流里会自己记上。
    */
   const attachRunningTurn = (sessionId: string) => {
     if (streamStore.hasState(sessionId)) return;
@@ -264,11 +267,12 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     void Promise.all([
       invokeCommand<boolean>("chat_turn_active", { sessionId }),
       getPlanTurnTitle(sessionId).catch(() => null),
+      invokeCommand<ReplyModel | null>("chat_turn_model", { sessionId }).catch(() => null),
     ])
-      .then(([active, planTitle]) => {
+      .then(([active, planTitle, replyModel]) => {
         if (active && !streamStore.hasState(sessionId) && streamStore.turnEndSerial(sessionId) === asked) {
           const divider = typeof planTitle === "string" && planTitle !== "" ? { title: planTitle } : undefined;
-          streamStore.attachRunning(sessionId, divider);
+          streamStore.attachRunning(sessionId, divider, replyModel ?? null);
         }
       })
       .catch(() => {});

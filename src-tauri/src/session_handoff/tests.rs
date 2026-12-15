@@ -42,6 +42,8 @@ fn text(role: &str, text: &str) -> Message {
         }],
         timestamp: Some(NOW - 60_000),
         unsent: None,
+        provider: None,
+        model: None,
     }
 }
 
@@ -845,6 +847,8 @@ fn b01_cu_6_no_record_file_only_the_path_of_the_original_record() {
         }],
         timestamp: None,
         unsent: None,
+        provider: None,
+        model: None,
     });
     history.push(text("assistant", "跑完了"));
     let fixture = Fixture::new(&[("a", "sa", history)]);
@@ -1175,6 +1179,8 @@ fn injected_blocks_are_stripped_before_use() {
         }],
         timestamp: None,
         unsent: None,
+        provider: None,
+        model: None,
     });
     let fixture = Fixture::new(&[("a", "sa", history)]);
     let cx = fixture.context(labels());

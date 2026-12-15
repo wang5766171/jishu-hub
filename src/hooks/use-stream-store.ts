@@ -127,6 +127,9 @@ export interface SessionStreamState {
    *  单独记、不进 `content`：`content` 的下标被 `steerSplits` / `interactionSplits` 引用着，多一块全偏一位
    *  （人在出方案时补一句话，提交顺序就反了）。直播区画它，流一撤就没；回合提交时自然不留。 */
   liveDivider: { phase: string; title: string } | null;
+  /** 这条流里最近一条开始回答的助手消息用的渠道 / 模型（`reply_model` 事件到的时刻记下）。会话头右上角
+   *  只读的模型名直播时读它；回合收口时写进提交的助手消息，和从会话文件读出来的一样带得上。 */
+  replyModel: import("@/types").ReplyModel | null;
   /** v0.9.5 需求2 测试期修复（会话 01a0ed19 实证）：回合令牌——每次 start()
    *  铸造新值（模块级递增），push 逐字段重建时透传。停止幂等的判别依据：
    *  abortLocalCommitRef 记录「已本地提交的回合令牌」，同令牌（同回合）
@@ -180,6 +183,7 @@ function emptyState(
     retryFailed: null,
     compactionStartedAt: null,
     liveDivider: null,
+    replyModel: null,
     turnToken: nextTurnToken++,
     extensionCommand: options.extensionCommand === true,
     committedUserMessage: options.committedUserMessage === true,
@@ -387,7 +391,7 @@ class StreamStore {
    * 分隔线，页面晚一步才挂上来就错过了；接流时问过后端（`getPlanTurnTitle`），是就补上——它和直播里
    * 收到的是同一个字段，回合一结束一样没了（见 live-only-dividers.ts）。
    */
-  attachRunning(sid: string, divider?: { title: string }): void {
+  attachRunning(sid: string, divider?: { title: string }, replyModel: import("@/types").ReplyModel | null = null): void {
     this.start(sid, null, [], { committedUserMessage: true });
     const key = this.canonical(sid);
     const prev = this.sessions.get(key);
@@ -398,8 +402,14 @@ class StreamStore {
       sessionResolved: true,
       hasReceivedEvent: true,
       liveDivider: divider ? { phase: PLAN_TURN_DIVIDER_PHASE, title: divider.title } : prev.liveDivider,
+      // 这一轮正在用哪个模型回答（`chat_turn_model` 答的）：页面来晚了没赶上 `reply_model` 事件，补进流里。
+      replyModel: replyModel ?? prev.replyModel,
     });
-    devLog("store", "接上进行中的回合（打开会话时问过后端）", { id: sid, planTurn: divider !== undefined });
+    devLog("store", "接上进行中的回合（打开会话时问过后端）", {
+      id: sid,
+      planTurn: divider !== undefined,
+      replyModel,
+    });
     this.scheduleFlush();
   }
 
@@ -425,7 +435,7 @@ class StreamStore {
     const key = this.canonical(sid);
     const prev = this.sessions.get(key) ?? emptyState(key, null);
 
-    let { content, text, thinking, error, tools, resolvedId, steerSplits, steerTexts, interactionSplits, autoRetry, retryFailed, compactionStartedAt, liveDivider } = prev;
+    let { content, text, thinking, error, tools, resolvedId, steerSplits, steerTexts, interactionSplits, autoRetry, retryFailed, compactionStartedAt, liveDivider, replyModel } = prev;
     let { hasReceivedEvent: hasEvent, sessionResolved } = prev;
     const pendingToolIds = prev.pendingToolIds;
     const { abortKey, isStreaming, turnToken } = prev;
@@ -635,6 +645,10 @@ class StreamStore {
         steerSplits = [...steerSplits, 0];
         steerTexts = [...steerTexts, data.content];
       }
+    } else if (data.kind === "reply_model") {
+      // 这一刻开始回答的模型：记在流上（会话头右上角读它；收口时写进提交的助手消息）。一轮里换过模型的
+      //（引擎退到备用模型）以最新一条为准。
+      replyModel = { provider: data.provider, model: data.model };
     } else if (data.kind === "phase_divider" && isLiveOnlyDividerPhase(data.phase)) {
       // 只在直播期间存在的分隔线（「正在出方案…」）：记在直播提示上，不进 content（见
       // live-only-dividers.ts——content 的下标被引导 / 交互插入点引用着）。同一条重复到达只留最新。
@@ -748,6 +762,7 @@ class StreamStore {
       retryFailed,
       compactionStartedAt,
       liveDivider,
+      replyModel,
       turnToken,
       extensionCommand: prev.extensionCommand,
       committedUserMessage: prev.committedUserMessage,

@@ -181,6 +181,13 @@ pub struct Message {
     /// 落盘消息（序列化时省略，旧前端忽略未知字段不受影响）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsent: Option<bool>,
+    /// 这条助手回复是哪个渠道、哪个模型写的（引擎记在会话文件的助手条目上）。只有助手消息有；
+    /// 合成的消息（分隔线这类）和别家智能体的会话没有。会话头右上角只读的模型名读最后一条带它的
+    /// 助手消息——换输入框里的模型不发送，名字不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -359,6 +366,8 @@ pub fn parse_message(line: &str) -> Option<Message> {
         content: filtered,
         timestamp,
         unsent: None,
+        provider: None,
+        model: None,
     })
 }
 

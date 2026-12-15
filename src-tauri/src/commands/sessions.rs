@@ -794,6 +794,8 @@ mod tests {
             }],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         }
     }
 
@@ -806,6 +808,8 @@ mod tests {
             }],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         }
     }
 

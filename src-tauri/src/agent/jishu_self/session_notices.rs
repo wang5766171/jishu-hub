@@ -1421,6 +1421,8 @@ mod tests {
             content,
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         }];
         assert!(has_notices(&messages));
         retain_enabled_notices(&mut messages, NoticeSwitches::default());

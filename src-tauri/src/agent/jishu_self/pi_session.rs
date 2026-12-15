@@ -237,6 +237,8 @@ pub(crate) fn session_messages_with_pending(
             }],
             timestamp: Some(pending.sent_at),
             unsent: Some(true),
+            provider: None,
+            model: None,
         });
     }
     // v0.10.1 需求1 D11 甲：四类提示的开关只管画不画——判定读文件时已经算完（缓存的也是带提示的），
@@ -737,6 +739,8 @@ fn merge_pi_interaction_sidecar(session_path: &Path, messages: &mut Vec<crate::s
             content: fallback_blocks,
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         });
     }
 }
@@ -922,6 +926,8 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                     content,
                     timestamp: entry_timestamp,
                     unsent: None,
+                    provider: None,
+                    model: None,
                 });
             }
             // v0.10.1 需求1 D11 甲：保温条目——保温花费挂在它前面最近的一条助手消息后面
@@ -979,6 +985,16 @@ fn is_error_divider_message(message: &crate::session::Message) -> bool {
     )
 }
 
+/// 引擎记在助手条目上的渠道 / 模型（没有、或是空串就是 None）。
+fn model_field(value: &serde_json::Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn parse_pi_message(
     value: &serde_json::Value,
     entry_timestamp: Option<i64>,
@@ -995,6 +1011,8 @@ fn parse_pi_message(
             content: parse_user_content(value.get("content")?),
             timestamp,
             unsent: None,
+            provider: None,
+            model: None,
         })
         .filter(|message| !message.content.is_empty()),
         "assistant" => {
@@ -1016,6 +1034,8 @@ fn parse_pi_message(
                     }],
                     timestamp,
                     unsent: None,
+                    provider: None,
+                    model: None,
                 });
             }
             Some(crate::session::Message {
@@ -1023,6 +1043,8 @@ fn parse_pi_message(
                 content,
                 timestamp,
                 unsent: None,
+                provider: model_field(value, "provider"),
+                model: model_field(value, "model"),
             })
         }
         "toolResult" => Some(crate::session::Message {
@@ -1044,6 +1066,8 @@ fn parse_pi_message(
             }],
             timestamp,
             unsent: None,
+            provider: None,
+            model: None,
         }),
         _ => None,
     }
@@ -2129,6 +2153,35 @@ mod tests {
         assert_eq!(
             notice_outlines(&messages[10]),
             vec![(NoticeKind::CacheWarming, None, Some(50_100))]
+        );
+    }
+
+    /// 助手消息上带着写它的渠道和模型（引擎记在条目上的）；用户消息、合成的分隔线没有。
+    #[test]
+    fn assistant_messages_carry_the_model_that_wrote_them() {
+        let jsonl = r#"{"type":"session","id":"s1","cwd":"C:\\demo","timestamp":"2026-12-15T00:00:00.000Z"}
+{"type":"message_end","id":"m1","message":{"role":"user","content":[{"type":"text","text":"第一问"}],"timestamp":1000}}
+{"type":"message_start","id":"a1","message":{"role":"assistant","api":"openai-completions","provider":"zhipu","model":"glm-5.3-flash","content":[],"timestamp":2000}}
+{"type":"message_end","id":"a1","message":{"role":"assistant","api":"openai-completions","provider":"zhipu","model":"glm-5.3-flash","content":[{"type":"text","text":"第一答"}],"usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"cost":{"total":0}},"stopReason":"stop","timestamp":3000}}
+{"type":"compaction","id":"c1","timestamp":"2026-12-15T00:00:05.000Z","firstKeepId":"a1","summary":"摘要","tokensBefore":1000}
+{"type":"message","id":"m2","message":{"role":"user","content":[{"type":"text","text":"第二问"}],"timestamp":6000}}
+{"type":"message","id":"a2","message":{"role":"assistant","provider":"zhipu","model":"glm-5.3","content":[{"type":"text","text":"第二答"}],"stopReason":"stop","timestamp":7000}}
+"#;
+        let session = parse_pi_session_jsonl(Path::new("x.jsonl"), &jsonl).expect("parse");
+        let models: Vec<(&str, Option<&str>, Option<&str>)> = session
+            .messages
+            .iter()
+            .map(|m| (m.role.as_str(), m.provider.as_deref(), m.model.as_deref()))
+            .collect();
+        assert_eq!(
+            models,
+            vec![
+                ("user", None, None),
+                ("assistant", Some("zhipu"), Some("glm-5.3-flash")),
+                ("assistant", None, None),
+                ("user", None, None),
+                ("assistant", Some("zhipu"), Some("glm-5.3")),
+            ]
         );
     }
 

@@ -23,6 +23,16 @@ export interface Message {
   timestamp: number | null;
   /** v0.9.8 需求2：pending 未落盘并入的「未送达」标记（后端 dedupe 合并置位）。 */
   unsent?: boolean | null;
+  /** 这条助手回复是哪个渠道、哪个模型写的（引擎记在会话文件的助手条目上；直播收口时前端照流里记下的补）。
+   *  只有助手消息有；合成的消息（分隔线这类）和别家智能体的会话没有。会话头右上角只读的模型名读最后一条带它的。 */
+  provider?: string | null;
+  model?: string | null;
+}
+
+/** 一条回复用的渠道和模型（事件 `reply_model` 和会话消息上的字段同名）。 */
+export interface ReplyModel {
+  provider: string;
+  model: string;
 }
 
 export interface ConversationInteractionOption {
@@ -395,6 +405,8 @@ export type NormalizedEvent =
     }
   | { kind: "session_resolved"; session_id: string }
   | { kind: "thinking_level_changed"; level: string }
+  /** 这一刻开始回答的模型：引擎在每条助手消息开始时报（第一个字出来之前）。换输入框里的模型不发送，不出这条。 */
+  | { kind: "reply_model"; provider: string; model: string }
   | { kind: "steer_injected"; content: string }
   /** v0.10.0 流式消息消失修复（原「需求4」）：一条用户消息进了会话历史（后端在引擎回报落盘时、或把消息交给
    *  引擎时发）。直播区的用户气泡以它为准。 */

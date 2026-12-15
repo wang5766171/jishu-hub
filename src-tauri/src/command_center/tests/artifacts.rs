@@ -18,6 +18,8 @@ fn message(block: ContentBlock) -> Message {
         content: vec![block],
         timestamp: None,
         unsent: None,
+        provider: None,
+        model: None,
     }
 }
 

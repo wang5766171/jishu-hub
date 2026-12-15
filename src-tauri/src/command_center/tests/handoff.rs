@@ -30,6 +30,8 @@ fn msg(role: &str, text: &str) -> Message {
         }],
         timestamp: Some(BASE_MS),
         unsent: None,
+        provider: None,
+        model: None,
     }
 }
 

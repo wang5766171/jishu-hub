@@ -206,6 +206,8 @@ mod tests {
             }],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         }
     }
 

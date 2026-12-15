@@ -28,6 +28,8 @@ fn text_of(text: &str, role: &str) -> Message {
         }],
         timestamp: None,
         unsent: None,
+        provider: None,
+        model: None,
     }
 }
 
@@ -454,6 +456,8 @@ fn the_engine_turn_prompt_is_never_a_user_message_for_the_gui() {
         }],
         timestamp: None,
         unsent: None,
+        provider: None,
+        model: None,
     };
     assert_eq!(
         engine_turn_kind(&as_message(prompt.clone())).as_deref(),
@@ -854,6 +858,8 @@ fn the_latest_plan_becomes_the_card_and_plan_turns_keep_their_thinking_and_tools
         content,
         timestamp: None,
         unsent: None,
+        provider: None,
+        model: None,
     };
     let text_block = |text: &str| ContentBlock::Text {
         text: text.into(),
@@ -3571,6 +3577,8 @@ fn blocks_message(role: &str, content: Vec<ContentBlock>) -> Message {
         content,
         timestamp: None,
         unsent: None,
+        provider: None,
+        model: None,
     }
 }
 

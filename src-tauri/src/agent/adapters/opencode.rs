@@ -341,6 +341,8 @@ fn parse_export_messages(raw: &str) -> Result<Vec<crate::session::Message>, Stri
             content,
             timestamp: message.info.time.and_then(|time| time.created),
             unsent: None,
+            provider: None,
+            model: None,
         });
     }
 
@@ -485,6 +487,8 @@ fn read_session_messages_from_db(
             content,
             timestamp,
             unsent: None,
+            provider: None,
+            model: None,
         });
     }
     Ok(messages)

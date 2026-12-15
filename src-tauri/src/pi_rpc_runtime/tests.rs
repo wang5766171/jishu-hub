@@ -504,6 +504,55 @@ fn turn_end_maps_usage_into_turn_complete() {
     }
 }
 
+/// 助手消息开始那一刻引擎报的渠道 / 模型，变成一条 reply_model 事件（第一个字出来之前就到）；
+/// 系统、用户消息的开始，和没带模型的助手消息开始，都不报。
+#[test]
+fn assistant_message_start_reports_the_reply_model() {
+    let mut steers = Vec::new();
+    let shape = |role: &str, provider: Option<&str>, model: Option<&str>| {
+        serde_json::json!({
+            "type": "message_start",
+            "message": { "role": role, "provider": provider, "model": model, "content": [] }
+        })
+    };
+    let events = normalize_pi_agent_event(
+        &shape("assistant", Some("zhipu"), Some("glm-5.3")),
+        None,
+        &mut steers,
+    );
+    assert_eq!(
+        events,
+        vec![NormalizedEvent::ReplyModel {
+            provider: "zhipu".to_string(),
+            model: "glm-5.3".to_string(),
+        }]
+    );
+    for none in [
+        shape("assistant", None, Some("glm-5.3")),
+        shape("assistant", Some("zhipu"), Some("  ")),
+        shape("system", Some("zhipu"), Some("glm-5.3")),
+    ] {
+        assert!(
+            normalize_pi_agent_event(&none, None, &mut steers).is_empty(),
+            "{none}"
+        );
+    }
+    // 用户消息开始的归一化（引导）不受影响：没登记的文本不出事件。
+    let user = serde_json::json!({
+        "type": "message_start",
+        "message": { "role": "user", "content": [{ "type": "text", "text": "你好" }] }
+    });
+    assert!(normalize_pi_agent_event(&user, None, &mut steers).is_empty());
+    assert_eq!(
+        NormalizedEvent::ReplyModel {
+            provider: String::new(),
+            model: String::new(),
+        }
+        .event_type(),
+        "reply_model"
+    );
+}
+
 /// v0.9.1 需求14：auto_retry_start/end 归一化——字段透传 + end 失败
 /// 携最终原因。
 #[test]
@@ -1660,6 +1709,7 @@ process.stdin.on('end', () => {
         None,
         None,
         turn_active,
+        Arc::new(std::sync::Mutex::new(None)),
         &|_sid: &str| {},
         child.id(),
         None,

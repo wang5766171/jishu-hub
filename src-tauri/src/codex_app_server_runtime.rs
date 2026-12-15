@@ -169,6 +169,7 @@ fn spawn_codex_app_server_session_inner(
         acp_session_id: acp_session_id.clone(),
         supports_interaction_mid_turn: supports_interaction_mid_turn.clone(),
         turn_active: turn_active.clone(),
+        reply_model: Arc::new(std::sync::Mutex::new(None)),
         finished: Arc::new(finished_tx),
     };
     let control_clone = control.clone();

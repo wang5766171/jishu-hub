@@ -1025,6 +1025,8 @@ fn plan_card_message(
         }],
         timestamp: None,
         unsent: None,
+        provider: None,
+        model: None,
     })
 }
 
@@ -1473,6 +1475,8 @@ pub(crate) fn project_lead_engine_turns(
             role,
             timestamp,
             unsent,
+            provider,
+            model,
         } = message;
         let mut content: Vec<ContentBlock> = Vec::with_capacity(blocks.len());
         for block in blocks {
@@ -1500,6 +1504,8 @@ pub(crate) fn project_lead_engine_turns(
             content,
             timestamp,
             unsent,
+            provider,
+            model,
         });
     }
     out
@@ -2185,6 +2191,8 @@ mod tests {
             }],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         };
         let assistant = |text: &str| Message {
             role: "assistant".into(),
@@ -2194,6 +2202,8 @@ mod tests {
             }],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         };
         let engine_prompt = format!(
             "{LEAD}kind=review{CLOSE}\n这一步做完了吗",
@@ -2211,6 +2221,8 @@ mod tests {
             }],
             timestamp: None,
             unsent: None,
+            provider: None,
+            model: None,
         };
         let messages = vec![
             user(&engine_prompt),

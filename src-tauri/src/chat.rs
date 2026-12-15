@@ -1451,6 +1451,25 @@ pub fn chat_turn_active(app: AppHandle, session_id: String) -> bool {
     crate::commands::command_center::ui_followable_turn(&app, &session_id, running)
 }
 
+/// 会话头右上角只读的模型名用：这个会话正在跑的那一轮里，最近一条开始回答的助手消息用的渠道 / 模型。
+/// 页面接上一条进行中的回合时问（`attachRunning` 那条路）——那时 `reply_model` 事件已经发过了，
+/// 页面没赶上；进程的句柄上记着。没有进程、或这一轮还没开始回答（模型还在想）就是 None。
+#[tauri::command]
+pub fn chat_turn_model(
+    app: AppHandle,
+    session_id: String,
+) -> Option<crate::acp_runtime::ReplyModelPair> {
+    let chat_state = app.state::<Mutex<ChatState>>();
+    let chat_state = chat_state.lock().ok()?;
+    chat_state
+        .processes
+        .get(&session_id)?
+        .acp
+        .as_ref()?
+        .reply_model()
+        .map(crate::acp_runtime::ReplyModelPair::from)
+}
+
 /// v0.9.6 需求4：全局活跃回合会话清单（标题栏项目标签的数据源）。
 /// 遍历进程表返回 turn_active 的条目（含项目归属编码）；turn_active 判据
 /// 是进程表的回合标志（ACP/Pi/Codex 连接循环标志；CLI 无 acp 的
@@ -2108,6 +2127,7 @@ mod tests {
             acp_session_id: Arc::new(Mutex::new(None)),
             supports_interaction_mid_turn: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             turn_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            reply_model: Arc::new(std::sync::Mutex::new(None)),
             finished: finished_tx,
         };
         (control, seen_rx)
@@ -2150,6 +2170,7 @@ mod tests {
             acp_session_id: Arc::new(Mutex::new(None)),
             supports_interaction_mid_turn: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             turn_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            reply_model: Arc::new(std::sync::Mutex::new(None)),
             finished: Arc::new(finished_tx),
         };
         assert!(

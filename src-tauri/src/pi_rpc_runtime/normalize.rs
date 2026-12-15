@@ -749,6 +749,23 @@ pub(crate) fn normalize_pi_agent_event(
         // v0.10.0 流式消息消失修复（原「需求4」）：引导的登记留到它的 `message_end` 再销（见下面 message_end
         // 分支）——同一对 start / end 紧挨着到，start 只负责把它标成「已引导」。
         "message_start" => {
+            // 助手消息开始：引擎在这时就带着这一条用的 provider / model（第一个字出来之前）。
+            // 回话里换了模型（上一轮之后人在输入框里换的、或引擎自己退到了备用模型）都从这里报出来。
+            if user_message_role(event) == Some("assistant") {
+                let message = event.get("message");
+                let field = |key: &str| {
+                    message
+                        .and_then(|m| m.get(key))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                };
+                if let (Some(provider), Some(model)) = (field("provider"), field("model")) {
+                    return vec![NormalizedEvent::ReplyModel { provider, model }];
+                }
+                return vec![];
+            }
             if user_message_role(event) != Some("user") {
                 return vec![];
             }

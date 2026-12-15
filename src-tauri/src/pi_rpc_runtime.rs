@@ -274,11 +274,13 @@ fn spawn_pi_rpc_session_inner(
         // （true）；resume-fork 形态 first_message=None，停在 Idle 等待
         // ForkSession（false）。
         turn_active: Arc::new(AtomicBool::new(first_message.is_some())),
+        reply_model: Arc::new(std::sync::Mutex::new(None)),
         finished: Arc::new(finished_tx),
     };
     let control_clone = control.clone();
     let turn_active_for_loop = control.turn_active.clone();
     let turn_active_for_exit = control.turn_active.clone();
+    let reply_model_for_loop = control.reply_model.clone();
     // v0.9.6 需求6 F4：退出路径发收尾信号（watch sender 克隆进清理任务）。
     let finished_for_exit = control.finished.clone();
 
@@ -297,6 +299,7 @@ fn spawn_pi_rpc_session_inner(
             thinking_pref,
             auto_compaction_pref,
             turn_active_for_loop,
+            reply_model_for_loop,
             &on_session_resolved,
             child_pid,
             notice_source,
@@ -539,6 +542,8 @@ async fn pi_rpc_connection_loop(
     thinking_pref: Option<String>,
     auto_compaction_pref: Option<bool>,
     turn_active: Arc<AtomicBool>,
+    // 这个进程里最近一条开始回答的助手消息用的渠道 / 模型（页面接上进行中的回合时问，见 AcpControl）。
+    reply_model: Arc<std::sync::Mutex<Option<(String, String)>>>,
     on_session_resolved: &(dyn Fn(&str) + Send + Sync),
     child_pid: Option<u32>,
     // v0.10.1 评审 R1-14：四类提示的判定来源（适配器契约）。None = 不产生这类提示。
@@ -2061,6 +2066,16 @@ async fn pi_rpc_connection_loop(
                             .and_then(|v| v.as_str())
                             .unwrap_or_default();
                         let events = normalize_pi_agent_event(&msg, context_window, &mut steer_texts);
+                        // 助手消息开始时报的渠道 / 模型记在这个进程的句柄上：页面来晚了、接上进行中的
+                        // 回合时据此告诉它会话头该写哪个模型（chat_turn_model）。
+                        for event in &events {
+                            if let NormalizedEvent::ReplyModel { provider, model } = event {
+                                *reply_model
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) =
+                                    Some((provider.clone(), model.clone()));
+                            }
+                        }
                         // v0.10.1 需求1 D11 甲：四类提示（缓存未命中 / 推理丢失跟在助手回复后，压缩花费
                         // 跟在分隔线后，保温花费随保温条目到）。判定照引擎的规则在适配器契约后面算
                         //（评审 R1-14：运行时不引用适配器模块），和重开会话时读会话文件是同一段；

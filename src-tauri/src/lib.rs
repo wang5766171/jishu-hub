@@ -760,6 +760,7 @@ pub fn run() {
             chat::compact_agent_session,
             chat::fork_agent_session,
             chat::chat_turn_active,
+            chat::chat_turn_model,
             // v0.9.6 需求4：全局活跃回合会话清单（标题栏项目标签数据源）。
             chat::chat_active_sessions,
             chat::get_session_usage,

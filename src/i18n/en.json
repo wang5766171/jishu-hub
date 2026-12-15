@@ -467,7 +467,7 @@
     "renderSourcePlugin": "Plugin render",
     "renderSourceBuiltin": "Builtin render",
     "activeModel": "Pick model",
-    "currentModelHint": "Current model — switch it in the composer",
+    "currentModelHint": "The model that answers here — switch it in the composer",
     "imageOnlyBubble": "📎 Attachment sent",
     "imageOnlyEditPlaceholder": "(image message)",
     "toolPillRemove": "Remove this tool call (won't be included on resend)",

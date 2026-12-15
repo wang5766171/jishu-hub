@@ -143,10 +143,27 @@ pub struct AcpControl {
     /// 回合其 turn_complete 无法送达前端（streamStore 永远停在 isStreaming），
     /// 前端重挂载时经 `chat_turn_active` 以此标志对账。
     pub(crate) turn_active: Arc<AtomicBool>,
+    /// 这个进程里最近一条开始回答的助手消息用的渠道 / 模型（连接循环在引擎报 `message_start(assistant)`
+    /// 时记下；进程换了一个就是新的一份）。会话头右上角只读的模型名在页面接上一条进行中的回合时
+    /// 问它（`chat_turn_model`）——页面来晚了一步，没赶上那条 `reply_model` 事件。
+    pub(crate) reply_model: Arc<std::sync::Mutex<Option<(String, String)>>>,
     /// v0.9.6 需求6 F4：连接循环收尾信号（watch，true = 已收尾：进程退出、
     /// 清理完成）。漂移回收路径在重拉进程前有限等待，防新旧进程并发写同一
     /// 会话文件（shutdown 是 fire-and-forget，不等收尾即重拉是竞态根源）。
     pub(crate) finished: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+/// 一条回复用的渠道和模型（`chat_turn_model` 的回答；字段名和事件 `reply_model` 的一样）。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ReplyModelPair {
+    pub provider: String,
+    pub model: String,
+}
+
+impl From<(String, String)> for ReplyModelPair {
+    fn from((provider, model): (String, String)) -> Self {
+        Self { provider, model }
+    }
 }
 
 impl AcpControl {
@@ -172,6 +189,14 @@ impl AcpControl {
     /// 进程即退出）由 `chat_turn_active` 以「进程条目存在」等价判定。
     pub fn turn_active(&self) -> bool {
         self.turn_active.load(Ordering::Relaxed)
+    }
+
+    /// 这个进程里最近一条开始回答的助手消息用的渠道 / 模型；还没答过就是 None。
+    pub fn reply_model(&self) -> Option<(String, String)> {
+        self.reply_model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub async fn send_cancel(&self) {
@@ -549,6 +574,7 @@ pub fn spawn_acp_session_with_policy(
         supports_interaction_mid_turn: Arc::new(AtomicBool::new(true)),
         // 首回合 prompt 在连接初始化后立即发出，构造时即为 true。
         turn_active: Arc::new(AtomicBool::new(true)),
+        reply_model: Arc::new(std::sync::Mutex::new(None)),
         finished: Arc::new(finished_tx),
     };
     let control_clone = control.clone();
