@@ -13,8 +13,10 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
  * 让鼠标点不到，拿不掉「能被 Tab 停到、被读屏读到」——那一样要 React 在元素上写 inert（v0.10.1 评审 ⑧）。
  * 两处写的是同一个值、在同一个效果里一起写，源头只有左栏报上来的那一个。
  *
- * 会折叠的左栏还报「怎么收起」（onCollapse）：标题栏左区那一枚「收起侧栏」按的就是它（useTitlebarLeftCollapse）。
- * 收起后的状态只有左栏自己知道，标题栏不替它存；不会折叠的左栏不报，那一枚就不画。
+ * 会折叠的左栏还报「怎么收起」「怎么展开」（onCollapse / onExpand）：标题栏左区那一对按钮按的就是它们
+ * （useTitlebarLeftCollapse / useTitlebarLeftExpand）。停稳在展开态时左区画「收起侧栏」，停稳在收起态时同一位置画
+ * 「展开侧栏」——两个状态下这一对按钮在同一个地方。收起、展开后的状态只有左栏自己知道，标题栏不替它存；
+ * 不会折叠的左栏不报，这两枚就不画。
  */
 export type LeftColumnStage = "expanded" | "collapsing" | "collapsed" | "expanding";
 
@@ -27,6 +29,8 @@ export interface TitlebarLeftColumn {
   stage: LeftColumnStage;
   /** 会折叠的左栏：怎么收起。不会折叠的左栏（管理页那种）不给。 */
   onCollapse?: () => void;
+  /** 会折叠的左栏：怎么展开。同上。 */
+  onExpand?: () => void;
 }
 
 /** 现在折叠到哪一步。没有左栏在报（还没挂上、或者换到了没有左栏的页面）= expanded：左区按内容宽，内容露着。 */
@@ -73,14 +77,41 @@ export function useTitlebarLeftCollapse(): (() => void) | null {
   return useSyncExternalStore(subscribeCollapse, () => currentCollapse, () => null);
 }
 
+/** 当前左栏报上来的展开动作；没有会折叠的左栏在报就是 null。 */
+let currentExpand: (() => void) | null = null;
+const expandListeners = new Set<() => void>();
+
+function publishExpand(next: (() => void) | null): void {
+  if (currentExpand === next) return;
+  currentExpand = next;
+  for (const listener of expandListeners) listener();
+}
+
+const subscribeExpand = (listener: () => void) => {
+  expandListeners.add(listener);
+  return () => {
+    expandListeners.delete(listener);
+  };
+};
+
+/** 标题栏左区那一枚「展开侧栏」按下去做什么：当前左栏报上来的展开动作；没有会折叠的左栏就是 null（那一枚不画）。 */
+export function useTitlebarLeftExpand(): (() => void) | null {
+  return useSyncExternalStore(subscribeExpand, () => currentExpand, () => null);
+}
+
 export function useTitlebarLeftColumn(report: TitlebarLeftColumn) {
-  const { width, surface, stage, onCollapse } = report;
+  const { width, surface, stage, onCollapse, onExpand } = report;
   /** 调用方多半每次渲染都给一个新的函数（内联箭头）：登记出去的那一个不跟着换，按的时候再取最新的。 */
   const collapseRef = useRef(onCollapse);
   useEffect(() => {
     collapseRef.current = onCollapse;
   });
+  const expandRef = useRef(onExpand);
+  useEffect(() => {
+    expandRef.current = onExpand;
+  });
   const hasCollapse = onCollapse !== undefined;
+  const hasExpand = onExpand !== undefined;
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--titlebar-left-w", width);
@@ -88,6 +119,7 @@ export function useTitlebarLeftColumn(report: TitlebarLeftColumn) {
     root.dataset.leftColStage = stage;
     publishStage(stage);
     publishCollapse(hasCollapse ? () => collapseRef.current?.() : null);
+    publishExpand(hasExpand ? () => expandRef.current?.() : null);
     return () => {
       root.style.removeProperty("--titlebar-left-w");
       delete root.dataset.leftColSurface;
@@ -95,6 +127,7 @@ export function useTitlebarLeftColumn(report: TitlebarLeftColumn) {
       // 和根元素上的属性一起清掉：标题栏回到「没有左栏」的样子
       publishStage("expanded");
       publishCollapse(null);
+      publishExpand(null);
     };
-  }, [width, surface, stage, hasCollapse]);
+  }, [width, surface, stage, hasCollapse, hasExpand]);
 }

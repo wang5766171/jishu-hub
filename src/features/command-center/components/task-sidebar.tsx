@@ -62,7 +62,12 @@ export function CommandCenterSidebar({
   // 和「任务指挥台」入口上「需要你处理」的任务数分开数（那边是任务层面的事）。
   const waitingSessions = waitingSessionCount(useSessionWaiting());
   return (
-    <WorkspaceSidebarRoot collapsed={collapsed} mode="tasks" onCollapse={() => onCollapsedChange(true)}>
+    <WorkspaceSidebarRoot
+      collapsed={collapsed}
+      mode="tasks"
+      onCollapse={() => onCollapsedChange(true)}
+      onExpand={() => onCollapsedChange(false)}
+    >
       <SidebarHeaderBlock>
         <SidebarActionsRow>
           <SidebarPrimaryAction
@@ -100,12 +105,12 @@ export function CommandCenterSidebar({
         />
       </SidebarHeaderBlock>
 
-      {/* 收起态的图标栏：展开（任务指挥台图标）/ 新建任务 / 会话工作区 / 搜索 / 设置。
-          最下面那枚是系统「设置」，和会话模式的图标栏同一枚、同一个位置（标题栏左区那一枚收起后看不见）。 */}
-      <SidebarCollapsedRail
-        icon={<ClipboardList className="h-4 w-4 text-[var(--icon-action)]" />}
-        onExpand={() => onCollapsedChange(false)}
-      >
+      {/* 收起态的图标栏（「展开侧栏」在标题栏左区，和展开态的「收起侧栏」同一个位置）：设置 / 新建任务 / 会话工作区 / 搜索。
+          最上面那枚是系统「设置」，和会话模式的图标栏同一枚、同一个位置（标题栏左区那一枚收起后看不见）。 */}
+      <SidebarCollapsedRail>
+        <SidebarRailActionButton title={t("nav.config")} onClick={() => openManagePage()}>
+          <Settings className="h-4 w-4" />
+        </SidebarRailActionButton>
         <SidebarRailActionButton dataAttr="new-task" title={t("commandCenter.newTask")} onClick={onNewTask}>
           <Plus className="h-4 w-4 text-[var(--icon-action)]" />
         </SidebarRailActionButton>
@@ -113,9 +118,6 @@ export function CommandCenterSidebar({
           <MessagesSquare className="h-4 w-4" />
         </SidebarRailActionButton>
         <SidebarRailSearchButton onExpand={() => onCollapsedChange(false)} />
-        <SidebarRailActionButton title={t("nav.config")} onClick={() => openManagePage()}>
-          <Settings className="h-4 w-4" />
-        </SidebarRailActionButton>
       </SidebarCollapsedRail>
 
       {/* 列表区：会话列表的位置，放任务列表。顶上的标题写这份列表的范围（任务不属于任何空间——用徽标说明） */}

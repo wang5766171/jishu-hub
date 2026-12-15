@@ -7,7 +7,7 @@ import i18n from "@/i18n";
 import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderSessionSidebar, renderTaskSidebar } from "@/components/sidebar/__fixtures__/render-sidebars";
-import { useTitlebarLeftCollapse, useTitlebarLeftColumn } from "./left-column";
+import { useTitlebarLeftCollapse, useTitlebarLeftColumn, useTitlebarLeftExpand } from "./left-column";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@/hooks/use-invoke", () => ({
@@ -91,17 +91,24 @@ describe("左栏向标题栏报宽度与折叠阶段", () => {
 });
 
 /**
- * 左栏还报「怎么收起」，标题栏左区那一枚「收起侧栏」按的就是它（useTitlebarLeftCollapse）。
- * 收起后的状态在页面那边（这里替身里的那个记录函数），标题栏只管把按下去这件事递过去。
+ * 左栏还报「怎么收起」「怎么展开」，标题栏左区那一对按钮按的就是它们（useTitlebarLeftCollapse / useTitlebarLeftExpand）。
+ * 收起、展开后的状态在页面那边（这里替身里的那个记录函数），标题栏只管把按下去这件事递过去。
  */
-describe("左栏向标题栏报怎么收起", () => {
+describe("左栏向标题栏报怎么收起、怎么展开", () => {
   const collapseCalls: boolean[] = [];
   /** 站在标题栏那边读：现在按下去会做什么。登记处是模块级的，单独渲染一个探针就读得到。 */
   function Probe() {
     const collapse = useTitlebarLeftCollapse();
-    return <span data-probe-collapse={collapse ? "yes" : "no"} onClick={collapse ?? undefined} />;
+    const expand = useTitlebarLeftExpand();
+    return (
+      <>
+        <span data-probe-collapse={collapse ? "yes" : "no"} onClick={collapse ?? undefined} />
+        <span data-probe-expand={expand ? "yes" : "no"} onClick={expand ?? undefined} />
+      </>
+    );
   }
   const probe = () => document.querySelector("[data-probe-collapse]") as HTMLElement;
+  const expandProbe = () => document.querySelector("[data-probe-expand]") as HTMLElement;
   const mountProbe = () => render(<Probe />);
   /** 不会折叠的左栏（管理页那种）的替身：只报宽度、面、阶段。 */
   function PanelLeftColumn() {
@@ -136,10 +143,32 @@ describe("左栏向标题栏报怎么收起", () => {
     probeView.unmount();
   });
 
-  it("LC-7 不会折叠的左栏（管理页那种）不报收起动作：标题栏那边读不到、那一枚不画", () => {
+  it("LC-7 不会折叠的左栏（管理页那种）不报收起、展开动作：标题栏那边读不到、那两枚不画", () => {
     mountProbe();
     const panel = render(<PanelLeftColumn />);
     expect(probe().dataset.probeCollapse).toBe("no");
+    expect(expandProbe().dataset.probeExpand).toBe("no");
     panel.unmount();
+  });
+
+  it("LC-8 展开那一枚：会话侧栏、任务侧栏报的都是「把它展开」（setSidebarCollapsed(false) / onCollapsedChange(false)）；侧栏卸载以后读不到", async () => {
+    const sessions = renderSessionSidebar({ sidebarCollapsed: true, setSidebarCollapsed: (v) => collapseCalls.push(v) });
+    const probeView = mountProbe();
+    expect(expandProbe().dataset.probeExpand).toBe("yes");
+    fireEvent.click(expandProbe());
+    expect(collapseCalls).toEqual([false]);
+    sessions.unmount();
+    expect(expandProbe().dataset.probeExpand).toBe("no");
+    probeView.unmount();
+
+    vi.useRealTimers(); // 渲染要等任务行画出来（轮询用真定时器）
+    const tasks = await renderTaskSidebar(invokeMock, { collapsed: true, onCollapsedChange: (v) => collapseCalls.push(v) });
+    const probeView2 = mountProbe();
+    expect(expandProbe().dataset.probeExpand).toBe("yes");
+    fireEvent.click(expandProbe());
+    expect(collapseCalls).toEqual([false, false]);
+    tasks.unmount();
+    expect(expandProbe().dataset.probeExpand).toBe("no");
+    probeView2.unmount();
   });
 });

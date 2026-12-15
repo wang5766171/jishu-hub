@@ -1143,8 +1143,10 @@ select option {
   /* 底色跟着下面的那一块换：展开着时紧挨着的是侧栏头部块（淡入淡出用的是这一档时长） */
   transition: width var(--dur-slow) var(--ease), background-color var(--dur-fast) linear;
 }
-/* 展开着的时候紧挨着左区的是侧栏的头部块（面板面）；收起后、过渡中是图标栏那一块（侧栏的底） */
-:root[data-left-col-surface="sidebar"][data-left-col-stage="expanded"] [data-titlebar-left] {
+/* 停稳的时候，左区紧挨着的是哪一块面就同哪一块：展开着是侧栏的头部块（面板面）；收起后是图标栏（也是面板面——
+   左上角那一格里的「展开侧栏」算图标栏的第一个钮，不能比下面的按钮深一截）。过渡中两头都在换，先回到侧栏的底。 */
+:root[data-left-col-surface="sidebar"][data-left-col-stage="expanded"] [data-titlebar-left],
+:root[data-left-col-surface="sidebar"][data-left-col-stage="collapsed"] [data-titlebar-left] {
   background: var(--color-layer-1);
 }
 :root[data-left-col-surface="panel"] [data-titlebar-left] {
@@ -1158,6 +1160,14 @@ select option {
 :root[data-left-col-stage="collapsing"] [data-titlebar-left-full],
 :root[data-left-col-stage="collapsed"] [data-titlebar-left-full],
 :root[data-left-col-stage="expanding"] [data-titlebar-left-full] {
+  opacity: 0;
+  pointer-events: none;
+}
+/* 收起态左上角那一格的「展开侧栏」：停稳在收起态才看得见、点得到——和图标栏同一步调淡入，过渡中透明 */
+[data-titlebar-left-expand] {
+  transition: opacity var(--dur-fast) linear;
+}
+:root:not([data-left-col-stage="collapsed"]) [data-titlebar-left-expand] {
   opacity: 0;
   pointer-events: none;
 }

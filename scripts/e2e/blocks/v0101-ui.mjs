@@ -532,6 +532,8 @@ export const v0101UiCases = [
               search: iconX(sidebar.querySelector("[data-sidebar-search] svg")),
               listHeader: iconX(listHeader?.querySelector("svg")),
             },
+            // 分组标题（「今天」「更早」）的文字左沿也在那条图标线上
+            groupTitleX: iconX(header.querySelector("span")),
             // 目录名那一行自己带着上留白：量的是「看得到的东西」（图标）离上面那条边多远
             headerGap: listHeader && headerBlock && listHeader.querySelector("svg") ? Math.round((listHeader.querySelector("svg").getBoundingClientRect().top - headerBlock.getBoundingClientRect().bottom) * 100) / 100 : null,
             thumb: getComputedStyle(scroller, "::-webkit-scrollbar-thumb").backgroundColor,
@@ -566,6 +568,8 @@ export const v0101UiCases = [
       }
       if (g1.headerGap === null) bad.push("没量到目录名离它上面那条边的距离——结构变了，这条用例要跟着改");
       else if (g1.headerGap < 8) bad.push(`目录名离上边太近：${g1.headerGap}px（应不少于 8）`);
+      if (g1.groupTitleX === null) bad.push("没量到分组标题的左沿——结构变了，这条用例要跟着改");
+      else if (Math.abs(g1.groupTitleX - g1.iconX.primary) > 0.5) bad.push(`分组标题（「${g1.header.cls ? "今天 / 更早" : ""}」）的左沿在 ${g1.groupTitleX}px，没和上面的图标（${g1.iconX.primary}px）对齐`);
       await ctx.shot("UL-11-侧栏行系统");
 
       // 安静滚动条：先把指针挪到消息区（刚才点会话行，指针还停在列表上）→ 拇指淡走 → 进列表有颜色 → 离开半秒后淡走
@@ -620,10 +624,10 @@ export const v0101UiCases = [
   },
   {
     id: "UL-12",
-    name: "侧栏折叠：先淡出再滑动，收起后是带五个钮的图标栏",
+    name: "侧栏折叠：先淡出再滑动，收起后左上角是「展开侧栏」、下面是四个钮的图标栏",
     feature: "会话页 / 指挥台的左栏折叠（紧凑工作台）",
-    steps: "打开一个会话 → 在页面里挂一个逐帧采样器 → 点「收起侧栏」→ 看采样：内容先变淡、宽度后变、图标栏最后才出现 → 量收起后的侧栏和图标栏的五个钮 → 点图标栏上的「搜索」：侧栏展开、搜索框拿到焦点 → 再收起、点「展开侧栏」→ 到指挥台把收起 / 展开再做一遍",
-    expect: "淡出开始到宽度开始变不少于 60 毫秒；图标栏在宽度滑到头之后才出现；收起后侧栏宽 56px、图标栏五个钮（展开 / 新对话 / 任务指挥台 / 搜索 / 管理）都有名字、都是 32px 正方；点「搜索」展开后焦点在搜索框；指挥台那边的图标栏是「展开 / 新建任务 / 会话工作区 / 搜索 / 设置」（最下面那枚是系统「设置」；指挥台设置的入口在标题栏任务条上）",
+    steps: "打开一个会话 → 在页面里挂一个逐帧采样器 → 点「收起侧栏」→ 看采样：内容先变淡、宽度后变、图标栏最后才出现 → 量收起后的侧栏、左上角那一格的「展开侧栏」和图标栏的四个钮 → 点图标栏上的「搜索」：侧栏展开、搜索框拿到焦点 → 再收起、点左上角的「展开侧栏」→ 到指挥台把收起 / 展开再做一遍",
+    expect: "淡出开始到宽度开始变不少于 60 毫秒；图标栏在宽度滑到头之后才出现；收起后侧栏宽 56px，左上角那一格是「展开侧栏」（向右展开的图标，和下面图标栏的钮同一条中轴线、同底色），图标栏四个钮（设置 / 新对话 / 任务指挥台 / 搜索）都有名字、都是 32px 正方；点「搜索」展开后焦点在搜索框；指挥台那边的图标栏是「设置 / 新建任务 / 会话工作区 / 搜索」（指挥台设置的入口在标题栏任务条上）",
     needs: "none",
     run: async (ctx) => {
       const { page } = ctx;
@@ -691,18 +695,33 @@ export const v0101UiCases = [
       const rail = page.locator(".chat-sidebar [data-sidebar-rail]");
       const railBox = await rail.evaluate((el) => ({
         w: el.parentElement.getBoundingClientRect().width,
+        bg: getComputedStyle(el).backgroundColor,
         buttons: [...el.querySelectorAll("button")].map((b) => {
           const r = b.getBoundingClientRect();
-          return { title: b.getAttribute("title"), w: r.width, h: r.height, x: r.x };
+          return { title: b.getAttribute("title"), w: r.width, h: r.height, x: r.x, cx: r.x + r.width / 2 };
         }),
       }));
       if (Math.abs(railBox.w - 56.25) > 1) bad.push(`收起后侧栏宽 ${railBox.w.toFixed(1)}px（应约 56）`);
-      const wantTitles = ["展开侧栏", "新对话", "任务指挥台", "搜索会话", "设置"];
+      const wantTitles = ["设置", "新对话", "任务指挥台", "搜索会话"];
       const gotTitles = railBox.buttons.map((b) => b.title);
       if (gotTitles.join("|") !== wantTitles.join("|")) bad.push(`图标栏的钮是「${gotTitles.join("、")}」（应为「${wantTitles.join("、")}」）`);
       for (const b of railBox.buttons) {
         if (Math.abs(b.w - 32) > 1 || Math.abs(b.h - 32) > 1) bad.push(`「${b.title}」是 ${b.w.toFixed(1)}×${b.h.toFixed(1)}px（应 32×32）`);
       }
+      // 左上角那一格的「展开侧栏」：和图标栏的钮同一条中轴线、同一个尺寸、同一块底色（收起和展开要对应）
+      const expandBox = await page.locator("[data-titlebar-left-expand]").evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        const cell = b.closest("[data-titlebar-left]");
+        return { title: b.getAttribute("title"), w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2, cellBg: getComputedStyle(cell).backgroundColor, cellW: cell.getBoundingClientRect().width, icon: b.querySelector("svg")?.getAttribute("class") ?? "" };
+      });
+      if (expandBox.title !== "展开侧栏") bad.push(`左上角那一格是「${expandBox.title}」（应是 展开侧栏）`);
+      if (!expandBox.icon.includes("panel-left-open")) bad.push(`「展开侧栏」的图标不是「向右展开」（${expandBox.icon.slice(0, 60)}）`);
+      if (Math.abs(expandBox.w - 32) > 1 || Math.abs(expandBox.h - 32) > 1) bad.push(`「展开侧栏」是 ${expandBox.w.toFixed(1)}×${expandBox.h.toFixed(1)}px（应 32×32，和图标栏的钮一样）`);
+      for (const b of railBox.buttons) {
+        if (Math.abs(b.cx - expandBox.cx) > 0.6) bad.push(`「${b.title}」的中轴线在 ${b.cx.toFixed(1)}px，「展开侧栏」在 ${expandBox.cx.toFixed(1)}px（应在同一条线上）`);
+      }
+      if (Math.abs(expandBox.cy - 20) > 1) bad.push(`「展开侧栏」没有落在标题栏那一排的正中（中心 y=${expandBox.cy.toFixed(1)}，应约 20）`);
+      if (expandBox.cellBg !== railBox.bg) bad.push(`左上角那一格的底色 ${expandBox.cellBg} 和图标栏 ${railBox.bg} 不一样`);
       await ctx.shot("UL-12-图标栏");
 
       // 图标栏上的「搜索」：展开，焦点落在搜索框
@@ -715,10 +734,12 @@ export const v0101UiCases = [
       }));
       if (!String(focused.placeholder).includes("搜索")) bad.push(`点「搜索」展开后焦点在「${focused.placeholder}」（应在搜索框）`);
       if (Math.abs(focused.w - 225) > 1) bad.push(`展开后侧栏宽 ${focused.w.toFixed(1)}px（应约 225）`);
+      // 展开回来以后左上角那一格不再有「展开侧栏」（换成标志 + 软件名那一排）
+      if ((await page.locator("[data-titlebar-left-expand]").count()) !== 0) bad.push("展开态左上角那一格还留着「展开侧栏」");
 
-      // 再收起、点「展开侧栏」
+      // 再收起、点左上角的「展开侧栏」
       await foldOnce('button[title="收起侧栏"]', "collapsed");
-      const expand = await foldOnce('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]', "expanded");
+      const expand = await foldOnce("[data-titlebar-left-expand]", "expanded");
       const expandFacts = judge(expand, "展开", "expand");
 
       // 指挥台那边的图标栏
@@ -730,17 +751,18 @@ export const v0101UiCases = [
         w: el.parentElement.getBoundingClientRect().width,
         titles: [...el.querySelectorAll("button")].map((b) => b.getAttribute("title")),
       }));
-      const wantTaskTitles = ["展开侧栏", "新建任务", "会话工作区", "搜索会话", "设置"];
+      const wantTaskTitles = ["设置", "新建任务", "会话工作区", "搜索会话"];
       if (taskRail.titles.join("|") !== wantTaskTitles.join("|")) bad.push(`指挥台的图标栏是「${taskRail.titles.join("、")}」（应为「${wantTaskTitles.join("、")}」）`);
       if (Math.abs(taskRail.w - 56.25) > 1) bad.push(`指挥台收起后侧栏宽 ${taskRail.w.toFixed(1)}px（应约 56）`);
+      if ((await page.locator('[data-titlebar-left-expand][title="展开侧栏"]').count()) !== 1) bad.push("指挥台收起后左上角那一格没有「展开侧栏」");
       await ctx.shot("UL-12-图标栏-指挥台");
-      await page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').click();
+      await page.locator("[data-titlebar-left-expand]").click();
       await page.waitForFunction(() => document.querySelector(".chat-sidebar")?.getAttribute("data-sidebar-stage") === "expanded", null, { timeout: 5000 });
       // 回会话工作区
       await page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]').first().click().catch(() => {});
 
       if (bad.length) throw new Error(bad.join("；"));
-      return { 收起: collapseFacts, 展开: expandFacts, 图标栏: railBox, 指挥台图标栏: taskRail, 点搜索后: focused };
+      return { 收起: collapseFacts, 展开: expandFacts, 图标栏: railBox, 展开钮: expandBox, 指挥台图标栏: taskRail, 点搜索后: focused };
     },
   },
   {
@@ -1965,14 +1987,14 @@ export const v0101UiCases = [
     name: "标题栏窗框融合：一排 40px、没有底线；左区和页面左栏同宽、同底、同一条右缘线，收起时跟着收；标签条落在内容的底色上；拖拽区纪律还在",
     feature: "标题栏（紧凑工作台）",
     steps: "会话工作区量标题栏：一排的高、有没有底线、底色；左区的右缘和底色，和下面侧栏的右缘 / 紧挨着的那一块比；首个项目标签的左沿、每个标签和「+」是不是贴着这一排的底边；拖拽区属性（哪些地方能拖、按钮是不是都在不让拖的那一层里）。点「收起侧栏」等停稳：左区的宽、底色、里面还剩什么。点「展开侧栏」等停稳：回到展开的样子。进指挥台量左区和侧栏右缘；进管理页量左区和左栏的右缘、底色",
-    expect: "标题栏 40px、没有底线、底色 = 页面底色；展开时左区右缘 = 侧栏右缘、底色 = 侧栏紧挨着的那一块（头部块）；收起后左区宽 = 图标栏宽、底色 = 侧栏的底、里面没有按钮；首个标签的左沿 = 左区右缘；每个标签的底边 = 这一排的底边，「+」的底边比一排的底边高 5px；拖拽区：一排、左区、标签区空白能拖，按钮没有一个落在能拖的那一层里；指挥台和管理页的左区同样和左栏对齐",
+    expect: "标题栏 40px、没有底线、底色 = 页面底色；展开时左区右缘 = 侧栏右缘、底色 = 侧栏紧挨着的那一块（头部块）；收起后左区宽 = 图标栏宽、底色 = 图标栏那一块、里面只有「展开侧栏」一枚；首个标签的左沿 = 左区右缘；每个标签的底边 = 这一排的底边，「+」的底边比一排的底边高 5px；拖拽区：一排、左区、标签区空白能拖，按钮没有一个落在能拖的那一层里；指挥台和管理页的左区同样和左栏对齐",
     needs: "none",
     // 判别线：一排还是 41px 或还有底线 / 左区比侧栏宽或窄、底色对不上 / 收起后左区没收或按钮没了 / 标签或「+」浮起来 / 拖拽区属性丢了 —— 会红。
     // 左区只认 data-titlebar-left（这次新加的结构）；找不到直接判红，不当成「没量到」。
     restore: async (ctx) => {
       const stage = await ctx.page.locator(".chat-sidebar").first().getAttribute("data-sidebar-stage").catch(() => null);
       if (stage && stage !== "expanded") {
-        await ctx.page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').first().click().catch(() => {});
+        await ctx.page.locator("[data-titlebar-left-expand]").first().click().catch(() => {});
         await ctx.app.sleep(900);
       }
       await settleWorkspace(ctx);
@@ -2089,12 +2111,13 @@ export const v0101UiCases = [
       const collapsed = await measure();
       checkCommon(collapsed, "收起", collapsed.sidebar);
       near(collapsed.left.w, collapsed.sidebar.w, 0.6, "收起后左区宽对图标栏宽");
-      if (collapsed.left.bg !== collapsed.sidebar.bg) bad.push(`收起后左区的底色 ${collapsed.left.bg} 不是侧栏的底 ${collapsed.sidebar.bg}`);
-      if (collapsed.leftButtons.length !== 0) bad.push(`收起后左区里还有按钮：「${collapsed.leftButtons.join("、")}」（应一枚都没有）`);
+      // 收起后左区紧挨着的是图标栏（面板面）：那一格和它同底——那一格里的「展开侧栏」是图标栏的第一个钮
+      if (collapsed.left.bg !== collapsed.sidebar.headerBg) bad.push(`收起后左区的底色 ${collapsed.left.bg} 不是图标栏那一块 ${collapsed.sidebar.headerBg}`);
+      if (collapsed.leftButtons.join("、") !== "展开侧栏") bad.push(`收起后左区里是「${collapsed.leftButtons.join("、")}」（应只有 展开侧栏）`);
       if (collapsed.tabs.length && collapsed.sidebar.stage === "collapsed") checkTabStart(collapsed, "收起后");
       await ctx.shot("UL22-会话工作区-收起");
 
-      await page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').first().click();
+      await page.locator("[data-titlebar-left-expand]").first().click();
       await page.waitForFunction(() => document.querySelector(".chat-sidebar")?.getAttribute("data-sidebar-stage") === "expanded", null, { timeout: 8000 });
       await page.waitForTimeout(600);
       const again = await measure();

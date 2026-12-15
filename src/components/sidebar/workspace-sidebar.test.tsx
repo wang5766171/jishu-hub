@@ -8,9 +8,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import i18n from "@/i18n";
-import { waitFor } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { renderSessionSidebar, renderTaskSidebar } from "./__fixtures__/render-sidebars";
+import { SidebarGroupHeader } from "./workspace-sidebar";
 import { installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { makeTask } from "@/features/command-center/__fixtures__/test-data";
 
@@ -201,40 +202,60 @@ describe("会话侧栏与任务侧栏是同一副骨架", () => {
     expect(light(selectedTask)).toBe(light(sessionRows[0]));
   });
 
-  it("收起态的图标栏：两边结构一样，最上面是「展开侧栏」，下面四个图标钮都有名字", async () => {
+  it("收起态的图标栏：两边结构一样，就是一列四个图标钮（从上到下 设置、主动作、去另一个工作区、搜索），都有名字；「展开侧栏」不在这一列里", async () => {
     installBackend(invokeMock, { tasks: [makeTask()] });
     const sessions = renderSessionSidebar().root();
     const tasks = await renderTaskSidebar(invokeMock);
     await waitFor(() => expect(tasks.root().querySelector("button[data-task-id]")).not.toBeNull());
 
     const rail = (root: Element) => root.querySelector(":scope > [data-sidebar-rail]") as HTMLElement;
-    const expandButton = (root: Element) => rail(root).querySelector(":scope > div:first-child > button") as HTMLElement;
-    const railButtons = (root: Element) => [...rail(root).querySelectorAll(":scope > div:last-child > button")] as HTMLElement[];
-    const rowsOf = (root: Element) => [...rail(root).children].map((el) => norm(el.className));
+    const railButtons = (root: Element) => [...rail(root).querySelectorAll(":scope > button")] as HTMLElement[];
 
     for (const [name, root] of [["会话", sessions], ["任务", tasks.root()]] as const) {
       // 展开态停稳时图标栏是藏着的（样式在 index.css，这里只认属性），对辅助技术不可见、不可点
       expect(rail(root).getAttribute("data-fold"), name).toBe("hidden");
       expect(rail(root).hasAttribute("inert"), name).toBe(true);
-      expect(expandButton(root).getAttribute("aria-label"), name).toBe("展开侧栏");
-      expect(expandButton(root).getAttribute("title"), name).toBe("展开侧栏");
+      // 容器里直接是四个按钮：上面没有另起一行（「展开侧栏」在标题栏左区那一格）
+      expect(rail(root).children.length, name).toBe(4);
       const buttons = railButtons(root);
       expect(buttons, name).toHaveLength(4);
       for (const button of buttons) {
         expect((button.getAttribute("title") ?? "").trim().length, `${name}：${button.innerHTML.slice(0, 40)}`).toBeGreaterThan(0);
+        expect(button.getAttribute("aria-label"), `${name}：展开钮不该在这一列里`).toBeNull();
         for (const token of ["h-(--control-h-md)", "w-(--control-h-md)", "rounded-md"]) {
           expect(norm(button.className).split(" "), `${name}：${token}`).toContain(token);
         }
       }
     }
     // 结构与类名两边一致
-    expect(rowsOf(tasks.root())).toEqual(rowsOf(sessions));
-    expect(norm(expandButton(tasks.root()).className)).toBe(norm(expandButton(sessions).className));
+    expect(norm(rail(tasks.root()).className)).toBe(norm(rail(sessions).className));
     expect(railButtons(tasks.root()).map((b) => norm(b.className))).toEqual(railButtons(sessions).map((b) => norm(b.className)));
-    // 两边各是哪四个（顺序）：主动作、去另一个工作区、搜索、系统「设置」（指挥台设置的入口在看板右上角，不在左栏）
-    expect(railButtons(sessions).map((b) => b.getAttribute("title"))).toEqual(["新对话", "任务指挥台", "搜索会话", "设置"]);
-    expect(railButtons(tasks.root()).map((b) => b.getAttribute("title"))).toEqual(["新建任务", "会话工作区", "搜索会话", "设置"]);
-    // 两边最下面那枚是同一个入口（系统设置）
-    expect(railButtons(sessions)[3].getAttribute("title")).toBe(railButtons(tasks.root())[3].getAttribute("title"));
+    // 两边各是哪四个（顺序）：系统「设置」、主动作、去另一个工作区、搜索——和展开态从上到下的次序对应
+    expect(railButtons(sessions).map((b) => b.getAttribute("title"))).toEqual(["设置", "新对话", "任务指挥台", "搜索会话"]);
+    expect(railButtons(tasks.root()).map((b) => b.getAttribute("title"))).toEqual(["设置", "新建任务", "会话工作区", "搜索会话"]);
+    // 两边最上面那枚是同一个入口（系统设置）
+    expect(railButtons(sessions)[0].getAttribute("title")).toBe(railButtons(tasks.root())[0].getAttribute("title"));
+  });
+
+  it("分组标题的左沿和上面几行的图标在同一条线上；多选态里勾选框的中心落在图标中心上", () => {
+    const sessions = renderSessionSidebar().root();
+    const header = sessions.querySelector('button[data-sidebar-group="session-earlier"]') as HTMLElement;
+    // 列表容器自己带了 3px 缩进；标题再留「让位 0.75rem + 10px」，左沿就和动作行 / 入口行 / 搜索行 / 目录名的图标对齐
+    expect(norm(header.className)).toContain("pl-[calc(0.75rem+0.625rem)]");
+    expect(norm(header.className)).not.toMatch(/(^|\s)pl-3(\s|$)/);
+    const multi = render(
+      <SidebarGroupHeader
+        label="更早"
+        count={2}
+        open
+        onToggle={() => {}}
+        check={{ state: "none", label: "选择这一组的会话", onToggle: () => {} }}
+      />,
+    );
+    const wrap = multi.container.firstElementChild as HTMLElement;
+    // 勾选框 20px、图标 14px：让位 + 图标的一半 - 勾选框的一半 = 0.75rem + 0.4375rem
+    expect(norm(wrap.className)).toContain("pl-[calc(0.75rem+0.4375rem)]");
+    expect(wrap.querySelector("[data-group-check]")).not.toBeNull();
+    multi.unmount();
   });
 });

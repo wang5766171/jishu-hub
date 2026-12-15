@@ -7,7 +7,7 @@ import { useState, useEffect, useRef } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { useTranslation } from "react-i18next";
-import { Copy, Minus, PanelLeftClose, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X } from "lucide-react";
+import { Copy, Minus, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Settings, Square, Sun, Palette, Moon, Info, X } from "lucide-react";
 import logoSvg from "@/assets/logo.svg";
 import logoLightSvg from "@/assets/logo-light.svg";
 import { Github } from "@/components/icons/github";
@@ -17,7 +17,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
 import { useTheme, isBuiltinTheme, type BuiltinTheme } from "@/hooks/use-theme";
-import { useTitlebarLeftCollapse, useTitlebarLeftStage } from "@/components/titlebar/left-column";
+import { useTitlebarLeftCollapse, useTitlebarLeftExpand, useTitlebarLeftStage } from "@/components/titlebar/left-column";
 import type { Page } from "@/types";
 
 
@@ -53,12 +53,15 @@ export function TitleBar({
   const [maximized, setMaximized] = useState(false);
   const { theme } = useTheme();
   const logo = theme === "light" ? logoLightSvg : logoSvg;
-  // 左区里的内容（标志 + 管理 / 外观）只在停稳的展开态活着。侧栏收起、过渡中样式表把它淡出去、让鼠标点不到，
+  // 左区里的内容（标志 + 软件名 + 收起侧栏 / 设置）只在停稳的展开态活着。侧栏收起、过渡中样式表把它淡出去、让鼠标点不到，
   // 但拿不掉「能被 Tab 停到、被读屏读到」——所以照侧栏本体同一个做法整块 inert（v0.10.1 评审 ⑧：
-  // 以前键盘按 Tab 会在两个看不见的按钮上停两站）。收起态那枚小钮由样式表 display: none 管，本来就停不到。
-  const leftContentLive = useTitlebarLeftStage() === "expanded";
-  // 左区那一枚「收起侧栏」：按的是当前左栏报上来的收起动作；管理页那种不会折叠的左栏没有，这一枚就不画
+  // 以前键盘按 Tab 会在两个看不见的按钮上停两站）。
+  const leftStage = useTitlebarLeftStage();
+  const leftContentLive = leftStage === "expanded";
+  // 左区那一对按钮：展开态的「收起侧栏」、收起态的「展开侧栏」——按的是当前左栏报上来的收起 / 展开动作，
+  // 画在同一个位置（管理页那种不会折叠的左栏没有，两枚都不画）
   const collapseLeft = useTitlebarLeftCollapse();
+  const expandLeft = useTitlebarLeftExpand();
   const aboutRef = useRef<HTMLDivElement>(null);
   const aboutTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -214,7 +217,9 @@ export function TitleBar({
       {/* v0.10.1 需求1（2026-12-13 用户裁决）：外观并进了设置页，左上角只留「设置」一枚——原来并排的「外观」
           只是跳到设置里的外观页，去掉；侧栏收起后那一枚「外观」小钮一起去掉（设置在图标栏里）。 */}
       {/* v0.10.1 需求1（2026-12-15 用户反馈）：左区左边是标志 + 软件名，右边是两个图标钮——「收起侧栏」（左栏报怎么收起，
-          见 left-column.ts；没有会折叠的左栏就不画）和「设置」（只剩图标，名字在悬浮提示里）。项目（目录）名写在会话列表顶上。 */}
+          见 left-column.ts；没有会折叠的左栏就不画）和「设置」（只剩图标，名字在悬浮提示里）。项目（目录）名写在会话列表顶上。
+          侧栏收起后这一格换成「展开侧栏」（用户 2026-12-15 晚：收起和展开要对应——同一格、图标成对），图标栏里是
+          设置、新对话 / 新建任务、任务指挥台 / 会话工作区、搜索。 */}
       <div
         data-titlebar-left=""
         className="relative flex h-full shrink-0 items-center overflow-hidden border-r border-l1"
@@ -262,6 +267,23 @@ export function TitleBar({
             </button>
           </div>
         </div>
+        {/* 收起态：同一格的正中是「展开侧栏」（和下面图标栏里的按钮同一条中轴线、同一个尺寸），图标和「收起侧栏」是一对。
+            停稳在收起态才看得见、点得到：过渡中样式表把它透明掉、这里补上 inert；展开态不画（不占位置）。 */}
+        {expandLeft && leftStage !== "expanded" && (
+          <button
+            type="button"
+            data-titlebar-left-expand=""
+            inert={leftStage !== "collapsed"}
+            aria-hidden={leftStage !== "collapsed" || undefined}
+            onClick={expandLeft}
+            title={t("nav.expandSidebar")}
+            aria-label={t("nav.expandSidebar")}
+            className="absolute top-1/2 left-1/2 flex h-(--control-h-md) w-(--control-h-md) -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md transition-fast text-muted-foreground hover:bg-hover hover:text-foreground"
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+        )}
       </div>
       {/* 补充⑧修复：中间容器显式 drag——tab 区（no-drag）按内容收缩后，
          此处剩余空白是主要拖拽区（此前 tab 区 flex-1 占满致窗口无法拖动）。 */}

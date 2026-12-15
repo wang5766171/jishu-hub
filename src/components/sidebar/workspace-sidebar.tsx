@@ -34,7 +34,7 @@ import { useTitlebarLeftColumn } from "@/components/titlebar/left-column";
 import { cssTimeToMs } from "@/lib/css-time";
 
 /**
- * 标题栏式小图标钮（动作行、收起态的展开钮）：28px 正方（小一档控件的高度），圆角与行一致。
+ * 标题栏式小图标钮（动作行，和标题栏左区那一对「收起侧栏 / 展开侧栏」同一个尺寸）：28px 正方（小一档控件的高度），圆角与行一致。
  */
 export const SIDEBAR_ICON_BUTTON_CLASS =
   "shrink-0 h-(--control-h-sm) w-(--control-h-sm) flex items-center justify-center rounded-md hover:bg-hover transition-fast text-muted-foreground hover:text-foreground";
@@ -79,18 +79,20 @@ function motionMs(token: string, fallback: number): number {
  *   收起：内容淡出 → 宽度滑到图标栏的宽度 → 图标栏淡入；
  *   展开：图标栏淡出 → 宽度滑回 → 内容淡入。
  * 目标在过渡中途反过来，就从现在这一步接着走（宽度过渡自己会反向）。系统开着「减少动画」时不做过渡、直接到位。
- * `onCollapse`：怎么把这一栏收起——报给标题栏，左区那一枚「收起侧栏」按的就是它。
+ * `onCollapse` / `onExpand`：怎么把这一栏收起、展开——报给标题栏，左区那一对「收起侧栏 / 展开侧栏」按的就是它们。
  */
 export function WorkspaceSidebarRoot({
   collapsed,
   mode,
   onCollapse,
+  onExpand,
   children,
 }: {
   collapsed: boolean;
   /** 当前放的是哪一类内容（给样式钩子与自动化测试认）。 */
   mode: "sessions" | "tasks";
   onCollapse: () => void;
+  onExpand: () => void;
   children: ReactNode;
 }) {
   const [stage, setStage] = useState<SidebarFoldStage>(collapsed ? "collapsed" : "expanded");
@@ -132,8 +134,8 @@ export function WorkspaceSidebarRoot({
     return wanted;
   }, []);
   const fold = useMemo<SidebarFold>(() => ({ stage, wantSearchFocus, takeSearchFocus }), [stage, wantSearchFocus, takeSearchFocus]);
-  // 窗框融合（v0.10.1 需求1 B2-2）：告诉标题栏「我多宽、折叠到哪一步、怎么收起」，它的左区跟着同宽、同一步调
-  useTitlebarLeftColumn({ width: slim ? "var(--sidebar-rail-width)" : "var(--sidebar-width)", surface: "sidebar", stage, onCollapse });
+  // 窗框融合（v0.10.1 需求1 B2-2）：告诉标题栏「我多宽、折叠到哪一步、怎么收起和展开」，它的左区跟着同宽、同一步调
+  useTitlebarLeftColumn({ width: slim ? "var(--sidebar-rail-width)" : "var(--sidebar-width)", surface: "sidebar", stage, onCollapse, onExpand });
   return (
     <SidebarFoldContext.Provider value={fold}>
       <div
@@ -341,13 +343,14 @@ export function SidebarSearchBox({
 }
 
 /**
- * 列表的分组标题（「常规会话 (3)」 / 「进行中 (2)」）：一行 11px 的说明字，不是色带、不带上下线
- *（v0.10.1 需求1 B2-1：行与行之间不再画分隔线，靠色块缩进和留白分组）。左边和列表里的行对齐。
+ * 列表的分组标题（「今天 (3)」 / 「进行中 (2)」）：一行 11px 的说明字，不是色带、不带上下线
+ *（v0.10.1 需求1 B2-1：行与行之间不再画分隔线，靠色块缩进和留白分组）。
+ * 标题的左沿和上面几行的图标在同一条线上（动作行盒子的留白 0.75rem + 10px；列表容器自己已经带了那 3px 缩进）。
  * count 给 null 表示「清单还没读到」：括号里写「–」，不写 0（同 D9 丙的规矩——没读到不下「一个都没有」的结论）。
  * `id`：这一组在语义上是「以这个标题为名的一组」（aria-labelledby 指到它）时给。
  * `badge`：标题后面的一个小记号（会话列表的「已归档」用一个小圆点说「里面有东西要看」）；只给人看。
  * `check`：多选态里标题前面的勾选框（v0.10.1 需求11）——它是一个单独的按钮，不嵌进标题的按钮里；
- * 给了就把标题按钮往右挪一格。
+ * 给了就把标题按钮往右挪一格，勾选框的中心落在那条图标线的图标中心上（勾选框 20px、图标 14px，各让一半）。
  */
 export function SidebarGroupHeader({
   label,
@@ -377,7 +380,7 @@ export function SidebarGroupHeader({
       onClick={onToggle}
       className={cn(
         "flex w-full items-center gap-1.5 pr-2 pt-2.5 pb-1 text-2xs font-medium text-muted-foreground transition-fast hover:text-foreground",
-        check ? "min-w-0 flex-1 pl-1" : "pl-3",
+        check ? "min-w-0 flex-1 pl-1" : "pl-[calc(0.75rem+0.625rem)]",
       )}
     >
       <span className="truncate">{label}</span>
@@ -390,7 +393,7 @@ export function SidebarGroupHeader({
   );
   if (!check) return toggle;
   return (
-    <div data-sidebar-group-wrap={dataAttr} className="flex w-full items-center pl-3">
+    <div data-sidebar-group-wrap={dataAttr} className="flex w-full items-center pl-[calc(0.75rem+0.4375rem)]">
       <SidebarGroupCheck state={check.state} label={check.label} onToggle={check.onToggle} />
       {toggle}
     </div>
@@ -646,20 +649,12 @@ export function SidebarListPanel({ header, children }: { header?: ReactNode; chi
 }
 
 /**
- * 收起态的图标栏（56px；v0.10.1 需求1 B2-1）：最上面是「展开侧栏」——用这一栏的身份图标（会话模式是空间、
- * 任务模式是任务指挥台），下面一列是调用方给的图标钮（新对话 / 新建任务、去另一个工作区、搜索、设置）。
+ * 收起态的图标栏（56px；v0.10.1 需求1 B2-1）：一列调用方给的图标钮，从上到下是 设置、主动作（新对话 / 新建任务）、
+ * 去另一个工作区、搜索。「展开侧栏」不在这里——它和展开态的「收起侧栏」在同一个位置：标题栏左区那一格
+ * （这一栏把「怎么展开」报给标题栏，见 WorkspaceSidebarRoot）。
  * 与展开态的头部块互斥显示、都不卸载；只在停稳在收起态时才对辅助技术可见、可点。
  */
-export function SidebarCollapsedRail({
-  icon,
-  onExpand,
-  children,
-}: {
-  icon: ReactNode;
-  onExpand: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation();
+export function SidebarCollapsedRail({ children }: { children: ReactNode }) {
   const { stage } = useSidebarFold();
   const fold = stage === "expanded" ? "hidden" : stage === "collapsed" ? "shown" : "faded";
   const live = stage === "collapsed";
@@ -669,21 +664,10 @@ export function SidebarCollapsedRail({
       data-fold={fold}
       inert={!live}
       aria-hidden={!live || undefined}
-      className="flex flex-col"
+      className="flex flex-col items-center gap-1.5 py-2"
       style={HEADER_BLOCK_STYLE}
     >
-      <div className="flex h-10 items-center justify-center border-b border-l1">
-        <button
-          type="button"
-          title={t("nav.expandSidebar")}
-          aria-label={t("nav.expandSidebar")}
-          onClick={onExpand}
-          className={cn(SIDEBAR_RAIL_BUTTON_CLASS, "hover:bg-hover hover:text-foreground")}
-        >
-          {icon}
-        </button>
-      </div>
-      <div className="flex flex-col items-center gap-1.5 py-2">{children}</div>
+      {children}
     </div>
   );
 }

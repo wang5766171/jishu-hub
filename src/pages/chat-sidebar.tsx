@@ -279,7 +279,12 @@ export function ChatSidebar(props: ChatSidebarProps) {
     };
   }, [projectPathForBadge]);
   return (
-    <WorkspaceSidebarRoot collapsed={sidebarCollapsed} mode="sessions" onCollapse={() => setSidebarCollapsed(true)}>
+    <WorkspaceSidebarRoot
+      collapsed={sidebarCollapsed}
+      mode="sessions"
+      onCollapse={() => setSidebarCollapsed(true)}
+      onExpand={() => setSidebarCollapsed(false)}
+    >
       <SidebarHeaderBlock>
         {/* 软件名在标题栏左区；这份列表属于哪个项目写在列表区顶上（下面的 SidebarListHeader） */}
         {/* Actions：收起侧栏在标题栏左区（跟着左栏同一块面板） */}
@@ -338,15 +343,11 @@ export function ChatSidebar(props: ChatSidebarProps) {
         </SidebarSearchBox>
       </SidebarHeaderBlock>
 
-      {/* 收起态的图标栏：展开（空间图标）/ 新对话 / 任务指挥台 / 搜索 / 管理 */}
-      <SidebarCollapsedRail
-        icon={
-          <FolderOpen
-            className={cn("h-4 w-4", currentProject ? "text-[var(--icon-folder)]" : "text-muted-foreground/40")}
-          />
-        }
-        onExpand={() => setSidebarCollapsed(false)}
-      >
+      {/* 收起态的图标栏（「展开侧栏」在标题栏左区，和展开态的「收起侧栏」同一个位置）：设置 / 新对话 / 任务指挥台 / 搜索 */}
+      <SidebarCollapsedRail>
+        <SidebarRailActionButton title={t("nav.config")} onClick={() => openManagePage()}>
+          <Settings className="h-4 w-4" />
+        </SidebarRailActionButton>
         <SidebarRailActionButton
           onClick={handleNewSession}
           disabled={!projectId}
@@ -360,9 +361,6 @@ export function ChatSidebar(props: ChatSidebarProps) {
           </SidebarRailActionButton>
         )}
         <SidebarRailSearchButton onExpand={() => setSidebarCollapsed(false)} />
-        <SidebarRailActionButton title={t("nav.config")} onClick={() => openManagePage()}>
-          <Settings className="h-4 w-4" />
-        </SidebarRailActionButton>
       </SidebarCollapsedRail>
 
       {/* Session list: expanded. 列表区顶上写这份列表属于哪个项目（项目切换在输入区 footer，这里只展示） */}

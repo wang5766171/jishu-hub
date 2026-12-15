@@ -1454,8 +1454,8 @@ export const commandCenterCases = [
     id: "CF-8",
     name: "任务侧栏可收起",
     feature: "左栏收起态",
-    steps: "进任务视图 → 点标题栏左区的「收起侧栏」→ 看左栏变成图标栏 → 点图标栏最上面的「展开侧栏」→ 看左栏恢复",
-    expect: "收起后左栏只剩图标栏（展开 / 新建任务 / 会话工作区 / 搜索 / 设置五个钮；最下面那枚是系统「设置」），列表与搜索都不显示；展开后恢复",
+    steps: "进任务视图 → 点标题栏左区的「收起侧栏」→ 看左栏变成图标栏 → 点左上角那一格的「展开侧栏」→ 看左栏恢复",
+    expect: "收起后左上角那一格是「展开侧栏」，下面图标栏四个钮（设置 / 新建任务 / 会话工作区 / 搜索；最上面那枚是系统「设置」），列表与搜索都不显示；展开后恢复",
     needs: "none",
     // 判别线：收起后宽度没变 / 列表还显示 / 窄条里没有新建任务的图标钮 / 展开后没恢复 —— 会红
     run: async (ctx) => {
@@ -1469,9 +1469,10 @@ export const commandCenterCases = [
       await expect.poll(width, { timeout: 5000 }).toBeLessThan(wide / 2);
       await expect(taskNav(ctx)).toBeHidden();
       await expect(newTaskButton(ctx)).toBeVisible();
+      await expect(page.locator('[data-titlebar-left-expand][aria-label="展开侧栏"]')).toBeVisible();
       await ctx.shot("CF8-收起态");
-      // 展开钮按读屏名字找（图标栏最上面那个钮就是展开钮，图标换成这一栏的身份图标，不再是固定的那个图标）
-      await sidebar.locator('[data-sidebar-rail] button[aria-label="展开侧栏"]').click();
+      // 展开钮在标题栏左区那一格（收起后同一格换成它），不在图标栏里
+      await page.locator('[data-titlebar-left-expand][aria-label="展开侧栏"]').click();
       await expect.poll(width, { timeout: 5000 }).toBe(wide);
       await expect(taskNav(ctx)).toBeVisible();
       await ccSessionsEntry(ctx).click();

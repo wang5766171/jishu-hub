@@ -72,7 +72,7 @@ describe("标题栏窗框融合", () => {
     expect([...bar().querySelectorAll("*")].filter((el) => appRegion(el) === "drag").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("TB-4 展开态左边是标志 + 软件名、右边是按钮：「设置」一枚（没有会折叠的左栏在报时只有它）；外观并进设置页以后左上角不再有「外观」入口，收起后这一块是空的（设置在图标栏里）；样式表认折叠阶段", () => {
+  it("TB-4 展开态左边是标志 + 软件名、右边是按钮：「设置」一枚（没有会折叠的左栏在报时只有它）；外观并进设置页以后左上角不再有「外观」入口，收起后这一格换成「展开侧栏」（TB-14）；样式表认折叠阶段", () => {
     renderBar();
     const full = document.querySelector("[data-titlebar-left-full]") as HTMLElement;
     // 左边：标志 + Jishu Hub（项目名不在这里，写在会话列表顶上）
@@ -93,8 +93,13 @@ describe("标题栏窗框融合", () => {
     // 把它改成 transition: none，用例照样绿（2026-12-08 变异对照查出来的）。
     expect(css).toMatch(/^\[data-titlebar-left\]\s*\{[^}]*transition:\s*width var\(--dur-slow\) var\(--ease\);\s*\}/m);
     expect(css).toMatch(/:root\[data-left-col-surface="sidebar"\] \[data-titlebar-left\]\s*\{[^}]*background:\s*var\(--color-layer-2\)/);
-    // 展开着时紧挨着左区的是侧栏头部块（面板面），所以那时同的是那一块的面
-    expect(css).toMatch(/:root\[data-left-col-surface="sidebar"\]\[data-left-col-stage="expanded"\] \[data-titlebar-left\]\s*\{\s*background:\s*var\(--color-layer-1\)/);
+    // 停稳的时候左区紧挨着哪一块面就同哪一块：展开着是侧栏头部块（面板面），收起后是图标栏（也是面板面——
+    // 左上角那一格的「展开侧栏」是图标栏的第一个钮，不能比下面的按钮深一截）
+    expect(css).toMatch(
+      /:root\[data-left-col-surface="sidebar"\]\[data-left-col-stage="expanded"\] \[data-titlebar-left\],\s*:root\[data-left-col-surface="sidebar"\]\[data-left-col-stage="collapsed"\] \[data-titlebar-left\]\s*\{\s*background:\s*var\(--color-layer-1\)/,
+    );
+    // 收起态那一格的「展开侧栏」：停稳在收起态才看得见（过渡中透明、点不到）
+    expect(css).toMatch(/:root:not\(\[data-left-col-stage="collapsed"\]\) \[data-titlebar-left-expand\]\s*\{\s*opacity:\s*0;/);
     // 展开态的内容只在停稳的展开态显示
     for (const stage of ["collapsing", "collapsed", "expanding"]) {
       expect(css).toContain(`:root[data-left-col-stage="${stage}"] [data-titlebar-left-full]`);
@@ -202,9 +207,17 @@ describe("标题栏窗框融合", () => {
     expect(stopsInFull()).toEqual(["设置"]);
   });
 
-  /** 一个会折叠的「左栏」替身：除了上报，还报「怎么收起」。 */
-  function FoldableLeftColumn({ stage, onCollapse }: { stage: LeftColumnStage; onCollapse?: () => void }) {
-    useTitlebarLeftColumn({ width: "var(--sidebar-width)", surface: "sidebar", stage, onCollapse });
+  /** 一个会折叠的「左栏」替身：除了上报，还报「怎么收起、怎么展开」。 */
+  function FoldableLeftColumn({
+    stage,
+    onCollapse,
+    onExpand,
+  }: {
+    stage: LeftColumnStage;
+    onCollapse?: () => void;
+    onExpand?: () => void;
+  }) {
+    useTitlebarLeftColumn({ width: "var(--sidebar-width)", surface: "sidebar", stage, onCollapse, onExpand });
     return null;
   }
   /** 左区里按钮的读屏名字（悬浮提示），没有提示的取文字。 */
@@ -252,5 +265,55 @@ describe("标题栏窗框融合", () => {
     expect(leftButtonNames()).toEqual(["收起侧栏", "设置"]);
     view.rerender(<TitleBar currentPage="chat" onNavigate={() => {}} />);
     expect(leftButtonNames()).toEqual(["设置"]);
+  });
+
+  it("TB-14 收起 / 展开是一对：展开态右上是「收起侧栏」，收起后左上角那一格换成「展开侧栏」（图标成对），按下去是左栏报上来的展开动作；过渡中它不在 Tab 的站里", () => {
+    const foldCalls: string[] = [];
+    const mount = (stage: LeftColumnStage, withFold: boolean) => (
+      <>
+        {withFold && (
+          <FoldableLeftColumn stage={stage} onCollapse={() => foldCalls.push("收起")} onExpand={() => foldCalls.push("展开")} />
+        )}
+        <TitleBar currentPage="chat" onNavigate={() => {}} tabs={<span data-tabs>标签条</span>} />
+      </>
+    );
+    const expandButton = () => document.querySelector("[data-titlebar-left-expand]") as HTMLButtonElement | null;
+    const iconOf = (el: Element | null) => el?.querySelector("svg")?.getAttribute("class") ?? "";
+    const view = render(mount("expanded", true));
+    // 展开态：只有「收起侧栏」，没有「展开侧栏」
+    expect(leftButtonNames()).toEqual(["收起侧栏", "设置"]);
+    expect(expandButton()).toBeNull();
+    expect(iconOf(document.querySelector("[data-titlebar-collapse]"))).toContain("lucide-panel-left-close");
+
+    // 收起（过渡中）：这一枚画出来了，但对辅助技术藏起、不可聚焦
+    view.rerender(mount("collapsing", true));
+    expect(expandButton()).not.toBeNull();
+    expect(expandButton()!.hasAttribute("inert")).toBe(true);
+    expect(within(bar()).queryByRole("button", { name: "展开侧栏" })).toBeNull();
+
+    // 停稳在收起态：看得见、按得动；按下去就是左栏报上来的展开动作
+    view.rerender(mount("collapsed", true));
+    const expand = expandButton()!;
+    expect(expand.hasAttribute("inert")).toBe(false);
+    expect(expand.getAttribute("aria-label")).toBe("展开侧栏");
+    expect(expand.getAttribute("title")).toBe("展开侧栏");
+    // 图标和「收起侧栏」是一对（关 / 开）
+    expect(iconOf(expand)).toContain("lucide-panel-left-open");
+    expect(tabStops(bar()).map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim())).toContain("展开侧栏");
+    expect(insideNoDrag(expand, bar())).toBe(true);
+    fireEvent.click(expand);
+    expect(foldCalls).toEqual(["展开"]);
+
+    // 展开回去：过渡中先藏起，停稳以后不画
+    view.rerender(mount("expanding", true));
+    expect(expandButton()!.hasAttribute("inert")).toBe(true);
+    view.rerender(mount("expanded", true));
+    expect(expandButton()).toBeNull();
+    expect(leftButtonNames()).toEqual(["收起侧栏", "设置"]);
+
+    // 管理页那种不会折叠的左栏（或者没有左栏）：两枚都没有
+    view.rerender(mount("expanded", false));
+    expect(leftButtonNames()).toEqual(["设置"]);
+    expect(expandButton()).toBeNull();
   });
 });

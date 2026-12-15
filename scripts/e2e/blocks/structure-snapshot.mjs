@@ -155,7 +155,7 @@ export const structurePages = [
     id: "shell",
     name: "应用外壳（标题栏）",
     minViews: 4,
-    steps: "会话工作区（侧栏展开）拍标题栏 → 点「收起侧栏」、等停稳再拍 → 点图标栏的「展开侧栏」展开回去 → 进指挥台拍标题栏（任务条）→ 回会话工作区 → 管理页拍标题栏",
+    steps: "会话工作区（侧栏展开）拍标题栏 → 点「收起侧栏」、等停稳再拍 → 点左上角那一格的「展开侧栏」展开回去 → 进指挥台拍标题栏（任务条）→ 回会话工作区 → 管理页拍标题栏",
     expect: "拍到的镜头不少于 4 个，每个内容不为空、隔一会儿连拍两次一样。重构前后各跑一轮逐字节比对——标题栏的结构（左区、标签条、窗口键）和拖拽区属性都在快照里，搬动它们时用得上",
     open: async (ctx) => {
       await settleWorkspace(ctx);
@@ -173,7 +173,7 @@ export const structurePages = [
       await waitStage("collapsed");
       await page.waitForTimeout(500);
       await capture("会话工作区-侧栏收起", bar);
-      await page.locator('.chat-sidebar [data-sidebar-rail] button[title="展开侧栏"]').first().click();
+      await page.locator("[data-titlebar-left-expand]").first().click();
       await waitStage("expanded");
       await page.waitForTimeout(500);
       await page.locator('[data-workspace-entry="command-center"]').first().click();

@@ -8,8 +8,9 @@
  * 真实的过渡曲线与像素由场景包 `v0101-ui` 的 UL-12 在开发实例上录屏看。
  */
 import i18n from "@/i18n";
-import { act } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { useTitlebarLeftExpand } from "@/components/titlebar/left-column";
 import { renderSessionSidebar, renderTaskSidebar } from "./__fixtures__/render-sidebars";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -209,12 +210,28 @@ describe("折叠的两阶段动画", () => {
 });
 
 describe("图标栏", () => {
-  it("最上面那个是「展开侧栏」，点了把侧栏展开", () => {
-    const { root } = renderSessionSidebar({ sidebarCollapsed: true, setSidebarCollapsed: (v) => expandCalls.push(v) });
-    const expand = railOf(root()).querySelector(":scope > div:first-child > button") as HTMLButtonElement;
-    expect(expand.getAttribute("aria-label")).toBe("展开侧栏");
-    expand.click();
+  /** 站在标题栏那边读：这一栏报上来的「怎么展开」。 */
+  function ExpandProbe() {
+    const expand = useTitlebarLeftExpand();
+    return <span data-probe-expand={expand ? "yes" : "no"} onClick={expand ?? undefined} />;
+  }
+
+  it("「展开侧栏」不在图标栏里：这一栏把「怎么展开」报给标题栏（它画在左上角那一格），按下去就是把侧栏展开", () => {
+    const { root, unmount } = renderSessionSidebar({ sidebarCollapsed: true, setSidebarCollapsed: (v) => expandCalls.push(v) });
+    const railButtons = [...railOf(root()).querySelectorAll("button")];
+    expect(railButtons.map((b) => b.getAttribute("title"))).not.toContain("展开侧栏");
+    expect(railButtons.some((b) => b.getAttribute("aria-label") === "展开侧栏")).toBe(false);
+    // 图标栏自己的容器就是那一列按钮，上面没有另起一行
+    expect(railOf(root()).children.length).toBe(railButtons.length);
+    const probe = render(<ExpandProbe />);
+    const expand = document.querySelector("[data-probe-expand]") as HTMLElement;
+    expect(expand.dataset.probeExpand).toBe("yes");
+    fireEvent.click(expand);
     expect(expandCalls).toEqual([false]);
+    unmount();
+    // 侧栏卸载：报上去的动作跟着撤掉
+    expect(expand.dataset.probeExpand).toBe("no");
+    probe.unmount();
   });
 
   it("「搜索」：把侧栏展开，展开停稳后搜索框拿到焦点", () => {
@@ -238,10 +255,10 @@ describe("图标栏", () => {
     expect(document.activeElement).not.toBe(document.querySelector('[data-sidebar-mode="sessions"] input'));
   });
 
-  it("停稳在收起态时五个钮都在、都有名字；内容对辅助技术藏起、不可聚焦", () => {
+  it("停稳在收起态时四个钮都在、都有名字，从上到下是 设置、新对话、任务指挥台、搜索（展开钮在标题栏）；内容对辅助技术藏起、不可聚焦", () => {
     const { root } = renderSessionSidebar({ sidebarCollapsed: true });
     const buttons = [...railOf(root()).querySelectorAll("button")];
-    expect(buttons.map((b) => b.getAttribute("title"))).toEqual(["展开侧栏", "新对话", "任务指挥台", "搜索会话", "设置"]);
+    expect(buttons.map((b) => b.getAttribute("title"))).toEqual(["设置", "新对话", "任务指挥台", "搜索会话"]);
     for (const el of content(root())) {
       expect(el.hasAttribute("inert")).toBe(true);
       expect(el.getAttribute("aria-hidden")).toBe("true");
