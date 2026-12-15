@@ -13,11 +13,17 @@
  * 这些优化下，不要重复显示」）：任务状态本来就是「需要你处理」时，状态徽标和角标说的是同一件事，
  * 合成一个带条数的角标；别的情况下有要处理的事才另出角标。
  *
- * 画在标题栏的拖拽区里：只有切换按钮设成不可拖拽，别的地方照旧能拖窗口。
+ * 「指挥台设置」的入口在这一条的最右边、和切换按钮在同一个框里（v0.10.0 一页纸批注第 5 条：点开了跳到插件中心
+ * 「任务指挥台」卡的设置）。放这里是因为它一直在：新建任务时、停在「会话」页签时、左栏收起时都看得到。
+ * 左栏里不放齿轮——标题栏左区有一枚系统「设置」，两处挨着的齿轮分不清各管什么（v0.10.1 需求1）。
+ *
+ * 画在标题栏的拖拽区里：只有切换按钮和设置按钮设成不可拖拽，别的地方照旧能拖窗口。
  */
+import { Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useTaskBarSnapshot, useViewMode, setViewMode, type CenterViewMode } from "../command-center-view";
+import { openCommandCenterSettings } from "../open-settings";
 import { TaskStatusBadge } from "./status-badge";
 
 const MODES: readonly CenterViewMode[] = ["board", "chat"];
@@ -70,27 +76,38 @@ export function CommandTaskBar() {
       )}
       <div
         className="ml-auto flex shrink-0 items-center rounded-md border border-l2 p-0.5"
-        role="tablist"
-        aria-label={t("commandCenter.taskBar.mode")}
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-        data-task-bar-modes
+        data-task-bar-tools
       >
-        {MODES.map((candidate) => (
-          <button
-            key={candidate}
-            type="button"
-            role="tab"
-            aria-selected={mode === candidate}
-            data-view-mode={candidate}
-            onClick={() => setViewMode(candidate)}
-            className={cn(
-              "rounded px-2.5 py-1 text-xs transition-fast",
-              mode === candidate ? "bg-active text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {t(MODE_LABEL_KEY[candidate])}
-          </button>
-        ))}
+        <div className="flex items-center" role="tablist" aria-label={t("commandCenter.taskBar.mode")} data-task-bar-modes>
+          {MODES.map((candidate) => (
+            <button
+              key={candidate}
+              type="button"
+              role="tab"
+              aria-selected={mode === candidate}
+              data-view-mode={candidate}
+              onClick={() => setViewMode(candidate)}
+              className={cn(
+                "rounded px-2.5 py-1 text-xs transition-fast",
+                mode === candidate ? "bg-active text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {t(MODE_LABEL_KEY[candidate])}
+            </button>
+          ))}
+        </div>
+        <span className="mx-0.5 h-4 w-px shrink-0 bg-l2" aria-hidden="true" />
+        <button
+          type="button"
+          title={t("commandCenter.settings.title")}
+          aria-label={t("commandCenter.settings.title")}
+          data-board-settings-button=""
+          onClick={openCommandCenterSettings}
+          className="flex h-6 items-center rounded px-1.5 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
+        >
+          <Settings className="h-3.5 w-3.5" />
+        </button>
       </div>
     </div>
   );

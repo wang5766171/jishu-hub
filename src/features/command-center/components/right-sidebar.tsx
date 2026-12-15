@@ -18,7 +18,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bell, LayoutGrid, Settings } from "lucide-react";
+import { Bell, LayoutGrid } from "lucide-react";
 import { RightSidebar, RightSidebarCapsule } from "@/components/sidebar/right-sidebar";
 import { cn } from "@/lib/utils";
 import { resolvePluginIcon } from "@/components/ui/icon-picker";
@@ -48,7 +48,6 @@ import {
   useSessionSidebar,
 } from "@/features/session-kernel/shell/session-sidebar";
 import { useCommandCenter } from "../use-command-center";
-import { openCommandCenterSettings } from "../open-settings";
 import { taskArtifactFiles, taskArtifactOwner, useTaskArtifactsContext } from "../use-task-artifacts";
 import { AttentionPanel, useAttentionCount } from "./attention-panel";
 import type { OpenSessionFn } from "./step-actions";
@@ -65,7 +64,7 @@ const TASK_ARTIFACT_LABELS: ArtifactFilesLabels = {
 };
 
 /**
- * 看板右上角这一排（能力中心、设置）浮在主区的哪个位置：贴主区右上角，和任务详情第一行的操作按钮
+ * 看板右上角这一排（能力中心）浮在主区的哪个位置：贴主区右上角，和任务详情第一行的操作按钮
  * （重新分派 / 取消任务，`task-detail.tsx`：看板根 `py-4`，按钮高 `h-8`）中心对齐——用户 2026-12-04：
  * 「任务指挥台的能力中心位置没有贴右上角」。此前按装包后第五轮反馈「和会话页相同的位置」补了 44px
  * （会话页的按钮在会话头下面），结果比详情第一行低了一截、悬在中间。
@@ -345,13 +344,13 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
 
 /**
  * 看板右上角这一排（只画在看板上；「会话」页签里那套会话页有自己的）：
- * - 设置：直达插件中心「任务指挥台」卡的设置（v0.10.0 一页纸批注第 5 条，用户：「任务指挥台看板增加设置
- *   按钮，点击之后跳转到插件中心进行设置」）；
  * - 能力中心：收起中的右侧栏住户在这里显示胶囊；按钮弹出能在看板上打开的插件清单，点开一个 = 在右侧栏打开。
  *   清单与会话页的能力中心是同一份（`session-kernel/plugins/mounts/capability-hub-popover.tsx`，
  *   v0.10.1 需求1 A2-1）；这里只给出「哪些插件能在看板上开」和清单顶上那张「需要你处理」卡。
  *   按钮上不再报「还有几件要处理」——旁边的胶囊和标题栏的任务条已经报了，同一件事不在一处以上重复
  *   （用户 2026-12-04：「很多重复信息显示，比如标题，需要你处理，这些优化下，不要重复显示」）。
+ * 「指挥台设置」的入口不在这里（这一排只在选中了任务时才画）：在标题栏任务条的最右边（`task-bar.tsx`），
+ * 进了指挥台就一直在。
  * 画在主区右上角的浮层里（`main.tsx`，位置见 `BOARD_HUB_POSITION_CLASS`），不在任务详情的表头里。
  */
 export function BoardHub() {
@@ -391,16 +390,6 @@ export function BoardHub() {
           onClick={expandSessionSidebar}
         />
       )}
-      <button
-        type="button"
-        title={t("commandCenter.settings.title")}
-        aria-label={t("commandCenter.settings.title")}
-        data-board-settings-button=""
-        onClick={openCommandCenterSettings}
-        className={BOARD_HUB_BUTTON_CLASS}
-      >
-        <Settings className="h-4 w-4" />
-      </button>
       {boardPlugins.length > 0 && (
         <button
           type="button"

@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import type { SessionKernelContext, SessionPluginDescriptor } from "@/features/session-kernel/plugins/types";
 import { getSessionSidebarState, openSessionSidebar, registerSidebarRenderer, resetSessionSidebarForTest } from "@/features/session-kernel/shell/session-sidebar";
-import { takePendingPluginCenterTarget } from "@/lib/plugin-center-nav";
 import { CommandCenterProvider, useCommandCenter, type CommandCenterState } from "../use-command-center";
 import { installBackend } from "../__fixtures__/mock-backend";
 import { makeDetail, makeStep, makeTask } from "../__fixtures__/test-data";
@@ -554,24 +553,14 @@ describe("看板的能力中心：声明了「支持任务看板」的插件开�
     expect(document.querySelector("[data-board-hub-list]")).toBeNull();
   });
 
-  it("v0.10.0 一页纸批注第 5 条：看板右上角有设置按钮，点了直达插件中心「任务指挥台」卡的设置", async () => {
+  it("看板右上角这一排里没有设置齿轮（指挥台设置的入口在标题栏任务条上，见 task-bar.test.tsx）", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
     mount("task-1");
     await waitFor(() => expect(cc?.detail).not.toBeNull());
-    const navigated: string[] = [];
-    const onManage = () => navigated.push("manage");
-    const onOpen = (e: Event) => navigated.push((e as CustomEvent<{ id: string }>).detail.id);
-    window.addEventListener("jishu:navigate-manage", onManage);
-    window.addEventListener("jishu:plugin-center-open", onOpen);
-    try {
-      fireEvent.click(document.querySelector("[data-board-settings-button]") as HTMLElement);
-    } finally {
-      window.removeEventListener("jishu:navigate-manage", onManage);
-      window.removeEventListener("jishu:plugin-center-open", onOpen);
-    }
-    expect(navigated).toEqual(["manage", "session.command-center"]);
-    expect(takePendingPluginCenterTarget()).toEqual({ id: "session.command-center", open: "settings" });
-    expect(takePendingPluginCenterTarget()).toBeNull();
+    await settle();
+    expect(document.querySelector("[data-board-hub]")).not.toBeNull();
+    expect(document.querySelector("[data-board-hub] [data-board-settings-button]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "指挥台设置" })).toBeNull();
   });
 
   it("CU-Q13c 「会话」页签里的会话页也能画这个插件时（它那一层挂着），指挥台不重复画外壳；它卸载后这里接着画", async () => {
@@ -593,13 +582,12 @@ describe("看板的能力中心：声明了「支持任务看板」的插件开�
     await waitFor(() => expect(boardAside()).toHaveAttribute("data-command-center-sidebar", "test.board"));
   });
 
-  it("没有支持看板的插件、也没有住户时，能力中心按钮不画；设置按钮照画（设置入口不依赖有没有看板插件）", async () => {
+  it("没有支持看板的插件、也没有住户时，能力中心按钮不画", async () => {
     registry.enabled = new Set(["test.session-only"]);
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": quietDetail("task-1") } });
     mount("task-1");
     await waitFor(() => expect(cc?.detail).not.toBeNull());
     await settle();
     expect(document.querySelector("[data-board-hub-button]")).toBeNull();
-    expect(document.querySelector("[data-board-settings-button]")).not.toBeNull();
   });
 });
