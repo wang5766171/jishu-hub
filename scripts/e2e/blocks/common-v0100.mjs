@@ -391,7 +391,7 @@ export async function pickChatModel(ctx, { label, value } = {}) {
   await item.click();
   if (label) await expect(trigger).toHaveText(label, { timeout: 10000 });
   const after = ((await trigger.textContent()) || "").trim();
-  await expect(page.locator('button[aria-expanded="true"][aria-label="选择模型"], button[aria-expanded="true"][aria-label="Act').first()).toHaveCount(0, { timeout: 5000 });
+  await expect(page.locator('button[aria-expanded="true"][aria-label="选择模型"], button[aria-expanded="true"][aria-label="Active model"]')).toHaveCount(0, { timeout: 5000 });
   return { before, after, switched: true };
 }
 
