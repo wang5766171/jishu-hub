@@ -1599,24 +1599,16 @@ impl CommandCenterService {
             Ok(text) => text,
             Err(e) => {
                 // 人点了停止、任务还没有方案、这轮也没交过任何方案动作（工具 / 落地中 /
-                // 已落地都没有）：这一轮本来就是在和人商量，不算「没正常结束」，改说人话
-                // （v0.10.1「出方案改成一段」第二段 3，E241）。已有方案的任务、真的出错的
-                // 那种，照旧走下面那条 `talk_failed`；经工具交过的动作照样要算。
+                // 已落地都没有）：这一轮本来就是在和人商量，不算「没正常结束」，时间线上什么都不记——
+                // 和普通会话里点停止一样（v0.10.1 需求4 批次08，用户 2026-12-15 晚：「我普通会话点击停止
+                // 是什么效果，任务模式就是什么效果，为何加这种提示」；此前记一条 lead_no_plan，画成
+                // 会话顶上的一枚提示）。已有方案的任务、真的出错的那种，照旧走下面那条 `talk_failed`；
+                // 经工具交过的动作照样要算。
                 if e == super::launcher::DISPATCH_STOPPED_ERR
                     && tool_actions.is_empty()
                     && !self.lead_plan_handed(task_id)
                     && self.task_still_awaits_plan(task_id).await
                 {
-                    let _ = self
-                        .push_event(NewEvent::new(
-                            task_id,
-                            None,
-                            LEAD_NO_PLAN_EVENT,
-                            "你点了停止，这一轮没有出方案。到会话页签接着说".to_string(),
-                            None,
-                            now,
-                        ))
-                        .await;
                     return;
                 }
                 let _ = self

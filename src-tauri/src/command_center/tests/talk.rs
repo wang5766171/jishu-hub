@@ -2491,8 +2491,9 @@ async fn an_unreadable_block_is_recorded_without_also_saying_no_plan() {
 }
 
 #[tokio::test]
-async fn a_stopped_turn_without_a_plan_says_the_user_stopped_it() {
-    // 第二段 3：人点了停止、还没有方案——时间线上写「你点了停止…」，不写「没正常结束」。
+async fn a_stopped_turn_without_a_plan_notes_nothing() {
+    // 人点了停止、还没有方案：时间线上什么都不记——和普通会话里点停止一样
+    // （v0.10.1 需求4 批次08，用户 2026-12-15 晚；此前写一条「你点了停止…」画在会话顶上，E241）。
     let h = Harness::new();
     let (task, key) = start_from_conversation(&h).await;
     use crate::command_center::model::{TapEvent, TurnEnd};
@@ -2508,8 +2509,13 @@ async fn a_stopped_turn_without_a_plan_says_the_user_stopped_it() {
     h.tick_now().await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Pending);
     assert!(
-        h.has_event("你点了停止，这一轮没有出方案。到会话页签接着说"),
-        "{}",
+        !h.has_kind(crate::command_center::talk::LEAD_NO_PLAN_EVENT),
+        "人点的停止不记 lead_no_plan：{}",
+        h.texts().join(" | ")
+    );
+    assert!(
+        !h.texts().iter().any(|t| t.contains("你点了停止")),
+        "会话顶上不再有「你点了停止」的提示：{}",
         h.texts().join(" | ")
     );
     assert!(
@@ -3897,8 +3903,8 @@ async fn an_action_the_engine_already_acknowledged_is_carried_out_even_if_the_tu
             .filter(|t| t.contains("分派者这一轮没有正常结束"))
             .count()
     };
-    // 没交动作就被停止（任务还没有方案）：不判失败——时间线上说「你点了停止，这一轮没有出方案」，
-    // 不再写「没正常结束」（v0.10.1 第二段 3，E241；「真的出错」才走 talk_failed）。
+    // 没交动作就被停止（任务还没有方案）：不判失败，时间线上也什么都不记——和普通会话点停止一样
+    // （v0.10.1 需求4 批次08，用户 2026-12-15 晚；「真的出错」才走 talk_failed）。
     h.push(&key, stopped());
     h.tick_now().await;
     assert_eq!(
@@ -3907,8 +3913,8 @@ async fn an_action_the_engine_already_acknowledged_is_carried_out_even_if_the_tu
         "没交动作的任务不动"
     );
     assert!(
-        h.has_event("你点了停止，这一轮没有出方案。到会话页签接着说"),
-        "{}",
+        !h.texts().iter().any(|t| t.contains("你点了停止")),
+        "会话顶上不再有「你点了停止」的提示：{}",
         h.texts().join(" | ")
     );
     assert_eq!(noted(), 0, "人点的停止不算「没正常结束」");
