@@ -4,6 +4,7 @@
  * 替身——保存之后条目真的在列表里，删除之后真的消失。
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryEvolvePage } from "@/pages/memory-evolve-page";
 import { LARGE_MEMORY_BYTES } from "./memory-editor";
@@ -574,9 +575,9 @@ describe("MemoryEvolvePage：项目记忆页签的「添加项目记忆」（v0.
     install(backend);
   });
 
-  /** 进到「项目记忆」页签的清单视图（等条数问回来）。 */
-  async function openProjectTab() {
-    render(<MemoryEvolvePage projects={projects} projectMetas={null} />);
+  /** 进到「项目记忆」页签的清单视图（等条数问回来）。strict = 套 StrictMode 渲染（开发实例开着它，effect 会重放一遍）。 */
+  async function openProjectTab({ strict = false }: { strict?: boolean } = {}) {
+    render(strict ? <StrictMode><MemoryEvolvePage projects={projects} projectMetas={null} /></StrictMode> : <MemoryEvolvePage projects={projects} projectMetas={null} />);
     await screen.findByRole("option", { name: /用户画像\.md/ });
     fireEvent.click(screen.getByRole("tab", { name: "项目记忆" }));
     await waitFor(() => expect(backend.lastCall("memory_project_counts")).toEqual({ projectPaths: ["D:\\p", "D:\\q"] }));
@@ -662,5 +663,14 @@ describe("MemoryEvolvePage：项目记忆页签的「添加项目记忆」（v0.
     await waitFor(() => expect(backend.lastCall("memory_list")).toEqual({ scope: "project", projectPath: "D:\\p" }));
     await screen.findByRole("option", { name: /部署流程\.md/ });
     expect(screen.queryByRole("option", { name: "新建记忆" })).toBeNull();
+  });
+
+  it("StrictMode 下（开发实例开着它，挂载后的 effect 重放一遍）选完项目照样直接进新建态", async () => {
+    await openProjectTab({ strict: true });
+    fireEvent.click(screen.getByRole("button", { name: "添加项目记忆" }));
+    fireEvent.click(pickFor("D:\\q")!);
+    await waitFor(() => expect(backend.lastCall("memory_list")).toEqual({ scope: "project", projectPath: "D:\\q" }));
+    // 重放会把「换层清空」再跑一遍、把选中抹掉；落新建态的那一笔不能被守卫接住不补——修前这里红在新建态没了
+    await waitFor(() => expect(screen.getByRole("option", { name: "新建记忆" })).toHaveAttribute("aria-selected", "true"));
   });
 });
