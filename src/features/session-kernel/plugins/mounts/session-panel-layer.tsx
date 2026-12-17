@@ -437,12 +437,21 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
 
   const hideAllDockPanels = useCallback(() => {
     setLayout((prev) => {
-      const hasVisible = Object.values(prev.panels).some((p) => !p.hidden);
-      if (!hasVisible) return prev;
+      // v0.10.2 需求4：整栏类功能展开时把浮窗的账整个清一遍——不只收展开着的，
+      // 已经缩成胶囊的小牌也一并清掉（浮窗的小牌记在本地、不会自己消失）。此前
+      // 一看没有展开着的就直接返回、只收展开着的不动小牌：对话记忆缩小成小牌后
+      // 再从清单打开产物中心，小牌还挂着；产物中心一收起，右上角同时挂两块小牌
+      // （浮窗的 + 整栏的）。与打开浮窗时清整栏的账（closeSessionSidebar 整本清）对称。
       const next = { ...prev, panels: { ...prev.panels } };
+      const cleared: string[] = [];
       for (const [pid, panel] of Object.entries(next.panels)) {
-        if (!panel.hidden) next.panels[pid] = { ...panel, hidden: true };
+        if (!panel.hidden || panel.collapsed) {
+          next.panels[pid] = { ...panel, hidden: true, collapsed: false };
+          cleared.push(pid);
+        }
       }
+      if (cleared.length === 0) return prev;
+      devLog("panel", `清空悬浮面板（含已缩小的小牌）：${cleared.join("、")}`, { cleared, action: "hide-all" });
       return next;
     });
   }, []);
@@ -450,14 +459,14 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   // 统一激活（单选互斥）：侧栏插件 → 收起悬浮 + 展开侧栏；悬浮插件 →
   // 收侧栏 + showPanel（其内部含单选与再点关闭语义）。
   const activatePanel = useCallback(
-    (id: string) => {
+    (id: string, source = "hub") => {
       if (isSidebarPlugin(id)) {
         hideAllDockPanels();
         // 同一个住户已开着（收起为胶囊）= 展开；开别的 = 换住户。
         openSessionSidebar(sidebarOccupantOf(id));
       } else {
         closeSessionSidebar();
-        showPanel(id);
+        showPanel(id, source);
       }
     },
     [isSidebarPlugin, sidebarOccupantOf, hideAllDockPanels, showPanel],
@@ -588,7 +597,10 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
               type="button"
               title={`${t("sessionPanels.expandAction", "展开")}${panel.title}`}
               className="flex h-(--control-h-sm) max-w-44 items-center gap-1.5 rounded-full border border-l2 bg-[var(--color-layer-2)] px-3 shadow-prominent backdrop-menu transition-colors hover:border-primary/50"
-              onClick={() => showPanel(panel.id, "capsule")}
+              // v0.10.2 需求4：点小牌恢复走「切换功能」同一个入口（activatePanel：
+              // 先清整栏的账再展开）——此前自己直接展开（showPanel），整栏开着时
+              // 点小牌会两个同时展开——同一时间只展开一个的规矩被绕开了。
+              onClick={() => activatePanel(panel.id, "capsule")}
             >
               {Capsule ? <Capsule ctx={ctx} /> : (
                 <>
