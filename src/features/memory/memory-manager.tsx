@@ -101,14 +101,14 @@ export function MemoryManager({
     setTagFilter("");
   }, [scope, projectPath]);
 
-  // 选完项目落进来直接进新建态（v0.10.2 需求9）：声明在「换层清空」之后——挂载那一轮
-  // effect 按声明顺序执行，这里最后把选中置为新建，才不会被上面的清空抹掉。
-  // ref 守卫：每挂载只落一次；autoCreate 中途变化不再重新触发。
-  const autoCreateStarted = useRef(false);
+  // 选完项目落进来直接进新建态（v0.10.2 需求9）：声明在「换层清空」之后，同一轮挂载里
+  // 最后执行，才不会被上面的清空抹掉。不拿「只落一次」的 ref 守卫：开发实例整体开着
+  // StrictMode，挂载后的 effect 会重放一遍——清空重放、落新建被守卫接住不补，新建态就丢了
+  // （开发实例上「选完项目停在空态」就是这么来的，用例见 memory-evolve-page.test.tsx 的
+  // StrictMode 那条）。改成无条件把空选中补成新建态：用户已选中的（手动点了别的条目）不动。
   useEffect(() => {
-    if (!autoCreate || autoCreateStarted.current) return;
-    autoCreateStarted.current = true;
-    setSelectedKey(NEW_ENTRY_KEY);
+    if (!autoCreate) return;
+    setSelectedKey((prev) => (prev === null ? NEW_ENTRY_KEY : prev));
   }, [autoCreate]);
 
   const selectedEntry = selectedKey !== null && selectedKey !== NEW_ENTRY_KEY
