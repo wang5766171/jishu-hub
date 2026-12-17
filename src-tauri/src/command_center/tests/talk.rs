@@ -160,6 +160,48 @@ async fn a_failed_timeline_write_after_a_delivered_instruct_still_reports_delive
     );
 }
 
+/// 同上，走重启分支：做完的步骤补话作为新一轮拉起；时间线写失败不再把推进当成失败。
+#[tokio::test]
+async fn a_failed_timeline_write_after_a_restarted_instruct_still_reports_delivered() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[("s1", "甲", PROJECT_A, &[]), ("s2", "乙", PROJECT_A, &[])]),
+    )
+    .await;
+    h.tick().await;
+    let key = h.step_key(&h.step(&task.id, "甲")).await;
+    h.step_key(&h.step(&task.id, "乙")).await;
+    let lead = h.dispatcher_key(1).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    // 第 1 步做完了。
+    let n = finish_turn(&h, &key, "STEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.step(&task.id, "甲").status, StepStatus::Completed);
+    // 时间线写不进去：把 events 表拆掉（另开一条连接，模拟档案库此刻写不了）。
+    {
+        let conn = Connection::open(&h.store.path).expect("另开一条档案库连接");
+        conn.execute("DROP TABLE events", []).expect("拆掉时间线表");
+    }
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    let sends_before = h.executor_sends().len();
+    let receipt = hand_instruct(&h, "1", "再看一眼登录页").await;
+    // 话作为新一轮照常发给执行者，推进照常落库。
+    assert_eq!(
+        h.executor_sends().len(),
+        sends_before + 1,
+        "时间线写失败不影响作为新一轮拉起"
+    );
+    assert!(h.executor_sends()[sends_before]
+        .message
+        .contains("再看一眼登录页"));
+    assert_eq!(h.step(&task.id, "甲").status, StepStatus::Running);
+    // 回执照实说「已送到」，不再说「没送到」。
+    assert!(receipt.contains("已收到"), "回执说送到：{receipt}");
+    assert!(!receipt.contains("没收到"), "回执不再说没送到：{receipt}");
+}
+
 #[tokio::test]
 async fn a_replan_action_adjusts_the_plan_in_the_background() {
     let h = Harness::new();
