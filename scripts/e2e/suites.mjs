@@ -96,6 +96,10 @@ import { equipRecommendCases } from "./blocks/equip-recommend.mjs";
 import { commandCenterPolishCases, commandCenterPolishModelCases } from "./blocks/command-center-polish.mjs";
 // 会话列表与任务清单的归档、多选（归档的是真实的会话和任务，收尾逐条取消；一条都不删）
 import { listArchiveCases, listArchiveModelCases } from "./blocks/list-archive.mjs";
+import { panelPillsCases } from "./blocks/panel-pills-live.mjs";
+import { memoryProjectCases } from "./blocks/memory-project-live.mjs";
+import { messageActionCases } from "./blocks/message-actions-live.mjs";
+import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -333,6 +337,26 @@ export const SUITES = {
     name: "会话列表优化·要模型的两条",
     desc: "要模型（一律 flash；当前激活的模型不是 flash 时如实跳过）。LA-7 新建一个测试会话、发一句话 → 归档它 → 在它里面再发一句话 → 它照常回答、还留在「已归档」里（归档只是个标记，发消息不改它）：只在测试自己新建的会话里说话，测试建的会话留着（两句话），收尾取消它的归档；LA-8 经表单建一个一次性的任务，趁它还没结束右键「删除任务」——确认框写明「还没结束，会先取消」，确认后它被取消并删除，清单和档案库里都没有它了，晚到的方案不会把它带回来（占一次 flash 的出方案；任务是一次性的，用例自己删，半途失败时收尾取消并删掉）",
     cases: listArchiveModelCases,
+  },
+  "panel-pills": {
+    name: "右上角一排的显示规则",
+    desc: "会话页右上角（圆钮 / 小牌）的界面层，不要模型与网络：PP-1 从清单打开浮窗（对话记忆）→ 缩成小牌 → 清单打开整栏（产物中心）→ 收起 → 点小牌恢复——整栏展开时旧的小牌要被清掉、一排同一时间只留一块该留的小牌；PP-2 枚举能力清单全部条目逐个开、收起再开，两种形态各按自己的口径核对（浮窗展开点圆钮直接收掉不留小牌、整栏缩成小牌、小牌都能点恢复），再做两组交叉（浮窗小牌 + 清单开整栏、整栏小牌 + 清单开浮窗）核对旧小牌都清干净。每块收尾和 restore 都把右上角清回「无面板、无小牌」（小牌的开合记在本机存储）",
+    cases: panelPillsCases,
+  },
+  "memory-project-live": {
+    name: "记忆页添加项目记忆·真实路径",
+    desc: "记忆与进化页「项目记忆」分区的真实路径。MP-1（要模型）：点「添加项目记忆」→ 选项目清单里点当前项目（直接落新建态）→ 保存 → 退回清单这个项目带着条数出现 → 同一个项目里新会话问暗号，智能体答得出（落盘原文里看得出这条记忆是注入块直接带的还是智能体自己读的，两种都算带上）；MP-2（不要模型）：入口在、选项目视图的行 = 后端项目清单全量（含还没有记忆的，行上写「还没有记忆」）、没有「新建」入口、取消回清单、从清单点进项目（原有路径）不自动落新建态。测试记忆与测试会话在 restore 里经界面删掉",
+    cases: memoryProjectCases,
+  },
+  "message-actions-live": {
+    name: "消息上的复制与改动清单行操作·真实路径",
+    desc: "要模型的两条（真实对话造数）。MA-1 直播中与完稿后代码框上都有复制按钮，剪贴板内容和框里的原文逐字一致（点前记原值、读完还原）；MA-2 让模型用工具真写两个文件（文件名带空格和中文，落在系统临时目录的一次性子目录）→ 展开改动清单逐行点：复制绝对 / 相对路径逐字比、审查开预览面板带 diff 再收起、定位的资源管理器窗口开在父目录（Shell COM 枚举，看完 Quit）、打开的默认应用真的起来（进程表按文件名里的记号认，看完结束自己造成的进程）、把文件从磁盘删掉再点「打开」→ 卡片底部「操作失败」+ 后端真实错误原文。临时目录、测试会话、临时进程、资源管理器窗口都清干净",
+    cases: messageActionCases,
+  },
+  "session-record-live": {
+    name: "会话记录导出与定位·真实路径",
+    desc: "会话右上角「导出会话文件」「打开会话原始目录」的真实路径，只在内置智能体的会话上验。SR-1（要模型）：点「导出会话文件」→ 系统选目录窗口由窗口消息代答（只认开发实例）→ 「已导出会话文件」提示 → 目标目录（带空格和中文）里以会话标题命名的文件夹、文件和源文件逐字节相同；后端命令另做契约锚定（locate_session_record → path/reason；export_session_files → folder/files/missed，字段名逐字段对）；SR-2（不要模型）：点「打开会话原始目录」→ 资源管理器窗口开在原始文件的父目录，看完 Quit（选中那个文件的半边由既有命令的行为与后端单测钉住，自动化断到「窗口开在父目录」）；SR-3（要模型 + 本机有第二个已安装智能体，没有则如实跳过）：会话切到另一家再切回，导出文件夹里只有内置引擎段落的文件。导出是复制，源文件不动；测试会话、目标目录、窗口都清干净",
+    cases: sessionRecordCases,
   },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含修复验证、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
