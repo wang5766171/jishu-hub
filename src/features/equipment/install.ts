@@ -28,6 +28,8 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { useConfirmDialog, type ConfirmDialogOptions } from "@/components/ui/confirm-dialog";
 import { userFacingError } from "@/lib/user-facing-error";
 import { fetchInstalledRefs, isInstalledRef, packageKeyOf, piRefOf } from "./installed";
+// 需求14：安装进度（模块级，与在途互斥同键）——发起即有「安装中」，落定即清。
+import { beginInstallProgress, endInstallProgress } from "./install-progress";
 import { installCommandFor } from "./match";
 import type { InstallMeta } from "./api";
 
@@ -83,10 +85,14 @@ function inFlightKeyOf(ref: string): string {
 function oneAtATime(key: string, start: () => Promise<InstallRefResult>): Promise<InstallRefResult> {
   const running = inFlight.get(key);
   if (running) return running;
+  // 需求14：点击同一拍就有「安装中」（模块级进度挂在这次安装上，与在途
+  // 互斥同键——离开页面再回来照样显示）；落定即清（成败都清）。
+  beginInstallProgress(key);
   const task = start();
   inFlight.set(key, task);
   // 落定即释放（成败都放）；表里还是这一次时才删——不误删后来的。
   const release = () => {
+    endInstallProgress(key);
     if (inFlight.get(key) === task) inFlight.delete(key);
   };
   void task.then(release, release);
