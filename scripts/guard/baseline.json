@@ -140,6 +140,8 @@
     },
     "prompt-inline": {
       "sigs": [
+        "src-tauri/src/command_center/step_ops.rs::log::warn!(\"[command-center] 补话的时间线没写成（推进已落库、话已送到）：{e}\");",
+        "src-tauri/src/command_center/step_ops.rs::\"[command-center] 补话的时间线没写成（推进已落库、新一轮已拉起）：{e}\"",
         "src-tauri/src/acp_runtime/mod.rs::.map_err(|_| \"会话连接已关闭，无法压缩上下文\".to_string())?;",
         "src-tauri/src/acp_runtime/mod.rs::.map_err(|_| \"压缩请求没有得到引擎回应（会话进程可能已重启）\".to_string())?",
         "src-tauri/src/acp_runtime/mod.rs::message: \"智能体本轮未返回任何内容，可能是上游异常。请重试或查看日志。\".to_string(),",
