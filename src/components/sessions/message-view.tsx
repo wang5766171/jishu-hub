@@ -18,6 +18,8 @@ import { SearchHighlightRegistry, centerInScroller, findMatchRanges, rectOfMatch
 import { extractCodeText } from "./code-block-text";
 // 回放和直播共用的「代码块换个画法」钩子（见 streaming-code-block-override.tsx）。
 import { StreamingCodeBlockOverrideContext } from "./streaming-code-block-override";
+// v0.10.2 需求12：代码框右下角的复制按钮（回放与直播共用的外壳）。
+import { CodeBlockShell } from "./code-block-copy-button";
 // v0.9.7 需求6 F2：产物引用链接（jishu-artifact://）——Q14：仅助手消息两处接入。
 import { jishuUrlTransform } from "@/lib/markdown-url";
 import { ArtifactLink } from "./artifact-link";
@@ -50,6 +52,9 @@ import {
   matchBlockTypeRenderer,
   useBlockRenderers,
 } from "@/features/session-kernel/plugins/mounts/use-block-renderers";
+// v0.10.2 需求12：文件改动清单行上的操作（审查/打开/定位/复制路径）——动作要
+// 开预览面板/走 IPC，属页面装配层的事；内核 shell 只开槽位，这里接满。
+import { FileChangesCardWithActions, type FileChangesCardWithActionsProps } from "./file-change-actions";
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeHighlight];
@@ -263,6 +268,10 @@ interface MessageViewProps {
   rowHeader?: ((messageIndex: number) => React.ReactNode) | null;
   /** v0.10.1 需求6：画在全部行的最后、下面的东西（新一段第一条消息正要发出时的切换说明卡）。 */
   trailing?: React.ReactNode;
+  /** v0.10.2 需求12：当前项目根——文件改动清单行上的「打开 / 定位 / 复制绝对
+   *  路径」把相对路径按它补全（与预览面板同口径）。不传 = 相对路径保持原样
+   *  （由后端报错兑底，与预览面板无项目根时的行为一致）。 */
+  projectPath?: string | null;
   /**
    * 画在全部行的最前面、上面的东西，和第一行同一条宽度规则、同一个位置（v0.10.1 需求4 反馈 #4：
    * 「发起任务的第一句话」页面从磁盘读到之前先画在这里，读到的那一拍原位换成读到的那一份）。
@@ -481,6 +490,8 @@ function MarkdownPreWithRenderers({ children }: { children?: React.ReactNode }) 
   }, [takenOver, hitLanguage, pluginId]);
   if (renderer) {
     const Renderer = renderer.Component;
+    // v0.10.2 需求12（确认40）：被插件接管的代码块（画成动作卡/网页/流程图的）
+    // 也带右下角复制按钮——外壳包住插件卡，复制的是接管前的原文 `code`。
     // 需求14 M1（K5）：接管可见性——右上角轻角标（hover 提亮，title 全称），
     // 「谁接管了这块」一眼可辨（含遮蔽内置的场合）。
     if (pluginId) {
@@ -488,27 +499,32 @@ function MarkdownPreWithRenderers({ children }: { children?: React.ReactNode }) 
       const label = source.pluginLabel ?? source.pluginId;
       // 角标是界面装饰，不参与搜索命中（否则正文里找不到的一处会被算进来）。
       return (
-        <div className="relative">
-          <span
-            data-no-search=""
-            className="pointer-events-none absolute -top-0.5 right-1 z-10 rounded bg-background/70 px-1 text-2xs leading-4 text-muted-foreground/50"
-            title={t("sessions.renderedByPlugin", { name: label, id: source.pluginId })}
-          >
-            ⚙ {label}
-          </span>
-          <Renderer code={code} language={language} />
-        </div>
+        <CodeBlockShell code={code}>
+          <div className="relative">
+            <span
+              data-no-search=""
+              className="pointer-events-none absolute -top-0.5 right-1 z-10 rounded bg-background/70 px-1 text-2xs leading-4 text-muted-foreground/50"
+              title={t("sessions.renderedByPlugin", { name: label, id: source.pluginId })}
+            >
+              ⚙ {label}
+            </span>
+            <Renderer code={code} language={language} />
+          </div>
+        </CodeBlockShell>
       );
     }
-    return <Renderer code={code} language={language} />;
+    return <CodeBlockShell code={code}><Renderer code={code} language={language} /></CodeBlockShell>;
   }
   // 插件咨询在前（插件接管的块照旧带角标，不因这层变样）；没插件接的才问外面的换法——
   // 返回 null 是「这块它也不接」，照默认画。
+  // v0.10.2 需求12：默认画法带右下角复制按钮（外壳包住 pre，按钮不进滚动区）；
+  // 接管方拿到 fallback 时按钮已在内，自绘占位不带（占位是过渡态，见需求级 02）。
+  const fallback = <CodeBlockShell code={code}><pre>{children}</pre></CodeBlockShell>;
   const overridden = codeBlockOverride?.render
-    ? codeBlockOverride.render({ language, code }, <pre>{children}</pre>)
+    ? codeBlockOverride.render({ language, code }, fallback)
     : null;
   if (overridden != null) return <>{overridden}</>;
-  return <pre>{children}</pre>;
+  return fallback;
 }
 
 /** Markdown 的组件映射是固定值——每次渲染新建对象会让 Markdown 组件白白重渲染。 */
@@ -803,12 +819,15 @@ function AssistantBubbleImpl({
   renderingQuery,
   searchOffsets,
   currentOcc,
+  projectPath,
 }: {
   items: RenderItem[];
   copyText: string;
   renderingQuery: string;
   searchOffsets: Map<string, number>;
   currentOcc: number;
+  /** v0.10.2 需求12：项目根（文件改动清单行操作的路径补全用，见 MessageViewProps）。 */
+  projectPath?: string | null;
 }) {
   const { t } = useTranslation();
   // v0.9.5 需求5 T3 排查：assistant 组渲染点（带间距修复的分支）。
@@ -873,6 +892,14 @@ function AssistantBubbleImpl({
         );
       });
 
+  // v0.10.2 需求12：文件改动清单的行上操作（页面装配层接满内核 shell 的槽位）。
+  const renderFileChanges = useCallback(
+    (changes: FileChangesCardWithActionsProps["changes"]) => (
+      <FileChangesCardWithActions changes={changes} projectPath={projectPath} />
+    ),
+    [projectPath],
+  );
+
   return (
     <div className="w-full">
       <div className="max-w-full min-w-0 flex flex-col">
@@ -885,6 +912,7 @@ function AssistantBubbleImpl({
             segments={segments}
             renderTextItems={renderItems}
             renderWorkItems={renderItems}
+            renderFileChanges={renderFileChanges}
           />
         </div>
         <div className="self-start">
@@ -1168,6 +1196,7 @@ export const MessageView = memo(function MessageView({
   rowHeader = null,
   trailing = null,
   leading = null,
+  projectPath = null,
 }: MessageViewProps) {
   const { t } = useTranslation();
   // v0.8.1 需求7：用户消息 pill 的 id→中文名映射（全局工具目录，见 embedded-tools.tsx）。
@@ -1624,6 +1653,7 @@ export const MessageView = memo(function MessageView({
           renderingQuery={rowQuery}
           searchOffsets={rowOffsets}
           currentOcc={rowOcc}
+          projectPath={projectPath}
         />
       );
     }
@@ -1645,7 +1675,7 @@ export const MessageView = memo(function MessageView({
         onDismissUnsent={msg.unsent && onDismissUnsent ? onDismissUnsent : null}
       />
     );
-  }, [rowEntries, messages, highlightActive, renderingQuery, searchPlan.offsets, currentOcc, toolNames, toolCats, lastUserMessageIndex, editSubmit, onDismissUnsent]);
+  }, [rowEntries, messages, highlightActive, renderingQuery, searchPlan.offsets, currentOcc, toolNames, toolCats, lastUserMessageIndex, editSubmit, onDismissUnsent, projectPath]);
 
   const renderRowElement = (row: RenderRow) => {
     const { key } = rowEntries(row);

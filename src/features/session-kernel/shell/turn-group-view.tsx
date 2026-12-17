@@ -29,12 +29,17 @@ export interface TurnGroupViewProps {
   renderTextItems: (items: RenderItem[]) => React.ReactNode;
   /** 工作项渲染器（展开时逐项渲染——复用既有 ToolGroup/块渲染）。 */
   renderWorkItems: (items: RenderItem[]) => React.ReactNode;
+  /** v0.10.2 需求12：文件改动概览卡的渲染接管（不传 = 内置纯展示卡）。动作要
+   *  开预览面板/走 IPC，属页面装配层的事——内核 shell 只提供布局与槽位（与
+   *  文件头注明的「概览卡内容后续可被插件认领」同一方向），行上长什么样由调用方定。 */
+  renderFileChanges?: (changes: FileChangeEntry[]) => React.ReactNode;
 }
 
 export const TurnGroupView = memo(function TurnGroupView({
   segments,
   renderTextItems,
   renderWorkItems,
+  renderFileChanges,
 }: TurnGroupViewProps) {
   const [workOpen, setWorkOpen] = useState(false);
   const hasWork = segments.workItems.length > 0;
@@ -91,9 +96,8 @@ export const TurnGroupView = memo(function TurnGroupView({
         </div>
       )}
       {renderTextItems(segments.textItems)}
-      {segments.fileChanges.length > 0 && (
-        <FileChangesCard changes={segments.fileChanges} />
-      )}
+      {segments.fileChanges.length > 0 &&
+        (renderFileChanges ? renderFileChanges(segments.fileChanges) : <FileChangesCard changes={segments.fileChanges} />)}
     </div>
   );
 });
@@ -116,7 +120,18 @@ function opLabel(op: FileChangeEntry["op"]): string {
   return i18n.t(`turnGroup.${key}`, { defaultValue: op });
 }
 
-const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: FileChangeEntry[] }) {
+export interface FileChangesCardProps {
+  changes: FileChangeEntry[];
+  /** v0.10.2 需求12：每行右侧的操作区（审查/打开/定位/复制路径）。调用方注入
+   *  ——动作要开预览面板/走 IPC，内核 shell 不做（分层约束：内核不依赖页面
+   *  装配层的能力）；不传 = 纯展示（现状）。 */
+  renderRowActions?: (change: FileChangeEntry) => React.ReactNode;
+  /** v0.10.2 需求12：卡片底部的附加区（如操作失败的提示条）。状态与展示都在
+   *  调用方（提示条里是后端真实错误原文），这里只留位置。 */
+  footer?: React.ReactNode;
+}
+
+export const FileChangesCard = memo(function FileChangesCard({ changes, renderRowActions, footer }: FileChangesCardProps) {
   const [open, setOpen] = useState(false);
   return (
     <div
@@ -158,10 +173,12 @@ const FileChangesCard = memo(function FileChangesCard({ changes }: { changes: Fi
                   <span className="text-(--state-err-ink)">−{c.removed}</span>
                 </span>
               )}
+              {renderRowActions?.(c)}
             </li>
           ))}
         </ul>
       )}
+      {footer}
     </div>
   );
 });

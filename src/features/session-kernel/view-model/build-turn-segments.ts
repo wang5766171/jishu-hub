@@ -13,6 +13,9 @@
 import type { RenderItem } from "@/components/sessions/message-view";
 import type { ToolCall } from "@/components/observability/tool-call-card/types";
 import i18n from "@/i18n";
+// v0.10.2 需求12：改动清单行上的「审查」要开预览面板的变更页——diff 与工具卡
+// 头部同一份算子（页面装配层的动作用它；本层只负责把算出来带在条目上）。
+import { buildDiffPreview, type DiffPreview } from "@/lib/text-preview";
 
 /** 文件改动条目（轮尾概览数据）。 */
 export interface FileChangeEntry {
@@ -20,6 +23,10 @@ export interface FileChangeEntry {
   op: "edit" | "write" | "delete";
   added: number;
   removed: number;
+  /** v0.10.2 需求12：这一行「审查」（看这次改动）用的 diff——与工具卡头部同一
+   *  份算子（buildDiffPreview），edit/write 可得、delete 没有。同 op:path 聚合
+   *  时保留最后一次调用的 diff（最新状态；完整历史仍在折叠区工具卡里）。 */
+  diff: DiffPreview | null;
 }
 
 /** 三段式轮单元。 */
@@ -72,6 +79,9 @@ function extractFileChange(call: ToolCall): FileChangeEntry | null {
     op,
     added: stats?.changesStat?.added ?? countDiffLines(call, "+"),
     removed: stats?.changesStat?.removed ?? countDiffLines(call, "-"),
+    // 与工具卡头部同口径：只有 edit/write 构造 diff（delete 没有可比对的改动）。
+    diff:
+      call.kind === "file_edit" || call.kind === "file_write" ? buildDiffPreview(call.input) : null,
   };
 }
 
@@ -103,6 +113,8 @@ export function buildTurnSegments(items: RenderItem[]): TurnSegments {
           if (prev) {
             prev.added += change.added;
             prev.removed += change.removed;
+            // 需求12：diff 保留最新一次调用的（行上的「审查」看的是文件现在的改动）。
+            prev.diff = change.diff;
           } else {
             changeMap.set(key, { ...change });
           }

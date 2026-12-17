@@ -16,6 +16,9 @@
  */
 import { createContext, useContext, type ReactNode } from "react";
 import { extractCodeText } from "./code-block-text";
+// v0.10.2 需求12：代码框右下角的复制按钮——直播与回放共用同一副外壳
+//（默认画法带按钮；接管方拿到 fallback 时按钮已在内，自绘占位不带）。
+import { CodeBlockShell } from "./code-block-copy-button";
 
 /** 直播里的一个代码块。 */
 export interface StreamingCodeBlock {
@@ -34,20 +37,21 @@ export interface StreamingCodeBlockOverride {
 
 export const StreamingCodeBlockOverrideContext = createContext<StreamingCodeBlockOverride | null>(null);
 
-/** 直播里 `pre` 的覆写：有人要换画法就问它，其余（以及没人要换时）照默认的 `<pre>`。 */
+/** 直播里 `pre` 的覆写：有人要换画法就问它，其余（以及没人要换时）照默认的 `<pre>`（带右下角复制按钮）。 */
 export function StreamingPre({ children }: { children?: ReactNode }) {
   const override = useContext(StreamingCodeBlockOverrideContext);
-  const fallback = <pre>{children}</pre>;
-  if (!override?.render) return fallback;
   const child = Array.isArray(children) ? children[0] : children;
   const codeProps =
     child && typeof child === "object" && "props" in child
       ? (child as { props?: { className?: string; children?: unknown } }).props
       : undefined;
   const language = /language-([\w-]+)/.exec(codeProps?.className ?? "")?.[1] ?? "";
-  if (!language) return fallback;
-  // 内容还可能是空的（占位代码块就是空的）：换不换由外面定，这里不替它判。
+  // v0.10.2 需求12：语言与文本提前到兜底之前算——默认画法也要带复制按钮，
+  // 取数算子与回放同一条（extractCodeText，与框里显示逐字一致）。
   const code = extractCodeText(codeProps?.children as React.ReactNode);
+  const fallback = <CodeBlockShell code={code}><pre>{children}</pre></CodeBlockShell>;
+  if (!override?.render) return fallback;
+  // 内容还可能是空的（占位代码块就是空的）：换不换由外面定，这里不替它判。
   // 外面返回 null = 这一块它不接：照默认画。
   return <>{override.render({ language, code }, fallback) ?? fallback}</>;
 }
