@@ -1655,6 +1655,8 @@ export function ChatPage({
       autoCompaction: autoCompactionPref ?? null,
       setAutoCompaction: (enabled) => void handleAutoCompactionChange(enabled),
       confirmDialog: (opts) => confirmDialog(opts),
+      // v0.10.2 需求13：插件动作的用户可见失败反馈（静默吞错 = 「点了没反应」）。
+      alertDialog: (opts) => void alertDialog(opts),
       // v0.9.4 需求12：插件底座日志能力（dev 日志中心，plugin 类别）。
       devLog: (message, data) => devLog("plugin", message, data),
       sessionId: selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? selectedSession : null,
@@ -1700,7 +1702,7 @@ export function ChatPage({
       },
       };
     },
-    [turnSummaries, activeTurnIndex, handleJumpToTurn, selectedSession, sessions, ctxMessages, ctxStreamState, ctxSessionMeta, searchMessages, scrollToMessage, insertToComposer, sessionNames, confirmDialog, openViewer, dataHub],
+    [turnSummaries, activeTurnIndex, handleJumpToTurn, selectedSession, sessions, ctxMessages, ctxStreamState, ctxSessionMeta, searchMessages, scrollToMessage, insertToComposer, sessionNames, confirmDialog, alertDialog, openViewer, dataHub],
   );
 
   // v0.9.3 需求3：数据面变更 → 枢纽 publish（订阅者逐个回调）。

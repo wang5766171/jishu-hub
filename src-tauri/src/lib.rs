@@ -490,6 +490,9 @@ pub fn run() {
             composer_state::composer_draft_get,
             composer_state::composer_draft_set,
             commands::sessions::list_sessions,
+            // v0.10.2 需求13：会话原始记录的定位与导出（只对内置引擎 jishu-agent）。
+            commands::session_records::locate_session_record,
+            commands::session_records::export_session_files,
             // v0.10.1 需求11：归档 / 取消归档一批会话（单个右键和批量共用）。
             commands::sessions::archive_set_sessions,
             commands::sessions::usage_overview,

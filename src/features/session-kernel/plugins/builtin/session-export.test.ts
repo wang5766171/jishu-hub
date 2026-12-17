@@ -1,9 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
   projectTextBlockForExport,
+  sessionExportPlugin,
   toolResultErrorLine,
   toolSummaryLine,
 } from "./session-export";
+import type { SessionKernelContext } from "../types";
+
+/** 只带 sessionMeta 的最小 ctx（可见性判定只用 agentId 一个字段）。 */
+function ctxFor(agentId: string | null): SessionKernelContext {
+  return {
+    sessionMeta: {
+      agentId,
+      agentName: null,
+      model: null,
+      thinkingLevel: null,
+      contextUsed: null,
+      contextTotal: null,
+      projectPath: null,
+      projectEncodedName: null,
+    },
+  } as unknown as SessionKernelContext;
+}
 
 describe("导出增强（v0.9.3 需求6）", () => {
   it("文本块内嵌图片标记转为 markdown 图片引用并从正文剥离", () => {
@@ -49,5 +67,36 @@ describe("导出增强（v0.9.3 需求6）", () => {
     ).toContain("⚠️");
     expect(toolResultErrorLine({ type: "tool_result", output: "ok", isError: false })).toBeNull();
     expect(toolResultErrorLine({ type: "tool_result" })).toBeNull();
+  });
+});
+
+describe("会话记录导出与定位（v0.10.2 需求13）", () => {
+  const headerActions = () =>
+    sessionExportPlugin.mounts.filter((m) => m.kind === "header-action");
+  const labels = () => headerActions().map((m) => m.labelFallback);
+
+  it("导出插件名下有三个并列头部动作：导出会话 / 导出会话文件 / 打开会话原始目录", () => {
+    expect(labels()).toEqual(["导出会话", "导出会话文件", "打开会话原始目录"]);
+  });
+
+  it("两个记录动作只在 jishu-agent（jishu-self）会话上显示（确认43：另外三家不显示）", () => {
+    const recordActions = headerActions().filter((m) => m.labelFallback !== "导出会话");
+    expect(recordActions.map((m) => m.labelFallback)).toEqual([
+      "导出会话文件",
+      "打开会话原始目录",
+    ]);
+    for (const action of recordActions) {
+      expect(action.visible?.(ctxFor("jishu-self"))).toBe(true);
+      expect(action.visible?.(ctxFor("claude-code"))).toBe(false);
+      expect(action.visible?.(ctxFor("codex"))).toBe(false);
+      expect(action.visible?.(ctxFor("opencode"))).toBe(false);
+      expect(action.visible?.(ctxFor(null))).toBe(false);
+    }
+  });
+
+  it("Markdown 导出不受影响：始终显示（无 visible 门槛）", () => {
+    const markdown = headerActions().find((m) => m.labelFallback === "导出会话");
+    expect(markdown).toBeDefined();
+    expect(markdown?.visible).toBeUndefined();
   });
 });
