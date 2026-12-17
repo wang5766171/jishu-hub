@@ -52,6 +52,9 @@ import {
   matchBlockTypeRenderer,
   useBlockRenderers,
 } from "@/features/session-kernel/plugins/mounts/use-block-renderers";
+// v0.10.2 需求12：文件改动清单行上的操作（审查/打开/定位/复制路径）——动作要
+// 开预览面板/走 IPC，属页面装配层的事；内核 shell 只开槽位，这里接满。
+import { FileChangesCardWithActions, type FileChangesCardWithActionsProps } from "./file-change-actions";
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeHighlight];
@@ -265,6 +268,10 @@ interface MessageViewProps {
   rowHeader?: ((messageIndex: number) => React.ReactNode) | null;
   /** v0.10.1 需求6：画在全部行的最后、下面的东西（新一段第一条消息正要发出时的切换说明卡）。 */
   trailing?: React.ReactNode;
+  /** v0.10.2 需求12：当前项目根——文件改动清单行上的「打开 / 定位 / 复制绝对
+   *  路径」把相对路径按它补全（与预览面板同口径）。不传 = 相对路径保持原样
+   *  （由后端报错兑底，与预览面板无项目根时的行为一致）。 */
+  projectPath?: string | null;
   /**
    * 画在全部行的最前面、上面的东西，和第一行同一条宽度规则、同一个位置（v0.10.1 需求4 反馈 #4：
    * 「发起任务的第一句话」页面从磁盘读到之前先画在这里，读到的那一拍原位换成读到的那一份）。
@@ -812,12 +819,15 @@ function AssistantBubbleImpl({
   renderingQuery,
   searchOffsets,
   currentOcc,
+  projectPath,
 }: {
   items: RenderItem[];
   copyText: string;
   renderingQuery: string;
   searchOffsets: Map<string, number>;
   currentOcc: number;
+  /** v0.10.2 需求12：项目根（文件改动清单行操作的路径补全用，见 MessageViewProps）。 */
+  projectPath?: string | null;
 }) {
   const { t } = useTranslation();
   // v0.9.5 需求5 T3 排查：assistant 组渲染点（带间距修复的分支）。
@@ -882,6 +892,14 @@ function AssistantBubbleImpl({
         );
       });
 
+  // v0.10.2 需求12：文件改动清单的行上操作（页面装配层接满内核 shell 的槽位）。
+  const renderFileChanges = useCallback(
+    (changes: FileChangesCardWithActionsProps["changes"]) => (
+      <FileChangesCardWithActions changes={changes} projectPath={projectPath} />
+    ),
+    [projectPath],
+  );
+
   return (
     <div className="w-full">
       <div className="max-w-full min-w-0 flex flex-col">
@@ -894,6 +912,7 @@ function AssistantBubbleImpl({
             segments={segments}
             renderTextItems={renderItems}
             renderWorkItems={renderItems}
+            renderFileChanges={renderFileChanges}
           />
         </div>
         <div className="self-start">
@@ -1177,6 +1196,7 @@ export const MessageView = memo(function MessageView({
   rowHeader = null,
   trailing = null,
   leading = null,
+  projectPath = null,
 }: MessageViewProps) {
   const { t } = useTranslation();
   // v0.8.1 需求7：用户消息 pill 的 id→中文名映射（全局工具目录，见 embedded-tools.tsx）。
@@ -1633,6 +1653,7 @@ export const MessageView = memo(function MessageView({
           renderingQuery={rowQuery}
           searchOffsets={rowOffsets}
           currentOcc={rowOcc}
+          projectPath={projectPath}
         />
       );
     }
@@ -1654,7 +1675,7 @@ export const MessageView = memo(function MessageView({
         onDismissUnsent={msg.unsent && onDismissUnsent ? onDismissUnsent : null}
       />
     );
-  }, [rowEntries, messages, highlightActive, renderingQuery, searchPlan.offsets, currentOcc, toolNames, toolCats, lastUserMessageIndex, editSubmit, onDismissUnsent]);
+  }, [rowEntries, messages, highlightActive, renderingQuery, searchPlan.offsets, currentOcc, toolNames, toolCats, lastUserMessageIndex, editSubmit, onDismissUnsent, projectPath]);
 
   const renderRowElement = (row: RenderRow) => {
     const { key } = rowEntries(row);

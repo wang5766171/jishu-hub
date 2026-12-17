@@ -2129,6 +2129,7 @@ export function ChatPage({
                       rowHeader={handoff.rowHeader}
                       trailing={handoff.trailing}
                       leading={listLeading}
+                      projectPath={currentProject?.path ?? null}
                     />
                   </div>
                 ) : launchPending && listLeading ? (
