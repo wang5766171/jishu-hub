@@ -191,7 +191,11 @@ impl CommandCenterService {
                     format!("已向执行中的{}补了一句话：{message}", next.label()),
                     now,
                 );
-                self.push_event(event).await?;
+                // 话已送到、推进已落库：时间线这一笔写失败改走旁路记录（评审遗留第 6 条），
+                // 不再把整个推进当成失败——回执要照实说「已送到」。
+                if let Err(e) = self.push_event(event).await {
+                    log::warn!("[command-center] 补话的时间线没写成（推进已落库、话已送到）：{e}");
+                }
                 Ok(next)
             }
             StepStatus::Interrupted
@@ -233,7 +237,13 @@ impl CommandCenterService {
                     format!("已推进{}：{message}", next.label()),
                     now,
                 );
-                let _ = self.push_event(event).await?;
+                // 话已送到、推进已落库（新一轮已拉起）：时间线这一笔写失败改走旁路记录
+                // （评审遗留第 6 条），不再把整个推进当成失败——回执要照实说「已送到」。
+                if let Err(e) = self.push_event(event).await {
+                    log::warn!(
+                        "[command-center] 补话的时间线没写成（推进已落库、新一轮已拉起）：{e}"
+                    );
+                }
                 Ok(next)
             }
             StepStatus::Queued | StepStatus::Ready => {

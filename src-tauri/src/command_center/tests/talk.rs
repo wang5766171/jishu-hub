@@ -14,6 +14,7 @@ use crate::command_center::talk::{
 };
 use crate::command_center::CommandCenterService;
 use crate::session::{ContentBlock, Message};
+use rusqlite::Connection;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -127,6 +128,36 @@ async fn a_human_turn_with_an_instruct_action_pushes_the_step_on() {
     assert!(steers[0].1.contains("直接用示例配置"));
     assert!(h.has_event("步骤 1「干活」分派者按你的意思补了一句话：直接用示例配置"));
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
+}
+
+/// 评审遗留第 6 条：补话时时间线写失败，回执照实说「已送到」——推进已落库、话已送到之后，
+/// 时间线那一笔写失败改走旁路记录，不再被当成「没推进」。
+#[tokio::test]
+async fn a_failed_timeline_write_after_a_delivered_instruct_still_reports_delivered() {
+    let h = Harness::new();
+    let (task, _step, _key) = h.start_single(Tier::FullAuto).await;
+    // 时间线写不进去：把 events 表拆掉（另开一条连接，模拟档案库此刻写不了）。
+    {
+        let conn = Connection::open(&h.store.path).expect("另开一条档案库连接");
+        conn.execute("DROP TABLE events", []).expect("拆掉时间线表");
+    }
+    // 分派者经 jishu_action 工具交来补话（回执当场就回，工具路径）。
+    let receipt = h
+        .svc
+        .land_handed_instruct_tool(&task.id, "1", "直接用示例配置")
+        .await;
+    // 话照常送到了执行者那里，推进照常落库。
+    let steers = h.launcher.steers();
+    assert_eq!(steers.len(), 1, "时间线写失败不影响送话");
+    assert!(steers[0].1.contains("直接用示例配置"));
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
+    // 回执照实说「已送到」，不再说「没送到」。
+    let receipt = receipt.expect("推进照常成功（时间线写失败走旁路）");
+    assert!(receipt.contains("已收到这句话"), "回执说送到：{receipt}");
+    assert!(
+        !receipt.contains("没收到这句话"),
+        "回执不再说没送到：{receipt}"
+    );
 }
 
 #[tokio::test]
