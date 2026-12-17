@@ -413,8 +413,8 @@ fn conflict_infos_from_pairs(
 /// 需求14：安装链进度——把链路分段（下载 / 试装载 / 登记 / 下载并登记 /
 /// 自检 / 停用冲突项）实时推给界面，事件 `pi-install-progress` 载荷
 /// `{source, stage}`。只读显示：不改安装行为本身。同时打 `[pi-install]`
-/// 时序日志（§11 时序锚点：每阶段开始 / 完成 / 失败带耗时——此前整链一行
-/// 日志都没有，「哪一步慢」只能靠猜）。
+/// 时序日志：安装链每一步的开始 / 完成 / 失败都带耗时——此前整链一行
+/// 日志都没有，「哪一步慢」只能靠猜。
 ///
 /// stage 与前端文案的映射在 install-progress.ts（download 下载 / probe
 /// 试装载 / register 登记 / install 下载并登记 / selfcheck 自检 / disable

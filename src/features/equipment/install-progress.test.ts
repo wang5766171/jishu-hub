@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // 事件替身：捕获 listen 的 handler（订阅是模块级一次性的——handler 用
 // hoisted holder 持久保存），测试里手动投递后端事件（测试环境没有 Tauri 桥；
-// §12.1「替身 Tauri 事件」——与 plugin-market-busy 同款按文件 mock）。
+// 与 plugin-market-busy 同款按文件 mock）。
 const captured = vi.hoisted(() => ({
   handler: null as null | ((event: { payload: { source: string; stage: string } }) => void),
 }));

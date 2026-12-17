@@ -417,7 +417,7 @@ impl JishuSelfAgent {
         #[cfg(target_os = "windows")]
         crate::process_command::tokio_no_window(&mut npm);
         // 评审修复轮 R3：安装子进程有期限（见 INSTALL_COMMAND_TIMEOUT）。
-        // 需求14：装池开始/结束带耗时（§11 时序锚点）。
+        // 需求14：装池开始/结束带耗时（安装链的时序锚点）。
         let npm_started = std::time::Instant::now();
         let npm_result = Self::run_install_command(npm, &format!("安装 {spec}"), |e| {
             format!("npm 不可用（{e}）——与插件安装同环境要求")
@@ -466,7 +466,7 @@ impl JishuSelfAgent {
             }
             Err(reason) => {
                 log::warn!(
-                    "[pi-install] 试装载 {pkg} 失败（{reason}），耗时 {}ms，回滚池内文件",
+                    "[pi-install] 试装载 {pkg} 失败（{reason}），{}ms 后回滚文件",
                     probe_started.elapsed().as_millis()
                 );
                 Self::rollback_npm_files(pkg).await;
