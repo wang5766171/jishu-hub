@@ -389,6 +389,10 @@ impl JishuSelfAgent {
     pub(crate) async fn precheck_extension(
         pkg: &str,
         spec: &str,
+        // 需求14：步骤回调（装池前 `download`、装载试运行前 `probe`）——
+        // jishu_self 不引入 tauri 依赖，进度事件由调用方（packages.rs）注入；
+        // 缺省 None 不发进度，行为与从前一致。
+        on_stage: Option<&(dyn Fn(&str) + Send + Sync)>,
     ) -> Result<Option<Vec<ConflictPair>>, String> {
         let Some(agent_dir) = pi_config_dir() else {
             return Err("无法定位 pi 运行数据目录".to_string());
@@ -413,15 +417,34 @@ impl JishuSelfAgent {
         #[cfg(target_os = "windows")]
         crate::process_command::tokio_no_window(&mut npm);
         // 评审修复轮 R3：安装子进程有期限（见 INSTALL_COMMAND_TIMEOUT）。
-        let npm_out = Self::run_install_command(npm, &format!("安装 {spec}"), |e| {
+        // 需求14：装池开始/结束带耗时（§11 时序锚点）。
+        let npm_started = std::time::Instant::now();
+        let npm_result = Self::run_install_command(npm, &format!("安装 {spec}"), |e| {
             format!("npm 不可用（{e}）——与插件安装同环境要求")
         })
-        .await?;
-        if !npm_out.status.success() {
-            return Err(format!(
-                "安装失败：{}",
-                String::from_utf8_lossy(&npm_out.stderr).trim()
-            ));
+        .await;
+        match npm_result {
+            Ok(out) if out.status.success() => {
+                log::info!(
+                    "[pi-install] 装池 {spec} 完成，耗时 {}ms",
+                    npm_started.elapsed().as_millis()
+                );
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                log::warn!(
+                    "[pi-install] 装池 {spec} 失败，耗时 {}ms（{stderr}）",
+                    npm_started.elapsed().as_millis()
+                );
+                return Err(format!("安装失败：{stderr}"));
+            }
+            Err(e) => {
+                log::warn!(
+                    "[pi-install] 装池 {spec} 失败，耗时 {}ms（{e}）",
+                    npm_started.elapsed().as_millis()
+                );
+                return Err(e);
+            }
         }
 
         // 2) 自此文件已经在共享池里：之后无论哪一步失败——找不到入口、引擎
@@ -429,9 +452,23 @@ impl JishuSelfAgent {
         //    再返回，「Err = 文件已回滚」只在这一处保证。评审修复轮 R2：此前
         //    只有超时和非冲突的装载失败两条路径回滚，入口缺失等路径直接 `?`
         //    返回，包文件留在池里没人认领（下次预检/卸载才清）。
+        if let Some(f) = on_stage {
+            f("probe");
+        }
+        let probe_started = std::time::Instant::now();
         match Self::probe_extension_entry(pkg, &npm_root).await {
-            Ok(outcome) => Ok(outcome),
+            Ok(outcome) => {
+                log::info!(
+                    "[pi-install] 试装载 {pkg} 完成，耗时 {}ms",
+                    probe_started.elapsed().as_millis()
+                );
+                Ok(outcome)
+            }
             Err(reason) => {
+                log::warn!(
+                    "[pi-install] 试装载 {pkg} 失败（{reason}），耗时 {}ms，回滚池内文件",
+                    probe_started.elapsed().as_millis()
+                );
                 Self::rollback_npm_files(pkg).await;
                 Err(reason)
             }

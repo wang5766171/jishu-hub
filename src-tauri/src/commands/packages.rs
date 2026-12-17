@@ -1,5 +1,7 @@
 use std::sync::Mutex;
 
+use tauri::Emitter;
+
 use crate::{agent, with_app_state, AppState};
 
 /// v0.9.7 需求3 补充：Pi Index 在线目录检索（awesome-pi 清单，本地过滤）。
@@ -408,8 +410,64 @@ fn conflict_infos_from_pairs(
         .collect()
 }
 
+/// 需求14：安装链进度——把链路分段（下载 / 试装载 / 登记 / 下载并登记 /
+/// 自检 / 停用冲突项）实时推给界面，事件 `pi-install-progress` 载荷
+/// `{source, stage}`。只读显示：不改安装行为本身。同时打 `[pi-install]`
+/// 时序日志（§11 时序锚点：每阶段开始 / 完成 / 失败带耗时——此前整链一行
+/// 日志都没有，「哪一步慢」只能靠猜）。
+///
+/// stage 与前端文案的映射在 install-progress.ts（download 下载 / probe
+/// 试装载 / register 登记 / install 下载并登记 / selfcheck 自检 / disable
+/// 停用冲突项）。
+pub(crate) struct InstallProgress {
+    app: tauri::AppHandle,
+    source: String,
+}
+
+impl InstallProgress {
+    fn new(app: tauri::AppHandle, source: &str) -> Self {
+        Self {
+            app,
+            source: source.to_string(),
+        }
+    }
+
+    /// 进入一个步骤：发事件 + 起始日志；返回 `Instant` 供调用方在步骤结束
+    /// 时用 [`Self::step_done`] 记耗时。
+    fn step(&self, stage: &str) -> std::time::Instant {
+        log::info!("[pi-install] 「{}」开始 {stage}", self.source);
+        let _ = self.app.emit(
+            "pi-install-progress",
+            serde_json::json!({ "source": self.source, "stage": stage }),
+        );
+        std::time::Instant::now()
+    }
+
+    /// 步骤结束：耗时日志（成败各一句话）。
+    fn step_done(&self, stage: &str, started: std::time::Instant, ok: bool, note: &str) {
+        let tail = if note.is_empty() {
+            String::new()
+        } else {
+            format!("（{note}）")
+        };
+        if ok {
+            log::info!(
+                "[pi-install] 「{}」{stage}完成，耗时 {}ms{tail}",
+                self.source,
+                started.elapsed().as_millis()
+            );
+        } else {
+            log::warn!(
+                "[pi-install] 「{}」{stage}失败，耗时 {}ms{tail}",
+                self.source,
+                started.elapsed().as_millis()
+            );
+        }
+    }
+}
 #[tauri::command]
 pub(crate) async fn pi_package_install_online(
+    app: tauri::AppHandle,
     source: String,
     meta: Option<agent::equipment_db::InstallMeta>,
 ) -> Result<PiInstallOutcome, String> {
@@ -417,24 +475,45 @@ pub(crate) async fn pi_package_install_online(
     if !(source.starts_with("npm:") || source.starts_with("git:")) {
         return Err("仅支持 npm:/git: 前缀源（如 npm:pi-fireworks@0.1.2）".to_string());
     }
+    let progress = InstallProgress::new(app, &source);
     // 需求15 方案 A v2（用户裁决：「装的时候判断工具是否已存在，而不是
     // 判断报错」）——npm 源走**注册前预检**：npm 装文件到池（settings
     // 全程不动）→ `pi -e <入口>` 装载试运行（装载器权威判定冲突）→
     // 无冲突才 pi install 补注册；有冲突返回结构化清单（环境零残留）。
     if let Some((pkg, spec)) = agent::jishu_self::npm_precheck_spec(&source) {
-        return match agent::jishu_self::JishuSelfAgent::precheck_extension(&pkg, &spec).await {
+        // 需求14：预检内部两步（装池 / 试装载）经回调发进度——jishu_self
+        // 不引入 tauri 依赖，事件由这一层注入。
+        let on_stage = |stage: &str| {
+            progress.step(stage);
+        };
+        return match agent::jishu_self::JishuSelfAgent::precheck_extension(
+            &pkg,
+            &spec,
+            Some(&on_stage),
+        )
+        .await
+        {
             Err(e) => Err(e),
             Ok(None) => {
                 // 预检通过（文件已在池）——补注册 + 终验兜底。
-                agent::jishu_self::JishuSelfAgent::run_pi_package_command("install", &source)
-                    .await
-                    .map_err(|e| format!("安装失败：{e}"))?;
+                let t = progress.step("register");
+                let reg =
+                    agent::jishu_self::JishuSelfAgent::run_pi_package_command("install", &source)
+                        .await;
+                match &reg {
+                    Ok(_) => progress.step_done("register", t, true, ""),
+                    Err(e) => progress.step_done("register", t, false, e),
+                }
+                reg.map_err(|e| format!("安装失败：{e}"))?;
+                let t = progress.step("selfcheck");
                 match agent::jishu_self::JishuSelfAgent::verify_engine_boot().await {
                     Ok(()) => {
+                        progress.step_done("selfcheck", t, true, "");
                         record_pi_install(&source, &meta);
                         Ok(PiInstallOutcome::Installed)
                     }
                     Err(f) => {
+                        progress.step_done("selfcheck", t, false, &f.reason);
                         agent::jishu_self::JishuSelfAgent::run_pi_package_command(
                             "remove", &source,
                         )
@@ -461,16 +540,24 @@ pub(crate) async fn pi_package_install_online(
         };
     }
     // git 源：无独立文件层可预装（pi install 装载+注册一体）——回落装后
-    // 探针流（冲突解析同语义，检出即回滚转确认）。
-    agent::jishu_self::JishuSelfAgent::run_pi_package_command("install", &source)
-        .await
-        .map_err(|e| format!("安装失败：{e}"))?;
+    // 探针流（冲突解析同语义，检出即回滚转确认）。这一步同时含下载，
+    // 进度如实标「下载并登记」（前端 stage=install）。
+    let t = progress.step("install");
+    let reg = agent::jishu_self::JishuSelfAgent::run_pi_package_command("install", &source).await;
+    match &reg {
+        Ok(_) => progress.step_done("install", t, true, ""),
+        Err(e) => progress.step_done("install", t, false, e),
+    }
+    reg.map_err(|e| format!("安装失败：{e}"))?;
+    let t = progress.step("selfcheck");
     match agent::jishu_self::JishuSelfAgent::verify_engine_boot().await {
         Ok(()) => {
+            progress.step_done("selfcheck", t, true, "");
             record_pi_install(&source, &meta);
             Ok(PiInstallOutcome::Installed)
         }
         Err(failure) => {
+            progress.step_done("selfcheck", t, false, &failure.reason);
             let pkg = source.replace("git:", "");
             let conflicts = conflict_infos_from_pairs(
                 agent::jishu_self::extract_conflict_pairs(&failure.stderr_tail),
@@ -549,10 +636,14 @@ pub(crate) struct PiInstallConfirmed {
 
 #[tauri::command]
 pub(crate) async fn pi_package_install_confirmed(
+    app: tauri::AppHandle,
     source: String,
     meta: Option<agent::equipment_db::InstallMeta>,
 ) -> Result<PiInstallConfirmed, String> {
     let source = source.trim().to_string();
+    // 需求14：确认安装走同一条进度链（文件保障复装 → 登记 → 自检 →
+    // 停用冲突项 → 自检）。
+    let progress = InstallProgress::new(app, &source);
     let (pkg, spec) = agent::jishu_self::npm_precheck_spec(&source)
         .map(|(pkg, spec)| (Some(pkg), Some(spec)))
         .unwrap_or((None, None));
@@ -566,21 +657,36 @@ pub(crate) async fn pi_package_install_confirmed(
             .join("node_modules")
             .join(pkg);
         if !pkg_dir.exists() {
-            if let Err(e) = agent::jishu_self::JishuSelfAgent::precheck_extension(pkg, spec).await {
+            let on_stage = |stage: &str| {
+                progress.step(stage);
+            };
+            if let Err(e) =
+                agent::jishu_self::JishuSelfAgent::precheck_extension(pkg, spec, Some(&on_stage))
+                    .await
+            {
                 return Err(e);
             }
         }
     }
     // 注册 + 终验（先探针后停用？不——冲突仍在必失败。顺序：装载探测
     // 冲突对手（服务端自证）→ 停用 → 终验）。
-    agent::jishu_self::JishuSelfAgent::run_pi_package_command("install", &source)
-        .await
-        .map_err(|e| format!("安装失败：{e}"))?;
+    let t = progress.step("register");
+    let reg = agent::jishu_self::JishuSelfAgent::run_pi_package_command("install", &source).await;
+    match &reg {
+        Ok(_) => progress.step_done("register", t, true, ""),
+        Err(e) => progress.step_done("register", t, false, e),
+    }
+    reg.map_err(|e| format!("安装失败：{e}"))?;
     let target_pkg = pkg.clone().unwrap_or_else(|| source.replace("git:", ""));
+    let t = progress.step("selfcheck");
     let conflicts = match agent::jishu_self::JishuSelfAgent::verify_engine_boot().await {
         // 对手已被用户先行处置（如手动卸载）——无冲突，直接成功。
-        Ok(()) => Vec::new(),
+        Ok(()) => {
+            progress.step_done("selfcheck", t, true, "");
+            Vec::new()
+        }
         Err(f) => {
+            progress.step_done("selfcheck", t, false, &f.reason);
             let list = conflict_infos_from_pairs(
                 agent::jishu_self::extract_conflict_pairs(&f.stderr_tail),
                 &target_pkg,
@@ -602,6 +708,7 @@ pub(crate) async fn pi_package_install_confirmed(
     };
     if !conflicts.is_empty() {
         // 停用全部对手（移注册不删文件）。
+        let t = progress.step("disable");
         for c in &conflicts {
             if let Err(e) = agent::jishu_self::pi_registry::disable_extension(
                 &c.opponent_source,
@@ -611,8 +718,11 @@ pub(crate) async fn pi_package_install_confirmed(
                 log::warn!("[pi-registry] 停用 {} 失败: {e}", c.opponent_source);
             }
         }
+        progress.step_done("disable", t, true, "");
         // 终验：引擎应健康（冲突对手已下线）。
+        let t = progress.step("selfcheck");
         if let Err(f2) = agent::jishu_self::JishuSelfAgent::verify_engine_boot().await {
+            progress.step_done("selfcheck", t, false, &f2.reason);
             // 全回滚：恢复对手注册/台账，卸载新装——任何落盘状态必须健康。
             for c in &conflicts {
                 let opponent = agent::jishu_self::pi_registry::package_dir_of(&c.opponent_source)
