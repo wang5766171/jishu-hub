@@ -83,7 +83,7 @@ async function chat(ctx, text, { budget = 240000 } = {}) {
   const idle = await app.waitIdle(4000, budget);
   if (!turn.done || !idle.idle) throw new Error("回合没有在时限内结束");
   let head = await app.sessionHeader();
-  if (head && /^pending/.test(head.id)) {
+  if (head && head.id.startsWith('pending')) {
     await app.waitSessionResolved(15000);
     head = await app.sessionHeader();
   }
