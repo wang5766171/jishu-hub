@@ -87,6 +87,9 @@ const NEEDS_TEXT = { none: "无", model: "可用模型", network: "联网", buil
  * 判断一律用场景包的键名——曾经拿中文译名去比，条件恒假，提示一次都没写进去过。
  */
 const SUITE_NOTES = {
+  "install-progress": [
+    "真实安装扩展，装完即卸；冲突卡一律取消；冲突取消留在共享池的包文件由用例内 npm 卸载清掉",
+  ],
   fixround: [
     "F7 会真装一个冲突扩展并选「停用并安装」（临时停用与它撞名的已装扩展）；用例内卸载即自动恢复，登记簿若仍有冲突停用记录说明还原未完",
   ],
@@ -283,7 +286,7 @@ function renderLog(meta, results, { state, approvalLog }) {
   const reports = state.accessRestoreReports || [];
   if (reports.length) {
     lines.push(`- 访问权限档位：切过 ${reports.length} 次，都已切回运行前的那一档并读回核对（${reports.map((r) => `${r.还原后.档位}`).join("、")}）`);
-    const diffs = reports.filter((r) => !/^无/.test(r.存储差异));
+    const diffs = reports.filter((r) => !r.存储差异.startsWith('无'));
     if (diffs.length) lines.push(`  - ⚠ 其中 ${diffs.length} 次切回后后端留下显式档位（运行前从未设置过）：${diffs.map((r) => r.存储差异).join("；")}`);
   }
   if (state.accessRestore) lines.push(`- ⚠ 访问权限档位没有还原：运行前是「${state.accessRestore.fromLabel}」，现在不是——请手动切回`);

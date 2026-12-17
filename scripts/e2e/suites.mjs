@@ -52,6 +52,7 @@ import { driverCases } from "./blocks/driver.mjs";
 import { composerCases } from "./blocks/composer.mjs";
 import { navigationCases } from "./blocks/navigation.mjs";
 import { marketCases, marketViewCases } from "./blocks/market.mjs";
+import { installProgressCases } from "./blocks/install-progress.mjs";
 import { conversationCases } from "./blocks/conversation.mjs";
 import { fixRoundCases, fixRoundCleanupCases, fixRoundReloadCases, fixRoundViewCases } from "./blocks/fix-round.mjs";
 import { compactCases } from "./blocks/compact.mjs";
@@ -358,5 +359,6 @@ export const SUITES = {
     desc: "会话右上角「导出会话文件」「打开会话原始目录」的真实路径，只在内置智能体的会话上验。SR-1（要模型）：点「导出会话文件」→ 系统选目录窗口由窗口消息代答（只认开发实例）→ 「已导出会话文件」提示 → 目标目录（带空格和中文）里以会话标题命名的文件夹、文件和源文件逐字节相同；后端命令另做契约锚定（locate_session_record → path/reason；export_session_files → folder/files/missed，字段名逐字段对）；SR-2（不要模型）：点「打开会话原始目录」→ 资源管理器窗口开在原始文件的父目录，看完 Quit（选中那个文件的半边由既有命令的行为与后端单测钉住，自动化断到「窗口开在父目录」）；SR-3（要模型 + 本机有第二个已安装智能体，没有则如实跳过）：会话切到另一家再切回，导出文件夹里只有内置引擎段落的文件。导出是复制，源文件不动；测试会话、目标目录、窗口都清干净",
     cases: sessionRecordCases,
   },
+  "install-progress": { name: "安装进度显示", desc: "需要联网；真实安装扩展核对装中进度（一秒内安装中、已用时、走到哪一步、在途跨页存活、冲突卡与失败横幅照旧；装完即卸；冲突卡一律取消，冲突取消留在共享池的包文件由用例内 npm 卸载清掉）", cases: installProgressCases },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含修复验证、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
 };
