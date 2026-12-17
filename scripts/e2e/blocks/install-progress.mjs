@@ -7,7 +7,8 @@
  * - 「能力重叠」确认卡一律取消——自动化绝不点「停用并安装」；
  * - 每个安装用例结束时自己卸载；中途失败也先把在途安装落定、装上的卸掉再抛；
  * - 冲突取消留在共享池的包文件用 npm 卸载清掉；
- * - 候选动态枚举（不写死包名）；已装的候选自动跳过。
+ * - 候选动态枚举（不写死包名）；已装的候选自动跳过；退役适配器（pi-mcp-adapter）也跳过——
+ *   应用 mcp-native 机制自管它的装卸与清理（启动后台自清），用例点了它就得等到下次启动才回到基线。
  */
 import os from "node:os";
 import path from "node:path";
@@ -188,6 +189,10 @@ export const installProgressCases = [
         }
         const attempts = [];
         for (const key of keys.slice(0, 8)) {
+          if (isRetiredAdapter(key)) {
+            attempts.push({ 候选: key.replace(/^pi:/, ""), 结果: "退役适配器（应用 mcp-native 自管装卸，跳过不点）" });
+            continue;
+          }
           const card = page.locator(`[data-market-card="${key}"]`);
           const btn = card.getByRole("button", { name: "安装", exact: true });
           if (!(await btn.isVisible().catch(() => false))) continue; // 已装 / 无按钮的卡
@@ -304,6 +309,10 @@ export const installProgressCases = [
         if (keys.length === 0) ctx.skip("扩展生态页没有可安装项（目录未加载 / 无网络 / 已全部安装）");
         const attempts = [];
         for (const key of keys.slice(0, 6)) {
+          if (isRetiredAdapter(key)) {
+            attempts.push({ 候选: key.replace(/^pi:/, ""), 结果: "退役适配器（应用 mcp-native 自管装卸，跳过不点）" });
+            continue;
+          }
           const card = page.locator(`[data-market-card="${key}"]`);
           const btn = card.getByRole("button", { name: "安装", exact: true });
           if (!(await btn.isVisible().catch(() => false))) continue;
@@ -416,6 +425,11 @@ export const installProgressCases = [
         const notes = { 冲突: null, 失败: null, 尝试: [] };
         for (const key of keys.slice(0, 6)) {
           if (notes.冲突 && notes.失败) break;
+          if (isRetiredAdapter(key)) continue; // 退役适配器不碰（装卸与清理归应用；装上也不归用例卸）
+          if (isRetiredAdapter(key)) {
+            notes.尝试.push({ 候选: key.replace(/^pi:/, ""), 落定: "退役适配器（应用 mcp-native 自管装卸，跳过不点）" });
+            continue;
+          }
           const card = page.locator(`[data-market-card="${key}"]`);
           const btn = card.getByRole("button", { name: "安装", exact: true });
           if (!(await btn.isVisible().catch(() => false))) continue;
