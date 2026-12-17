@@ -45,6 +45,7 @@ import { SidebarSelectionBar, groupCheckState, useSidebarSelection } from "@/com
 import {
   groupTasks,
   isEndedTask,
+  isTaskAlreadyEndedError,
   involvesLabel,
   taskGroupOf,
   TASK_GROUP_LABEL_KEY,
@@ -169,8 +170,12 @@ function TaskRow({
       try {
         await cc.cancelTask(task.id);
       } catch (err) {
-        onActionError(err instanceof Error ? err.message : String(err));
-        return;
+        // 点删除的那一下任务恰好自己结束了（列表里还是没结束的状态）：取消那步报
+        // 「已完成，不能再取消」——它已经结束了，当取消成了，接着删（评审遗留第 2 条）。
+        if (!isTaskAlreadyEndedError(err)) {
+          onActionError(err instanceof Error ? err.message : String(err));
+          return;
+        }
       }
     }
     try {
@@ -373,7 +378,16 @@ export function TaskList({ query = "" }: { query?: string }) {
     if (!ok) return;
     setBulkBusy(true);
     try {
-      for (const id of unfinished) await cc.cancelTask(id);
+      // 逐个取消没结束的。哪一条报「恰好已结束」（点删除之后它自己结束了），取消这步
+      // 当成了、照删（评审遗留第 2 条）——不再因为这一条把整批停住；其余的取消错误
+      // 还是停：一条都不删（没结束的任务的删除要过「先取消」这一关）。
+      for (const id of unfinished) {
+        try {
+          await cc.cancelTask(id);
+        } catch (err) {
+          if (!isTaskAlreadyEndedError(err)) throw err;
+        }
+      }
       await cc.deleteTasks(ids);
     } catch (err) {
       report(err);

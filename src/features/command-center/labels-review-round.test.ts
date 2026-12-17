@@ -8,6 +8,7 @@ import {
   groupTasks,
   involvesLabel,
   isEndedTask,
+  isTaskAlreadyEndedError,
   isUsableAgent,
   projectLabelOf,
   rawRequestView,
@@ -109,6 +110,16 @@ describe("后端错误前缀", () => {
     expect(stripCommandCenterErrorPrefix("任务不存在")).toBe("任务不存在");
     expect(stripCommandCenterErrorPrefix("任务 TASK_DONE: 不在开头")).toBe("任务 TASK_DONE: 不在开头");
     expect(stripCommandCenterErrorPrefix("TASK_DONE_TASK:别的")).toBe("TASK_DONE_TASK:别的");
+  });
+
+  // 评审遗留第 2 条：删除前的取消碰到「任务已结束」（TASK_DONE:）当成了，接着删。
+  it("isTaskAlreadyEndedError 认 TASK_DONE: 前缀，只认开头的整段", () => {
+    expect(isTaskAlreadyEndedError(new Error("TASK_DONE:任务已完成，不能再取消"))).toBe(true);
+    expect(isTaskAlreadyEndedError("TASK_DONE:任务已完成")).toBe(true);
+    expect(isTaskAlreadyEndedError("TASK_DONE_TASK:别的")).toBe(false);
+    expect(isTaskAlreadyEndedError("TASK_NOT_FINISHED:任务还没结束")).toBe(false);
+    expect(isTaskAlreadyEndedError("取消不了")).toBe(false);
+    expect(isTaskAlreadyEndedError(null)).toBe(false);
   });
 });
 
