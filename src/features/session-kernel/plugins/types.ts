@@ -190,6 +190,9 @@ export interface SessionKernelContext {
   devLog(message: string, data?: unknown): void;
   /** 弹确认对话框（Promise<boolean>）。 */
   confirmDialog(opts: { title: string; description?: string; variant?: "default" | "destructive" }): Promise<boolean>;
+  /** 弹提示对话框（单按钮「知道了」；v0.10.2 需求13：插件动作的用户可见失败
+   *  反馈——静默吞错 = 「点了没反应」）。可选：宿主没给时插件只能 devLog。 */
+  alertDialog?(opts: { title: string; description?: string }): void;
   /** 会话信息解析：id → 标题 + 类型（"unknown" = 当前项目 / 智能体下查不到这个会话）。 */
   resolveSessionInfo(
     sessionId: string,
@@ -478,6 +481,10 @@ export interface HeaderActionMount {
   labelFallback: string;
   icon?: ComponentType<{ className?: string }>;
   onClick: (ctx: SessionKernelContext) => void;
+  /** 可见性门槛（v0.10.2 需求13，确认43）：宿主渲染前先问它——返回 false
+   *  就不渲染（如只在内置引擎 jishu-self 的会话上显示的动作）。可选：缺省
+   *  恒显示（存量挂载零改动）。新增可选字段，契约版本不 bump（见文件头判据）。 */
+  visible?: (ctx: SessionKernelContext) => boolean;
 }
 
 /** 会话能力插件描述符（前端注册表条目）。 */

@@ -5,7 +5,27 @@ import { listSessionPlugins } from "../registry";
 import { getPluginBehavior } from "../config-plane";
 // 批次5 能力中心常驻定位（动作位）+ 差异性完善（06 ui.confirm）。
 import { useInstallSpotlight } from "../../shell/install-spotlight";
-import type { HeaderActionMount, SessionKernelContext } from "../types";
+import type { HeaderActionMount, SessionKernelContext, SessionPluginDescriptor } from "../types";
+
+/**
+ * header-action 的取材与可见性过滤（v0.10.2 需求13）：先过启用集，再过挂载
+ * 点声明的 `visible(ctx)`——缺省恒显示（存量挂载零改动）。导出成纯函数：
+ * 宿主与单测同源。
+ */
+export function visibleHeaderActions(
+  plugins: SessionPluginDescriptor[],
+  enabled: Set<string>,
+  ctx: SessionKernelContext,
+): Array<{ mount: HeaderActionMount; pluginId: string }> {
+  return plugins
+    .filter((plugin) => enabled.has(plugin.id))
+    .flatMap((plugin) =>
+      plugin.mounts
+        .filter((mount): mount is HeaderActionMount => mount.kind === "header-action")
+        .filter((mount) => mount.visible?.(ctx) ?? true)
+        .map((mount) => ({ mount, pluginId: plugin.id })),
+    );
+}
 
 /**
  * 会话头部动作宿主（v0.9.2 需求1 M4）：渲染已启用插件的 header-action
@@ -41,13 +61,7 @@ export function SessionPluginActions({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spotlight?.seq]);
 
-  const actions = listSessionPlugins()
-    .filter((plugin) => enabled.has(plugin.id))
-    .flatMap((plugin) =>
-      plugin.mounts
-        .filter((mount): mount is HeaderActionMount => mount.kind === "header-action")
-        .map((mount) => ({ mount, pluginId: plugin.id })),
-    );
+  const actions = visibleHeaderActions(listSessionPlugins(), enabled, ctx);
 
   const runAction = async (action: HeaderActionMount, pluginId: string, label: string) => {
     const needConfirm = getPluginBehavior(pluginId).confirm === true;
