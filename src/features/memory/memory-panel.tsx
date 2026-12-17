@@ -17,6 +17,8 @@ interface MemoryPanelProps {
   /** 标题；缺省用「项目记忆」，空串 = 不显示标题（面板自带页签名时）。 */
   title?: string;
   layout?: MemoryLayout;
+  /** 进来直接落新建态（记忆页「添加项目记忆」选完项目落进来，v0.10.2 需求9）。 */
+  autoCreate?: boolean;
 }
 
 /** 「项目记忆对哪些智能体生效」的说明（项目详情的记忆页签与记忆页的项目分区共用）。 */
@@ -29,7 +31,7 @@ export function MemoryScopeNote() {
   );
 }
 
-export function MemoryPanel({ projectPath, title, layout = "side" }: MemoryPanelProps) {
+export function MemoryPanel({ projectPath, title, layout = "side", autoCreate = false }: MemoryPanelProps) {
   const { t } = useTranslation();
   return (
     <MemoryManager
@@ -37,6 +39,7 @@ export function MemoryPanel({ projectPath, title, layout = "side" }: MemoryPanel
       projectPath={projectPath}
       title={title === undefined ? t("memory.projectTitle") : title}
       layout={layout}
+      autoCreate={autoCreate}
       emptyTitleKey="memory.projectEmptyTitle"
       emptyDescKey="memory.projectEmptyDesc"
       banner={<MemoryScopeNote />}

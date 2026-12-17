@@ -50,6 +50,8 @@ export interface MemoryManagerProps {
    * （项目详情的窄面板放不下左右两栏）。
    */
   layout?: MemoryLayout;
+  /** 进来直接落新建态（记忆页「添加项目记忆」选完项目落进来，v0.10.2 需求9）。 */
+  autoCreate?: boolean;
 }
 
 export type MemoryLayout = "side" | "stack";
@@ -61,7 +63,7 @@ interface ActionNotice {
 
 export function MemoryManager({
   scope, projectPath, title, actions, sidePanel, banner, footer, injectLog = [], reloadKey,
-  emptyTitleKey, emptyDescKey, layout = "side",
+  emptyTitleKey, emptyDescKey, layout = "side", autoCreate = false,
 }: MemoryManagerProps) {
   const { t } = useTranslation();
   const layer = useMemo<LayerArgs>(() => (scope === "project" ? { scope, projectPath } : { scope }), [scope, projectPath]);
@@ -98,6 +100,16 @@ export function MemoryManager({
     setStatusFilter("all");
     setTagFilter("");
   }, [scope, projectPath]);
+
+  // 选完项目落进来直接进新建态（v0.10.2 需求9）：声明在「换层清空」之后——挂载那一轮
+  // effect 按声明顺序执行，这里最后把选中置为新建，才不会被上面的清空抹掉。
+  // ref 守卫：每挂载只落一次；autoCreate 中途变化不再重新触发。
+  const autoCreateStarted = useRef(false);
+  useEffect(() => {
+    if (!autoCreate || autoCreateStarted.current) return;
+    autoCreateStarted.current = true;
+    setSelectedKey(NEW_ENTRY_KEY);
+  }, [autoCreate]);
 
   const selectedEntry = selectedKey !== null && selectedKey !== NEW_ENTRY_KEY
     ? entries.find((entry) => entry.file === selectedKey) ?? null

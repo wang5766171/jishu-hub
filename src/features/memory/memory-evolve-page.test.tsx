@@ -552,3 +552,115 @@ describe("MemoryEvolvePage：全局 / 项目切换（公司实测反馈轮第 2 
     expect(screen.getByRole("tab", { name: "全局记忆" })).toHaveAttribute("aria-selected", "true");
   });
 });
+
+describe("MemoryEvolvePage：项目记忆页签的「添加项目记忆」（v0.10.2 需求9）", () => {
+  let backend: MemoryBackend;
+  // 路径里有反斜杠：CSS 选择器会把它当转义，按属性值逐个比对。
+  const rowFor = (path: string) =>
+    Array.from(document.querySelectorAll("[data-memory-project-row]")).find((el) => el.getAttribute("data-memory-project-row") === path) ?? null;
+  const pickFor = (path: string) =>
+    Array.from(document.querySelectorAll("[data-memory-project-pick]")).find((el) => el.getAttribute("data-memory-project-pick") === path) ?? null;
+  const projects = [
+    { name: "p", path: "D:\\p", encoded_name: "p" },
+    { name: "q", path: "D:\\q", encoded_name: "q" },
+  ] as unknown as Project[];
+
+  beforeEach(() => {
+    clearAllDrafts();
+    resetMemoryScopeForTests();
+    backend = new MemoryBackend();
+    backend.seedEntry("用户画像.md", "Java 后端开发者。");
+    backend.seedEntry("部署流程.md", "先灰度再全量。", {}, { scope: "project", projectPath: "D:\\p" });
+    install(backend);
+  });
+
+  /** 进到「项目记忆」页签的清单视图（等条数问回来）。 */
+  async function openProjectTab() {
+    render(<MemoryEvolvePage projects={projects} projectMetas={null} />);
+    await screen.findByRole("option", { name: /用户画像\.md/ });
+    fireEvent.click(screen.getByRole("tab", { name: "项目记忆" }));
+    await waitFor(() => expect(backend.lastCall("memory_project_counts")).toEqual({ projectPaths: ["D:\\p", "D:\\q"] }));
+  }
+
+  it("「项目记忆」页签里有「添加项目记忆」入口：点开先选项目，全部已有项目都在（含还没记忆的），不能在这里新建项目", async () => {
+    await openProjectTab();
+    // 现状钉住：q（还没有记忆）不在清单里；改造前这里没有「添加项目记忆」按钮（用例红）
+    expect(rowFor("D:\\q")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "添加项目记忆" }));
+
+    // 选项目：全部已有项目都列出，含还没有记忆的 q；已知的各带条数，没记忆的写「还没有记忆」
+    expect(pickFor("D:\\p")).not.toBeNull();
+    expect(pickFor("D:\\q")).not.toBeNull();
+    expect(pickFor("D:\\p")).toHaveTextContent("1 条");
+    expect(pickFor("D:\\q")).toHaveTextContent("还没有记忆");
+    // 「已有的项目」= 机枢认识的全部项目，只有这两个；不能在这里新建项目
+    expect(document.querySelectorAll("[data-memory-project-pick]")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /新建项目/ })).toBeNull();
+  });
+
+  it("选一个还没记忆的项目 → 直接进新建态 → 保存落到那个项目名下 → 退回清单它带着条数出现", async () => {
+    await openProjectTab();
+    fireEvent.click(screen.getByRole("button", { name: "添加项目记忆" }));
+    fireEvent.click(pickFor("D:\\q")!);
+
+    // 直接进新建态：不用再点「添加」
+    await waitFor(() => expect(backend.lastCall("memory_list")).toEqual({ scope: "project", projectPath: "D:\\q" }));
+    expect(screen.getByRole("heading", { name: "q" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "新建记忆" })).toHaveAttribute("aria-selected", "true");
+
+    typeInto(screen.getByLabelText("文件名"), "客户偏好");
+    typeInto(screen.getByLabelText("内容"), "客户偏好周五回访。");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(backend.lastCall("memory_add")).toEqual({
+        scope: "project",
+        projectPath: "D:\\q",
+        file: "客户偏好",
+        summary: "",
+        tags: [],
+        content: "客户偏好周五回访。",
+        source: "manual",
+        force: false,
+      }),
+    );
+    expect(await screen.findByRole("option", { name: /客户偏好\.md/ })).toHaveAttribute("aria-selected", "true");
+
+    // 退回清单：条数重新问，q 带着条数出现在清单里，和 p 放在一起
+    const asked = backend.callCount("memory_project_counts");
+    fireEvent.click(screen.getByRole("button", { name: /所有项目/ }));
+    await waitFor(() => expect(backend.callCount("memory_project_counts")).toBeGreaterThan(asked));
+    await waitFor(() => {
+      const qRow = rowFor("D:\\q");
+      if (!qRow) throw new Error("q 的行还没出现");
+      expect(qRow).toHaveTextContent("1 条");
+    });
+    expect(rowFor("D:\\p")).not.toBeNull();
+  });
+
+  it("选项目能取消，回到原清单；谁都没记忆时空态引导、入口照常可用", async () => {
+    backend = new MemoryBackend();
+    backend.seedEntry("用户画像.md", "Java 后端开发者。");
+    install(backend);
+    await openProjectTab();
+    await screen.findByText("还没有哪个项目有项目记忆。");
+    expect(document.querySelector("[data-memory-project-empty]")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "添加项目记忆" }));
+    expect(pickFor("D:\\p")).not.toBeNull();
+    expect(pickFor("D:\\q")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    // 回到原清单：空态还在，q（还没有记忆）仍然不在清单里
+    expect(document.querySelector("[data-memory-project-empty]")).not.toBeNull();
+    expect(rowFor("D:\\q")).toBeNull();
+  });
+
+  it("从清单点进项目（原有路径）不自动进新建态", async () => {
+    await openProjectTab();
+    fireEvent.click(rowFor("D:\\p")!);
+    await waitFor(() => expect(backend.lastCall("memory_list")).toEqual({ scope: "project", projectPath: "D:\\p" }));
+    await screen.findByRole("option", { name: /部署流程\.md/ });
+    expect(screen.queryByRole("option", { name: "新建记忆" })).toBeNull();
+  });
+});
