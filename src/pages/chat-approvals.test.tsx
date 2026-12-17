@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { streamStore } from "@/hooks/use-stream-store";
 import type { ConversationInteractionSubmission } from "@/types";
 import { classifyInteractionSubmitError, useChatApprovals } from "./chat-approvals";
+import type { RestoredPrompt } from "./pending-prompts";
 import type { PendingChatInteraction } from "./chat-page-utils";
 
 const invokeCommand = vi.hoisted(() => vi.fn());
@@ -203,5 +204,76 @@ describe("评审修复轮 R2：问答卡提交失败按前缀分类", () => {
     expect(classifyInteractionSubmitError("提交超时（10 秒无响应），请重试")).toBe("transient");
     expect(classifyInteractionSubmitError("x [interaction_stale]")).toBe("transient");
     expect(classifyInteractionSubmitError(undefined)).toBe("transient");
+  });
+});
+
+// ── 评审遗留第 5 条：打开正在收尾的会话不再补出已销账的提问卡 ────────────────
+
+/** 登记簿答的一条挂着的交互（和发给页面的事件同一个形状）。 */
+function restoredInteractionEntry(): RestoredPrompt {
+  return {
+    agent_id: "jishu-self",
+    session_id: SESSION_ID,
+    event: {
+      kind: "interaction_request",
+      request_id: "req-1",
+      prompt: "选哪个方案？",
+      options: [
+        { option_id: "opt-1", label: "方案一", description: null },
+        { option_id: "opt-2", label: "方案二", description: null },
+      ],
+      allow_multiple: false,
+      allow_custom_text: true,
+      required: true,
+    },
+  } as unknown as RestoredPrompt;
+}
+
+/** 挂着的登记簿那一问：答案握手可控（不自动回）。 */
+function holdPendingPrompts() {
+  let resolve!: (value: RestoredPrompt[]) => void;
+  invokeCommand.mockImplementation((command: string) =>
+    command === "chat_pending_prompts"
+      ? new Promise<RestoredPrompt[]>((r) => {
+          resolve = r;
+        })
+      : Promise.resolve(undefined),
+  );
+  return (value: RestoredPrompt[]) => resolve(value);
+}
+
+/** 推一条「回合结束」：销账随之发生，turnEndSerial +1（与真机同一信号源）。 */
+function noteTurnComplete() {
+  streamStore.pushTracked(SESSION_ID, {
+    data: { kind: "turn_complete", reason: "Complete", usage: null },
+  } as Parameters<typeof streamStore.pushTracked>[1]);
+}
+
+describe("评审遗留第 5 条：晚到的登记簿答案", () => {
+  beforeEach(() => {
+    hook = null;
+    invokeCommand.mockReset();
+    streamStore.drop(SESSION_ID);
+  });
+
+  it("问和答之间回合恰好结束（序号变了）：销账前的那份不套用，不画活卡", async () => {
+    const release = holdPendingPrompts();
+    render(<Harness />);
+    await act(async () => {
+      noteTurnComplete();
+    });
+    await act(async () => {
+      release([restoredInteractionEntry()]);
+    });
+    expect(hook!.pendingInteractions).toHaveLength(0);
+  });
+
+  it("对照组：问和答之间回合没结束（序号没变），挂着的提问照常补回", async () => {
+    const release = holdPendingPrompts();
+    render(<Harness />);
+    await act(async () => {
+      release([restoredInteractionEntry()]);
+    });
+    expect(hook!.pendingInteractions).toHaveLength(1);
   });
 });

@@ -57,9 +57,14 @@ export function useChatApprovals(deps: {
   useEffect(() => {
     if (!selectedSession) return;
     let cancelled = false;
+    // 取号再问（与 attachRunningTurn 同一手法，评审遗留第 5 条）：问和答之间这场会话的
+    // 回合可能恰好结束（挂着的提问 / 审批随之销账），拿回来的是销账前的那份快照——
+    // 序号对不上就不套用，别把已经不存在的卡画成活卡。
+    const asked = streamStore.turnEndSerial(selectedSession);
     invokeCommand<RestoredPrompt[]>("chat_pending_prompts", { sessionId: selectedSession })
       .then((restored) => {
         if (cancelled || !Array.isArray(restored) || restored.length === 0) return;
+        if (streamStore.turnEndSerial(selectedSession) !== asked) return;
         setPendingInteractions((currentInteractions) =>
           mergeRestoredPrompts(restored, { interactions: currentInteractions, approvals: [] }).interactions,
         );
