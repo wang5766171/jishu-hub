@@ -57,6 +57,7 @@ import {
   type InstalledLedgers,
 } from "@/features/equipment/installed";
 import { askConflictDialog, extensionDisplayName, installRef, type PiConflictView } from "@/features/equipment/install";
+import { InstallProgressLine } from "@/features/equipment/install-progress-line";
 import { setMarketOpen } from "@/lib/market-update-signal";
 import { stopKindOf } from "./plugin-market-updates";
 
@@ -1789,10 +1790,12 @@ export function PluginMarketPanel({
                             }
                           >
                             {busyIds.has(source) ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-                            <span className="ml-0.5">{t("market.install", "安装")}</span>
+                            <span className="ml-0.5">{busyIds.has(source) ? t("equip.installing", "安装中") : t("market.install", "安装")}</span>
                           </Button>
                         )}
                       </div>
+                      {/* 需求14：装中显示「安装中·已用时·走到哪一步」；挂在模块级在途状态上，离开再回仍在（验收 4）。 */}
+                      <InstallProgressLine ref={`pi:${source}`} />
                     </div>
                   );
                 })}
@@ -1923,10 +1926,12 @@ export function PluginMarketPanel({
                         }
                       >
                         {busyIds.has(pkg.name) ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-                        <span className="ml-0.5">{t("market.install", "安装")}</span>
+                        <span className="ml-0.5">{busyIds.has(pkg.name) ? t("equip.installing", "安装中") : t("market.install", "安装")}</span>
                       </Button>
                     )}
                   </div>
+                  {/* 需求14：兜底卡同一份进度显示。 */}
+                  <InstallProgressLine ref={`pi:npm:${pkg.name}@${pkg.version}`} />
                 </div>
               );
             })}

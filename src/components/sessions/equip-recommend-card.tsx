@@ -26,6 +26,7 @@ import {
 import { buildCatalog } from "@/features/equipment/match";
 import { fetchInstalledRefs, isInstalledRef } from "@/features/equipment/installed";
 import { kindNameOf, useEquipmentRunner } from "@/features/equipment/runner";
+import { InstallProgressLine } from "@/features/equipment/install-progress-line";
 // v0.10.1 需求5 F1 / H3：装完出引导卡（与其他入口同一个出口）；条目旁标口径小字。
 import { showGuideForRefs } from "@/features/equipment/guide-card";
 import { EquipBasisNote } from "@/features/equipment/stars";
@@ -273,6 +274,8 @@ export const EquipRecommendCard = memo(function EquipRecommendCard({
                 {st?.state === "confirm" && (
                   <span className="mt-0.5 block text-2xs text-(--state-warn-ink)">{t("equip.installConfirm", "需确认")}</span>
                 )}
+                {/* 需求14：装中行显示「安装中·已用时·走到哪一步」（同一出口同一份进度）。 */}
+                {st?.state === "running" && <InstallProgressLine ref={row.ref} />}
               </span>
               {st?.state === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary-ink" />}
               {st?.state === "confirm" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-(--state-warn-ink)" />}
