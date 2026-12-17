@@ -28,6 +28,7 @@ pub(crate) mod runtime_update;
 pub(crate) mod sessions;
 // v0.10.1 需求6：跨智能体会话共享（聚合会话、切换智能体、某一步换执行者重做；逻辑在 crate::session_handoff）。
 pub(crate) mod session_handoff;
+pub(crate) mod session_records;
 pub(crate) mod session_tools;
 pub(crate) mod settings;
 pub(crate) mod skill_import;
