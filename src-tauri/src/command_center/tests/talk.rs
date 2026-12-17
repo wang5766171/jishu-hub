@@ -1429,9 +1429,9 @@ async fn starting_from_the_conversation_sends_the_users_words_to_a_fresh_lead_se
     assert_eq!(h.dispatcher_calls(), 1);
 }
 
-/// 这三个用例共用进程级的一次性意图登记表（thinking_scope，按智能体号记）：分派者用别的用例不用的
-/// 智能体号，而且三个用例之间也各不相同——登记表是全局的，并行时同一个号会互相把对方的档位取走
-/// （12-14 全库跑的时候三条共用一个号，「没选档位」那条取走了「选了档位」那条的）。
+/// 这三个用例共用进程级的一次性意图登记表（thinking_scope）：分派者用别的用例不用的
+/// 智能体号，而且三个用例之间也各不相同——登记表是全局的，并行时同一个号会互相把对方
+/// 的档位取走（12-14 全库跑的时候三条共用一个号，「没选档位」那条取走了「选了档位」那条的）。
 const THINK_AGENT_HANDS: &str = "dispatcher-thinking-hands";
 const THINK_AGENT_NONE: &str = "dispatcher-thinking-none";
 const THINK_AGENT_FAIL: &str = "dispatcher-thinking-fail";
@@ -1452,16 +1452,22 @@ async fn start_for_thinking(h: &Harness, agent: &str, fail_first: bool) {
 }
 
 /// 发起页选的思考档位随这次发起走：界面把它记成「这家智能体的下一个新会话」的一次性意图
-/// （和人在输入框里发新对话同一条路），发起把它取走、交给运行时——起会话时在主智能体的
-/// 会话上生效。取走之后登记表里不再留着它：之后随便哪个新会话都不会误领这份档位。
+/// （和人在输入框里发新对话同一条路），发起把它取走、按**这一次发起的临时键**交给运行时
+/// ——起会话时按同一个键取走、在这个会话上生效。取走之后登记表里不再留着它：之后随便哪个
+/// 新会话都不会误领这份档位。
 #[tokio::test]
 async fn starting_from_the_conversation_hands_the_picked_thinking_level_to_the_runtime() {
     let h = Harness::new();
     crate::thinking_scope::set_for_next_new_session(THINK_AGENT_HANDS, "high");
     start_for_thinking(&h, THINK_AGENT_HANDS, false).await;
+    let key = h.launcher.sends()[0]
+        .pending_key
+        .clone()
+        .expect("发起带临时键");
     assert_eq!(
         h.launcher.thinking_handoffs(),
-        vec![(THINK_AGENT_HANDS.to_string(), Some("high".to_string()))]
+        vec![(key, Some("high".to_string()))],
+        "档位按这一次发起的临时键交接"
     );
     assert_eq!(
         crate::thinking_scope::pending_choice(None, THINK_AGENT_HANDS),
@@ -1478,7 +1484,7 @@ async fn starting_without_a_picked_thinking_level_hands_over_nothing() {
     assert!(h.launcher.thinking_handoffs().is_empty());
 }
 
-/// 交出去的档位没能随第一句发出去（发起失败了）：收回来，别让它溜进这家智能体
+/// 交出去的档位没能随第一句发出去（发起失败了）：按自己的临时键收回来，别让它溜进
 /// 之后随便哪个新会话。
 #[tokio::test]
 async fn a_failed_launch_takes_the_handed_thinking_level_back() {
@@ -1486,16 +1492,53 @@ async fn a_failed_launch_takes_the_handed_thinking_level_back() {
     crate::thinking_scope::set_for_next_new_session(THINK_AGENT_FAIL, "high");
     start_for_thinking(&h, THINK_AGENT_FAIL, true).await;
     h.wait_event("没能把这句话发给主智能体").await;
+    let key = h.launcher.sends()[0]
+        .pending_key
+        .clone()
+        .expect("失败的发起也带着自己的临时键");
     assert_eq!(
         h.launcher.thinking_handoffs(),
-        vec![
-            (THINK_AGENT_FAIL.to_string(), Some("high".to_string())),
-            (THINK_AGENT_FAIL.to_string(), None),
-        ]
+        vec![(key.clone(), Some("high".to_string())), (key, None),],
+        "收回来的也是自己的临时键"
     );
     assert_eq!(
         crate::thinking_scope::pending_choice(None, THINK_AGENT_FAIL),
         None
+    );
+}
+
+/// 评审遗留第 1 条：两个发起几乎同时（同一家分派者、档位不同），各按自己的临时键交接、
+/// 互不覆盖；一个发起失败只清自己的键，另一个的档位还在自己的键上等着起会话。
+#[tokio::test]
+async fn concurrent_launches_hand_levels_under_their_own_keys_and_a_failure_clears_only_its_own() {
+    let h = Harness::new();
+    // 第一次发起：页面选了 high，照常发出去。
+    crate::thinking_scope::set_for_next_new_session(THINK_AGENT_HANDS, "high");
+    start_for_thinking(&h, THINK_AGENT_HANDS, false).await;
+    // 第二次发起：同一个分派者、页面另选了 low；让它失败（并发场景里「后发的先退场」）。
+    crate::thinking_scope::set_for_next_new_session(THINK_AGENT_HANDS, "low");
+    h.launcher.fail_send(2, "Agent not found: ghost");
+    let mut req = gated_request(Tier::FullAuto);
+    req.dispatcher_agent_id = THINK_AGENT_HANDS.to_string();
+    h.svc
+        .start_task_from_conversation(req, FIRST_WORDS)
+        .await
+        .expect("在会话里发起");
+    until(|| h.launcher.sends().len() >= 2).await;
+    h.wait_event("没能把这句话发给主智能体").await;
+    // 两次交接各按各自的临时键，档位互不覆盖（按智能体号记的时候这里只有一号，后发覆盖先发）。
+    let sends = h.launcher.sends();
+    let key_a = sends[0].pending_key.clone().expect("发起带临时键");
+    let key_b = sends[1].pending_key.clone().expect("发起带临时键");
+    assert_ne!(key_a, key_b, "两个发起各是各的临时键");
+    assert_eq!(
+        h.launcher.thinking_handoffs(),
+        vec![
+            (key_a, Some("high".to_string())),
+            (key_b.clone(), Some("low".to_string())),
+            (key_b, None),
+        ],
+        "交接按各自的临时键；失败只收回自己的（没有清到第一个发起的键）"
     );
 }
 

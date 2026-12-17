@@ -169,9 +169,9 @@ pub fn spawn_pi_rpc_session(
     let devlog = dev_log_emitter(&app);
     let emit = tauri_event_emitter(app, agent_id.clone());
     // v0.10.0 需求6-A：不再有「智能体级」档位（那会把上一个会话的选择带进新会话）。
-    // 只在用户为这个会话 / 这个智能体的下一个新会话先选过档位时带上，取走即失效；
-    // 续聊的会话由 Pi 按自己的会话记录恢复档位。
-    let thinking_pref = crate::thinking_scope::take_for_spawn(
+    // 只在用户先选过档位时带上，取走即失效；续聊的会话由 Pi 按自己的会话记录恢复档位。
+    // 取走入口在 thinking_scope（评审遗留第 1 条：新会话先按这一次发起的临时键取）。
+    let thinking_pref = crate::thinking_scope::take_for_session_start(
         &pending_session_id,
         &agent_id,
         requested_session_id.is_some(),

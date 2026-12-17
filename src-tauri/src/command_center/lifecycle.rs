@@ -181,13 +181,14 @@ impl CommandCenterService {
         let key = engine::new_pending_key();
         self.begin_lead_turn_new_session(&task.id, &key).await;
         // 发起页选的思考档位（记成「这家智能体的下一个新会话」的一次性意图）：这次发起把它
-        // 取走、随第一句交给运行时。发起页建完任务就卸载，它卸载时的撤除逻辑（撤「还没生效
-        // 的选择」）赶在起会话之前的话，不取走就会被清掉。
+        // 取走、按**这一次发起的临时键**转交给运行时（评审遗留第 1 条，照 `models_to_lock`
+        // 的做法）：两个发起并发互不覆盖，起会话时按键取走，发起失败只清自己的键。发起页
+        // 建完任务就卸载，它卸载时的撤除逻辑（撤「还没生效的选择」）赶在起会话之前的话，
+        // 不取走就会被清掉。
         let thinking_level =
             crate::thinking_scope::take_for_spawn(&key, &task.dispatcher_agent_id, false);
         if let Some(level) = thinking_level.as_deref() {
-            self.launcher
-                .set_launch_thinking_level(&task.dispatcher_agent_id, Some(level));
+            self.launcher.set_launch_thinking_level(&key, Some(level));
         }
         let sent = self
             .launcher
@@ -211,11 +212,10 @@ impl CommandCenterService {
                 }
             }
             Err(e) => {
-                // 没发出去：交给运行时的那份档位没有会话来取了，收回来（不然它会溜进
-                // 这家智能体之后随便哪个新会话）。
+                // 没发出去：交给运行时的那份档位没有会话来取了，按自己的临时键收回来
+                // （只清自己的键，不影响并发的另一个发起；不然它会溜进之后随便哪个新会话）。
                 if thinking_level.is_some() {
-                    self.launcher
-                        .set_launch_thinking_level(&task.dispatcher_agent_id, None);
+                    self.launcher.set_launch_thinking_level(&key, None);
                 }
                 self.drop_session(&key);
                 self.release_lead_turn(&task.id);
