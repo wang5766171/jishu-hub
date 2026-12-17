@@ -17,6 +17,7 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
 }));
 
 import { installRef, reinstallRef } from "./install";
+import { installProgressOf } from "./install-progress";
 
 const CONFLICT = {
   status: "conflict",
@@ -300,5 +301,27 @@ describe("reinstallRef · 已装的件按指定版本重装（P2-2a，插件中�
     expect(callsOf("pi_package_install_online")).toHaveLength(1);
     install.resolve({ status: "installed" });
     expect((await again).kind).toBe("installed");
+  });
+
+  // 需求14：进度挂在模块级在途状态上（与在途互斥同键）——发起即有，落定即清。
+  it("安装进行中：模块级进度在途（同键）；落定后清掉", async () => {
+    const install = deferred<{ status: string }>();
+    backend({ onCommand: (cmd) => (cmd === "pi_package_install_online" ? install.promise : undefined) });
+    const result = installRef("pi:npm:pkg-progress@1.0");
+    await vi.waitFor(() => expect(callsOf("pi_package_install_online")).toHaveLength(1));
+    // 发起即有：键与在途互斥同键（去版本）。
+    expect(installProgressOf("pi:npm:pkg-progress")).not.toBeNull();
+    install.resolve({ status: "installed" });
+    expect(await result).toEqual({ kind: "installed", stopped: [] });
+    // 落定即清：界面再也不会看到「安装中」。
+    expect(installProgressOf("pi:npm:pkg-progress")).toBeNull();
+  });
+
+  it("已装跳过（already）：进度同样落定即清，不留残影", async () => {
+    backend({ ledgers: (cmd) => (cmd === "pi_package_installed_sources" ? ["npm:pkg-already@1.0"] : undefined) });
+    const result = installRef("pi:npm:pkg-already@1.0");
+    await vi.waitFor(() => expect(installProgressOf("pi:npm:pkg-already")).not.toBeNull());
+    expect(await result).toEqual({ kind: "already" });
+    expect(installProgressOf("pi:npm:pkg-already")).toBeNull();
   });
 });
