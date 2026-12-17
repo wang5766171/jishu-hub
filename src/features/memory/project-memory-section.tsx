@@ -5,10 +5,14 @@
  * 先列有记忆的项目（只问后端各项目有几个主题文件——只读目录，不整篇读），点开某个项目就是
  * 那个项目记忆的列表 + 编辑区（与项目详情里的记忆页签同一套 MemoryManager）。项目清单来自
  * 管理页手里的扫描结果；隐藏项目、没在 hub 里出现过的项目目录不在清单里（口径见需求1 07 第 2 条）。
+ *
+ * v0.10.2 需求9：页签里直接加「添加项目记忆」——点开先在页内选一个项目（机枢认识的全部项目，
+ * 含还没有记忆的；不能在这里新建项目），选完直接落进那个项目的新建态编辑器，存到那个项目名下。
+ * 添加用的编辑器、保存命令都是现成的，这里只补「选哪个项目」这一层。
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { memoryProjectCounts } from "./api";
 import { MemoryPanel, MemoryScopeNote } from "./memory-panel";
@@ -31,6 +35,25 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
   const [selected, setSelected] = useState<string | null>(initialPath);
   // 从某个项目退回清单时重问条数（在里面增删过）。
   const [reloadKey, setReloadKey] = useState(0);
+  // 「添加项目记忆」的选项目视图（v0.10.2 需求9）；autoCreate 记住这条来路是添加——
+  // 进面板直接落新建态，不用再点一次「添加」。
+  const [picking, setPicking] = useState(false);
+  const [autoCreate, setAutoCreate] = useState(false);
+
+  const allProjects = projects ?? [];
+
+  const enterProject = (path: string, viaAdd: boolean): void => {
+    setSelected(path);
+    setAutoCreate(viaAdd);
+    if (viaAdd) setPicking(false);
+  };
+
+  const leaveProject = (): void => {
+    setSelected(null);
+    setAutoCreate(false);
+    setPicking(false);
+    setReloadKey((n) => n + 1);
+  };
 
   const paths = useMemo(() => (projects ?? []).map((project) => project.path), [projects]);
   const pathsKey = paths.join("\n");
@@ -79,13 +102,13 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
     return (
       <div className="flex h-full min-h-0 flex-col gap-2" data-memory-project-view={current.path}>
         <div className="flex shrink-0 items-center gap-2">
-          <Button variant="ghost" size="sm" className="px-2" onClick={() => { setSelected(null); setReloadKey((n) => n + 1); }} data-memory-back-to-projects>
+          <Button variant="ghost" size="sm" className="px-2" onClick={leaveProject} data-memory-back-to-projects>
             <ArrowLeft className="mr-1 h-3.5 w-3.5" aria-hidden />
             {t("memory.projectBackToList")}
           </Button>
         </div>
         <div className="min-h-0 flex-1">
-          <MemoryPanel projectPath={current.path} title={displayName(current)} />
+          <MemoryPanel projectPath={current.path} title={displayName(current)} autoCreate={autoCreate} />
         </div>
       </div>
     );
@@ -95,8 +118,46 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
     <div className="flex h-full min-h-0 flex-col gap-3" data-memory-project-list>
       <MemoryScopeNote />
       {error !== null && <p className="text-xs text-(--state-err-ink)" role="alert">{error}</p>}
+      {picking ? (
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">{t("memory.projectPickHint")}</p>
+          <Button variant="outline" size="sm" onClick={() => setPicking(false)} data-memory-project-pick-cancel>
+            {t("common.cancel")}
+          </Button>
+        </div>
+      ) : allProjects.length > 0 ? (
+        <div className="flex shrink-0 justify-end">
+          <Button size="sm" onClick={() => setPicking(true)} data-memory-project-add>
+            <Plus className="h-3.5 w-3.5" />
+            {t("memory.projectAdd")}
+          </Button>
+        </div>
+      ) : null}
       {counts === null && paths.length > 0 ? (
         <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+      ) : picking ? (
+        <ul className="flex flex-col gap-1 overflow-y-auto">
+          {allProjects.map((project) => {
+            // 条数未知（还没问回来）不写结论；已知 0 条明说「还没有记忆」。
+            const count = counts?.find((entry) => entry.path === project.path)?.count ?? null;
+            return (
+              <li key={project.path}>
+                <button
+                  type="button"
+                  onClick={() => enterProject(project.path, true)}
+                  title={project.path}
+                  data-memory-project-pick={project.path}
+                  className="flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-fast hover:bg-hover"
+                >
+                  <span className="min-w-0 flex-1 truncate">{displayName(project)}</span>
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {count === null ? t("common.loading") : count === 0 ? t("memory.projectPickNone") : t("memory.projectEntryCount", { count })}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       ) : withMemory.length === 0 ? (
         <div className="rounded-lg border border-dashed border-l2 p-8 text-center text-sm text-muted-foreground" data-memory-project-empty>
           <p>{t("memory.projectListEmpty")}</p>
@@ -108,7 +169,7 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
             <li key={project.path}>
               <button
                 type="button"
-                onClick={() => setSelected(project.path)}
+                onClick={() => enterProject(project.path, false)}
                 title={project.path}
                 data-memory-project-row={project.path}
                 className="flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-fast hover:bg-hover"
