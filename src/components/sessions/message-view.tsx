@@ -18,6 +18,8 @@ import { SearchHighlightRegistry, centerInScroller, findMatchRanges, rectOfMatch
 import { extractCodeText } from "./code-block-text";
 // 回放和直播共用的「代码块换个画法」钩子（见 streaming-code-block-override.tsx）。
 import { StreamingCodeBlockOverrideContext } from "./streaming-code-block-override";
+// v0.10.2 需求12：代码框右下角的复制按钮（回放与直播共用的外壳）。
+import { CodeBlockShell } from "./code-block-copy-button";
 // v0.9.7 需求6 F2：产物引用链接（jishu-artifact://）——Q14：仅助手消息两处接入。
 import { jishuUrlTransform } from "@/lib/markdown-url";
 import { ArtifactLink } from "./artifact-link";
@@ -481,6 +483,8 @@ function MarkdownPreWithRenderers({ children }: { children?: React.ReactNode }) 
   }, [takenOver, hitLanguage, pluginId]);
   if (renderer) {
     const Renderer = renderer.Component;
+    // v0.10.2 需求12（确认40）：被插件接管的代码块（画成动作卡/网页/流程图的）
+    // 也带右下角复制按钮——外壳包住插件卡，复制的是接管前的原文 `code`。
     // 需求14 M1（K5）：接管可见性——右上角轻角标（hover 提亮，title 全称），
     // 「谁接管了这块」一眼可辨（含遮蔽内置的场合）。
     if (pluginId) {
@@ -488,27 +492,32 @@ function MarkdownPreWithRenderers({ children }: { children?: React.ReactNode }) 
       const label = source.pluginLabel ?? source.pluginId;
       // 角标是界面装饰，不参与搜索命中（否则正文里找不到的一处会被算进来）。
       return (
-        <div className="relative">
-          <span
-            data-no-search=""
-            className="pointer-events-none absolute -top-0.5 right-1 z-10 rounded bg-background/70 px-1 text-2xs leading-4 text-muted-foreground/50"
-            title={t("sessions.renderedByPlugin", { name: label, id: source.pluginId })}
-          >
-            ⚙ {label}
-          </span>
-          <Renderer code={code} language={language} />
-        </div>
+        <CodeBlockShell code={code}>
+          <div className="relative">
+            <span
+              data-no-search=""
+              className="pointer-events-none absolute -top-0.5 right-1 z-10 rounded bg-background/70 px-1 text-2xs leading-4 text-muted-foreground/50"
+              title={t("sessions.renderedByPlugin", { name: label, id: source.pluginId })}
+            >
+              ⚙ {label}
+            </span>
+            <Renderer code={code} language={language} />
+          </div>
+        </CodeBlockShell>
       );
     }
-    return <Renderer code={code} language={language} />;
+    return <CodeBlockShell code={code}><Renderer code={code} language={language} /></CodeBlockShell>;
   }
   // 插件咨询在前（插件接管的块照旧带角标，不因这层变样）；没插件接的才问外面的换法——
   // 返回 null 是「这块它也不接」，照默认画。
+  // v0.10.2 需求12：默认画法带右下角复制按钮（外壳包住 pre，按钮不进滚动区）；
+  // 接管方拿到 fallback 时按钮已在内，自绘占位不带（占位是过渡态，见需求级 02）。
+  const fallback = <CodeBlockShell code={code}><pre>{children}</pre></CodeBlockShell>;
   const overridden = codeBlockOverride?.render
-    ? codeBlockOverride.render({ language, code }, <pre>{children}</pre>)
+    ? codeBlockOverride.render({ language, code }, fallback)
     : null;
   if (overridden != null) return <>{overridden}</>;
-  return <pre>{children}</pre>;
+  return fallback;
 }
 
 /** Markdown 的组件映射是固定值——每次渲染新建对象会让 Markdown 组件白白重渲染。 */
