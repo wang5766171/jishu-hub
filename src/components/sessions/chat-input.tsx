@@ -18,6 +18,7 @@ import { openManagePage } from "@/lib/app-nav";
 // v0.9.8 评审修复轮 R2（R2-6 / R2-7）：已装集与安装出口——与市场页、会话推荐卡同源。
 import { fetchInstalledRefs } from "@/features/equipment/installed";
 import { installRef, useConflictAsker } from "@/features/equipment/install";
+import { InstallProgressLine } from "@/features/equipment/install-progress-line";
 import { userFacingError } from "@/lib/user-facing-error";
 import { FilePreview } from "./file-preview";
 import { InteractionComposer } from "./interaction-composer";
@@ -2101,9 +2102,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
                   onClick={() => void handleSuggestInstall(suggestPopover)}
                 >
                   {suggestInstalling ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-                  {t("market.install", "安装")}
+                  {suggestInstalling ? t("equip.installing", "安装中") : t("market.install", "安装")}
                 </Button>
               </div>
+              {/* 需求14：装中显示「安装中·已用时·走到哪一步」（同一出口同一份进度）。 */}
+              {suggestInstalling && <InstallProgressLine ref={suggestPopover.ref} />}
             </div>
           )}
         </div>

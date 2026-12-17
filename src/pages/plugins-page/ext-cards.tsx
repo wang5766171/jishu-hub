@@ -15,6 +15,7 @@ import { buildGuiAdaptDraft } from "@/components/market/gui-adapt-draft";
 import { fetchInstalledExtensionSources, packageKeyOf } from "@/features/equipment/installed";
 // 二轮评审 R3（P2-2a）：「卸载更新 / 还原钉版」走统一出口的重装入口与撞名确认卡。
 import { askConflictDialog, type PiConflictView, reinstallRef } from "@/features/equipment/install";
+import { InstallProgressLine } from "@/features/equipment/install-progress-line";
 import { userFacingError } from "@/lib/user-facing-error";
 import { type useMarketUpdates, type ExtensionUpdateStatus } from "../plugin-market-updates";
 import { type ExtDetailMeta, type ExtGuiEntry, type PiindexMeta, NPM_SOURCE_RE } from "./model";
@@ -350,6 +351,8 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
             </Button>
           )}
         </div>
+        {/* 需求14：还原钉版（重装）也是共用出口——装中这里显示进度（无在途时渲染 null）。 */}
+        <InstallProgressLine ref={`pi:${src}`} className="text-2xs leading-snug text-muted-foreground" />
       </div>
     );
   });

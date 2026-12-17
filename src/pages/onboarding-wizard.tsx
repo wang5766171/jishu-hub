@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { userFacingError } from "@/lib/user-facing-error";
 import { buildInstalledRefs, fetchInstalledLedgers, isInstalledRef, type InstalledLedgers } from "@/features/equipment/installed";
 import { installRef } from "@/features/equipment/install";
+import { InstallProgressLine } from "@/features/equipment/install-progress-line";
 // v0.10.1 需求5：通用件判定、装后引导卡的全局出口、步骤③的「开启插件推荐」开关。
 import { isGeneralCurated } from "@/features/equipment/match";
 import { requestNavigateConfigLater, showInstallGuide } from "@/features/equipment/guide-card";
@@ -1191,8 +1192,9 @@ function InstallStep({ items, onStart, onBack }: { items: InstallItem[]; onStart
             const key = `${item.kind}::${item.id}`;
             const settled = states[key] === "done" || states[key] === "already";
             return (
+              // 需求14：装中行显示「安装中·已用时·走到哪一步」（同一出口同一份进度）。
+              <div key={key}>
               <RecommendRow
-                key={key}
                 checked
                 onToggle={() => undefined}
                 title={item.title}
@@ -1205,6 +1207,8 @@ function InstallStep({ items, onStart, onBack }: { items: InstallItem[]; onStart
                 usageHint={settled ? item.usageHint : undefined}
                 onNavigateConfig={settled && item.needsApiKey && !anyInstalling ? goConfig : undefined}
               />
+              {states[key] === "installing" && <InstallProgressLine ref={refOfItem(item)} />}
+              </div>
             );
           })}
         </div>
