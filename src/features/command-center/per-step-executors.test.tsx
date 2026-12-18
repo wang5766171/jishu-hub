@@ -662,14 +662,21 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
 
     fireEvent.click(within(card).getByRole("button", { name: "重试" }));
     await waitFor(() => expect(retryPlan).toHaveBeenCalledWith("task-1"));
+    // 点完一个动作要等按钮恢复可用再点下一个：动作的「进行中」收尾（useActionState 的
+    // setPending(null)）是异步的一拍，整包并跑时 mock 已被调用 ≠ 界面已解锁，立刻点会撞上
+    // 还没解开的 disabled（偶发红的根因——按钮在动作进行中禁用是组件本来的行为，不是缺陷）。
+    const adjustButton = within(card).getByRole("button", { name: "调整方案" });
+    await waitFor(() => expect(adjustButton).not.toBeDisabled());
 
-    fireEvent.click(within(card).getByRole("button", { name: "调整方案" }));
+    fireEvent.click(adjustButton);
     const note = within(card).getByRole("textbox", { name: "调整要求" });
     fireEvent.change(note, { target: { value: "先只做登录页" } });
     fireEvent.click(within(card).getByRole("button", { name: "按这句话重新分派" }));
     await waitFor(() => expect(replanTask).toHaveBeenCalledWith("task-1", "先只做登录页"));
+    const cancelButton = within(card).getByRole("button", { name: "取消任务" });
+    await waitFor(() => expect(cancelButton).not.toBeDisabled());
 
-    fireEvent.click(within(card).getByRole("button", { name: "取消任务" }));
+    fireEvent.click(cancelButton);
     fireEvent.click(within(card).getByRole("button", { name: "再点一次确认" }));
     await waitFor(() => expect(cancelTask).toHaveBeenCalledWith("task-1"));
   });
