@@ -44,7 +44,8 @@ async function ensureStarterUsesFlash(ctx) {
 
 /**
  * 在发起页的「执行设置」里选「分步指定执行者」（审批方式右边那枚胶囊）。
- * 选完按钮上带「分步」，「方案出来后直接开始执行」灰着；弹层按 Esc 收起。
+ * 按钮恒显示「执行设置」不带后缀（选了什么看 data-executor-mode），选完「方案出来后直接开始执行」灰着；
+ * 弹层按 Esc 收起。
  */
 async function pickPerStepOnStarter(ctx) {
   const chip = starter(ctx).locator("[data-execution-settings-chip]");
@@ -54,7 +55,7 @@ async function pickPerStepOnStarter(ctx) {
   const popover = ctx.page.locator("[data-execution-settings-popover]");
   await expect(popover).toBeVisible({ timeout: 5000 });
   await popover.locator('[data-executor-mode="per_step"]').click();
-  await expect(chip).toHaveText(/分步/, { timeout: 5000 });
+  await expect(chip).toHaveAttribute("data-executor-mode", "per_step", { timeout: 5000 });
   await expect(popover.getByRole("checkbox", { name: /方案出来后直接开始执行/ })).toBeDisabled();
   await ctx.page.keyboard.press("Escape");
   await expect(popover).toBeHidden({ timeout: 5000 });
