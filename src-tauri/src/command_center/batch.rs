@@ -193,6 +193,19 @@ impl CommandCenterService {
         };
         let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
         events.extend(super::talk::plan_record_event(&next.id, record, now));
+        // 记一版方案修订（v0.10.2 需求15，02 第 7 条）：reason 是人对这一批的要求；快照是整个任务
+        // 当时的完整方案（前面的批次 + 这一批，编号重排后）。
+        let revision = super::plan_revisions::NewPlanRevision {
+            source: super::plan_revisions::SOURCE_BATCH,
+            actor: super::plan_revisions::ACTOR_LEAD,
+            reason: record
+                .and_then(|value| value.get("reason"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            summary: format!("第 {batch_no} 批，共 {} 步", steps.len()),
+            plan_json: super::plan_revisions::plan_snapshot_json(&combined),
+            settings_json: None,
+        };
         let stored = next.clone();
         let written = self
             .db(move |s| {
@@ -203,6 +216,7 @@ impl CommandCenterService {
                     &[],
                     &events,
                     &moved,
+                    Some(&revision),
                     &[TaskStatus::Dispatching],
                 )
             })

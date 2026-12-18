@@ -92,7 +92,10 @@ fn confirm_in_store(
         format!("已确认方案，开始执行（{queued} 步待开始）")
     };
     let event = NewEvent::new(task_id, None, PLAN_CONFIRMED, confirmed, None, now);
-    store.confirm_plan(&task, Some(&event))
+    // 点「开始执行」那一刻的任务设置整份（v0.10.2 需求15，02 第 9 条第 3 点）：存进当前这一版
+    // 方案修订，只读的「执行设置」面板以后读这一份（升级前就开始的任务没有修订记录，那一格不写）。
+    let settings = super::plan_revisions::start_settings_json(&task);
+    store.confirm_plan(&task, Some(&event), Some(settings.as_str()))
 }
 
 impl CommandCenterService {

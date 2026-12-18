@@ -342,6 +342,9 @@ pub(super) struct ReplanLanding {
     pub(super) reposition: Vec<(String, u32)>,
     /// 和方案在同一个事务里落地的全部时间线。
     pub(super) events: Vec<NewEvent>,
+    /// 记一版方案修订（v0.10.2 需求15，02 第 7 条）：reason 是这次的调整要求，摘要用合并结果的
+    /// 那一句，快照是整个任务重排后的完整方案。
+    pub(super) revision: Option<super::plan_revisions::NewPlanRevision>,
     /// 换执行者重做的步骤：(落库前的旧行, 重做后的新行)。
     pub(super) redone: Vec<(Step, Step)>,
     /// 被标跳过时仍在执行的步骤（落库之后要先中止）。
@@ -380,7 +383,7 @@ pub(super) fn replan_landing(
         events,
         executor_changes,
         redone,
-        summary: _,
+        summary,
     } = merge_replan(&task.id, &existing, plan, &all_ids, next_position, now);
     // 全任务的最终清单（修订记录的快照、编号重排都按它）：最新批次换成并方案后的样子——
     // 原地更新的用新行、跳过的带着新状态、删掉的不在；别的批次原样；新步骤接在后面。
@@ -547,6 +550,19 @@ pub(super) fn replan_landing(
         .chain(redone.iter().map(|(_, after)| after.clone()))
         .collect();
     let skipped_ids: Vec<String> = skipped.iter().map(|s| s.id.clone()).collect();
+    // 记一版方案修订（v0.10.2 需求15，02 第 7 条）：reason 是这次的调整要求，快照是整个任务
+    // 重排后的完整方案（前面的批次也在里面）。
+    let revision = super::plan_revisions::NewPlanRevision {
+        source: super::plan_revisions::SOURCE_LEAD_REPLAN,
+        actor: super::plan_revisions::ACTOR_LEAD,
+        reason: record
+            .and_then(|value| value.get("reason"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        summary,
+        plan_json: super::plan_revisions::plan_snapshot_json(&final_steps),
+        settings_json: None,
+    };
     ReplanLanding {
         stored: next,
         insert,
@@ -554,6 +570,7 @@ pub(super) fn replan_landing(
         overwritten,
         reposition,
         events: all_events,
+        revision: Some(revision),
         redone,
         skipped_running,
         skipped_ids,

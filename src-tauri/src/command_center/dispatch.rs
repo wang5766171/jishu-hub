@@ -452,11 +452,31 @@ impl CommandCenterService {
         };
         let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
         events.extend(talk::plan_record_event(&next.id, record, now));
+        // 记第 1 版方案修订（v0.10.2 需求15，02 第 7 条）：和 `plan_adopted` 在同一个事务里。
+        let revision = super::plan_revisions::NewPlanRevision {
+            source: super::plan_revisions::SOURCE_INITIAL,
+            actor: super::plan_revisions::ACTOR_LEAD,
+            reason: None,
+            summary: format!("初次出方案，共 {} 步", steps.len()),
+            plan_json: super::plan_revisions::plan_snapshot_json(&steps),
+            settings_json: None,
+        };
         let stored = next.clone();
         let from = from.to_vec();
         // 比较后再写（D1）：任务此刻还在 `from` 里的状态才落地；被取消 / 删除的，方案作废。
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events, &moved, &from))
+            .db(move |s| {
+                s.apply_plan(
+                    &stored,
+                    &steps,
+                    &[],
+                    &[],
+                    &events,
+                    &moved,
+                    Some(&revision),
+                    &from,
+                )
+            })
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();

@@ -71,12 +71,16 @@ impl Store {
     }
 
     /// 人确认了方案（`confirm::confirm_in_store` 用）：任务离开「方案待确认」，同一个事务里记下
-    /// 「方案确认过」（[`super::store::set_plan_confirmed`]）——两笔同生同灭，不会出现「状态已经不在等确认、
-    /// 巡检却还按着它」或者反过来。比较后再写：任务此刻还在「方案待确认」才动，否则什么都不写，返回 `Ok(None)`。
+    /// 「方案确认过」（[`super::store::set_plan_confirmed`]），并把开启任务时的那份设置存进当前这一版
+    /// 方案修订的 `settings_json`（v0.10.2 需求15，02 第 9 条第 3 点——几笔同生同灭，不会出现
+    /// 「状态已经不在等确认、巡检却还按着它」或者反过来。比较后再写：任务此刻还在「方案待确认」才动，
+    /// 否则什么都不写，返回 `Ok(None)`。`settings` 给 `None` 或任务还没有修订记录（升级前就开始的）
+    /// 时那一格不写，读的一侧回落到任务行上的现值。
     pub(super) fn confirm_plan(
         &self,
         task: &Task,
         event: Option<&NewEvent>,
+        settings: Option<&str>,
     ) -> Result<Option<TaskEvent>, String> {
         let conn = self.connect()?;
         let tx = immediate(&conn)?;
@@ -85,6 +89,13 @@ impl Store {
         }
         update_task_row(&tx, task)?;
         super::store::set_plan_confirmed(&tx, &task.id, true)?;
+        if let Some(settings) = settings {
+            tx.execute(
+                "UPDATE plan_revisions SET settings_json = ?3 WHERE task_id = ?1 AND revision = ?2",
+                params![task.id, i64::from(task.plan_revision), settings],
+            )
+            .map_err(db_err)?;
+        }
         let written = event.map(|ev| insert_event_row(&tx, ev)).transpose()?;
         tx.commit().map_err(db_err)?;
         Ok(written)
@@ -122,6 +133,7 @@ impl Store {
             &landing.overwritten,
             &landing.events,
             &landing.reposition,
+            landing.revision.as_ref(),
         )?;
         tx.commit().map_err(db_err)?;
         Ok(Some((landing, written)))

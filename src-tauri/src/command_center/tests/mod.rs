@@ -27,6 +27,8 @@ mod model;
 mod artifacts;
 mod per_step;
 mod plan;
+// v0.10.2 需求15：方案修订记录（档案库 v10 的 `plan_revisions` 表）。
+mod plan_revisions;
 mod prompts;
 // 读一致性：任务详情不能读到「方案落地」撕开的两半（并发复现用例）。
 mod queries;

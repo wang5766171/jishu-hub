@@ -442,6 +442,7 @@ impl Store {
         update: &[Step],
         events: &[NewEvent],
         reposition: &[(String, u32)],
+        revision: Option<&super::plan_revisions::NewPlanRevision>,
         from: &[TaskStatus],
     ) -> Result<Option<Vec<TaskEvent>>, String> {
         let conn = self.connect()?;
@@ -449,7 +450,9 @@ impl Store {
         if !task_in_state(&tx, &task.id, from)? {
             return Ok(None);
         }
-        let written = write_plan_rows(&tx, task, insert, delete, update, events, reposition)?;
+        let written = write_plan_rows(
+            &tx, task, insert, delete, update, events, reposition, revision,
+        )?;
         tx.commit().map_err(db_err)?;
         Ok(Some(written))
     }
@@ -797,7 +800,8 @@ pub(super) fn set_plan_confirmed(
 
 /// 方案落地的事务里真正写库的那一段（[`Store::apply_plan`] 和改写方案的 [`Store::apply_replan`] 共用）：
 /// 删掉被替换 / 移除的、写入新的、覆盖要改的旧行、只改编号的行（v0.10.2 需求15 的重排——只是编号
-/// 变了的行不整行覆盖，别的列不碰）、写任务行、追加时间线。返回写下的时间线。
+/// 变了的行不整行覆盖，别的列不碰）、写任务行、记一版方案修订（v0.10.2 需求15，和 `plan_adopted`
+/// 事件在同一个事务里）、追加时间线。返回写下的时间线。
 ///
 /// 「方案确认过没有」跟着落地结果一起写：落地后任务停在「方案待确认」，这个方案就还没人确认——人之前确认过
 /// 旧方案不算数；落到别的状态（勾了自动执行直接开跑，或者调整后的方案里没有还没开始的步骤）就不用再确认。
@@ -809,6 +813,7 @@ pub(super) fn write_plan_rows(
     update: &[Step],
     events: &[NewEvent],
     reposition: &[(String, u32)],
+    revision: Option<&super::plan_revisions::NewPlanRevision>,
 ) -> Result<Vec<TaskEvent>, String> {
     for id in delete {
         conn.execute("DELETE FROM steps WHERE id = ?1", params![id])
@@ -829,6 +834,9 @@ pub(super) fn write_plan_rows(
     }
     update_task_row(conn, task)?;
     set_plan_confirmed(conn, &task.id, task.status != TaskStatus::Confirming)?;
+    if let Some(revision) = revision {
+        super::plan_revisions::insert_plan_revision(conn, &task.id, revision, task.updated_at)?;
+    }
     let mut written = Vec::with_capacity(events.len());
     for ev in events {
         written.push(insert_event_row(conn, ev)?);

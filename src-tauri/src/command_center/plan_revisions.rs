@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::model::Step;
+use super::model::{Step, Task};
 
 /// 修订的来路（02 第 2 节）。跨端取值（contract.md）：initial / lead_replan / batch / append /
 /// insert / edit / move / remove / upgrade；这一步先落前三种，人直接调整的几种在第三步接上。
@@ -68,4 +68,84 @@ pub struct PlanRevisionSummary {
     pub reason: Option<String>,
     /// 一句话：「新增 1 步」「改了步骤 6 的内容」。
     pub summary: String,
+}
+
+/// 要记的一版方案（写入点拼好，随方案落地在**同一个事务**里写，`store::write_plan_rows`）。
+/// 版本号和任务上的「当前修订号」由档案库定（`insert_plan_revision`）。
+#[derive(Debug, Clone)]
+pub(crate) struct NewPlanRevision {
+    pub source: &'static str,
+    pub actor: &'static str,
+    pub reason: Option<String>,
+    pub summary: String,
+    /// 当时完整的方案：`{"steps": [PlanSnapshotStep…]}`（`plan_snapshot_json`）。
+    pub plan_json: String,
+    /// 只在点「开始执行」时写（`start_settings_json`）；方案落地时是 `None`。
+    pub settings_json: Option<String>,
+}
+
+/// 一份步骤行的快照 JSON（`NewPlanRevision::plan_json`）：当时的完整方案，编号是重排后的。
+pub(crate) fn plan_snapshot_json(steps: &[Step]) -> String {
+    let snapshot: Vec<PlanSnapshotStep> = steps.iter().map(PlanSnapshotStep::from).collect();
+    serde_json::to_string(&serde_json::json!({ "steps": snapshot }))
+        .unwrap_or_else(|_| "{\"steps\":[]}".to_string())
+}
+
+/// 点「开始执行」那一刻任务上的设置整份（02 第 9 条第 3 点）：执行者方式、默认执行者与模型、
+/// 自动执行、项目范围、分派者与模型、审批档（开启时的）。键名照 [`Task`] 的字段名（snake_case），
+/// 只读的「执行设置」面板读这一份；升级前就开始的任务没有这一份，回落到任务行上的现值。
+pub(crate) fn start_settings_json(task: &Task) -> String {
+    serde_json::to_string(&serde_json::json!({
+        "executor_mode": task.executor_mode.as_str(),
+        "executor_agent_id": task.executor_agent_id,
+        "executor_provider": task.executor_provider,
+        "executor_model": task.executor_model,
+        "auto_run": task.auto_run,
+        "project_scope": task.project_scope,
+        "dispatcher_agent_id": task.dispatcher_agent_id,
+        "dispatcher_provider": task.dispatcher_provider,
+        "dispatcher_model": task.dispatcher_model,
+        "tier": task.tier.as_str(),
+    }))
+    .unwrap_or_else(|_| "{}".to_string())
+}
+
+/// 方案落地的事务里记一版（`store::write_plan_rows` 调用）：版本号取这个任务现有最新一版 + 1
+/// （存量回填过的从回填那一版接着数），任务行上的「当前修订号」指过去。返回这一版的版本号。
+pub(crate) fn insert_plan_revision(
+    conn: &rusqlite::Connection,
+    task_id: &str,
+    record: &NewPlanRevision,
+    now: i64,
+) -> Result<u32, String> {
+    let next: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(revision), 0) + 1 FROM plan_revisions WHERE task_id = ?1",
+            rusqlite::params![task_id],
+            |r| r.get(0),
+        )
+        .map_err(super::store::db_err)?;
+    conn.execute(
+        "INSERT INTO plan_revisions \
+         (task_id, revision, created_at, source, actor, reason, summary, plan_json, settings_json) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![
+            task_id,
+            next,
+            now,
+            record.source,
+            record.actor,
+            record.reason,
+            record.summary,
+            record.plan_json,
+            record.settings_json,
+        ],
+    )
+    .map_err(super::store::db_err)?;
+    conn.execute(
+        "UPDATE tasks SET plan_revision = ?2 WHERE id = ?1",
+        rusqlite::params![task_id, next],
+    )
+    .map_err(super::store::db_err)?;
+    Ok(next.max(1) as u32)
 }
