@@ -276,6 +276,27 @@ pub(crate) fn setup(app: &AppHandle) {
                     },
                 ));
             }
+            // 主会话里排队的话怎么送（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的那一轮
+            // 收场后，把队列里的话按「用户在主会话里说话」的正常路径发出去——拿发言权、附任务
+            // 现状块，和人在会话页里发话同一条链。IO 在起出来的任务里做（事件门只负责叫它）。
+            {
+                let app_for_sender = app.clone();
+                service.set_lead_message_sender(Arc::new(
+                    move |task_id: &str, message: &str| {
+                        let app = app_for_sender.clone();
+                        let (task_id, message) = (task_id.to_string(), message.to_string());
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) =
+                                deliver_queued_lead_message(&app, &task_id, &message).await
+                            {
+                                log::warn!(
+                                    "[command-center] 任务 {task_id} 在主会话里排队的话没送出去：{error}"
+                                );
+                            }
+                        });
+                    },
+                ));
+            }
             backfill_lead_marks_once(&service);
             crate::acp_runtime::set_event_gate(Some(command_center_gate(
                 service.clone(),
@@ -335,6 +356,62 @@ pub(crate) fn release_lead_turn(app: &AppHandle, task_id: &str) {
         return;
     };
     let _ = service(&cc).map(|s| s.release_lead_turn(task_id));
+}
+
+/// 引导插话的排队判定（`chat::steer_chat` 调，v0.10.2 需求15 批次02）：这条会话是分派者的、
+/// 而且引擎问着的那一轮还活着 → 排进待发队列，返回带 `[lead_engine_turn]` 前缀的回执；别的情况
+/// `None`（照旧转发给运行时）。指挥台没起来 → `None`。
+pub(crate) fn queue_lead_steer(
+    app: &AppHandle,
+    session_key: &str,
+    message: &str,
+) -> Option<String> {
+    service_of(app).and_then(|s| s.queue_lead_steer(session_key, message))
+}
+
+/// 把一句在主会话里排队的话按「用户在主会话里说话」的正常路径送出去（02 的 17.4 / E48）：
+/// 等那个任务的发言权（引擎那一轮已经收场；真还有别的轮次占着就排在它后面）、附任务现状块，
+/// 走会话发送的本体——和人在会话页里发话同一条链。任务不在了（刚被取消 / 删除：取消时已把
+/// 排队的话记进时间线）或话没发出去：不送、还发言权，只记日志。
+async fn deliver_queued_lead_message(
+    app: &AppHandle,
+    task_id: &str,
+    message: &str,
+) -> Result<(), String> {
+    let Some(service) = service_of(app) else {
+        return Ok(());
+    };
+    let task = blocking({
+        let service = service.clone();
+        let task_id = task_id.to_string();
+        move || service.task_of(&task_id)
+    })
+    .await?;
+    let Some(session_id) = task.dispatcher_session_id.clone() else {
+        return Ok(());
+    };
+    // 等发言权：引擎那一轮已经收场，这里通常立刻拿到；拿不到就排在占着的轮次后面（同人的规矩）。
+    let Some(started) = service.begin_lead_turn(&session_id).await else {
+        return Ok(());
+    };
+    let project_path = service.lead_workspace().project_path;
+    let state = app.state::<Mutex<crate::AppState>>();
+    let sent = crate::chat::send_message_as(
+        app.clone(),
+        state,
+        task.dispatcher_agent_id.clone(),
+        project_path,
+        Some(session_id),
+        message.to_string(),
+        None,
+        None,
+        &started.block,
+    )
+    .await;
+    if sent.is_err() {
+        service.release_lead_turn(&started.task_id);
+    }
+    Ok(())
 }
 
 /// 某条会话是不是某个任务的分派者会话（`get_session_messages` 据此把引擎问它的轮次藏起来）。

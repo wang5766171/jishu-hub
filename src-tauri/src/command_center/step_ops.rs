@@ -35,6 +35,42 @@ impl CommandCenterService {
             None,
             now,
         );
+        // 人在主会话里排队等送的话随任务一起作废，每句记一条时间线（v0.10.2 需求15 批次02，
+        // 02 的 17.4 / E48）——赶在取消落库之前写：任务转了终态，时间线就不再收这个任务的事。
+        let dropped = {
+            let mut rt = self.lock_rt();
+            rt.lead_pending_messages.remove(task_id).unwrap_or_default()
+        };
+        let written: Vec<TaskEvent> = if dropped.is_empty() {
+            Vec::new()
+        } else {
+            let wanted = task_id.to_string();
+            let events: Vec<NewEvent> = dropped
+                .into_iter()
+                .map(|message| {
+                    NewEvent::new(
+                        &wanted,
+                        None,
+                        "lead_message_dropped",
+                        format!("任务已取消，你在主会话里排队的这句话没有送出：{message}"),
+                        None,
+                        now,
+                    )
+                })
+                .collect();
+            self.db(move |s| -> Result<Vec<TaskEvent>, String> {
+                let mut written = Vec::new();
+                for event in &events {
+                    written.extend(s.add_event(event)?);
+                }
+                Ok(written)
+            })
+            .await
+            .unwrap_or_default()
+        };
+        for event in &written {
+            self.emit_event(event);
+        }
         // 先把终态一步落库（D1）：步骤、请求、任务行、时间线在一个事务里。落库之后
         // 任务不再有任何活着的步骤——并发的方案落地会被比较挡下，巡检也不会再拉起。
         let wanted = task_id.to_string();
@@ -410,6 +446,9 @@ impl CommandCenterService {
             let alive: Vec<String> = rt.sessions.keys().cloned().collect();
             rt.aliases.retain(|_, target| alive.contains(target));
             rt.pending_dispatch.remove(task_id);
+            // 排队等送的话也一并作废（取消那条路在落库前已把它们记进时间线；别的收场
+            // 路径正常都在收场事件里冲过队列，这里剩下的只是兜底）。
+            rt.lead_pending_messages.remove(task_id);
             for step_id in step_ids {
                 rt.retrying.remove(step_id);
                 rt.restart_retries.remove(step_id);

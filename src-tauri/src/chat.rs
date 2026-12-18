@@ -954,6 +954,15 @@ pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatO
 
 #[tauri::command]
 pub async fn steer_chat(app: AppHandle, session_id: String, message: String) -> Result<(), String> {
+    // v0.10.2 需求15 批次02（02 的 17.4 / E48）：目标是主会话、而引擎问着的那一轮还活着 → 不转发
+    // 给运行时——一转出去那一轮的收场就被搅了（运行时收不到收场，引擎等的结果一直扣着直到超时）。
+    // 排进那个任务的待发队列，那一轮收场时按「用户在主会话里说话」的正常路径送出去；回执带
+    // `[lead_engine_turn]` 前缀，前端据此提示「已排队」。别的情况照旧转发。
+    if let Some(err) =
+        crate::commands::command_center::queue_lead_steer(&app, &session_id, &message)
+    {
+        return Err(err);
+    }
     let chat_state = app.state::<Mutex<ChatState>>();
     let acp = {
         let state = chat_state

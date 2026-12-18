@@ -1101,6 +1101,21 @@ impl DispatcherTurn {
     pub const HANDLE: &'static str = "handle";
 }
 
+/// 主会话（分派者的会话）此刻忙不忙（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的
+/// 那一轮活着时，人在主会话里说的话会排队——前端用这个只读状态显示「正在出方案 / 调整方案，
+/// 你的话已排队」（`commands::command_center` 的 `command_center_lead_busy`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+pub struct LeadBusy {
+    /// 引擎问着的那一轮还活着（这时人在主会话里发话 / 引导会排队）。
+    pub busy: bool,
+    /// 那一轮是什么（`DispatcherTurn` 的 kind：dispatch / replan / review / decide / relay / batch / handle）。
+    pub kind: Option<String>,
+    /// 引擎已经等到超时、不再等了（那一轮还在跑）。
+    pub timed_out: bool,
+    /// 排队等送的话的句数。
+    pub queued_messages: usize,
+}
+
 /// 事件门交给引擎的事件（由运行时的归一化事件换算而来）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TapEvent {

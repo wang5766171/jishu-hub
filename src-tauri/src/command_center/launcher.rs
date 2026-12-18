@@ -856,6 +856,11 @@ impl CommandCenterService {
                 }
             } else {
                 rt.pending_dispatch.remove(&task.id);
+                // 这一轮没有真的发起 / 中途就没了（收场事件不一定再来冲待发队列；正常收场的
+                // 那条路在事件门里已经冲过，这里再冲一次是空的）：人在主会话里排队的话不能跟着
+                // 没了——按正常路径送出去（v0.10.2 需求15 批次02，02 的 17.4 / E48）。
+                drop(rt);
+                self.flush_lead_pending(&task.id);
             }
         }
         let turn = DispatcherTurn {

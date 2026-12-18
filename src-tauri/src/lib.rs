@@ -808,6 +808,8 @@ pub fn run() {
             commands::command_center::command_center_lead_workspace,
             // v0.10.0 需求2 装包后第七轮反馈第 2 条：界面接上跑到一半的出方案轮次时补那条「正在出方案」分隔线。
             commands::command_center::command_center_plan_turn_title,
+            // v0.10.2 需求15 批次02（17.4 / E48）：主会话忙不忙——引擎问着的那一轮活着时，人在主会话里的话排队。
+            commands::command_center::command_center_lead_busy,
             commands::command_center::command_center_artifacts,
             commands::command_center::command_center_retry_step,
             commands::command_center::command_center_skip_step,

@@ -2252,6 +2252,16 @@ rl.on('line', (line) => {
       persistUser(m);
       return;
     }
+    if (mode === 'turn-end-hold') {
+      // v0.10.2 需求15 批次02：第一个回合 turn_end 收场了，agent_settled 压着不发
+      //（agent_end 的扩展钩子还在跑）。引导来了以后才在同个 run 里跑第二个 turn_end。
+      send({ type: 'response', id: m.id, command: 'prompt', success: true, data: { disposition: 'started' } });
+      send({ type: 'agent_start' });
+      log('SENT agent_start');
+      persistUser(m);
+      send({ type: 'turn_end', message: { role: 'assistant', content: [{ type: 'text', text: '第一轮答完了' }], usage: { input: 20000, output: 12 }, stopReason: 'end_turn' } });
+      return;
+    }
     if (mode === 'gated' && gateStep === 0) {
       // 首条消息分两步放行：第一次放行 -> 回合并启并落盘；第二次放行 -> 收口。
       gateStep = 1;
@@ -2269,6 +2279,11 @@ rl.on('line', (line) => {
   } else if (m.type === 'steer') {
     steerQueue.push(m.message);
     send({ type: 'response', id: m.id, command: 'steer', success: true });
+    if (mode === 'turn-end-hold') {
+      // pi 把排队的引导在同个 run 里接着跑：第二个 turn_end，然后才 settle。
+      send({ type: 'turn_end', message: { role: 'assistant', content: [{ type: 'text', text: '引导的续跑轮答完了' }], usage: { input: 21, output: 5 }, stopReason: 'end_turn' } });
+      settle(false);
+    }
   } else if (m.type === 'clear_queue') {
     const groups = clearPayload.split('|');
     const parts = (s) => s.split(',').filter(Boolean);
@@ -2926,6 +2941,51 @@ async fn non_extension_prompt_during_prompting_keeps_stale_turn_resend() {
     assert_eq!(
         pi.engine_prompts(),
         vec!["hello".to_string(), "/skill:x".to_string()]
+    );
+}
+
+/// v0.10.2 需求15 批次02（02 的 17.4 / E48）运行时半段：一个 run 里 turn_end 之后引擎先不
+/// settle（agent_end 的扩展钩子还在跑），这时人引导了一句、pi 把它排队后在同一个 run 里接着
+/// 跑出第二个 turn_end——第一个回合的收场不能被后来那个覆盖（修前缓冲里只留最后一个，第一个
+/// TurnComplete 永远不出去，等它的那一路被扣到超时；hub 侧的排队修掉了主会话那一条路，这里
+/// 把运行时自己补严）。
+#[tokio::test]
+async fn a_turn_end_superseded_in_the_same_run_still_completes() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 扩展命令回归测试");
+        return;
+    }
+    let pi = FakePi::spawn(
+        "req15-turn-superseded",
+        "req15-turn-superseded",
+        "turn-end-hold",
+        Some("hello".to_string().into()),
+        &[],
+    )
+    .await;
+    pi.wait_engine("SENT agent_start").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // 第一个回合已 turn_end、还差 settle：引导照旧转给引擎（pi 自己排队），pi 在同一个
+    // run 里接着跑出第二个 turn_end，然后才 settle。
+    pi.control
+        .steer("等等，先看这边".to_string())
+        .await
+        .unwrap();
+    pi.wait_event("turn_complete:Complete").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        pi.events(),
+        vec![
+            "turn_complete:Complete".to_string(),
+            "turn_complete:Complete".to_string(),
+        ],
+        "第一个回合的收场不丢，第二个照常收"
+    );
+    assert!(
+        !pi.events().iter().any(|tag| tag.starts_with("error:")),
+        "{:?}",
+        pi.events()
     );
 }
 
@@ -4595,10 +4655,7 @@ async fn resent_parked_steer_echo_arrives_as_steer_injected_not_user_message() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     // 第一条：回合中途注入（pi 在回合里取用队列、回显 user 消息）。
-    pi.control
-        .steer("story-alpha".to_string())
-        .await
-        .unwrap();
+    pi.control.steer("story-alpha".to_string()).await.unwrap();
     tokio::time::sleep(Duration::from_millis(150)).await;
     pi.control
         .set_thinking_level("high".to_string())
@@ -4609,10 +4666,7 @@ async fn resent_parked_steer_echo_arrives_as_steer_injected_not_user_message() {
 
     // 第二条：引擎已 Idle（回合收场后到达）——运行时改作一条新消息发出，
     // 引擎把它当一轮跑完。它的回显必须仍按引导注入交代。
-    pi.control
-        .steer("story-beta".to_string())
-        .await
-        .unwrap();
+    pi.control.steer("story-beta".to_string()).await.unwrap();
     let deadline = std::time::Instant::now() + FAKE_PI_WAIT;
     while pi
         .events()
