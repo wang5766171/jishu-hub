@@ -55,6 +55,21 @@ async function tabMenuClick(page, name, probe) {
   await item.click();
 }
 
+/** 切到目标项目：已固定的标签走 lib-pw 的 switchProject；没固定的（经「+」开的、当前项目）直接点标签，落点校验同款。 */
+async function switchTo(ctx, name) {
+  const { page, app } = ctx;
+  const drag = page.locator("div[draggable][title]").filter({ has: page.locator("span.truncate", { hasText: new RegExp(`^${name.replace(/[.*+?${}()|[\]\\]/g, "\\$&")}$`) }) });
+  if (await drag.isVisible().catch(() => false)) return app.switchProject(name, { expectName: name });
+  const tab = page.locator("[data-project-tab]").filter({ has: page.locator("span.flex-1", { hasText: new RegExp(`^${name.replace(/[.*+?${}()|[\]\\]/g, "\\$&")}$`) }) }).first();
+  await tab.click();
+  const deadline = Date.now() + 8000;
+  for (;;) {
+    if ((await app.currentProjectName()) === name) return;
+    if (Date.now() > deadline) throw new Error(`落点校验失败：点了标签「${name}」，侧栏项目名仍是「${await app.currentProjectName()}」`);
+    await app.sleep(200);
+  }
+}
+
 /** 快照 / 还原标签名单与置顶序（关标签=取消固定，会改共享名单——用例开头快照、restore 写回）。 */
 async function snapshotTabs(ctx) {
   return ctx.page.evaluate(() => ({
@@ -134,20 +149,9 @@ export const req11Cases = [
       return { 菜单四项: "在", 置顶序: order.slice(0, 2), 落盘: topped.length };
     },
     async restore(ctx) {
-      // 取消两个测试置顶（经界面），名单其余不动
-      const { page } = ctx;
-      for (const name of ["e2e-fb19-1--645961", "e2e-wt-1--728100"]) {
-        const tab = tabLabel(page, name);
-        if (!(await tab.isVisible().catch(() => false))) continue;
-        await tab.click({ button: "right" });
-        const item = page.locator("[data-tab-menu-top]");
-        if (await item.isVisible().catch(() => false)) {
-          if ((await item.textContent() || "").includes("取消置顶")) await item.click();
-          else await page.keyboard.press("Escape").catch(() => {});
-        }
-      }
-      const left = await page.evaluate(() => JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") || "[]"));
-      return { 剩余置顶: left };
+      // 置顶故意留着：TD-5（重启实例之后）要核「置顶跨重启记住」；收尾清置顶在 TD-5 的 restore
+      const left = await ctx.page.evaluate(() => JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") || "[]"));
+      return { 置顶保留给TD5: left };
     },
   },
   {
@@ -167,7 +171,7 @@ export const req11Cases = [
         if (!visible) await openProjectViaPlus(ctx, name);
       }
       // 当前切到 fb3（关闭其他时要它当幸存的落点锚）
-      await app.switchProject(A, { expectName: A });
+      await switchTo(ctx, A);
       // 关闭右侧：右键 fb19-124428（它的右边是 fb25）
       await tabMenuClick(page, B, "close-right");
       await app.sleep(800);
@@ -210,16 +214,16 @@ export const req11Cases = [
       const mark4 = `TD3-A-在B对齐后打-${Date.now()}`;
       // 确保 B 标签开着
       if (!(await tabLabel(page, B).isVisible().catch(() => false))) await openProjectViaPlus(ctx, B);
-      await app.switchProject(A, { expectName: A });
+      await switchTo(ctx, A);
       // ① 已有会话
       const titles = await app.listSessionTitles(6);
       const target = titles.find((t) => t && !/新对话/.test(t)) ?? titles[0];
       await page.locator(".chat-sidebar button.flex-col.items-start").filter({ hasText: target }).first().click();
       await app.sleep(900);
       await type(ctx, mark1);
-      await app.switchProject(B, { expectName: B });
+      await switchTo(ctx, B);
       await app.sleep(700);
-      await app.switchProject(A, { expectName: A });
+      await switchTo(ctx, A);
       await app.sleep(700);
       const head1 = await app.sessionHeader();
       expect(head1?.title).toBe(target);
@@ -230,21 +234,21 @@ export const req11Cases = [
       await app.clearComposerLeftover();
       await expect(app.composer()).toHaveValue("");
       await type(ctx, mark2);
-      await app.switchProject(B, { expectName: B });
+      await switchTo(ctx, B);
       await app.sleep(700);
-      await app.switchProject(A, { expectName: A });
+      await switchTo(ctx, A);
       await app.sleep(700);
       const head2 = await app.sessionHeader();
       expect(head2).toBeNull();
       await expect(app.composer()).toHaveValue(mark2);
       // ③ 串字：B 新对话打字 → 切到 A（A 落新对话页——哨兵）→ 框空 → 接着打
-      await app.switchProject(B, { expectName: B });
+      await switchTo(ctx, B);
       await app.sleep(700);
       await app.click("新对话");
       await expect(app.composer()).toBeVisible();
       await app.clearComposerLeftover();
       await type(ctx, mark3);
-      await app.switchProject(A, { expectName: A });
+      await switchTo(ctx, A);
       await app.sleep(900);
       await expect(app.composer()).toHaveValue("");
       const headBleed = await app.sessionHeader();
@@ -257,7 +261,7 @@ export const req11Cases = [
       expect(drafts.aNew).toBe(mark4);
       expect(drafts.bNew).toBe(mark3);
       // 切回 B：原文回来
-      await app.switchProject(B, { expectName: B });
+      await switchTo(ctx, B);
       await app.sleep(900);
       await expect(app.composer()).toHaveValue(mark3);
       return { 已有会话: "落点+草稿对", 新对话: "落新对话页+草稿对", 串字: "消失（A:new 只有自己的字；B:new 未被污染）" };
@@ -281,7 +285,7 @@ export const req11Cases = [
       const mark5 = `TD4-管理页-已有会话-${Date.now()}`;
       const mark6 = `TD4-指挥台-新对话-${Date.now()}`;
       const mark7 = `TD4-指挥台-已有会话-${Date.now()}`;
-      await app.switchProject(A, { expectName: A });
+      await switchTo(ctx, A);
       // ① 已有会话 → 管理页往返
       const titles = await app.listSessionTitles(6);
       const target = titles.find((t) => t && !/新对话/.test(t)) ?? titles[0];
@@ -352,9 +356,12 @@ export const req11Cases = [
       const topped = await page.evaluate(() => JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") || "[]"));
       expect(topped[0]).toBe(requireEncoded("e2e-fb19-1--645961"));
       expect(topped[1]).toBe(requireEncoded("e2e-wt-1--728100"));
-      const marker = ctx.state.req11RestartDraft;
-      if (!marker) throw new Error("重启前没留下跨重启草稿（TD-4 restore 没跑到或状态丢了）");
-      await app.switchProject(A, { expectName: A });
+      // 标记从后端草稿真值读（run.mjs 每个场景包组是独立子进程，ctx.state 不跨进程）
+      const marker = await page.evaluate(async (a) => window.__TAURI_INTERNALS__.invoke("composer_draft_get", { draftKey: `${a}:new` }), requireEncoded(A));
+      if (typeof marker !== "string" || !marker.startsWith("TD5-跨重启草稿-")) {
+        throw new Error(`重启前留下的跨重启草稿没找到（A:new=${JSON.stringify(marker)}）`);
+      }
+      await switchTo(ctx, A);
       await app.sleep(700);
       await app.click("新对话");
       await expect(app.composer()).toBeVisible();
@@ -365,8 +372,12 @@ export const req11Cases = [
       return { 重启后置顶序: order.slice(0, 2), 跨重启草稿: "在（框与后端一致）" };
     },
     async restore(ctx) {
+      // 收尾：清掉本步测试留下的置顶（原始名单没有置顶键），测试草稿一并清
+      await ctx.page.evaluate(() => localStorage.removeItem("jishu-titlebar-topped-projects"));
       await clearNewDrafts(ctx);
-      return { 测试草稿: "已清" };
+      await ctx.page.reload({ waitUntil: "domcontentloaded" });
+      await settleWorkspace(ctx);
+      return { 置顶: "已清（回到原始态）", 测试草稿: "已清" };
     },
   },
 ];
