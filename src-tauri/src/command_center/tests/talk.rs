@@ -3291,7 +3291,7 @@ fn the_talk_prompts_are_registered_and_each_variant_pair_shares_one_file() {
         (
             &PROMPT_TASK_TALK_HOW_TO_ANSWER,
             "task-talk-how-to-answer",
-            3,
+            4,
         ),
         (&PROMPT_TASK_TALK_EXECUTORS, "task-talk-executors", 1),
     ] {
@@ -4638,6 +4638,24 @@ fn the_task_talk_block_reads_exactly_as_it_did_before_the_wording_moved_into_fil
             expected,
             "{state} · {handoff:?}"
         );
+    }
+}
+
+/// 改了说明块的话术以后重出对照样本（照 task-prompts 的 `rewrite_snapshot_fixtures` 的做法）：
+/// `cargo test --manifest-path src-tauri/Cargo.toml --lib rewrite_task_talk_fixtures -- --ignored`
+#[test]
+#[ignore]
+fn rewrite_task_talk_fixtures() {
+    use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/command_center/tests/fixtures/task-talk");
+    for (state, task, steps, materials) in talk_block_cases() {
+        for (handoff, suffix) in [(LeadHandoff::Text, "text"), (LeadHandoff::Tool, "tool")] {
+            let text =
+                talk_context_block_with(&task, &steps, handoff, &materials, &Default::default());
+            std::fs::write(dir.join(format!("{state}-{suffix}.txt")), text)
+                .unwrap_or_else(|e| panic!("写夹具 {state}-{suffix}.txt 失败：{e}"));
+        }
     }
 }
 

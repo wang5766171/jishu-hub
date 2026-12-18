@@ -178,6 +178,13 @@
   渲染结果和上一版一字不差，task-prompts 的对照样本照 `rewrite_snapshot_fixtures` 重出。
   处置考卷（task-handle）同时把【这一步最近的动态】放开到每一种触发都带（14.3）。
 
+- 2026-12-19 v0.10.2 需求15 批次02「主会话的总控能力」（02 的 15.1 / 14.1）：
+  task-talk-how-to-answer v4（【怎么回答】加九个调度动作的写法与「什么情况用哪个」——
+  小调度当场做、改任务方向大批重排照旧 replan、先看再动手；`look` 那一行只在带
+  jishu_action 工具的措辞里，包在裁剪片段 `{{#tool}}` 中，文字路径明说做不到一问一答）、
+  task-talk-opening v2（第一句后加【自你上次看过以后】那一段的读法：先读它再回答，
+  里面说清的事不要再问用户一遍）。task-talk 六份说明块对照样本手工同步。
+
 ## 各话术占位符
 
 | 话术 | 版本 | 占位符 | 填充方 |
@@ -193,8 +200,8 @@
 | memory-guide-resend | 1 | （无） | memory_inject::render_memory_guide（补发形态的块首状态行） |
 | session-pinned-resend | 1 | （无） | memory_inject::render_session_pinned（补发形态的块首状态行） |
 | memory-guide-empty-note | 1 | （无） | memory_inject::render_memory_guide（「无记忆只有指令」形态的说明行） |
-| task-talk-opening | 1 | （无） | command_center::talk::talk_context_block_with（说明块第一句） |
-| task-talk-how-to-answer | 3 | （无） | 同上（【怎么回答】；裁剪片段 `{{#tool}}` 调 jishu_action 工具 / `{{#text}}` 回复最后写动作块，由接入层的判定二选一；v3：交 replan 时 instruction 只写要点，回执口径跟着审批档走） |
+| task-talk-opening | 2 | （无） | command_center::talk::talk_context_block_with（说明块第一句 +【自你上次看过以后】的读法，v0.10.2 需求15 批次02） |
+| task-talk-how-to-answer | 4 | （无） | 同上（【怎么回答】；裁剪片段 `{{#tool}}` 调 jishu_action 工具 / `{{#text}}` 回复最后写动作块，由接入层的判定二选一；v3：交 replan 时 instruction 只写要点，回执口径跟着审批档走；v4：九个调度动作的写法与用法，`look` 那行只在 `{{#tool}}` 里） |
 | task-talk-start | 2 | `{{plan_step}}`、`{{after_answer_step}}`、`{{plan_brief}}` | 同上（任务还没有方案时的起手规则：一轮交出完整方案；前两个是同一份话术按交动作措辞裁出来的那一段，`{{plan_brief}}` 由 `command_center::talk::plan_brief_block` 拼——【可用项目】【拆分要求】【每一步怎么写】，与考卷提示词同一份内容） |
 | task-talk-plan-step | 1 | （无） | 同上（起手规则第 2 条；裁剪片段 `{{#tool}}` 用 jishu_action 工具交齐 / `{{#text}}` 写在回复最后的动作块里） |
 | task-talk-asked | 1 | （无） | 同上（起手规则第 5 条：答完直接交完整方案；裁剪片段 `{{#tool}}` / `{{#text}}`） |

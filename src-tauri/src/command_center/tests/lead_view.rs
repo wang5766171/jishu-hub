@@ -87,14 +87,17 @@ async fn the_talk_block_carries_what_happened_since_the_lead_last_looked() {
         ))
         .unwrap();
     h.clock.advance_secs(10);
-    // 第一次看：带【自你上次看过以后】，刚发生的那条在里面。
+    // 第一次看：带【自你上次看过以后】，刚发生的那条在里面。（开头那句只是教它怎么读这一段，
+    // 段落本身出不出现看这一段的抬头在不在。）
     let started = h
         .svc
         .begin_lead_turn(LEAD)
         .await
         .expect("分派者会话：拿到说明块");
     assert!(
-        started.block.contains("【自你上次看过以后】"),
+        started
+            .block
+            .contains("【自你上次看过以后】（这个任务里值得知道的事，按时间）"),
         "{}",
         started.block
     );
@@ -111,7 +114,9 @@ async fn the_talk_block_carries_what_happened_since_the_lead_last_looked() {
     h.tick_now().await;
     let again = h.svc.begin_lead_turn(LEAD).await.expect("分派者会话");
     assert!(
-        !again.block.contains("【自你上次看过以后】"),
+        !again
+            .block
+            .contains("【自你上次看过以后】（这个任务里值得知道的事，按时间）"),
         "没有新的事就整段不出：{}",
         again.block
     );

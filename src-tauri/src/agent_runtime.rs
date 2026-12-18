@@ -66,6 +66,11 @@ pub fn hub_context_envs(
     // 同一个智能体目录，还开着的旧版本应用的新会话也加载它——不能让旧版的主智能体看到一个它那边调不通的工具。
     if is_lead_workspace(project_path) {
         envs.push(("JISHU_LEAD_ACTION_TOOL".to_string(), "1".to_string()));
+        // v0.10.2 需求15 批次02：这个 hub 支持主智能体的九个调度动作（look / continue / hold /
+        // release / skip / retry / move / add_step / edit_step）。随包扩展 jishu-lead-action.ts 只在
+        // `JISHU_LEAD_ACTIONS=2` 时才把这九种写进 jishu_action 的说明和参数——还开着的旧版本应用的
+        // 主智能体进程不带它，看到的行为和旧版完全一样（旧引擎解析不了这九种，给了只会照着交、交了报错）。
+        envs.push(("JISHU_LEAD_ACTIONS".to_string(), "2".to_string()));
     }
     // v0.10.1 需求4 反馈 #5：项目目录里的会话带「上报步骤结果」的工具——随包扩展 jishu-step-result.ts 只在
     // 带了这个标记的进程里注册 jishu_step_result（任务步骤在项目里跑；主智能体工作目录不带）。同上面那个
@@ -1399,10 +1404,38 @@ mod tests {
                 "JISHU_PROJECT_PATH",
                 "JISHU_SESSION_ID",
                 "JISHU_HUB_HOME",
-                "JISHU_LEAD_ACTION_TOOL"
+                "JISHU_LEAD_ACTION_TOOL",
+                // v0.10.2 需求15 批次02：九个调度动作的开关（随包扩展只在它 =2 时把九种动作
+                // 写进 jishu_action 的说明和参数）。
+                "JISHU_LEAD_ACTIONS"
             ]
         );
         assert_eq!(super::hub_context_envs("jishu-self", "D:/p", None).len(), 5);
+    }
+
+    /// v0.10.2 需求15 批次02：主智能体进程还带「九个调度动作」的版本开关——随包扩展
+    /// jishu-lead-action.ts 只在 `JISHU_LEAD_ACTIONS=2` 时把 look / continue / hold / release /
+    /// skip / retry / move / add_step / edit_step 写进 jishu_action 的说明和参数。别的目录不带：
+    /// 和上面的标记一样进了进程签名，多带一个变量，池里预连的进程就对不上。
+    #[test]
+    fn only_the_lead_workspace_gets_the_scheduling_actions_flag() {
+        let _guard = crate::agent::manifest::env_test_lock().lock().unwrap();
+        let lead = super::lead_workspace_dir().to_string_lossy().to_string();
+        let flagged = |path: &str| {
+            super::hub_context_envs("jishu-self", path, None)
+                .iter()
+                .any(|(key, value)| key == "JISHU_LEAD_ACTIONS" && value == "2")
+        };
+        assert!(flagged(&lead), "{lead}");
+        for other in [format!("{lead}-other"), "D:/p".to_string(), String::new()] {
+            assert!(!flagged(&other), "不该带开关：{other}");
+        }
+        // 随包扩展那头真的按这个开关出两版说明（旧 hub 看到的和现在完全一样）。
+        let extension = include_str!("../resources/extensions/jishu-lead-action.ts");
+        assert!(
+            extension.contains("JISHU_LEAD_ACTIONS") && extension.contains("\"2\""),
+            "扩展里得有这个开关的判定"
+        );
     }
 
     /// v0.10.1 需求4 反馈 #5：项目目录里的会话带「上报步骤结果」的标记（随包扩展 jishu-step-result.ts

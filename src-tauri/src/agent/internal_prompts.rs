@@ -215,18 +215,21 @@ pub const PROMPT_MEMORY_GUIDE_EMPTY_NOTE: VersionedPrompt = VersionedPrompt {
 // `command_center::talk::talk_context_block_with`：任务目标、任务现状、步骤清单是代码按档案算的，
 // 这里只管措辞。动作怎么交有两种措辞（调 jishu_action 工具 / 回复最后写动作块），由接入层的判定选。
 
-/// 说明块的第一句（告诉分派者它现在的身份：只分派、不执行）。无占位符。
+/// 说明块的第一句（告诉分派者它现在的身份：只分派、不执行）+【自你上次看过以后】那一段的读法
+/// （v0.10.2 需求15 批次02，02 的 14.1）。无占位符。
 pub const PROMPT_TASK_TALK_OPENING: VersionedPrompt = VersionedPrompt {
     id: "task-talk-opening",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-opening.md"),
 };
 
 /// 【怎么回答】——动作怎么交有两种措辞，住在同一份里：裁剪片段 `{{#tool}}`（调用 jishu_action 工具）
-/// / `{{#text}}`（回复最后写动作块），由接入层的判定二选一。
+/// / `{{#text}}`（回复最后写动作块），由接入层的判定二选一。v0.10.2 需求15 批次02（02 的 15.1 ~ 15.3）
+/// 加了九个调度动作的写法和「什么情况用哪个」：小调度当场做、大调整照旧 replan、先看再动手；
+/// `look` 只有带工具的主会话能用，那一行包在 `{{#tool}}` 里。
 pub const PROMPT_TASK_TALK_HOW_TO_ANSWER: VersionedPrompt = VersionedPrompt {
     id: "task-talk-how-to-answer",
-    version: 3,
+    version: 4,
     body: include_str!("../../resources/prompts/task-talk-how-to-answer.md"),
 };
 
@@ -1212,7 +1215,14 @@ mod tests {
             // 说明块里按情形二选一的几份：两种措辞住在同一份里，靠片段标记裁。
             (
                 &PROMPT_TASK_TALK_HOW_TO_ANSWER,
-                vec!["{{#tool}}", "{{#text}}"],
+                vec![
+                    "{{#tool}}",
+                    "{{#text}}",
+                    // v0.10.2 需求15 批次02：九个调度动作的写法（look 那行只在带工具的措辞里）。
+                    "\"type\": \"look\"",
+                    "\"type\": \"edit_step\"",
+                    "照旧走 replan",
+                ],
             ),
             (&PROMPT_TASK_TALK_PLAN_STEP, vec!["{{#tool}}", "{{#text}}"]),
             (&PROMPT_TASK_TALK_ASKED, vec!["{{#tool}}", "{{#text}}"]),
