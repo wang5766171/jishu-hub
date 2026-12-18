@@ -429,6 +429,7 @@ mod tests {
                 auto_run: false,
                 plan_confirmed: true,
                 plan_revision: 0,
+                last_plan_issue: None,
                 created_at: 1,
                 updated_at: 2,
                 finished_at: None,
@@ -452,9 +453,10 @@ mod tests {
             Some(1)
         );
         assert!(flat.get("task").is_none() && flat.get("counters").is_none());
-        // 任务的 21 个字段（v0.10.1 需求4 起「执行者方式」、v0.10.2 需求15 起「当前是第几版方案」）
+        // 任务的 22 个字段（v0.10.1 需求4 起「执行者方式」、v0.10.2 需求15 起「当前是第几版方案」、
+        // 批次02 起「上次的调整没有成功」）
         // + 4 个计数 + 项目路径 + 批次数（任务批次）+ 归档了没有（v0.10.1 需求11）。
-        assert_eq!(flat.len(), 28);
+        assert_eq!(flat.len(), 29);
         assert_eq!(flat.get("archived").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(flat.get("auto_run").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(

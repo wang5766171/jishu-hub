@@ -31,6 +31,8 @@ mod per_step;
 mod plan;
 // v0.10.2 需求15：方案修订记录（档案库 v10 的 `plan_revisions` 表）。
 mod plan_revisions;
+// v0.10.2 需求15 批次02：调整方案没成功要让人看见（plan_issue 事件 + last_plan_issue）。
+mod plan_issue;
 mod prompts;
 // v0.10.2 需求15（02 第 2 / 4 条）：人在界面上直接调整方案（追加 / 插入 / 编辑 / 挪动 / 删除）。
 mod step_edits;

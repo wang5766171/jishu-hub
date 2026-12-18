@@ -281,9 +281,20 @@ pub struct Task {
     /// （`update_task_row`）不碰它——这里的值可能比档案里的旧。
     #[serde(default)]
     pub plan_revision: u32,
+    /// 上一次「调整方案没成功」（v0.10.2 需求15 批次02，02 的 17.3）：查询时从时间线算出来
+    /// （最后一条 `plan_issue` 之后没有 `plan_adopted` 才算还挂着），档案的任务行里没有这一列。
+    #[serde(default)]
+    pub last_plan_issue: Option<PlanIssue>,
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,
+}
+
+/// 上一次「调整方案没成功」还挂着时带给界面的一句话（02 的 17.3：主会话里的小条、方案卡上同一句）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanIssue {
+    pub text: String,
+    pub at: i64,
 }
 
 /// 一个模型：服务商 + 模型名（任务上定格的执行模型、步骤实际用的模型都是这个形状）。

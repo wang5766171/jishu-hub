@@ -199,6 +199,10 @@ impl CommandCenterService {
             // 以前把它当「这次没拿到」自己再来，得连点三次才停。
             if error == DISPATCH_STOPPED_ERR {
                 self.dispatch_stopped(&task, &job, &all_steps).await;
+                if matches!(job, DispatchJob::Replan(_)) {
+                    self.note_plan_issue(&task.id, "被你点停了，方案没有改动".to_string())
+                        .await;
+                }
                 return Err(error);
             }
             // 上一轮还没收场、这一轮没发出去：照超时同样处理，不重试（再试还是发不出去）。
@@ -240,7 +244,19 @@ impl CommandCenterService {
                 }
                 _ => {
                     self.dispatch_gave_up(&task, &all_steps, &last_error, attempts, timeout_secs)
-                        .await
+                        .await;
+                    // 调整方案没成功要让人看见（02 的 17.3）：在跑的任务这一下只是回到原方案，
+                    // 任务不停，不记一条 `plan_issue` 就只剩时间线上几行字。
+                    if matches!(job, DispatchJob::Replan(_)) {
+                        let why = if last_error == DISPATCH_TIMEOUT_ERR {
+                            format!("等待超时：出方案超过 {timeout_secs} 秒还没拿到")
+                        } else if last_error == DISPATCH_BUSY_ERR {
+                            "被搅了：分派者上一轮还没停下来，这一轮没有发出去".to_string()
+                        } else {
+                            format!("没通过校验：{last_error}")
+                        };
+                        self.note_plan_issue(&task.id, why).await;
+                    }
                 }
             }
             return Err(if last_error.is_empty() {
@@ -275,6 +291,10 @@ impl CommandCenterService {
                     },
                 )
                 .await;
+                if matches!(job, DispatchJob::Replan(_)) {
+                    self.note_plan_issue(&task.id, format!("没通过校验：{reason}"))
+                        .await;
+                }
                 return Err(error);
             }
         }
@@ -392,6 +412,22 @@ impl CommandCenterService {
         {
             self.emit_event(&written);
         }
+    }
+
+    /// 记一条「调整方案没成功」（v0.10.2 需求15 批次02，02 的 17.3）：说清是等待超时、被什么搅了
+    /// 还是没通过校验。任务不停（现状）；这条经 14.1 那一段带给主会话，任务详情带着它
+    /// （`Task.last_plan_issue`，之后有方案成功落地时清空）。
+    async fn note_plan_issue(&self, task_id: &str, text: String) {
+        let _ = self
+            .push_event(NewEvent::new(
+                task_id,
+                None,
+                "plan_issue",
+                text,
+                None,
+                self.now(),
+            ))
+            .await;
     }
 
     /// 任务此刻是否还在等分派者的方案。

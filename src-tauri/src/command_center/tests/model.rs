@@ -495,7 +495,7 @@ fn dispatcher_turn_kinds() {
 #[test]
 fn cross_boundary_structs_serialize_snake_case() {
     let value = serde_json::to_value(sample_task("t", TaskStatus::Active)).unwrap();
-    let keys: [&str; 21] = [
+    let keys: [&str; 22] = [
         "id",
         "title",
         "goal",
@@ -516,6 +516,8 @@ fn cross_boundary_structs_serialize_snake_case() {
         "auto_run",
         // v0.10.2 需求15：当前是第几版方案（还没有方案时 0）。
         "plan_revision",
+        // v0.10.2 需求15 批次02：上一次「调整方案没成功」还挂着才有（查询时从时间线算）。
+        "last_plan_issue",
         "created_at",
         "updated_at",
         "finished_at",

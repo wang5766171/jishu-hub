@@ -129,6 +129,7 @@ impl CommandCenterService {
             plan_confirmed: false,
             // 还没有方案，谈不上第几版。
             plan_revision: 0,
+            last_plan_issue: None,
             created_at: now,
             updated_at: now,
             finished_at: None,

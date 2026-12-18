@@ -180,6 +180,19 @@ impl Store {
             params![id],
             |row| Ok((row.get::<_, String>(5)?, row_stop_note(row)?)),
         )?;
+        // 「上次的调整没有成功」还挂不挂着：最后一条 plan_issue 之后没有 plan_adopted 才算
+        //（02 的 17.3：之后有方案成功落地时清空）。
+        let mut task = task;
+        if let Some(task) = task.as_mut() {
+            task.last_plan_issue = events
+                .iter()
+                .rposition(|e| e.kind == "plan_issue")
+                .filter(|idx| !events[*idx + 1..].iter().any(|e| e.kind == "plan_adopted"))
+                .map(|idx| PlanIssue {
+                    text: events[idx].text.clone(),
+                    at: events[idx].at,
+                });
+        }
         tx.commit().map_err(db_err)?;
         Ok(task.map(|task| {
             for step in steps.iter_mut() {
@@ -915,6 +928,8 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         // 怪值（既不是 0 也不是 1）按「没确认」读：多按住一步最多是等人点一下，放跑一步是没确认就开干。
         plan_confirmed: row.get::<_, i64>(22)? == 1,
         plan_revision: row.get::<_, i64>(23)?.max(0) as u32,
+        // 「上次的调整没有成功」不落库：查询时从时间线算（get_task_detail）。
+        last_plan_issue: None,
     })
 }
 
