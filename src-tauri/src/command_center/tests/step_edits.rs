@@ -687,3 +687,194 @@ async fn per_step_tasks_confirm_again_after_a_direct_edit() {
     );
     assert!(!h.task(&task.id).plan_confirmed);
 }
+
+/// 暂缓 / 取消暂缓（02 第 5 条，E39 / E47）：状态 `paused` ↔ `queued`，时间线各记一条
+/// （`step_paused` / `step_released`）；没动方案，不记修订。
+#[tokio::test]
+async fn holding_a_step_pauses_it_and_releasing_puts_it_back() {
+    let h = Harness::new();
+    let task = queued_task(&h).await;
+    let s2 = h.step(&task.id, "写测试");
+    let revisions_before = revisions_of(&h, &task.id).len();
+
+    let paused = h.svc.hold_step(&s2.id).await.unwrap();
+    assert_eq!(paused.status, StepStatus::Paused);
+    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Paused);
+    assert_eq!(
+        revisions_of(&h, &task.id).len(),
+        revisions_before,
+        "没动方案：不记修订"
+    );
+    assert!(h.has_kind("step_paused"));
+    assert!(h.has_event("暂缓了步骤 2「写测试」"));
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Active,
+        "还在「进行中」"
+    );
+
+    // 已经暂缓的再暂缓、还没暂缓的取消暂缓：说人话。
+    let refusal = h.svc.hold_step(&s2.id).await.unwrap_err();
+    assert!(refusal.contains("已经暂缓"), "{refusal}");
+    let released = h.svc.release_step(&s2.id).await.unwrap();
+    assert_eq!(released.status, StepStatus::Queued, "回到排队中");
+    assert!(h.has_kind("step_released"));
+    assert!(h.has_event("步骤 2「写测试」取消暂缓，回到排队中"));
+    let refusal = h.svc.release_step(&s2.id).await.unwrap_err();
+    assert!(refusal.contains("还没暂缓"), "{refusal}");
+}
+
+/// 巡检对已暂缓的不开跑；依赖它的照常等；取消暂缓后回到排队里并照常开跑。
+#[tokio::test]
+async fn paused_steps_do_not_start_and_dependents_wait() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &[]),
+            ("s3", "写文档", PROJECT_B, &["s2"]),
+        ]),
+    )
+    .await;
+    let paused = h
+        .svc
+        .hold_step(&h.step(&task.id, "写测试").id)
+        .await
+        .unwrap();
+    assert_eq!(paused.status, StepStatus::Paused);
+
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Paused,
+        "轮到它也不开跑"
+    );
+    assert_eq!(
+        h.step(&task.id, "写文档").status,
+        StepStatus::Queued,
+        "依赖它的照常等"
+    );
+
+    // 取消暂缓：落库那一刻回到排队中，服务层随后巡检，没有别的挡着就照常开跑。
+    let released = h.svc.release_step(&paused.id).await.unwrap();
+    assert_eq!(released.status, StepStatus::Queued);
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Running,
+        "取消暂缓后照常开跑"
+    );
+}
+
+/// 一批里只剩一步已暂缓：任务不转「已完成」（02 第 5 条「批次没结束它就不算完」；
+/// 现有的状态推法把它落在「需要处理」——它得等人取消暂缓才可能再动）。
+#[tokio::test]
+async fn a_task_with_only_a_paused_step_left_is_not_done() {
+    let h = Harness::new();
+    let task = queued_task(&h).await;
+    h.tick().await;
+    // s2 还在等 s1：先把它暂缓了。
+    h.svc
+        .hold_step(&h.step(&task.id, "写测试").id)
+        .await
+        .unwrap();
+
+    let s1 = h.step(&task.id, "写接口");
+    let key = h.step_key(&s1).await;
+    h.push(
+        &key,
+        vec![text_event("STEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Paused,
+        "s1 做完它也不开跑"
+    );
+    assert_ne!(
+        h.task(&task.id).status,
+        TaskStatus::Done,
+        "已暂缓算「没结束」，任务不转「已完成」"
+    );
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+    // 已完成的步骤不能暂缓（任务还在「需要处理」，先过任务那道守卫，再拦步骤）。
+    let refusal = h.svc.hold_step(&s1.id).await.unwrap_err();
+    assert!(refusal.contains("已完成"), "{refusal}");
+}
+
+/// 已暂缓的照旧能编辑、挪动、删除（contract.md 第 3 节）；删除时下游的依赖照旧上提。
+#[tokio::test]
+async fn a_paused_step_can_still_be_edited_moved_and_removed() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &["s2"]),
+        ]),
+    )
+    .await;
+    h.svc
+        .hold_step(&h.step(&task.id, "写测试").id)
+        .await
+        .unwrap();
+
+    let edited = h
+        .svc
+        .update_step(
+            &h.step(&task.id, "写测试").id,
+            StepEditPatch {
+                title: Some("改写测试".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.title, "改写测试");
+    assert_eq!(edited.status, StepStatus::Paused, "编辑不动暂缓状态");
+
+    let moved = h
+        .svc
+        .move_step(&edited.id, MoveDirection::Down)
+        .await
+        .unwrap();
+    assert_eq!(moved.status, StepStatus::Paused);
+
+    let removed = h.svc.remove_step(&moved.id).await.unwrap();
+    assert_eq!(removed.id, moved.id);
+    assert_eq!(
+        h.step(&task.id, "写文档").depends_on,
+        vec![h.step(&task.id, "写接口").id],
+        "下游的依赖照旧上提"
+    );
+}
+
+/// 守卫：执行中的不能暂缓；任务已结束时被任务那道守卫拦下。
+#[tokio::test]
+async fn hold_and_release_are_refused_out_of_line() {
+    let h = Harness::new();
+    let (_task, step, _key) = h.start_single(Tier::FullAuto).await;
+    let refusal = h.svc.hold_step(&step.id).await.unwrap_err();
+    assert!(refusal.contains("已经在做"), "{refusal}");
+    let refusal = h.svc.release_step(&step.id).await.unwrap_err();
+    assert!(refusal.contains("还没暂缓"), "{refusal}");
+
+    let key = h.step_key(&step).await;
+    h.push(
+        &key,
+        vec![text_event("STEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    let refusal = h.svc.hold_step(&step.id).await.unwrap_err();
+    assert!(refusal.contains("任务已完成"), "{refusal}");
+}

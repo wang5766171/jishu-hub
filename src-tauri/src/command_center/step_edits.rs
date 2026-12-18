@@ -209,6 +209,33 @@ impl CommandCenterService {
         self.tick().await;
         Ok(landed.step)
     }
+
+    /// 暂缓一步（02 第 5 条，E39）：轮到它也不开跑，依赖它的照常等。不动方案、不记修订，
+    /// 只写状态和时间线；随后的巡检只会更少跑，不急着推。
+    pub async fn hold_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        let now = self.now();
+        let wanted = step_id.to_string();
+        let landed = self.db(move |s| s.hold_step(&wanted, now)).await?;
+        let Some(landed) = landed else {
+            return Err("没有找到这个步骤".to_string());
+        };
+        self.emit_all(&landed.events);
+        self.tick().await;
+        Ok(landed.step)
+    }
+
+    /// 取消暂缓（02 第 5 条）：回到排队中；依赖满足的话随后的巡检照常开跑。
+    pub async fn release_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        let now = self.now();
+        let wanted = step_id.to_string();
+        let landed = self.db(move |s| s.release_step(&wanted, now)).await?;
+        let Some(landed) = landed else {
+            return Err("没有找到这个步骤".to_string());
+        };
+        self.emit_all(&landed.events);
+        self.tick().await;
+        Ok(landed.step)
+    }
 }
 
 impl Store {
@@ -346,6 +373,9 @@ impl Store {
             next.project_path = project_of_task(&task, &known, project)?;
         }
         if let Some(agent) = &patch.agent_id {
+            if clean_optional(agent.as_deref()).is_some() {
+                ensure_per_step_agent(&task)?;
+            }
             next.agent_id = clean_optional(agent.as_deref());
         }
         if patch.provider.is_some() || patch.model.is_some() {
@@ -544,6 +574,78 @@ impl Store {
             events,
         }))
     }
+
+    /// 暂缓一步（02 第 5 条，E39）：`Queued` / `Ready` → `Paused`。不动方案、不记修订，
+    /// 时间线记 `step_paused`；任务状态按步骤重算（已暂缓算「没结束」，一批里只剩它
+    /// 时任务不转「已完成」）。这一步不在了 → `Ok(None)`。
+    pub fn hold_step(&self, step_id: &str, now: i64) -> Result<Option<StepEditLanded>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let Some((step, task, _)) = read_steps_for_step(&tx, step_id)? else {
+            return Ok(None);
+        };
+        ensure_adjustable(&task)?;
+        ensure_holdable_step(&step)?;
+        let mut next = step.clone();
+        next.status = StepStatus::Paused;
+        next.updated_at = now;
+        update_step_row(&tx, &next, None)?;
+        refresh_task_status(&tx, &task.id, now)?;
+        let event = insert_event_row(
+            &tx,
+            &NewEvent::new(
+                &task.id,
+                Some(&step.id),
+                "step_paused",
+                format!("暂缓了步骤 {}「{}」", step.position, step.title),
+                None,
+                now,
+            ),
+        )?;
+        tx.commit().map_err(db_err)?;
+        Ok(Some(StepEditLanded {
+            step: next,
+            events: vec![event],
+        }))
+    }
+
+    /// 取消暂缓（02 第 5 条）：`Paused` → `Queued`（依赖还没满足就先排队等着）。
+    /// 不动方案、不记修订，时间线记 `step_released`。这一步不在了 → `Ok(None)`。
+    pub fn release_step(&self, step_id: &str, now: i64) -> Result<Option<StepEditLanded>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let Some((step, task, _)) = read_steps_for_step(&tx, step_id)? else {
+            return Ok(None);
+        };
+        ensure_adjustable(&task)?;
+        if step.status != StepStatus::Paused {
+            return Err(format!("{}还没暂缓，不用取消", step.label()));
+        }
+        let mut next = step.clone();
+        next.status = StepStatus::Queued;
+        next.updated_at = now;
+        update_step_row(&tx, &next, None)?;
+        refresh_task_status(&tx, &task.id, now)?;
+        let event = insert_event_row(
+            &tx,
+            &NewEvent::new(
+                &task.id,
+                Some(&step.id),
+                "step_released",
+                format!(
+                    "步骤 {}「{}」取消暂缓，回到排队中",
+                    step.position, step.title
+                ),
+                None,
+                now,
+            ),
+        )?;
+        tx.commit().map_err(db_err)?;
+        Ok(Some(StepEditLanded {
+            step: next,
+            events: vec![event],
+        }))
+    }
 }
 
 // ── 守卫与校验（说人话） ──────────────────────────────────────────────────
@@ -578,6 +680,34 @@ fn ensure_editable_step(step: &Step) -> Result<(), String> {
             other.label()
         )),
     }
+}
+
+/// 这一步此刻能不能暂缓（contract.md 第 3 节）：只有排队中 / 就绪的；执行中的要先打断。
+fn ensure_holdable_step(step: &Step) -> Result<(), String> {
+    match step.status {
+        StepStatus::Queued | StepStatus::Ready => Ok(()),
+        StepStatus::Paused => Err(format!("{}已经暂缓了，不用再暂缓", step.label())),
+        StepStatus::Running => Err(format!("{}已经在做了，要暂缓先打断", step.label())),
+        other => Err(format!(
+            "{}已经「{}」，不能暂缓",
+            step.label(),
+            other.label()
+        )),
+    }
+}
+
+/// 按步骤选执行者只对「分步指定」的任务开放（02 第 2 条第 5 点，决策清单 E25 / E27；
+/// 和 `step_agent.rs::set_step_agent` 同一条规矩、同一句话）。统一执行者的任务改内容、依赖、
+/// 顺序、删除都行，就是不能给单步挑执行者。
+fn ensure_per_step_agent(task: &Task) -> Result<(), String> {
+    if task.executor_mode != ExecutorMode::PerStep {
+        return Err(format!(
+            "这个任务是{}，不能按步骤选执行者；要分步指定，请新建任务并在建任务时选「{}」",
+            ExecutorMode::Unified.label(),
+            ExecutorMode::PerStep.label()
+        ));
+    }
+    Ok(())
 }
 
 /// 这一步的项目目录（02 第 2 条）：和分派者方案校验同一套规矩——在任务的可用清单里就照清单的
@@ -676,6 +806,10 @@ fn fresh_step(
     let title = clean_text(&content.title, "要给这一步写个标题")?;
     let instruction = clean_text(&content.instruction, "要给这一步写上本步内容")?;
     let project = project_of_task(task, known, &content.project)?;
+    let agent_id = clean_optional(content.agent_id.as_deref());
+    if agent_id.is_some() {
+        ensure_per_step_agent(task)?;
+    }
     let (provider, model) = match (
         clean_optional(content.provider.as_deref()),
         clean_optional(content.model.as_deref()),
@@ -692,7 +826,7 @@ fn fresh_step(
         instruction,
         project,
         Vec::new(),
-        clean_optional(content.agent_id.as_deref()),
+        agent_id,
         now,
     );
     step.provider = provider;

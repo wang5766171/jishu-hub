@@ -106,6 +106,8 @@ pub use model::*;
 pub use plan_revisions::{PlanRevisionSummary, PlanSnapshotStep};
 pub use service::{CommandCenterService, EngineTurnView, LeadTurnStarted};
 pub use store::Store;
+// v0.10.2 需求15（02 第 2 条）：人在界面上直接调整——命令层转手参数要用的类型。
+pub(crate) use step_edits::{MoveDirection, NewStepContent, StepEditPatch};
 
 // v0.10.1 需求4 L5：下面几样原先写在本文件里，拆到 `projects` 之后对外的路径不变（接入层和用例按
 // `crate::command_center::…` 引用）；`known_project` 给 `task_state` 用。两个登记目录的函数只有用例经这个路径调。

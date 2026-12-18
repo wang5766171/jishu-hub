@@ -821,6 +821,14 @@ pub fn run() {
             // v0.10.2 需求15：方案修订记录（历次摘要 + 某一版的完整方案，只读）。
             commands::command_center::command_center_plan_revisions,
             commands::command_center::command_center_plan_revision_plan,
+            // v0.10.2 需求15（02 第 2 / 4 / 5 条）：人在界面上直接调整方案 + 暂缓 / 取消暂缓。
+            commands::command_center::command_center_append_step,
+            commands::command_center::command_center_insert_step,
+            commands::command_center::command_center_update_step,
+            commands::command_center::command_center_move_step,
+            commands::command_center::command_center_remove_step,
+            commands::command_center::command_center_hold_step,
+            commands::command_center::command_center_release_step,
             // v0.10.1 需求6：跨智能体会话共享（聚合会话、切换智能体、某一步换执行者重做）。
             commands::session_handoff::session_handoff_lookup,
             commands::session_handoff::session_handoff_get,
