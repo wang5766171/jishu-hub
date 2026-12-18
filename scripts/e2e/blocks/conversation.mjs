@@ -608,7 +608,6 @@ export const conversationCases = [
       await app.closeGuideCards();
       await settleWorkspace(ctx);
       const card = page.locator("[data-interaction-composer]").first();
-      const rows = app.sidebar().locator("button.flex-col.items-start").filter({ has: page.locator("span.truncate[title]") });
       await app.newConversation();
       await expect(page.locator("textarea").first()).toBeEditable({ timeout: 15000 });
       await app.send("请调用 ask_user_question 工具问我一个问题：喜欢红色还是蓝色？给我两个选项。等我回答以后，把我的选择复述一遍，不要做别的事。");
