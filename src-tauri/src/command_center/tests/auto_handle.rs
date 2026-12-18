@@ -51,7 +51,8 @@ async fn a_blocked_step_is_handed_to_the_dispatcher_who_can_push_it_on() {
         "提示词里有执行者最后的回复"
     );
     assert!(
-        prompt.contains("\"action\": \"instruct\"") && !prompt.contains("\"action\": \"wait\"")
+        prompt.contains("\"action\": \"continue\"") && !prompt.contains("\"action\": \"wait\""),
+        "停着的步骤菜单列「接着做」，不列「继续等」"
     );
     // 分派者补的那句话发给了执行者；步骤回到运行中、注意标记清掉；任务不再「需要你处理」。
     until(|| {
@@ -65,7 +66,7 @@ async fn a_blocked_step_is_handed_to_the_dispatcher_who_can_push_it_on() {
     assert_eq!(step.status, StepStatus::Running);
     assert_eq!(step.attention, Attention::None);
     until(|| {
-        h.has_event("受阻后分派者替你推进了这一步（第 1/10 次自动处置）：测试环境不需要真实凭据")
+        h.has_event("受阻后分派者让这一步接着做（第 1/10 次自动处置）：测试环境不需要真实凭据")
     })
     .await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
@@ -161,7 +162,7 @@ async fn under_manual_review_the_dispatcher_only_leaves_a_suggestion() {
     assert_eq!(h.executor_sends().len(), 1, "没有替人给执行者发消息");
     until(|| {
         h.has_event(
-            "受阻后分派者的建议：给执行者补一句「直接新建一个示例配置文件，不需要真实口令」",
+            "受阻后分派者的建议：让这一步接着做，并交代「直接新建一个示例配置文件，不需要真实口令」",
         )
     })
     .await;
@@ -958,4 +959,148 @@ async fn an_interrupted_upstream_is_asked_with_its_dependents_spelled_out() {
     assert!(exam.contains("还等着这一步的步骤有「下游」"), "{exam}");
     h.settle().await;
     assert_eq!(h.handle_sends().len(), 1, "下游不另请一次");
+}
+
+/// 菜单三项之一：continue——让停着的这一步接着跑，可以不带话（v0.10.2 需求15 批次02）。
+#[tokio::test]
+async fn the_lead_can_continue_a_stopped_step_without_a_message() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "continue", "reason": "中止不是它的错"}"#.to_string(),
+    )]);
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![text_event("做了一半")]);
+    h.svc.note_runtime_abort(
+        &key,
+        "智能体仍在执行上一任务，系统把滞留的那一轮停掉了",
+        false,
+    );
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    until(|| h.handle_sends().len() == 1).await;
+    h.settle().await;
+    // 没带话：引擎补一句「请继续完成这一步」，接着原来的会话重开一轮。
+    until(|| {
+        h.executor_sends()
+            .iter()
+            .any(|r| r.message.contains("请继续完成这一步"))
+    })
+    .await;
+    until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+    assert!(h.has_event("被系统中止后分派者让这一步接着做（第 1/10 次自动处置）"));
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+}
+
+/// 菜单三项之二：skip——主会话跳过停着的这一步。
+#[tokio::test]
+async fn the_lead_can_skip_a_stopped_step() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "skip", "reason": "这一步不必做了"}"#.to_string(),
+    )]);
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![text_event("做了一半")]);
+    h.svc.note_runtime_abort(
+        &key,
+        "智能体仍在执行上一任务，系统把滞留的那一轮停掉了",
+        false,
+    );
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    until(|| h.handle_sends().len() == 1).await;
+    h.settle().await;
+    until(|| h.step(&task.id, "干活").status == StepStatus::Skipped).await;
+    assert!(h.has_event("被系统中止后分派者跳过了这一步（第 1/10 次自动处置）"));
+}
+
+/// 菜单三项之三：hold——还没开始的步骤先放一放（被挡住的下游用它最顺手）。
+#[tokio::test]
+async fn the_lead_can_hold_a_queued_step() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "hold", "reason": "等上游定了再说"}"#.to_string(),
+    )]);
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "上游", PROJECT_A, &[]),
+            ("s2", "下游", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    h.svc.skip_step(&h.step(&task.id, "上游").id).await.unwrap();
+    h.tick().await;
+    h.tick().await;
+    until(|| h.handle_sends().len() == 1).await;
+    let exam = h.handle_sends()[0].message.clone();
+    let exam = crate::command_center::tests::support::strip_lead_marker(&exam);
+    assert!(exam.contains("\"action\": \"hold\""), "{exam}");
+    h.settle().await;
+    until(|| h.step(&task.id, "下游").status == StepStatus::Paused).await;
+    assert!(h.has_event("无法开始后分派者暂缓了这一步（第 1/10 次自动处置）"));
+}
+
+/// 次数上限沿用 max_auto_handles：新菜单的动作也计入，用完就停给人（现状 step_auto_gave_up）。
+#[tokio::test]
+async fn the_new_actions_count_toward_max_auto_handles() {
+    let h = Harness::new();
+    h.svc
+        .set_settings(CcSettings {
+            max_auto_handles: 1,
+            ..CcSettings::default()
+        })
+        .unwrap();
+    h.launcher.script_handle(vec![Some(
+        r#"{"action": "continue", "reason": "再来一次"}"#.to_string(),
+    )]);
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    // 第一次：问了一次，主会话让接着做（这一次计入上限）。
+    h.push(&key, vec![text_event("做了一半")]);
+    h.svc.note_runtime_abort(
+        &key,
+        "智能体仍在执行上一任务，系统把滞留的那一轮停掉了",
+        false,
+    );
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    until(|| h.handle_sends().len() == 1).await;
+    h.settle().await;
+    let key = h.step_key(&h.step(&task.id, "干活")).await;
+    until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+    // 第二次：次数用完，不再问，直接留给人。
+    h.push(&key, vec![text_event("又做了一半")]);
+    h.svc.note_runtime_abort(
+        &key,
+        "智能体仍在执行上一任务，系统把滞留的那一轮停掉了",
+        false,
+    );
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    h.settle().await;
+    until(|| h.has_event("已经自动处置过 1 次，这次不再自动处置，留给你处理")).await;
+    assert_eq!(h.handle_sends().len(), 1, "用完就不再问第二遍");
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Interrupted);
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
 }

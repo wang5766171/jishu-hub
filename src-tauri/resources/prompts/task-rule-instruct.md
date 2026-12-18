@@ -1,1 +1,1 @@
-缺的只是一句明确的指示、一个可以自己做的决定{{#can_hear}}，而它还收得到话{{/can_hear}}：选 instruct，把话说具体。
+{{#as_continue}}这一步现在是停着的：选 continue 就是让它接着原来的会话把这一步做完，要交代的话写在 instruction（可不填）。{{/as_continue}}{{#as_instruct}}缺的只是一句明确的指示、一个可以自己做的决定{{#can_hear}}，而它还收得到话{{/can_hear}}：选 instruct，把话说具体。{{/as_instruct}}

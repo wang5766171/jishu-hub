@@ -19,11 +19,12 @@
 注意：还等着这一步的步骤有「验收」——这一步走不通的话它们也没法开始；要调整方案时一并考虑。
 
 【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）
-{"action": "instruct", "instruction": "给执行者的一句话：告诉它该怎么做、缺的信息是什么", "reason": "为什么补这一句就能继续"}
+{"action": "continue", "instruction": "（可不填）接着做时要交代的一句话", "reason": "为什么让它接着做"}
+{"action": "skip", "instruction": "", "reason": "为什么这一步不用做了"}
 {"action": "replan", "instruction": "怎么调整方案：改哪些步骤、依赖怎么改", "reason": "为什么原方案走不通"}
 {"action": "escalate", "instruction": "", "reason": "为什么必须由用户决定"}
 
 【判定规则】
-- 缺的只是一句明确的指示、一个可以自己做的决定：选 instruct，把话说具体。
+- 这一步现在是停着的：选 continue 就是让它接着原来的会话把这一步做完，要交代的话写在 instruction（可不填）。
 - 这一步依赖的东西确实没了：选 replan。
 - 涉及用户才能提供的凭据、花钱、删数据、改项目外的内容，或者你几次处置都没解决：选 escalate，把理由写清楚。

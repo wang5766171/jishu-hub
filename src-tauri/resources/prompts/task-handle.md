@@ -24,7 +24,10 @@
 【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）
 {{#can_wait}}{"action": "wait", "instruction": "", "reason": "为什么判断它还在正常进行"}
 {{/can_wait}}{{#can_instruct}}{"action": "instruct", "instruction": "给执行者的一句话：告诉它该怎么做、缺的信息是什么", "reason": "为什么补这一句就能继续"}
-{{/can_instruct}}{{#can_interrupt}}{"action": "interrupt", "instruction": "打断后让它怎么继续：换一种做法、跳过卡住的那一步、先别做哪件事", "reason": "为什么判断它真的卡住了"}
+{{/can_instruct}}{{#can_continue}}{"action": "continue", "instruction": "（可不填）接着做时要交代的一句话", "reason": "为什么让它接着做"}
+{{/can_continue}}{{#can_skip}}{"action": "skip", "instruction": "", "reason": "为什么这一步不用做了"}
+{{/can_skip}}{{#can_hold}}{"action": "hold", "instruction": "", "reason": "为什么先放一放"}
+{{/can_hold}}{{#can_interrupt}}{"action": "interrupt", "instruction": "打断后让它怎么继续：换一种做法、跳过卡住的那一步、先别做哪件事", "reason": "为什么判断它真的卡住了"}
 {{/can_interrupt}}{{#can_replan}}{"action": "replan", "instruction": "怎么调整方案：改哪些步骤、依赖怎么改", "reason": "为什么原方案走不通"}
 {{/can_replan}}{{#can_escalate}}{"action": "escalate", "instruction": "", "reason": "为什么必须由用户决定"}
 {{/can_escalate}}{{#rules_stuck_last}}
