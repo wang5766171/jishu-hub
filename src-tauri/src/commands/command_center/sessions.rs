@@ -1,5 +1,5 @@
 //! 会话侧要问指挥台的几样：主智能体（分派者）的会话在哪儿、这条会话属于哪个任务 / 哪一步、出方案轮次那条分隔线的标题。
-//! 发言权那几样（`begin_lead_turn` 等）是应用状态上的事，留在 `command_center.rs`。
+//! 发言权那几样（`begin_lead_turn` 等）是应用状态上的事，在 `lead_talk.rs`。
 //!
 //! v0.10.1 需求4 L5：从 `commands/command_center.rs` 拆出，只搬位置、不改逻辑。命令名、入参、返回都不变；
 //! `lib.rs` 里的注册路径（`commands::command_center::<命令名>`）照旧——门面原样再导出。
