@@ -70,6 +70,19 @@ async function switchTo(ctx, name) {
   }
 }
 
+/** 等会话头标题就位（重挂后显示名要等清单/名字读回来，中间用会话号兜底显示）——title 为 null 时等「没有会话头」。 */
+async function expectHeader(ctx, wanted) {
+  const { app } = ctx;
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    const head = await app.sessionHeader();
+    const title = head?.title ?? null;
+    if (wanted === null ? title === null : title === wanted) return title;
+    if (Date.now() > deadline) throw new Error(`落点校验失败：等的是「${wanted}」，会话头是「${title}」`);
+    await app.sleep(300);
+  }
+}
+
 /** 快照 / 还原标签名单与置顶序（关标签=取消固定，会改共享名单——用例开头快照、restore 写回）。 */
 async function snapshotTabs(ctx) {
   return ctx.page.evaluate(() => ({
@@ -225,8 +238,7 @@ export const req11Cases = [
       await app.sleep(700);
       await switchTo(ctx, A);
       await app.sleep(700);
-      const head1 = await app.sessionHeader();
-      expect(head1?.title).toBe(target);
+      await expectHeader(ctx, target);
       await expect(app.composer()).toHaveValue(mark1);
       // ② 新对话（LEAVE_NEW 哨兵：切回停在新对话页，不漂到 lastSession 旧会话）
       await app.click("新对话");
@@ -238,8 +250,7 @@ export const req11Cases = [
       await app.sleep(700);
       await switchTo(ctx, A);
       await app.sleep(700);
-      const head2 = await app.sessionHeader();
-      expect(head2).toBeNull();
+      await expectHeader(ctx, null);
       await expect(app.composer()).toHaveValue(mark2);
       // ③ 串字：B 新对话打字 → 切到 A（A 落新对话页——哨兵）→ 框空 → 接着打
       await switchTo(ctx, B);
@@ -252,8 +263,7 @@ export const req11Cases = [
       await app.sleep(900);
       // 框跟新键对齐：显示的是 A 自己的草稿（②留下的 mark2），B 的 mark3 不出现（串字消失）
       await expect(app.composer()).toHaveValue(mark2);
-      const headBleed = await app.sessionHeader();
-      expect(headBleed).toBeNull();
+      await expectHeader(ctx, null);
       await type(ctx, mark4);
       const drafts = await page.evaluate(async ([a, b]) => {
         const inv = (key) => window.__TAURI_INTERNALS__.invoke("composer_draft_get", { draftKey: key });
@@ -298,8 +308,7 @@ export const req11Cases = [
       await page.locator("[data-manage-back]").click();
       await expect(app.composer()).toBeVisible({ timeout: 10000 });
       await app.sleep(600);
-      const head5 = await app.sessionHeader();
-      expect(head5?.title).toBe(target);
+      await expectHeader(ctx, target);
       await expect(app.composer()).toHaveValue(mark5);
       // ② 新对话 → 指挥台往返
       await app.click("新对话");
@@ -311,8 +320,7 @@ export const req11Cases = [
       await page.locator('[data-workspace-entry="sessions"]').first().click();
       await expect(page.locator('[data-page="command-center"]')).toHaveCount(0, { timeout: 10000 });
       await app.sleep(600);
-      const head6 = await app.sessionHeader();
-      expect(head6).toBeNull();
+      await expectHeader(ctx, null);
       await expect(app.composer()).toHaveValue(mark6);
       // ③ 已有会话 → 指挥台往返
       await page.locator(".chat-sidebar button.flex-col.items-start").filter({ hasText: target }).first().click();
@@ -323,8 +331,7 @@ export const req11Cases = [
       await page.locator('[data-workspace-entry="sessions"]').first().click();
       await expect(page.locator('[data-page="command-center"]')).toHaveCount(0, { timeout: 10000 });
       await app.sleep(600);
-      const head7 = await app.sessionHeader();
-      expect(head7?.title).toBe(target);
+      await expectHeader(ctx, target);
       await expect(app.composer()).toHaveValue(mark7);
       return { 管理页往返: "落点+草稿对", 指挥台新对话: "落新对话页+草稿对", 指挥台已有会话: "落点+草稿对" };
     },
