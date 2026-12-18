@@ -208,7 +208,7 @@ async fn start_task_stores_the_task_settings_into_the_current_revision() {
 /// 后来改了审批档两份就不一样。前一步存进去的还是 snake_case，读的时候换算过来。
 #[tokio::test]
 async fn the_execution_settings_read_pins_the_started_snapshot() {
-    use crate::command_center::plan_revisions::{ExecutionSettings, ExecutionSettingsView};
+    use crate::command_center::plan_revisions::ExecutionSettings;
 
     let h = Harness::new();
     let task = h.create_gated(Tier::FullAuto).await;
