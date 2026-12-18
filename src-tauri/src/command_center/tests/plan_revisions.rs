@@ -189,15 +189,105 @@ async fn start_task_stores_the_task_settings_into_the_current_revision() {
     h.svc.start_task(&task.id).await.unwrap();
     let settings = settings_of(&h, &task.id).expect("点开始执行写了设置快照");
     let parsed: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    // 存进去的键名按 contract.md 的 ExecutionSettings（camelCase）；v0.10.2 需求15 第六步起改存
+    // 这个形状（前一步存的是 snake_case，读的时候换算，见下面那条用例）。
     assert_eq!(
-        parsed["executor_agent_id"].as_str(),
+        parsed["executorAgentId"].as_str(),
         Some(EXECUTOR),
         "开启任务时的那份设置"
     );
-    assert_eq!(parsed["auto_run"].as_bool(), Some(false));
+    assert_eq!(parsed["autoRun"].as_bool(), Some(false));
     assert_eq!(parsed["tier"].as_str(), Some("full_auto"));
-    assert_eq!(parsed["executor_mode"].as_str(), Some("unified"));
+    assert_eq!(parsed["executorMode"].as_str(), Some("unified"));
+    assert!(parsed.get("executor_agent_id").is_none(), "不走 snake_case");
     assert_eq!(task_revision(&h, &task.id), 1, "存设置不算新的一版");
+}
+
+/// 只读的「执行设置」面板要的数据（02 第 9 条，contract.md 补充）：`started` 是点「开始执行」
+/// 那一刻存进当前一版修订的快照（没点过 / 升级前就开始的 → null），`current` 是任务行上的现值；
+/// 后来改了审批档两份就不一样。前一步存进去的还是 snake_case，读的时候换算过来。
+#[tokio::test]
+async fn the_execution_settings_read_pins_the_started_snapshot() {
+    use crate::command_center::plan_revisions::{ExecutionSettings, ExecutionSettingsView};
+
+    let h = Harness::new();
+    let task = h.create_gated(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+
+    // 还没点「开始执行」：started 为 null；current 是任务行现值。
+    let view = h.svc.execution_settings(&task.id).unwrap();
+    assert_eq!(view.started, None, "还没点过开始执行");
+    assert_eq!(view.current.tier, Tier::FullAuto);
+    assert_eq!(view.current.executor_mode, ExecutorMode::Unified);
+    assert!(!view.current.auto_run, "没勾自动执行");
+    assert_eq!(
+        view.current.dispatcher_agent_id.as_deref(),
+        Some(DISPATCHER)
+    );
+
+    // 点了：存的那份和读出来的是同一份。
+    h.svc.start_task(&task.id).await.unwrap();
+    let stored = settings_of(&h, &task.id).expect("点开始执行写了设置快照");
+    let view = h.svc.execution_settings(&task.id).unwrap();
+    let started = view.started.expect("点了开始执行就有快照");
+    assert_eq!(
+        serde_json::from_str::<ExecutionSettings>(&stored).unwrap(),
+        started,
+        "存的和读的是同一份"
+    );
+
+    // 后来改了审批档：快照停在开启那一刻，current 是现值。
+    h.svc.set_tier(&task.id, Tier::ManualReview).unwrap();
+    let view = h.svc.execution_settings(&task.id).unwrap();
+    assert_eq!(view.started.as_ref().unwrap().tier, Tier::FullAuto);
+    assert_eq!(view.current.tier, Tier::ManualReview);
+
+    // 线上的形状：camelCase（contract.md 的补充）。
+    let wire = serde_json::to_value(&view).unwrap();
+    assert!(wire["started"].get("executorMode").is_some(), "camelCase");
+    assert!(
+        wire["started"].get("executor_mode").is_none(),
+        "不走 snake_case"
+    );
+    assert_eq!(wire["started"]["tier"], "full_auto");
+    assert_eq!(wire["current"]["executorMode"], "unified");
+    assert!(wire.get("current").is_some() && wire["current"].is_object());
+
+    // 升级前就开始的任务：修订里存的是前一步的旧形状（snake_case），读的时候换算过来。
+    let legacy = concat!(
+        r#"{"executor_mode":"per_step","executor_agent_id":"other-agent","#,
+        r#""executor_provider":null,"executor_model":null,"auto_run":true,"#,
+        r#""project_scope":["D:/work/alpha"],"tier":"smart_review","#,
+        r#""dispatcher_agent_id":"dispatcher-agent","dispatcher_provider":null,"#,
+        r#""dispatcher_model":null}"#
+    );
+    let conn = Connection::open(h.store.db_path()).unwrap();
+    conn.execute(
+        "UPDATE plan_revisions SET settings_json = ?2 WHERE task_id = ?1",
+        rusqlite::params![task.id, legacy],
+    )
+    .unwrap();
+    let view = h.svc.execution_settings(&task.id).unwrap();
+    let legacy = view.started.expect("旧形状也读得出来");
+    assert_eq!(
+        legacy.executor_mode,
+        ExecutorMode::PerStep,
+        "旧键名换算过来"
+    );
+    assert_eq!(legacy.executor_agent_id.as_deref(), Some("other-agent"));
+    assert_eq!(legacy.executor_provider, None);
+    assert!(legacy.auto_run);
+    assert_eq!(legacy.project_scope, vec![PROJECT_A.to_string()]);
+    assert_eq!(legacy.tier, Tier::SmartReview);
+    assert_eq!(legacy.dispatcher_agent_id.as_deref(), Some(DISPATCHER));
+
+    // 任务不在了：说人话。
+    assert!(h
+        .svc
+        .execution_settings("no-such-task")
+        .unwrap_err()
+        .contains("没有找到"));
 }
 
 /// 读接口（`command_center_plan_revisions` / `command_center_plan_revision_plan` 背后的

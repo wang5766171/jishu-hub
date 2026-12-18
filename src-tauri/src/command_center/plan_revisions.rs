@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::model::{Step, Task};
+use super::model::{ExecutorMode, Step, Task, Tier};
 
 /// 修订的来路（02 第 2 节）。跨端取值（contract.md）：initial / lead_replan / batch / append /
 /// insert / edit / move / remove / upgrade；人直接调整的几种（v0.10.2 需求15 第三步）在 `step_edits.rs`。
@@ -93,23 +93,78 @@ pub(crate) fn plan_snapshot_json(steps: &[Step]) -> String {
         .unwrap_or_else(|_| "{\"steps\":[]}".to_string())
 }
 
+/// 「执行设置」面板读的那一份（v0.10.2 需求15，02 第 9 条；contract.md 的「补充」，camelCase 上线）。
+/// `started` 是点「开始执行」那一刻存进当前一版修订 `settings_json` 的快照、`current` 是任务行
+/// 上的现值。读旧库存的快照时键名换算：地基那一步存的是 snake_case，每个字段都带旧键名的别名。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionSettings {
+    #[serde(alias = "executor_mode")]
+    pub executor_mode: ExecutorMode,
+    #[serde(default, alias = "executor_agent_id")]
+    pub executor_agent_id: Option<String>,
+    #[serde(default, alias = "executor_provider")]
+    pub executor_provider: Option<String>,
+    #[serde(default, alias = "executor_model")]
+    pub executor_model: Option<String>,
+    #[serde(default, alias = "auto_run")]
+    pub auto_run: bool,
+    #[serde(default, alias = "project_scope")]
+    pub project_scope: Vec<String>,
+    pub tier: Tier,
+    #[serde(default, alias = "dispatcher_agent_id")]
+    pub dispatcher_agent_id: Option<String>,
+    #[serde(default, alias = "dispatcher_provider")]
+    pub dispatcher_provider: Option<String>,
+    #[serde(default, alias = "dispatcher_model")]
+    pub dispatcher_model: Option<String>,
+}
+
+/// 必填的智能体号：空白按 `None` 上线（contract 里 `dispatcherAgentId: string | null`）。
+fn clean_or_none(value: &str) -> Option<String> {
+    let cleaned = value.trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_string())
+}
+
+impl ExecutionSettings {
+    /// 任务行上的现值。
+    pub fn of_task(task: &Task) -> ExecutionSettings {
+        ExecutionSettings {
+            executor_mode: task.executor_mode,
+            executor_agent_id: task.executor_agent_id.clone(),
+            executor_provider: task.executor_provider.clone(),
+            executor_model: task.executor_model.clone(),
+            auto_run: task.auto_run,
+            project_scope: task.project_scope.clone(),
+            tier: task.tier,
+            dispatcher_agent_id: clean_or_none(&task.dispatcher_agent_id),
+            dispatcher_provider: task.dispatcher_provider.clone(),
+            dispatcher_model: task.dispatcher_model.clone(),
+        }
+    }
+
+    /// 读存进修订里的那一份：新旧两种键名都认；读不出（形状对不上）→ `None`，回落到行上现值。
+    pub fn parse_stored(json: &str) -> Option<ExecutionSettings> {
+        serde_json::from_str(json).ok()
+    }
+}
+
+/// `command_center_execution_settings` 的返回（contract.md 的「补充」；camelCase 上线）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionSettingsView {
+    /// 点「开始执行」那一刻的快照；升级前就开始的任务、或还没点过 → `null`。
+    pub started: Option<ExecutionSettings>,
+    /// 任务行上的现值。
+    pub current: ExecutionSettings,
+}
+
 /// 点「开始执行」那一刻任务上的设置整份（02 第 9 条第 3 点）：执行者方式、默认执行者与模型、
-/// 自动执行、项目范围、分派者与模型、审批档（开启时的）。键名照 [`Task`] 的字段名（snake_case），
-/// 只读的「执行设置」面板读这一份；升级前就开始的任务没有这一份，回落到任务行上的现值。
+/// 自动执行、项目范围、分派者与模型、审批档（开启时的）。键名照 contract.md 的
+/// [`ExecutionSettings`]（camelCase）；只读的「执行设置」面板读这一份，升级前就开始的任务没有
+/// 这一份，回落到任务行上的现值。
 pub(crate) fn start_settings_json(task: &Task) -> String {
-    serde_json::to_string(&serde_json::json!({
-        "executor_mode": task.executor_mode.as_str(),
-        "executor_agent_id": task.executor_agent_id,
-        "executor_provider": task.executor_provider,
-        "executor_model": task.executor_model,
-        "auto_run": task.auto_run,
-        "project_scope": task.project_scope,
-        "dispatcher_agent_id": task.dispatcher_agent_id,
-        "dispatcher_provider": task.dispatcher_provider,
-        "dispatcher_model": task.dispatcher_model,
-        "tier": task.tier.as_str(),
-    }))
-    .unwrap_or_else(|_| "{}".to_string())
+    serde_json::to_string(&ExecutionSettings::of_task(task)).unwrap_or_else(|_| "{}".to_string())
 }
 
 /// 方案落地的事务里记一版（`store::write_plan_rows` 调用）：版本号取这个任务现有最新一版 + 1
@@ -179,6 +234,27 @@ impl super::store::Store {
                 })
             },
         )
+    }
+
+    /// 点「开始执行」那一刻存进**当前这一版**修订的那份设置（`settings_json`）；没点过
+    /// （升级前就开始的任务、或方案还没确认）→ `None`。读的时候新旧键名都认
+    /// （[`ExecutionSettings::parse_stored`]）。
+    pub fn started_execution_settings(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<ExecutionSettings>, String> {
+        let conn = self.connect()?;
+        // 外层 `Option` 是「这一版在不在」，里层是「settings_json 写没写」（方案落地不写）。
+        let stored: Option<Option<String>> = super::store::query_one(
+            &conn,
+            "SELECT r.settings_json FROM plan_revisions r              WHERE r.task_id = ?1              AND r.revision = (SELECT t.plan_revision FROM tasks t WHERE t.id = ?1)",
+            rusqlite::params![task_id],
+            |row| row.get(0),
+        )?;
+        Ok(stored
+            .flatten()
+            .as_deref()
+            .and_then(ExecutionSettings::parse_stored))
     }
 
     /// 某一版的完整方案；这个任务没有这一版 → `None`。

@@ -10,8 +10,8 @@ use tauri::AppHandle;
 use super::candidates::{candidates, UNUSABLE_NOT_INSTALLED};
 use super::{blocking, service, CommandCenterState};
 use crate::command_center::{
-    AnswerValue, CreateTaskRequest, ExecutorMode, KnownProject, PlanRevisionSummary,
-    PlanSnapshotStep, Task, TaskDetail, TaskListItem, Tier,
+    AnswerValue, CreateTaskRequest, ExecutionSettingsView, ExecutorMode, KnownProject,
+    PlanRevisionSummary, PlanSnapshotStep, Task, TaskDetail, TaskListItem, Tier,
 };
 
 /// 用户在处理面板里对「执行者询问」的答复（命令入参形状，见前端 `AnswerValue`）。
@@ -361,6 +361,18 @@ pub(crate) async fn command_center_plan_revision_plan(
 ) -> Result<Vec<PlanSnapshotStep>, String> {
     let service = service(&cc)?;
     blocking(move || service.plan_revision_plan(&task_id, revision)).await
+}
+
+/// 只读的「执行设置」面板（v0.10.2 需求15，02 第 9 条；contract.md 的「补充」）：
+/// `started` 是点「开始执行」那一刻的快照（升级前就开始的任务、或还没点过 → null），
+/// `current` 是任务行上的现值。要改审批档还在看板改（现状）。
+#[tauri::command]
+pub(crate) async fn command_center_execution_settings(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<ExecutionSettingsView, String> {
+    let service = service(&cc)?;
+    blocking(move || service.execution_settings(&task_id)).await
 }
 
 #[cfg(test)]

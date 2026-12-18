@@ -5,7 +5,9 @@
 
 use super::launcher::Role;
 use super::model::*;
-use super::plan_revisions::{PlanRevisionSummary, PlanSnapshotStep};
+use super::plan_revisions::{
+    ExecutionSettings, ExecutionSettingsView, PlanRevisionSummary, PlanSnapshotStep,
+};
 use super::service::CommandCenterService;
 
 impl CommandCenterService {
@@ -77,6 +79,18 @@ impl CommandCenterService {
     /// 一步和它所属的任务（只读）。命令层在给这一步换执行者 / 选模型之前，看它现在由谁执行。
     pub fn step_with_task(&self, step_id: &str) -> Result<(Step, Task), String> {
         self.store.get_step_with_task(step_id)
+    }
+
+    /// 只读的「执行设置」（v0.10.2 需求15，02 第 9 条；`command_center_execution_settings`
+    /// 背后的服务方法）：`started` 是点「开始执行」那一刻存进当前一版修订的快照，`current`
+    /// 是任务行上的现值。任务不在了报「没有找到这个任务」。
+    pub fn execution_settings(&self, task_id: &str) -> Result<ExecutionSettingsView, String> {
+        let task = self.store.get_task(task_id)?;
+        let started = self.store.started_execution_settings(task_id)?;
+        Ok(ExecutionSettingsView {
+            started,
+            current: ExecutionSettings::of_task(&task),
+        })
     }
 
     /// 分派者被请过哪几轮。界面上已经不单独读这份记录（人在常规会话页里直接看分派者的会话），

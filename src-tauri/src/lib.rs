@@ -829,6 +829,8 @@ pub fn run() {
             commands::command_center::command_center_remove_step,
             commands::command_center::command_center_hold_step,
             commands::command_center::command_center_release_step,
+            // v0.10.2 需求15（02 第 9 条）：只读的「执行设置」面板。
+            commands::command_center::command_center_execution_settings,
             // v0.10.1 需求6：跨智能体会话共享（聚合会话、切换智能体、某一步换执行者重做）。
             commands::session_handoff::session_handoff_lookup,
             commands::session_handoff::session_handoff_get,
