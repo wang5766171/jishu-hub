@@ -249,10 +249,22 @@ async fn with_automatic_retry_switched_off_running_steps_stay_interrupted() {
         .any(|e| e
             .text
             .contains("应用重启时步骤被中断，已有产出保留，可推进或重试")));
+    // 重启标下的「已打断」按「被系统中止」处理（v0.10.2 需求15 批次02）：全托管下两个步骤各请
+    // 主会话看一次（测试里它默认回「交给人」），步骤不动、还是「已打断」。
+    until(|| second.handle_sends().len() == 2).await;
+    second.settle().await;
+    for title in ["干活", "另一件"] {
+        assert_eq!(
+            second.step(&task.id, title).status,
+            StepStatus::Interrupted,
+            "{title}"
+        );
+    }
+    assert!(second.has_event("被系统中止后分派者看过，认为需要你来决定"));
 
     // 不自动续跑；人推进之后才继续。
     second.tick().await;
-    assert!(second.launcher.calls().is_empty());
+    assert!(second.executor_sends().is_empty());
     assert_eq!(
         second.step(&task.id, "干活").status,
         StepStatus::Interrupted
@@ -783,13 +795,16 @@ async fn start_runs_recovery_before_ticking() {
     let loop_handle = second.svc.clone().start();
     until(|| second.step(&task.id, "干活").status == StepStatus::Interrupted).await;
     assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
+    // 恢复按「被系统中止」处理（v0.10.2 需求15 批次02）：全托管下先请主会话看一次（默认回「交给人」）。
+    until(|| second.handle_sends().len() == 1).await;
+    second.settle().await;
     // 巡检循环在跑：推进这一步后，它会在下一轮被领取。
     second
         .svc
         .advance_step(&second.step(&task.id, "干活").id, "接着做")
         .await
         .unwrap();
-    assert_eq!(second.launcher.calls().len(), 1, "推进本身立刻发出");
+    assert_eq!(second.executor_sends().len(), 1, "推进本身立刻发出");
     loop_handle.abort();
 }
 

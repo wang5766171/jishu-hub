@@ -100,6 +100,8 @@ pub(crate) struct TurnOutcome {
     pub errors: Vec<String>,
     /// 是引擎自己要求中止的（人打断 / 跳过 / 取消，或新方案不再保留这一步）。
     pub abort_requested: bool,
+    /// 引擎没有要求、回合却以中止收场时的来路标记（人停的 / 系统停的，见 [`super::launcher::AbortSource`]）。
+    pub external_abort: Option<super::launcher::ExternalAbort>,
     /// 本轮里执行者经 `jishu_step_result` 工具上报的结果（[`StepToolResult`]）；没有（其它智能体、
     /// 或工具没调成）就是 `None`，收场按回复文字里的明文标记（兜底解析一直保留）。
     pub step_result: Option<StepToolResult>,
@@ -578,6 +580,23 @@ impl CommandCenterService {
         agent_id: &str,
         message: String,
     ) -> Result<(), String> {
+        // 重派撞车（02 的 16.2 第 3 点）：这个步骤会话在册的上一轮还活着（重排 / 重试来得太快，它的收场
+        // 还没到）就不重发、也不中止它——照现状等它收场；这一次派发跳过，时间线上写明。不然新话一进去，
+        // 运行时会中止旧的那一轮，那个收场会被记到新一轮头上（12-18 11:27 那一次就是这么挂了八个半小时）。
+        if self.step_turn_alive(&step.id) {
+            let now = self.now();
+            let skipped = step_event(
+                step,
+                "step_dispatch_skipped",
+                format!(
+                    "{}的新一轮先没有发：上一轮还没停下来。等它收场后再推进或重试",
+                    step.label()
+                ),
+                now,
+            );
+            let _ = self.push_event(skipped).await;
+            return Ok(());
+        }
         let known = resumable_session(step).map(str::to_string);
         // 新会话的键：换执行者重做的那一步沿用交接时预先分配的那个（v0.10.1 需求6，`handoff.rs`）——
         // 发送入口认的是它，才会在这一轮的指令后面附上前一位执行者的记录；其余照旧现生成。
@@ -883,17 +902,73 @@ impl CommandCenterService {
                 let now = self.now();
                 // 引擎自己要的中止（人打断 / 跳过 / 取消，或新方案不再保留这一步）
                 // 由发起方写时间线，这里不重复。
-                let event = (!outcome.abort_requested).then(|| {
-                    step_event(
-                        &step,
-                        "step_interrupted",
-                        format!("{}被中止，已有产出保留，可推进或重试", step.label()),
-                        now,
-                    )
-                });
-                let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
-                if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), event).await {
-                    self.untrack_step(&step.id);
+                if outcome.abort_requested {
+                    let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                    if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), None).await {
+                        self.untrack_step(&step.id);
+                    }
+                    return;
+                }
+                // 引擎没有要求、回合却以中止收场：分清是谁停的（02 的 16.2 第 3 点）。没打到标记的
+                // （标记丢了、或又冒出一条新的来路）按系统停的对待——按人停的对待会让它悄悄挂着没人管。
+                let abort = outcome
+                    .external_abort
+                    .unwrap_or(super::launcher::ExternalAbort {
+                        by: super::launcher::AbortSource::System,
+                        reason: "原因没有报上来".to_string(),
+                        resent: false,
+                    });
+                match abort.by {
+                    super::launcher::AbortSource::User => {
+                        // 人停的：写明是人在会话里点的停止，停给人，不请主会话。
+                        let event = step_event(
+                            &step,
+                            "step_interrupted",
+                            format!(
+                                "已打断{}（你在会话里点了停止），已有产出保留，可推进或重试",
+                                step.label()
+                            ),
+                            now,
+                        );
+                        let next =
+                            settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                        if let Ok((true, _)) =
+                            self.commit_step(&next, lease.as_deref(), Some(event)).await
+                        {
+                            self.untrack_step(&step.id);
+                        }
+                    }
+                    super::launcher::AbortSource::System => {
+                        // 系统停的（运行时自愈 / 重派撞车 / 应用重启不自动重试）：全托管、智能审核
+                        // 请主会话处置（02 的 16.1）；人工审核停给人（带注意标记，任务进「需要你处理」）。
+                        let event = step_event(
+                            &step,
+                            "step_interrupted",
+                            format!(
+                                "{}被系统中止：{}，已有产出保留，可推进或重试",
+                                step.label(),
+                                abort.reason
+                            ),
+                            now,
+                        );
+                        let next =
+                            settled_step(&step, StepStatus::Interrupted, Attention::Blocked, now);
+                        let step_id = step.id.clone();
+                        let asked = task.tier != Tier::ManualReview;
+                        if let Ok((true, _)) =
+                            self.commit_step(&next, lease.as_deref(), Some(event)).await
+                        {
+                            self.untrack_step(&step.id);
+                            if asked {
+                                self.spawn_handle(
+                                    &step_id,
+                                    HandleTrigger::Interrupted {
+                                        reason: truncate_chars(&abort.reason, 800),
+                                    },
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }

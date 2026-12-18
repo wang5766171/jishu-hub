@@ -60,6 +60,10 @@ pub(crate) enum HandleTrigger {
         dep_title: String,
         happened: &'static str,
     },
+    /// 回合被系统中止（v0.10.2 需求15 批次02，02 的 16.1：运行时自愈 / 重派撞车 / 应用重启不自动重试）。
+    /// 不是人停的——人停的不请分派者，直接停给人。上游被系统中止时问的就是上游本身，提示词里
+    /// 会写明还等着它的下游步骤。
+    Interrupted { reason: String },
 }
 
 impl HandleTrigger {
@@ -83,6 +87,7 @@ impl HandleTrigger {
             HandleTrigger::DepsBlocked { .. } => {
                 step.status == StepStatus::Queued && step.attention == Attention::Blocked
             }
+            HandleTrigger::Interrupted { .. } => step.status == StepStatus::Interrupted,
         }
     }
 
@@ -93,6 +98,7 @@ impl HandleTrigger {
             HandleTrigger::Blocked { .. } => "受阻后",
             HandleTrigger::Failed { .. } => "失败后",
             HandleTrigger::DepsBlocked { .. } => "无法开始后",
+            HandleTrigger::Interrupted { .. } => "被系统中止后",
         }
     }
 
@@ -112,6 +118,11 @@ impl HandleTrigger {
                 HandleAction::Escalate,
             ],
             HandleTrigger::Blocked { .. } | HandleTrigger::Failed { .. } => &[
+                HandleAction::Instruct,
+                HandleAction::Replan,
+                HandleAction::Escalate,
+            ],
+            HandleTrigger::Interrupted { .. } => &[
                 HandleAction::Instruct,
                 HandleAction::Replan,
                 HandleAction::Escalate,
@@ -277,6 +288,9 @@ pub(crate) fn handle_prompt(
                 ),
             }
         }
+        HandleTrigger::Interrupted { reason } => {
+            (String::new(), truncate_chars(reason, 800), String::new())
+        }
         _ => (String::new(), String::new(), String::new()),
     };
     let (dep_title, happened) = match trigger {
@@ -337,6 +351,10 @@ pub(crate) fn handle_prompt(
             (
                 "deps_blocked",
                 matches!(trigger, HandleTrigger::DepsBlocked { .. }),
+            ),
+            (
+                "interrupted",
+                matches!(trigger, HandleTrigger::Interrupted { .. }),
             ),
             ("no_progress", is_stuck && recent_progress.is_empty()),
             ("has_progress", is_stuck && !recent_progress.is_empty()),

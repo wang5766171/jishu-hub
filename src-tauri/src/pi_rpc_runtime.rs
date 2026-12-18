@@ -1062,6 +1062,15 @@ async fn pi_rpc_connection_loop(
                                     &mut pending_interaction_ids,
                                 )
                                 .await;
+                                // v0.10.2 需求15 批次02：这一轮是运行时自己停的（不是用户、也不是
+                                // 引擎要求的中止）——先给指挥台打「系统停的」标记，再补回合结束；
+                                // 标记事件由事件门摘下，不发往界面。
+                                buf.push(NormalizedEvent::RuntimeTurnAbort {
+                                    reason: "发新话时上一轮还没停下来，系统先把旧的一轮停掉了"
+                                        .to_string(),
+                                    resent: true,
+                                });
+                                flush_buf(&emit, &session_id, &mut buf);
                                 pending_turn_complete = Some(NormalizedEvent::TurnComplete {
                                     reason: TurnEndReason::Aborted,
                                     usage: None,
@@ -1659,6 +1668,13 @@ async fn pi_rpc_connection_loop(
                                                 buf.push(NormalizedEvent::Error {
                                                     message: "智能体仍在执行上一任务（状态失同步），已自动取消滞留回合——请重新发送这条消息。".to_string(),
                                                     recoverable: true,
+                                                });
+                                                // v0.10.2 需求15 批次02：同上——运行时自己停的，
+                                                // 给指挥台打「系统停的」标记（事件门摘下，不发界面）。
+                                                buf.push(NormalizedEvent::RuntimeTurnAbort {
+                                                    reason: "智能体仍在执行上一任务，系统把滞留的那一轮停掉了"
+                                                        .to_string(),
+                                                    resent: false,
                                                 });
                                                 buf.push(NormalizedEvent::TurnComplete {
                                                     reason: TurnEndReason::Aborted,

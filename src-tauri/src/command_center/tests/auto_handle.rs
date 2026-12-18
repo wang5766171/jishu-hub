@@ -771,7 +771,7 @@ async fn a_pending_interrupt_never_fires_after_the_user_handled_the_step() {
     until(|| h.has_event("打断这一轮并让它继续")).await;
     h.settle().await;
 
-    // 人打断了这一步：步骤转「已打断」。
+    // 人打断了这一步：步骤转「已打断」（中止送出去了，那一轮的收场晚一点才到，引擎不再管它）。
     h.svc.interrupt_step(&step.id).await.unwrap();
     assert_eq!(step_of(&h, &task).status, StepStatus::Interrupted);
     // 人重试：新租约、新的一轮。
@@ -782,6 +782,7 @@ async fn a_pending_interrupt_never_fires_after_the_user_handled_the_step() {
     until(|| h.executor_sends().len() == 2).await;
     let before = h.executor_sends().len();
     // 新这一轮被人在会话页里停掉：以中止收场，步骤此刻还在运行中。
+    h.svc.note_user_abort(&key);
     h.push(
         &key,
         vec![TapEvent::TurnComplete {
@@ -795,7 +796,7 @@ async fn a_pending_interrupt_never_fires_after_the_user_handled_the_step() {
         StepStatus::Interrupted,
         "人停掉的这一轮照常按「已打断」处理"
     );
-    until(|| h.has_event("被中止，已有产出保留，可推进或重试")).await;
+    until(|| h.has_event("（你在会话里点了停止），已有产出保留")).await;
     assert_eq!(h.executor_sends().len(), before, "没有另起一轮");
     assert!(
         !h.executor_sends()

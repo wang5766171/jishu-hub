@@ -771,6 +771,8 @@ async fn interrupt_still_lands_when_the_runtime_cannot_be_notified() {
 async fn abort_from_outside_marks_the_step_interrupted() {
     let h = Harness::new();
     let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 人在步骤的会话页里点了停止：`abort_chat` 会先打「人停的」标记再发取消（v0.10.2 需求15 批次02）。
+    h.svc.note_user_abort(&key);
     h.push(
         &key,
         vec![
@@ -783,8 +785,10 @@ async fn abort_from_outside_marks_the_step_interrupted() {
     h.tick().await;
     let step = h.step(&task.id, "干活");
     assert_eq!(step.status, StepStatus::Interrupted);
-    assert!(h.has_event("步骤 1「干活」被中止，已有产出保留，可推进或重试"));
+    assert_eq!(step.attention, Attention::None, "人停的不标注意");
+    assert!(h.has_event("已打断步骤 1「干活」（你在会话里点了停止），已有产出保留，可推进或重试"));
     assert!(h.launcher.aborts().is_empty(), "引擎自己没有发起中止");
+    assert!(h.handle_sends().is_empty(), "人停的不请主会话处置");
 }
 
 #[tokio::test]

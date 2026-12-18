@@ -22,11 +22,13 @@ use super::model::*;
 use super::store::Store;
 
 /// 启动恢复的落库部分。`auto_retry`：执行中的步骤是重新排队（真）还是标「已打断」（假）。
+/// 返回（重新排队的步骤 id，标了「已打断」的步骤 id）——后者给引擎按「被系统中止」处置
+/// （v0.10.2 需求15 批次02：全托管、智能审核请主会话看一次，人工审核停给人）。
 pub(super) fn recover_in_store(
     store: &Store,
     now: i64,
     auto_retry: bool,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Vec<String>), String> {
     let running = store.list_all_nonterminal_steps()?;
     // 方案还没被人确认的任务（R1）：巡检不推进它的步骤，重新排队的步骤要等人确认了方案才会执行。
     // 看任务上记的「方案确认过没有」，不只看状态：方案没确认过、正在调整方案的（状态是「分派中」）也算。
@@ -38,6 +40,7 @@ pub(super) fn recover_in_store(
         .collect();
     let mut events: Vec<NewEvent> = Vec::new();
     let mut requeued: Vec<String> = Vec::new();
+    let mut interrupted: Vec<String> = Vec::new();
     // 重新排队、但要等方案确认后才执行的步骤（它们名下的请求作废时另有说法）。
     let mut waiting: Vec<String> = Vec::new();
     for mut step in running
@@ -97,6 +100,7 @@ pub(super) fn recover_in_store(
             step.status = StepStatus::Interrupted;
             step.attention = Attention::Blocked;
             step.error = Some("应用重启时步骤被中断".to_string());
+            interrupted.push(step.id.clone());
             events.push(NewEvent::new(
                 &step.task_id,
                 Some(&step.id),
@@ -210,5 +214,5 @@ pub(super) fn recover_in_store(
     for ev in &events {
         store.add_event(ev)?;
     }
-    Ok(requeued)
+    Ok((requeued, interrupted))
 }

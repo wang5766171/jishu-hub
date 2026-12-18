@@ -820,6 +820,12 @@ pub struct AbortChatOutcome {
 
 #[tauri::command]
 pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatOutcome, String> {
+    // 这条会话要是某个任务步骤的会话，先告诉指挥台「这是人停的」（v0.10.2 需求15 批次02）：
+    // 不打这个标记，这一轮以中止收场时引擎分不清是谁停的，会把人停的记成「被外人中止」。
+    // 只改内存、立刻返回；不是步骤会话（普通会话、主智能体会话）就是无事发生。
+    if let Some(cc) = crate::commands::command_center::service_of(&app) {
+        cc.note_user_abort(&session_id);
+    }
     let chat_state = app.state::<Mutex<ChatState>>();
     let process = {
         let s = chat_state

@@ -830,6 +830,28 @@ fn lock_remembered_model(memo: Memo, pending_key: &str, native_id: &str) {
 /// 内存、不做 IO、不阻塞、不 panic（起名那一步丢给阻塞线程池）。
 pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) -> EventGate {
     Arc::new(move |events: &[NormalizedEvent], session_key: &str| {
+        // v0.10.2 需求15 批次02：运行时自己中止了滞留的一轮——先把「系统停的」标记打上（只改内存，
+        // 在册的步骤回合才记得上），这个事件只给门上的消费者看，摘下不发往界面。标记必须先于
+        // 同一批里的回合结束送到，收场才分得清是谁停的。
+        let events: std::borrow::Cow<'_, [NormalizedEvent]> = if events
+            .iter()
+            .any(|event| matches!(event, NormalizedEvent::RuntimeTurnAbort { .. }))
+        {
+            for event in events.iter() {
+                if let NormalizedEvent::RuntimeTurnAbort { reason, resent } = event {
+                    svc.note_runtime_abort(session_key, reason, *resent);
+                }
+            }
+            std::borrow::Cow::Owned(
+                events
+                    .iter()
+                    .filter(|event| !matches!(event, NormalizedEvent::RuntimeTurnAbort { .. }))
+                    .cloned()
+                    .collect(),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(events)
+        };
         // 不在册的会话（用户自己的会话）：零成本放行。
         if !svc.is_tracked(session_key) {
             // v0.10.0 公司实测反馈第 9 条：不在册的会话上出现了新的用户消息。它可能是
@@ -841,7 +863,7 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
             {
                 svc.note_user_message(session_key);
             }
-            return events.to_vec();
+            return events.into_owned();
         }
         let taps: Vec<TapEvent> = events
             .iter()
@@ -909,7 +931,7 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
         if let Some(event) = announcement {
             out.insert(0, event);
         }
-        for event in events {
+        for event in events.iter() {
             match event {
                 // 新会话首次解析：之前用的临时键，现在有了真实会话号。
                 NormalizedEvent::SessionResolved { session_id }
@@ -1053,6 +1075,68 @@ mod tests {
 
     fn kinds(events: &[NormalizedEvent]) -> Vec<&'static str> {
         events.iter().map(NormalizedEvent::event_type).collect()
+    }
+
+    /// 运行时自己停掉一轮时发的标记事件只给门上的指挥台看：门把它摘下、不发往界面——
+    /// 普通会话（不在册）也一样，前端的事件管线不该见到它（v0.10.2 需求15 批次02）。
+    #[test]
+    fn the_gate_consumes_runtime_abort_markers() {
+        struct PlainLauncher;
+        impl TurnLauncher for PlainLauncher {
+            fn send(&self, _req: SendRequest) -> BoxFut<SendResult> {
+                Box::pin(async {
+                    Ok(SendResult {
+                        session_key: String::new(),
+                    })
+                })
+            }
+            fn set_launch_thinking_level(&self, _pending_key: &str, _level: Option<&str>) {}
+            fn steer(&self, _session_key: String, _message: String) -> BoxFut<()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn abort(&self, _session_key: String) -> BoxFut<()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn resolve_approval(
+                &self,
+                _session_key: String,
+                _request_key: String,
+                _approved: bool,
+            ) -> BoxFut<()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn resolve_interaction(
+                &self,
+                _session_key: String,
+                _request_key: String,
+                _value: InteractionValue,
+            ) -> BoxFut<()> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("command-center.db")).unwrap();
+        let svc = CommandCenterService::new(
+            store,
+            Arc::new(PlainLauncher),
+            Arc::new(|_event: &TaskEvent| {}),
+            Arc::new(|_task_id: &str| {}),
+            dir.path().to_path_buf(),
+        );
+        let gate = command_center_gate(svc.clone(), Memo::default());
+        let batch = vec![
+            NormalizedEvent::RuntimeTurnAbort {
+                reason: "智能体仍在执行上一任务，系统把滞留的那一轮停掉了".to_string(),
+                resent: false,
+            },
+            text("还在跑"),
+            NormalizedEvent::TurnComplete {
+                reason: TurnEndReason::Aborted,
+                usage: None,
+            },
+        ];
+        let passed = gate(&batch, "user-session");
+        assert_eq!(kinds(&passed), ["text_delta", "turn_complete"]);
     }
 
     /// 反复让出执行权直到条件成立；超时判失败而不是永远挂着。

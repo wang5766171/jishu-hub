@@ -169,6 +169,9 @@ pub(super) struct TurnTracker {
     pub end: Option<TurnEnd>,
     /// 是引擎自己要求中止的（人打断 / 跳过 / 取消，或新方案不再保留这一步）。
     pub abort_requested: bool,
+    /// 这一轮的外部中止是谁发起的（[`AbortSource`]）：引擎没有要求、回合却以中止收场时，
+    /// 靠它分清是人停的还是系统停的。收场时随 [`super::engine::TurnOutcome`] 交给引擎。
+    pub external_abort: Option<ExternalAbort>,
     /// 本轮里模型有没有说过话或调过工具。
     pub had_output: bool,
     /// 回合结束已被引擎取走处理。
@@ -184,6 +187,29 @@ pub(super) struct TurnTracker {
 /// 「最近进展」保留几条。
 pub(super) const MAX_PROGRESS_SNIPPETS: usize = 3;
 
+/// 一轮的外部中止是谁发起的（v0.10.2 需求15 批次02，02 的 16.2 第 3 点）。引擎自己要求的中止
+/// （人点打断 / 跳过 / 取消、处置的「打断并继续」、新方案不再保留这一步）走 [`TurnTracker::abort_requested`]，
+/// 由发起方写时间线，不用这个标记；这个标记只给**引擎没有要求、回合却以中止收场**的那几种分清来路：
+/// 人在步骤会话里点了停止（`chat.rs` 的 `abort_chat` 打的），和运行时自己停掉滞留的一轮
+/// （`pi_rpc_runtime` 的两处自愈，经事件门打的）。只活在内存里，不落库。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AbortSource {
+    /// 人停的：步骤会话页里的停止按钮。
+    User,
+    /// 系统停的：运行时自愈的中止、重派撞车的中止。
+    System,
+}
+
+/// 一次外部中止的标记：谁发起的、一句原因（写进时间线和「停下的说明」）。`resent`：系统停的、
+/// 而且刚发的那句话由运行时缓冲、旧一轮收场后会重发（Prompting 态撞车）——这一份「中止」是
+/// 没人再追踪的旧一轮的**幽灵收场**（[`Tracked::absorb_turn`] 会把它吞掉），不能当成新一轮的结局。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExternalAbort {
+    pub by: AbortSource,
+    pub reason: String,
+    pub resent: bool,
+}
+
 impl TurnTracker {
     pub(super) fn fresh(now: i64) -> TurnTracker {
         TurnTracker {
@@ -194,6 +220,7 @@ impl TurnTracker {
             error_flags: Vec::new(),
             end: None,
             abort_requested: false,
+            external_abort: None,
             had_output: false,
             end_handled: false,
             events_seen: 0,
@@ -356,6 +383,27 @@ impl Tracked {
 
     /// 把一个**非请求**事件记进这一轮的追踪。事件本身总是继续放行给界面。
     pub(super) fn absorb_turn(&mut self, ev: &TapEvent, now: i64) -> TurnSignal {
+        // 幽灵收场（v0.10.2 需求15 批次02）：执行者会话上，旧一轮被运行时停掉、刚发的那句话缓冲着
+        // 等重发（`resent` 标记）——这份「中止」属于没人再追踪的旧一轮，而新一轮一句话都还没说
+        // （没收到过任何事件）。吞掉它（这一轮照旧等重发的那句），不然新一轮会被记成「被系统中止」。
+        if self.role == Role::Executor
+            && matches!(
+                ev,
+                TapEvent::TurnComplete {
+                    end: TurnEnd::Aborted
+                }
+            )
+            && self.turn.events_seen == 0
+            && !self.turn.had_output
+            && self
+                .turn
+                .external_abort
+                .as_ref()
+                .is_some_and(|abort| abort.resent)
+        {
+            self.turn.external_abort = None;
+            return TurnSignal::None;
+        }
         let turn = &mut self.turn;
         turn.events_seen += 1;
         let show_progress = self.role == Role::Executor;

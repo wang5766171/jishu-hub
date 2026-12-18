@@ -779,6 +779,21 @@ impl CommandCenterService {
             .map(|(k, _)| k.clone())
     }
 
+    /// 这个步骤在册的回合是不是还活着（已经出过声、又没收场）。重派撞车的守卫用（`engine.rs` 的
+    /// `launch_turn`）：活着就不往同一个会话发新一轮——发了，运行时会中止旧的那一轮，它的收场会被
+    /// 记到新一轮头上。还没出过声的不算活着：那一轮没攒下任何东西，运行时会按既有规矩作废它、把
+    /// 新的话缓冲重发（幽灵收场由追踪吞掉），照发不误——不然「打断后马上重试」会被永远挡住。
+    pub(super) fn step_turn_alive(&self, step_id: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.sessions.values().any(|t| {
+            t.role == Role::Executor
+                && t.step_id.as_deref() == Some(step_id)
+                && t.turn.active
+                && t.turn.end.is_none()
+                && t.turn_has_started()
+        })
+    }
+
     /// 标记「是引擎要中止的」，这样随后到来的中止不会被当成意外。
     pub(super) fn mark_abort_requested(&self, key: &str) {
         let mut rt = self.lock_rt();
@@ -786,6 +801,43 @@ impl CommandCenterService {
             if let Some(tracked) = rt.sessions.get_mut(&canonical) {
                 tracked.turn.abort_requested = true;
             }
+        }
+    }
+
+    /// 人在某个**步骤会话**里点了停止（`chat.rs` 的 `abort_chat`）：对在册的步骤回合先打「人停的」标记
+    /// 再发取消——不然这一轮以中止收场时引擎分不清是谁停的，会把人停的当成被外人中止
+    /// （v0.10.2 需求15 批次02，02 的 16.2 第 3 点）。别的会话（主会话、普通会话）没有步骤回合，什么都不做。
+    pub fn note_user_abort(&self, session_key: &str) {
+        let mut rt = self.lock_rt();
+        let Some(canonical) = rt.canonical_key(session_key) else {
+            return;
+        };
+        if let Some(tracked) = rt.sessions.get_mut(&canonical) {
+            if tracked.role == Role::Executor && tracked.step_id.is_some() {
+                tracked.turn.external_abort = Some(super::launcher::ExternalAbort {
+                    by: super::launcher::AbortSource::User,
+                    reason: "你在会话里点了停止".to_string(),
+                    resent: false,
+                });
+            }
+        }
+    }
+
+    /// 运行时自己中止了滞留的一轮（`pi_rpc_runtime` 的两处自愈：Prompting 态收到新提示词、
+    /// 「already processing」状态失同步），事件门看到标记事件时调用（只改内存）。在册的步骤回合
+    /// 记下「这是系统做的」，收场时引擎按系统中止处理；`resent` 为真时这份收场多半是旧一轮的
+    /// 幽灵（刚发的那句话缓冲着重发），由 [`super::launcher::Tracked::absorb_turn`] 吞掉。
+    pub fn note_runtime_abort(&self, session_key: &str, reason: &str, resent: bool) {
+        let mut rt = self.lock_rt();
+        let Some(canonical) = rt.canonical_key(session_key) else {
+            return;
+        };
+        if let Some(tracked) = rt.sessions.get_mut(&canonical) {
+            tracked.turn.external_abort = Some(super::launcher::ExternalAbort {
+                by: super::launcher::AbortSource::System,
+                reason: reason.to_string(),
+                resent,
+            });
         }
     }
 
@@ -972,6 +1024,7 @@ impl CommandCenterService {
                     had_output: turn.had_output,
                     errors: turn.error_flags.clone(),
                     abort_requested: turn.abort_requested,
+                    external_abort: turn.external_abort.clone(),
                     step_result: tracked.step_result_tool.clone(),
                 }),
                 _ => None,
@@ -1078,15 +1131,31 @@ impl CommandCenterService {
     /// - 停在「分派中」的任务：已有步骤的按步骤重算状态，没有步骤的转「需要处理」，等人重新分派；
     /// - 停在「方案待确认」的任务不动它的任务状态：它的步骤照上面处理，重新排队的要等人确认方案之后
     ///   才会执行（巡检不推进这种任务的步骤，R1）。
-    pub async fn recover(&self) -> Result<(), String> {
+    pub async fn recover(self: &std::sync::Arc<Self>) -> Result<(), String> {
         let now = self.now();
         let auto_retry = self.settings().auto_retry_after_restart;
-        let requeued = self
+        let (requeued, interrupted) = self
             .db(move |s| recover_in_store(s, now, auto_retry))
             .await?;
         {
             let mut rt = self.lock_rt();
             rt.restart_retries.extend(requeued);
+        }
+        // 应用重启后没有自动重试的「已打断」按「被系统中止」处理（v0.10.2 需求15 批次02，02 的 16.1）：
+        // 全托管、智能审核请主会话看一次；人工审核停给人（恢复时已标注意，任务在「需要你处理」里）。
+        for step_id in interrupted {
+            let wanted = step_id.clone();
+            let Ok((_step, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
+                continue;
+            };
+            if task.tier != Tier::ManualReview {
+                self.spawn_handle(
+                    &step_id,
+                    super::handle::HandleTrigger::Interrupted {
+                        reason: "应用重启时步骤被中断，没有自动重试".to_string(),
+                    },
+                );
+            }
         }
         Ok(())
     }
