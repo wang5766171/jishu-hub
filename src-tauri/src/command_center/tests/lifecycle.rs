@@ -1505,3 +1505,71 @@ async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again()
     );
     assert_eq!(second.executor_sends().len(), 1);
 }
+
+/// v0.10.2 需求15（02 第 7 节）：重出方案的输出允许没改的步骤只写 `{"id": "s1"}`——解析时按
+/// 当前方案展开再去合并，落地后和写全了没差别：没改的行一个字段都不动（id、编号、点过的
+/// 执行者都在），改了的原地更新。
+#[tokio::test]
+async fn a_replan_can_leave_unchanged_steps_as_bare_ids() {
+    let h = Harness::new();
+    let mut req = request(Tier::FullAuto);
+    req.executor_mode = ExecutorMode::PerStep;
+    req.auto_run = false;
+    let task = h.create_with(req).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &[]),
+        ]),
+    )
+    .await;
+    // 你给第 2 步点过执行者：简写展开出来还得是它。
+    let s2 = h.step(&task.id, "写测试");
+    h.svc
+        .set_step_agent(&s2.id, Some("other-agent"), None)
+        .await
+        .unwrap();
+    let before = h.steps(&task.id);
+    let old = |title: &str| before.iter().find(|s| s.title == title).cloned().unwrap();
+
+    // 新方案：s1、s2 只写 id（原样保留），s3 改内容写全。
+    let replan = spawn_replan(&h, &task.id, "文档改成部署说明");
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(
+        2,
+        &format!(
+            r#"{{"title": "登录", "steps": [
+                {{"id": "s1"}},
+                {{"id": "s2"}},
+                {{"id": "s3", "title": "部署说明", "instruction": "照说明写", "project": "{PROJECT_B}", "depends_on": []}}
+            ]}}"#
+        ),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+
+    let after = h.steps(&task.id);
+    assert_eq!(after.len(), 3);
+    let get = |title: &str| after.iter().find(|s| s.title == title).cloned().unwrap();
+    // 简写展开成的完整一步和原来的行一模一样：不被重写。
+    assert_eq!(get("写接口"), old("写接口"), "s1 原样：行不动");
+    let kept = get("写测试");
+    assert_eq!(kept.id, old("写测试").id);
+    assert_eq!(
+        kept.agent_id.as_deref(),
+        Some("other-agent"),
+        "展开带着点过的执行者"
+    );
+    assert_eq!(
+        kept.depends_on,
+        old("写测试").depends_on,
+        "展开带着原来的依赖"
+    );
+    assert_eq!(kept.updated_at, old("写测试").updated_at, "没改的行不重写");
+    // 改了的照旧原地更新。
+    let doc = get("部署说明");
+    assert_eq!(doc.id, old("写文档").id, "改写的步骤还是原来那一行");
+    assert_eq!(doc.title, "部署说明");
+}

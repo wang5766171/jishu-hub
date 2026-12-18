@@ -1657,8 +1657,9 @@ impl CommandCenterService {
             });
             // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里要带上考卷上的那几样。
             let context = s.load_task_context(&task.id)?;
+            let used: Vec<String> = steps.iter().map(|s| s.project_path.clone()).collect();
             let plan_materials =
-                crate::command_center::talk::PlanMaterials::of_task(&task, &context);
+                crate::command_center::talk::PlanMaterials::of_task(&task, &context, &used);
             Ok(Some((
                 task.id.clone(),
                 crate::command_center::talk::talk_context_block_with(

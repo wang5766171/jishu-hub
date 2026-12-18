@@ -15,14 +15,32 @@ use super::executor_mode::runs_automatically;
 use super::launcher::{AskTurn, DISPATCH_BUSY_ERR, DISPATCH_STOPPED_ERR, DISPATCH_TIMEOUT_ERR};
 use super::model::*;
 use super::plan_build::{
-    allocate_step_id, plan_summary, replan_landing, steps_from_plan, ReplanLanding,
+    allocate_step_id, expand_kept_steps, plan_summary, replan_landing, steps_from_plan,
+    ReplanLanding,
 };
 use super::prompts::PlannedStep;
+use super::reply_parse;
 use super::step_agent::agent_name_with;
 use super::{batch, confirm, prompts, talk, CommandCenterService};
 
 /// 出方案最多请分派者 3 次。
 pub(crate) const MAX_PLAN_TRIES: u32 = 3;
+
+/// 解析分派者交的方案，重出方案的那一种把简写展开（v0.10.2 需求15，02 第 7 节）：只写了 id 的
+/// 步骤按当前方案补成完整的一步，校验、登记、记录用的都是展开后的。初次出方案和安排下一批没有
+/// 「当前方案」，简写了也不展开（校验会以「要给这一步写个标题」拦下）。
+fn parse_replan_output(
+    text: &str,
+    job: &DispatchJob,
+    current: &[Step],
+    task_id: &str,
+) -> Option<reply_parse::PlanDoc> {
+    let mut doc = prompts::parse_plan(text)?;
+    if matches!(job, DispatchJob::Replan(_)) {
+        expand_kept_steps(&mut doc, current, task_id);
+    }
+    Some(doc)
+}
 
 impl CommandCenterService {
     /// 请分派者出方案并落地。三种来路（[`DispatchJob`]）共用同一个重试循环：方案无效时
@@ -66,6 +84,15 @@ impl CommandCenterService {
         let mut projects: Vec<KnownProject> = listed.clone();
         // 任务限定了项目范围：清单是封闭的，清单外的目录不自动登记。
         let projects_locked = !task.project_scope.is_empty();
+        // 没限定范围：考卷里的清单设上限（v0.10.2 需求15，02 第 7 节）——这个任务已经用到的
+        // + 最近用过的 30 个（`listed` 建任务那一刻就按最近活跃排）。校验照旧对全量清单做，
+        // 只是考卷上不列，末尾说一句「另有 M 个没有列出」。
+        let (exam_projects, projects_omitted) = if projects_locked {
+            (listed.clone(), 0)
+        } else {
+            let used: Vec<String> = all_steps.iter().map(|s| s.project_path.clone()).collect();
+            prompts::capped_projects(&listed, &used, prompts::EXAM_PROJECTS_CAP)
+        };
         let default_executor = task.executor_agent_id.clone().unwrap_or_default();
         // 重新分派只动最新批次：给它看的、要它合并的都是最新批次的步骤；新步骤的 id 却
         // 不能和任何批次的撞（任务批次）。
@@ -122,8 +149,9 @@ impl CommandCenterService {
                     },
                     current: &current,
                     history: &batch_records,
-                    projects: &projects,
+                    projects: &exam_projects,
                     projects_locked,
+                    projects_omitted,
                     default_executor: &default_executor,
                     mode: task.executor_mode,
                     known_agents: &context.known_agents,
@@ -142,7 +170,7 @@ impl CommandCenterService {
                     Some(e)
                 }
                 Ok(text) => {
-                    let checked = match prompts::parse_plan(&text) {
+                    let checked = match parse_replan_output(&text, &job, &current, &task.id) {
                         Some(doc) => {
                             self.admit_and_validate_plan(
                                 &task,
@@ -228,7 +256,7 @@ impl CommandCenterService {
             DispatchJob::Replan(text) => (latest_no, Some(text.trim().to_string()), true),
             DispatchJob::Batch { batch_no } => (*batch_no, batch_instruction.clone(), false),
         };
-        let parsed = prompts::parse_plan(&text);
+        let parsed = parse_replan_output(&text, &job, &current, &task.id);
         // 方案就要落地：它用到的、清单外的目录这时才真正登记成项目。登记不成这一版方案不落地。
         if let Some(doc) = &parsed {
             if let Err(error) = self.register_new_projects(&task, doc, &listed).await {

@@ -101,6 +101,28 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
         ),
     ));
+    // v0.10.2 需求15（02 第 7 节）：没限定范围且清单有上限——【可用项目】末尾说一句
+    // 「另有 M 个项目没有列出」。走 `prompts::dispatcher_exam` 直拼：`exam` 那个包装不带个数。
+    out.push((
+        "dispatch-unified-capped-projects",
+        prompts::dispatcher_exam(
+            ExamKind::Initial,
+            &ExamArgs {
+                goal: GOAL,
+                acceptance: Some(ACCEPTANCE),
+                instruction: "",
+                current: &[],
+                history: &[],
+                projects: &projects_all,
+                projects_locked: false,
+                projects_omitted: 40,
+                default_executor: EXECUTOR,
+                mode: ExecutorMode::Unified,
+                known_agents: &agents_two,
+                corrective: None,
+            },
+        ),
+    ));
     out.push((
         "dispatch-unified-no-acceptance",
         exam(
@@ -616,6 +638,7 @@ fn dispatcher_exam(
             history,
             projects,
             projects_locked,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: if per_step {
                 ExecutorMode::PerStep

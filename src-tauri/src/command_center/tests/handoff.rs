@@ -721,3 +721,81 @@ fn merge_only_redoes_finished_steps_marked_redo() {
         "改写与重做的旧行不删"
     );
 }
+
+// ── v0.10.2 需求15（02 第 7 节）：重出方案的简写 ──────────────────────────
+
+/// 只写 `{"id": "s3"}` 的一步按当前方案展开成完整的一步（02 第 7 节）：标题、内容、项目、
+/// 执行者都取当前那一行；依赖从真实步骤号换回方案 id（考卷上写的就是方案 id）。改了的、
+/// 新增的、不在当前方案里的简写不展开；标了 redo 的不算简写（那是显式动作）。
+#[test]
+fn shorthand_steps_expand_from_the_current_plan() {
+    use crate::command_center::plan_build::expand_kept_steps;
+    use crate::command_center::reply_parse::{PlanDoc, PlanStep};
+
+    let bare = |id: &str| PlanStep {
+        id: id.to_string(),
+        ..Default::default()
+    };
+    let mut current_s2 = existing("t1-s2", StepStatus::Queued, Some(B), None);
+    current_s2.title = "写测试".into();
+    current_s2.instruction = "照接口写测试".into();
+    current_s2.project_path = PROJECT_B.into();
+    current_s2.depends_on = vec!["t1-s1".into()];
+    // 第 2 批的步骤：方案 id 带批次前缀（`t1-b2-s3` → `s3`），批号也跟着写。
+    let mut current_s3 = existing("t1-b2-s3", StepStatus::Queued, None, None);
+    current_s3.batch_no = 2;
+    current_s3.title = "写文档".into();
+    current_s3.depends_on = vec!["t1-s2".into()];
+    let current = vec![
+        existing("t1-s1", StepStatus::Queued, None, None),
+        current_s2,
+        current_s3,
+    ];
+
+    let mut doc = PlanDoc {
+        title: Some("登录".into()),
+        steps: vec![
+            bare("s1"),
+            bare("s2"),
+            bare("s3"),
+            // 改了的写全：不动。
+            PlanStep {
+                id: "s4".into(),
+                title: "部署".into(),
+                instruction: "发版".into(),
+                project: PROJECT_A.into(),
+                ..Default::default()
+            },
+            // 不在当前方案里的简写：不展开（后面的校验会以「要给这一步写个标题」拦下）。
+            bare("ghost"),
+            // 标了 redo 的不算简写。
+            PlanStep {
+                id: "s3".into(),
+                redo: true,
+                ..Default::default()
+            },
+        ],
+    };
+    let expanded = expand_kept_steps(&mut doc, &current, "t1");
+    assert_eq!(expanded, 3, "s1 / s2 / s3 三步简写展开");
+
+    let steps = &doc.steps;
+    let s2 = &steps[1];
+    assert_eq!(
+        (s2.title.as_str(), s2.instruction.as_str()),
+        ("写测试", "照接口写测试")
+    );
+    assert_eq!(s2.project, PROJECT_B, "项目取当前那一行");
+    assert_eq!(s2.agent.as_deref(), Some(B), "执行者取当前那一行");
+    assert_eq!(s2.depends_on, vec!["s1".to_string()], "依赖换回方案 id");
+    assert!(!s2.redo);
+    // 批次前缀剥掉：s3 的简写也认得出，依赖换成方案 id。
+    let s3 = &steps[2];
+    assert_eq!(s3.title, "写文档");
+    assert_eq!(s3.depends_on, vec!["s2".to_string()]);
+    // 写全的、认不出的、标 redo 的：一个字段都不动。
+    assert_eq!(steps[3].title, "部署");
+    assert_eq!(steps[4].instruction, "", "不在方案里的简写不展开");
+    assert_eq!(steps[5].title, "", "标 redo 的不算简写");
+    assert!(steps[5].redo);
+}

@@ -3128,6 +3128,7 @@ async fn the_lead_workspace_is_the_directory_the_lead_session_info_reports() {
 /// 一份带两个项目的材料（和 `request()` 建任务时同一份清单）。
 fn plan_materials_with_projects() -> crate::command_center::talk::PlanMaterials {
     crate::command_center::talk::PlanMaterials {
+        projects_omitted: 0,
         projects: vec![
             KnownProject {
                 path: PROJECT_A.to_string(),
@@ -3229,6 +3230,7 @@ fn the_pending_talk_block_carries_the_plan_materials() {
             known_projects: materials.projects.clone(),
             known_agents: vec![],
         },
+        &[],
     );
     let block = talk_context_block_with(&scoped, &[], LeadHandoff::Tool, &scoped_materials);
     assert!(
@@ -3270,7 +3272,7 @@ fn the_talk_prompts_are_registered_and_each_variant_pair_shares_one_file() {
         (
             &PROMPT_TASK_TALK_HOW_TO_ANSWER,
             "task-talk-how-to-answer",
-            2,
+            3,
         ),
         (&PROMPT_TASK_TALK_EXECUTORS, "task-talk-executors", 1),
     ] {
@@ -3670,6 +3672,16 @@ fn a_tool_action_is_the_same_object_as_in_the_block_and_an_unreadable_one_gets_a
         text: "补一句".into()
     })
     .contains("第 2 步"));
+    // 调整方案 / 安排下一批要不要点「开始执行」看审批档（v0.10.2 需求15 第一笔的规则，
+    // 全托管 / 智能审核的落地就接着跑）。
+    assert!(describe_lead_action(&TalkAction::Replan {
+        instruction: "改一步".into()
+    })
+    .contains("看审批档"));
+    assert!(describe_lead_action(&TalkAction::AddBatch {
+        instruction: "加一批".into()
+    })
+    .contains("看审批档"));
 }
 
 fn handed_call(id: &str, input: serde_json::Value) -> ContentBlock {
@@ -4524,6 +4536,7 @@ fn talk_block_cases() -> Vec<(
                 name: "beta".to_string(),
             },
         ],
+        projects_omitted: 0,
         projects_locked: false,
         known_agents: Vec::new(),
     };

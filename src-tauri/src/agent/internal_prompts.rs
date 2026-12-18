@@ -226,7 +226,7 @@ pub const PROMPT_TASK_TALK_OPENING: VersionedPrompt = VersionedPrompt {
 /// / `{{#text}}`（回复最后写动作块），由接入层的判定二选一。
 pub const PROMPT_TASK_TALK_HOW_TO_ANSWER: VersionedPrompt = VersionedPrompt {
     id: "task-talk-how-to-answer",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-talk-how-to-answer.md"),
 };
 
@@ -287,7 +287,7 @@ pub const PROMPT_TASK_DISPATCH: VersionedPrompt = VersionedPrompt {
 /// `{{#corrective}}`、`{{#no_steps}}`（还没有任何步骤）。
 pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     id: "task-replan",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-replan.md"),
 };
 
@@ -415,7 +415,7 @@ pub const PROMPT_TASK_GOAL: VersionedPrompt = VersionedPrompt {
 /// `{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}`（未限定范围才说的自动登记句）。
 pub const PROMPT_TASK_PROJECTS: VersionedPrompt = VersionedPrompt {
     id: "task-projects",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-projects.md"),
 };
 
@@ -1017,6 +1017,8 @@ mod tests {
                     "{{#no_steps}}",
                     "{{#corrective}}",
                     "\"redo\": false",
+                    // v0.10.2 需求15（02 第 7 节）：没改的步骤只写 id。
+                    "{\"id\": \"s1\"}",
                 ],
             ),
             (
@@ -1103,6 +1105,9 @@ mod tests {
                     "{{#unlocked}}",
                     "{{#auto_register}}",
                     "{{project_lines}}",
+                    // v0.10.2 需求15（02 第 7 节）：没列出来的个数那句。
+                    "{{#capped}}",
+                    "{{omitted_count}}",
                 ],
             ),
             (

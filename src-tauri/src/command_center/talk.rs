@@ -291,8 +291,12 @@ fn talk_line(
 /// [`PlanMaterials::of_task`]）。
 #[derive(Clone)]
 pub(crate) struct PlanMaterials {
-    /// 按任务的项目范围筛好的可用项目（`prompts::projects_in_scope`，和 `run_dispatch` 同一个算法）。
+    /// 考卷上要列的项目（v0.10.2 需求15，02 第 7 节起没限定范围时带上限：任务用到的 + 最近
+    /// 用过的 30 个），按任务的项目范围筛好（`prompts::projects_in_scope`，和 `run_dispatch`
+    /// 同一个算法）。
     pub projects: Vec<KnownProject>,
+    /// 没限定范围时上面清单里没有列出来的项目数。
+    pub projects_omitted: usize,
     /// 任务限定了项目范围：清单是封闭的，【可用项目】用「限定了范围」的说法。
     pub projects_locked: bool,
     /// 任务建好时记下的已知执行智能体 id（分步指定的任务，方案里 `agent` 能填谁从这里来）。
@@ -300,17 +304,24 @@ pub(crate) struct PlanMaterials {
 }
 
 impl PlanMaterials {
-    /// 按任务（范围）和它的可用项目清单备料。
-    pub(crate) fn of_task(task: &Task, context: &TaskContext) -> PlanMaterials {
+    /// 按任务（范围）、它的可用项目清单、这个任务已经用到的目录备料。`used` 是任务步骤在用的
+    /// 项目路径：没限定范围时它们必须列在清单最前（02 第 7 节）。
+    pub(crate) fn of_task(task: &Task, context: &TaskContext, used: &[String]) -> PlanMaterials {
+        let listed: Vec<KnownProject> =
+            super::prompts::projects_in_scope(&context.known_projects, &task.project_scope)
+                .into_iter()
+                .cloned()
+                .collect();
+        let locked = !task.project_scope.is_empty();
+        let (projects, projects_omitted) = if locked {
+            (listed, 0)
+        } else {
+            super::prompts::capped_projects(&listed, used, super::prompts::EXAM_PROJECTS_CAP)
+        };
         PlanMaterials {
-            projects: super::prompts::projects_in_scope(
-                &context.known_projects,
-                &task.project_scope,
-            )
-            .into_iter()
-            .cloned()
-            .collect(),
-            projects_locked: !task.project_scope.is_empty(),
+            projects,
+            projects_omitted,
+            projects_locked: locked,
             known_agents: context.known_agents.clone(),
         }
     }
@@ -322,6 +333,7 @@ impl Default for PlanMaterials {
     fn default() -> PlanMaterials {
         PlanMaterials {
             projects: Vec::new(),
+            projects_omitted: 0,
             projects_locked: false,
             known_agents: Vec::new(),
         }
@@ -343,7 +355,11 @@ pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String
         .unwrap_or_default();
     let others = super::prompts::other_agents(default_executor, &materials.known_agents);
     let others = others.join("、");
-    let projects = super::prompts::projects_seg(&materials.projects, materials.projects_locked);
+    let projects = super::prompts::projects_seg(
+        &materials.projects,
+        materials.projects_omitted,
+        materials.projects_locked,
+    );
     super::prompt_render::render(
         &internal_prompts::PROMPT_TASK_PLAN_BRIEF,
         &[
@@ -476,10 +492,14 @@ pub(crate) fn describe_lead_action(action: &TalkAction) -> String {
             return format!("{LEAD_ACTION_ACCEPTED}：给第 {step} 步补了一句话。")
         }
         TalkAction::Replan { .. } => {
-            format!("{LEAD_ACTION_ACCEPTED}：调整方案（照旧过校验与确认）。")
+            format!(
+                "{LEAD_ACTION_ACCEPTED}：调整方案（照旧过校验；要不要点「开始执行」看审批档）。"
+            )
         }
         TalkAction::AddBatch { .. } => {
-            format!("{LEAD_ACTION_ACCEPTED}：给当前任务安排下一批（照旧过确认）。")
+            format!(
+                "{LEAD_ACTION_ACCEPTED}：给当前任务安排下一批（要不要点「开始执行」看审批档）。"
+            )
         }
     }
 }

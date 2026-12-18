@@ -141,11 +141,40 @@ pub fn projects_in_scope<'a>(
         .collect()
 }
 
+/// 没限定范围时考卷里最多再列几个「最近用过的」项目（v0.10.2 需求15，02 第 7 节）。
+pub const EXAM_PROJECTS_CAP: usize = 30;
+
+/// 没限定范围时考卷里列哪些项目（02 第 7 节）：这个任务**已经用到的**优先，加上 `known` 里
+/// 排前面的最多 [`EXAM_PROJECTS_CAP`] 个——`known` 建任务那一刻就按最近活跃排（登记簿扫描
+/// 的顺序），「排前面」就是「最近用过的」。其余不列。返回（要列的， 没列出来的个数）。
+pub fn capped_projects(
+    known: &[KnownProject],
+    used: &[String],
+    cap: usize,
+) -> (Vec<KnownProject>, usize) {
+    let mut picked: Vec<KnownProject> = Vec::new();
+    let mut recent: Vec<KnownProject> = Vec::new();
+    for project in known {
+        if used
+            .iter()
+            .any(|u| normalize_path(u) == normalize_path(&project.path))
+        {
+            picked.push(project.clone());
+        } else {
+            recent.push(project.clone());
+        }
+    }
+    let omitted = recent.len().saturating_sub(cap);
+    picked.extend(recent.into_iter().take(cap));
+    (picked, omitted)
+}
+
 /// 「可用项目」清单。没限定范围时末尾说明：清单外的目录写完整路径也行，本机真实存在的目录会自动登记
 /// 成项目（v0.10.0 装包后第七轮反馈第 3 条，用户裁决：「自动登记」）。限定了范围（`locked`）的任务不登记，
-/// 也就不说这句。
-pub(super) fn projects_seg(projects: &[KnownProject], locked: bool) -> String {
-    // 空清单那一行不是成段话术，仍在这里拼（模板只管两种标题句与自动登记句）。
+/// 也就不说这句。`omitted` 是没限定范围时清单里**没有**列出来的项目数（02 第 7 节的上限），大于 0
+/// 时末尾再说一句「另有 M 个项目没有列出」。
+pub(super) fn projects_seg(projects: &[KnownProject], omitted: usize, locked: bool) -> String {
+    // 空清单那一行不是成段话术，仍在这里拼（模板只管两种标题句、自动登记句与「另有」句）。
     let lines = if projects.is_empty() {
         "（没有可用的项目）".to_string()
     } else {
@@ -160,8 +189,12 @@ pub(super) fn projects_seg(projects: &[KnownProject], locked: bool) -> String {
             ("locked", locked),
             ("unlocked", !locked),
             ("auto_register", !locked && !projects.is_empty()),
+            ("capped", !locked && omitted > 0),
         ],
-        &[("project_lines", lines.as_str())],
+        &[
+            ("project_lines", lines.as_str()),
+            ("omitted_count", &omitted.to_string()),
+        ],
     )
 }
 
@@ -248,6 +281,9 @@ pub struct ExamArgs<'a> {
     pub history: &'a [BatchRecord<'a>],
     pub projects: &'a [KnownProject],
     pub projects_locked: bool,
+    /// 没限定范围时清单里没有列出来的项目数（02 第 7 节的上限）：大于 0 时【可用项目】末尾
+    /// 说一句「另有 M 个项目没有列出」。
+    pub projects_omitted: usize,
     pub default_executor: &'a str,
     pub mode: ExecutorMode,
     pub known_agents: &'a [String],
@@ -260,7 +296,7 @@ pub struct ExamArgs<'a> {
 pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
     let json_only = json_only_seg();
     let goal = goal_seg(args.goal, args.acceptance);
-    let projects = projects_seg(args.projects, args.projects_locked);
+    let projects = projects_seg(args.projects, args.projects_omitted, args.projects_locked);
     let agents = agents_seg(args.default_executor, args.known_agents, args.mode);
     let split_rules = plain_seg(&internal_prompts::PROMPT_TASK_SPLIT_RULES);
     let plan_format = plain_seg(&internal_prompts::PROMPT_TASK_PLAN_FORMAT);

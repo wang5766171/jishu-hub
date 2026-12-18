@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use super::engine::settled_step;
 use super::model::*;
 use super::prompts::PlannedStep;
+use super::reply_parse;
 use super::store::Store;
 
 /// 步骤 id 里方案用的那一段：`<任务 id>-s3` → `s3`，`<任务 id>-s3~1` → `s3`。
@@ -35,6 +36,56 @@ fn plan_id_of<'a>(step: &'a Step, task_id: &str) -> Option<&'a str> {
         rest
     };
     Some(rest.split('~').next().unwrap_or(rest))
+}
+
+/// 重出方案的简写展开（v0.10.2 需求15，02 第 7 节）：没改的步骤在输出里可以只写 `{"id": "d5"}`，
+/// 解析时按当前方案把它展开成完整的一步——标题、内容、项目、执行者都取当前那一行；依赖是真实
+/// 步骤号，换回方案 id（考卷上【当前方案】写的就是方案 id）。改了的、新增的写全，不动；不在当前
+/// 方案里的简写不展开（后面的校验会以「要给这一步写个标题」拦下）；标了 `redo` 的不算简写
+/// （那是显式的重做动作，字段得自己写全）。原地展开，返回展开了几步。
+pub(super) fn expand_kept_steps(
+    doc: &mut reply_parse::PlanDoc,
+    current: &[Step],
+    task_id: &str,
+) -> usize {
+    let plan_id_of_dep = |real: &str| -> Option<String> {
+        current
+            .iter()
+            .find(|step| step.id == real)
+            .and_then(|step| plan_id_of(step, task_id))
+            .map(str::to_string)
+    };
+    let mut expanded = 0;
+    for step in &mut doc.steps {
+        // 简写：只有 id，别的都没给、也不是重做。
+        let shorthand = !step.id.trim().is_empty()
+            && step.title.trim().is_empty()
+            && step.instruction.trim().is_empty()
+            && step.project.trim().is_empty()
+            && step.depends_on.is_empty()
+            && step.agent.is_none()
+            && !step.redo;
+        if !shorthand {
+            continue;
+        }
+        let Some(kept) = current
+            .iter()
+            .find(|existing| plan_id_of(existing, task_id) == Some(step.id.as_str()))
+        else {
+            continue;
+        };
+        step.title = kept.title.clone();
+        step.instruction = kept.instruction.clone();
+        step.project = kept.project_path.clone();
+        step.agent = kept.agent_id.clone();
+        step.depends_on = kept
+            .depends_on
+            .iter()
+            .filter_map(|real| plan_id_of_dep(real))
+            .collect();
+        expanded += 1;
+    }
+    expanded
 }
 
 /// 给新插入的步骤分配不重复的 id：首次用 `<任务 id>-<方案 id>`，重名时加 `~n`。

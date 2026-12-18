@@ -162,6 +162,13 @@
   做字符串替换；模型回话的解析与方案校验从 `prompts.rs` 挪到 `reply_parse.rs`（名字按原路径转出）。
   另新增公共段 task-reasons v1（方案校验回给分派者的原因：步骤的项目不在可用项目清单里，任务限定 / 没限定
   项目范围两种说法各一个片段；原先内联在校验代码里）。只改模板与取料，不改任何一句的意思。话术文件 47 → 36。
+- 2026-12-18 v0.10.2 需求15「任务指挥台逻辑优化」大调整提速（02 第 7 节）：
+  task-projects v2（没限定范围时考卷里的项目清单带上限——任务已经用到的 + 最近用过的 30 个，
+  没列出来的末尾一句「另有 M 个项目没有列出；要用别的目录直接写完整路径」）、task-replan v2
+  （没改的步骤可以只写 `{"id": "s1"}`，解析时按当前方案展开）、task-talk-how-to-answer v3
+  （交 replan 时 instruction 只写要点，不把整份方案抄进去；动作说明里的回执口径跟着第一笔的
+  审批档规则走）。对照样本：task-prompts 三份 replan 整卷重出 + 新增 dispatch-unified-capped-projects
+  一份，task-talk 六份说明块手工同步。
 
 ## 各话术占位符
 
@@ -179,7 +186,7 @@
 | session-pinned-resend | 1 | （无） | memory_inject::render_session_pinned（补发形态的块首状态行） |
 | memory-guide-empty-note | 1 | （无） | memory_inject::render_memory_guide（「无记忆只有指令」形态的说明行） |
 | task-talk-opening | 1 | （无） | command_center::talk::talk_context_block_with（说明块第一句） |
-| task-talk-how-to-answer | 2 | （无） | 同上（【怎么回答】；裁剪片段 `{{#tool}}` 调 jishu_action 工具 / `{{#text}}` 回复最后写动作块，由接入层的判定二选一） |
+| task-talk-how-to-answer | 3 | （无） | 同上（【怎么回答】；裁剪片段 `{{#tool}}` 调 jishu_action 工具 / `{{#text}}` 回复最后写动作块，由接入层的判定二选一；v3：交 replan 时 instruction 只写要点，回执口径跟着审批档走） |
 | task-talk-start | 2 | `{{plan_step}}`、`{{after_answer_step}}`、`{{plan_brief}}` | 同上（任务还没有方案时的起手规则：一轮交出完整方案；前两个是同一份话术按交动作措辞裁出来的那一段，`{{plan_brief}}` 由 `command_center::talk::plan_brief_block` 拼——【可用项目】【拆分要求】【每一步怎么写】，与考卷提示词同一份内容） |
 | task-talk-plan-step | 1 | （无） | 同上（起手规则第 2 条；裁剪片段 `{{#tool}}` 用 jishu_action 工具交齐 / `{{#text}}` 写在回复最后的动作块里） |
 | task-talk-asked | 1 | （无） | 同上（起手规则第 5 条：答完直接交完整方案；裁剪片段 `{{#tool}}` / `{{#text}}`） |
@@ -188,7 +195,7 @@
 | agent-handoff-return | 2 | `{{from_agent}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；裁剪片段标记 `{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}` | 同上（切回之前用过的智能体：说的是它不在的这段时间里的事） |
 
 | task-dispatch | 1 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{split_rules}}`、`{{plan_format}}`（公共段子模板的渲染结果）；裁剪片段 `{{#corrective}}`（内含 `{{reason}}`） | command_center::prompts::dispatcher_exam（分派者·首次出方案考卷） |
-| task-replan | 1 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{projects}}`、`{{agents}}`；裁剪片段 `{{#corrective}}`、`{{#no_steps}}`；输出格式样例（含 redo）内联在正文里 | 同上（分派者·调整方案考卷） |
+| task-replan | 2 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{projects}}`、`{{agents}}`；裁剪片段 `{{#corrective}}`、`{{#no_steps}}`；输出格式样例（含 redo）内联在正文里 | 同上（分派者·调整方案考卷；v2：没改的步骤可以只写 id，02 第 7 节） |
 | task-batch | 1 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`（前面的批次，抬头句在正文里）、`{{projects}}`、`{{agents}}`；裁剪片段 `{{#corrective}}` | 同上（分派者·安排下一批考卷） |
 | task-review | 1 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步） |
 | task-handle | 2 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}` | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
@@ -203,7 +210,7 @@
 | task-resume | 1 | `{{title}}`、`{{idle_secs}}`、`{{instruction}}`、`{{reminder}}` | 同上（执行者·打断续跑） |
 | task-json-only | 1 | （无） | command_center::prompts（「只输出一个 JSON 对象」那一句，分派者各轮开头） |
 | task-goal | 1 | `{{goal}}`、`{{acceptance}}`；裁剪片段 `{{#filled}}`/`{{#blank}}`（验收标准填了 / 未填，互斥） | command_center::prompts::goal_seg（【任务目标】【验收标准】块，各轮共用） |
-| task-projects | 1 | `{{project_lines}}`；裁剪片段 `{{#locked}}`/`{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}` | command_center::prompts::projects_seg（【可用项目】块，考卷与对话里出方案的材料共用） |
+| task-projects | 2 | `{{project_lines}}`、`{{omitted_count}}`；裁剪片段 `{{#locked}}`/`{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}`、`{{#capped}}`（没列出来的那句） | command_center::prompts::projects_seg（【可用项目】块，考卷与对话里出方案的材料共用；v2：没限定范围时清单带上限，02 第 7 节） |
 | task-agents | 1 | `{{default_executor}}`、`{{others}}`；裁剪片段 `{{#unified}}`/`{{#per_step}}`、`{{#has_others}}`/`{{#no_others}}` | command_center::prompts::agents_seg（【执行智能体】块） |
 | task-split-rules | 1 | （无） | command_center::prompts::plain_seg（【拆分要求】五条，考卷与材料共用） |
 | task-plan-format | 1 | （无） | 同上（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用） |

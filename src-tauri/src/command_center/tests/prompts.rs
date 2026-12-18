@@ -419,6 +419,7 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::Unified,
             known_agents: &req.known_agents,
@@ -746,6 +747,7 @@ fn replan_prompt_shows_the_current_plan() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::Unified,
             known_agents: &agents,
@@ -773,4 +775,58 @@ fn project_label_prefers_the_known_name() {
     assert_eq!(prompts::project_label("/srv/other/app/", &[]), "app");
     assert_eq!(prompts::project_label("C:\\work\\beta", &[]), "beta");
     assert_eq!(prompts::project_label("", &[]), "");
+}
+
+/// 没限定范围时考卷里列哪些项目（v0.10.2 需求15，02 第 7 节）：这个任务**已经用到的**优先，
+/// 加上清单里排前面的最多 [`prompts::EXAM_PROJECTS_CAP`] 个（清单建任务那一刻就按最近活跃排，
+/// 排前面 = 最近用过的）；其余不列，个数回给末尾那句「另有 M 个…」。
+#[test]
+fn unlocked_exams_list_used_projects_plus_the_thirty_most_recent() {
+    let known: Vec<KnownProject> = (0..40)
+        .map(|n| KnownProject {
+            path: format!("D:/work/p{n:02}"),
+            name: format!("p{n:02}"),
+        })
+        .collect();
+    // 任务已经用到的是排第 35 的那个：不在前 30 里也得列出来。
+    let used = vec!["D:/work/p35".to_string()];
+    let (listed, omitted) = prompts::capped_projects(&known, &used, prompts::EXAM_PROJECTS_CAP);
+    assert_eq!(listed.len(), 31, "用到的 1 个 + 最近的 30 个");
+    assert_eq!(listed[0].name, "p35", "任务用到的排最前");
+    assert_eq!(omitted, 9, "40 - 31 = 9 个没列");
+    let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
+    assert!(
+        names.contains(&"p00") && names.contains(&"p29"),
+        "最近的前 30 个"
+    );
+    assert!(!names.contains(&"p34") && !names.contains(&"p36"));
+    // 用到的路径写法不一样（大小写 / 反斜杠）也算同一个。
+    let used = vec![r"d:\WORK\P35".to_string()];
+    let (listed, _) = prompts::capped_projects(&known, &used, prompts::EXAM_PROJECTS_CAP);
+    assert!(listed.iter().any(|p| p.name == "p35"), "路径按规范化比");
+    // 不超过上限：全列，没有「另有」。
+    let (listed, omitted) = prompts::capped_projects(&known[..5], &[], prompts::EXAM_PROJECTS_CAP);
+    assert_eq!(listed.len(), 5);
+    assert_eq!(omitted, 0);
+    // 上限是 30。
+    assert_eq!(prompts::EXAM_PROJECTS_CAP, 30);
+}
+
+/// 【可用项目】末尾的「另有 M 个项目没有列出」：只在没限定范围且真有没列的才说；
+/// 限定了范围的任务清单是封闭的，照旧全列、不说这句。
+#[test]
+fn the_projects_seg_names_the_omitted_count_only_when_capped() {
+    let known = vec![KnownProject {
+        path: PROJECT_A.into(),
+        name: "alpha".into(),
+    }];
+    let plain = prompts::projects_seg(&known, 0, false);
+    assert!(!plain.contains("没有列出"), "{plain}");
+    let capped = prompts::projects_seg(&known, 7, false);
+    assert!(
+        capped.contains("另有 7 个项目没有列出") && capped.contains("完整路径"),
+        "{capped}"
+    );
+    let locked = prompts::projects_seg(&known, 7, true);
+    assert!(!locked.contains("没有列出"), "{locked}");
 }
