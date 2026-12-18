@@ -5,6 +5,17 @@ import { dirname, resolve } from "node:path";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+// 随包扩展（src-tauri/resources/extensions/*.ts）先过一遍解析，放在所有构建步骤之前：
+// 这些文件不在 tsc 的范围里，却会被部署进智能体目录、由每个引擎进程加载——解析不了就是所有引擎都起不来，
+// 应用能开、会话发不出去。几秒钟就能拦下，不用等十分钟的构建白跑。
+{
+  console.log("Checking bundled extensions parse...");
+  const check = spawnSync("node", ["./scripts/check-bundled-extensions.mjs"], { cwd: root, stdio: "inherit", shell: false });
+  if (check.status !== 0) {
+    console.error(`[build] check-bundled-extensions.mjs failed (exit ${check.status}) — aborting.`);
+    process.exit(check.status ?? 1);
+  }
+}
 
 // 1. Build third_party/pi (Native Node Agent)
 const piRoot = resolve(root, "third_party", "pi");

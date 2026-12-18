@@ -478,4 +478,14 @@ export const CONSTRAINTS = [
     生效日期: "2026-12-12",
     备注: "主题换色把调色板类换成主题令牌之后，按颜色类名找待发送区那一行、会话行状态点的用例一起找不到元素——要模型才跑的场景包平时不跑，坏了要到集中测试才发现；找元素用 data-*、角色、可见文字",
   },
+  {
+    id: "C-46",
+    规则: "随包扩展文件可解析：src-tauri/resources/extensions 下的每个 .ts 都要能完整解析",
+    出处: "scripts/guard/checks/bundled-extensions-parse.mjs  文件头",
+    判据: "src-tauri/resources/extensions 下的 .ts（测试文件不算）用 TypeScript 的解析器解析出诊断；或者这个目录下一个 .ts 都没找到",
+    guard: { kind: "scan", target: "bundled-extensions-parse" },
+    状态: "已守卫",
+    生效日期: "2026-12-19",
+    备注: "tsc 不扫 src-tauri、别的用例也不引用其中大多数文件，而应用启动时它们会被部署进智能体目录、由每个引擎进程加载——解析不了就是所有引擎起不来。同一条检查在 vitest 里也有一份（bundled-extensions.parse.test.ts），打包时 scripts/build.mjs 最先跑 scripts/check-bundled-extensions.mjs，命中即中止",
+  },
 ];

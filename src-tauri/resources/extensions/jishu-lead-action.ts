@@ -77,7 +77,7 @@ export default function leadActionExtension(pi: ExtensionAPI): void {
         Type.Object({
           id: Type.Optional(Type.String({ description: "步骤 id（这份方案里唯一；不填按顺序补 s1、s2…）" })),
           title: Type.Optional(Type.String({ description: "这一步的标题" })),
-          instruction: Type.String({ description: "这一步要执行者做什么（必填，写清楚做到什么程度）" })),
+          instruction: Type.String({ description: "这一步要执行者做什么（必填，写清楚做到什么程度）" }),
           project: Type.Optional(Type.String({ description: "在哪一个项目里做（可用项目清单里的，或本机存在的目录的完整路径）" })),
           depends_on: Type.Optional(Type.Array(Type.String(), { description: "依赖的步骤 id（这一步要等它们做完）" })),
           agent: Type.Optional(Type.String({ description: "这一步用哪个智能体（可用智能体清单里的；不填用默认）" })),
