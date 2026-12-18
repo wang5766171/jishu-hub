@@ -1487,6 +1487,24 @@ impl CommandCenterService {
                 }
             });
         }
+        // 九个调度动作（v0.10.2 需求15 批次02）同样当场就做（`land_handed_scheduling_tool`），
+        // 不进 `tool_actions`；同一轮里同一个动作交了两遍只做一次（同「补一句话」）。
+        if let super::talk::TalkAction::Scheduling(action) = &parsed {
+            let again = tracked.tool_schedulings.contains(action);
+            if !again {
+                tracked.tool_schedulings.push(action.clone());
+            }
+            return Ok(if again {
+                super::talk::LeadToolReceipt::Done(
+                    crate::command_center::talk::describe_lead_action(&parsed),
+                )
+            } else {
+                super::talk::LeadToolReceipt::HandedScheduling {
+                    task_id,
+                    action: action.clone(),
+                }
+            });
+        }
         let receipt = crate::command_center::talk::describe_lead_action(&parsed);
         tracked.tool_actions.push(parsed);
         Ok(super::talk::LeadToolReceipt::Done(receipt))

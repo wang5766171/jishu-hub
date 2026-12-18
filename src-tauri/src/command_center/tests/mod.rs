@@ -23,6 +23,9 @@ mod guards;
 mod guards_store;
 // v0.10.1 需求6（三段）：任务里换人重做——在步骤会话上切段（`handoff.rs`）。
 mod handoff;
+// v0.10.2 需求15 批次02：主会话的九个调度动作（look / continue / hold / release / skip / retry /
+// move / add_step / edit_step）。
+mod lead_actions;
 mod lifecycle;
 mod model;
 // v0.10.1 需求4：按步骤指定执行智能体、出方案那一轮被人停止 / 超时之后的去向。

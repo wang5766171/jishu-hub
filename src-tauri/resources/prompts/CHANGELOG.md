@@ -170,6 +170,9 @@
   审批档规则走）。对照样本：task-prompts 三份 replan 整卷重出 + 新增 dispatch-unified-capped-projects
   一份，task-talk 六份说明块手工同步。
 
+- 2026-12-19 v0.10.2 需求15 批次02「主会话的总控能力」：task-receipt-schedule v1 新增
+  （九个调度动作的回执，做成 / 没做成各一句；`look` 的回执就是内容，不走这一份）。
+
 ## 各话术占位符
 
 | 话术 | 版本 | 占位符 | 填充方 |
@@ -219,6 +222,7 @@
 | task-request | 2 | `{{approval_lines}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |
 | task-plan-brief | 1 | `{{projects}}`、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段 `{{#agent_unified}}`/`{{#agent_no_others}}`/`{{#agent_others}}` | command_center::talk::plan_brief_block（对话里【出方案的要求】整段，填进 task-talk-start 的 `{{plan_brief}}`） |
 | task-notes | 1 | `{{reason}}`（只有换人重做用）；裁剪片段 `{{#retry}}`、`{{#restart_session}}`、`{{#restart_fresh}}`、`{{#resume}}`、`{{#redo}}`、`{{#redo_no_reason}}` | command_center::prompts::note_seg / note_seg_with（执行者步骤指令的附注，六种情形留一个） |
+| task-receipt-schedule | 1 | `{{result}}`、`{{reason}}`；裁剪片段 `{{#ok}}` / `{{#failed}}` | command_center::prompts::schedule_receipt（九个调度动作的回执，v0.10.2 需求15 批次02：做成 / 没做成各一句；`look` 的回执就是内容，不走这一份） |
 | task-receipt-instruct | 2 | `{{position}}`、`{{title}}`、`{{step}}`、`{{steps}}`、`{{reason}}`；裁剪片段 `{{#ok}}` / `{{#missing}}` / `{{#failed}}` | command_center::prompts::instruct_receipt（补的话送到了 / 任务里没有这一步 / 话没送到；做成的那句前面拼「已交给引擎」） |
 | task-rule-interrupt | 1 | （无；单行，不带换行收尾） | command_center::handle::handle_prompt（判定规则·打断，两种疑似卡住的情形各引用一次） |
 | task-rule-escalate | 1 | （无；单行，不带换行收尾） | 同上（判定规则·交给人，三种情形各引用一次） |

@@ -123,12 +123,25 @@ impl CommandCenterService {
         content: &NewStepContent,
         after: Option<Vec<String>>,
     ) -> Result<Step, String> {
+        self.append_step_as(task_id, content, after, ACTOR_USER)
+            .await
+    }
+
+    /// [`Self::append_step`] 的本体：`actor` 记「这一版是谁改的」（人 / 主会话，v0.10.2 需求15
+    /// 批次02 起主会话的 `add_step` 也走这里）。
+    pub(crate) async fn append_step_as(
+        self: &Arc<Self>,
+        task_id: &str,
+        content: &NewStepContent,
+        after: Option<Vec<String>>,
+        actor: &'static str,
+    ) -> Result<Step, String> {
         let now = self.now();
         let after = after.filter(|ids| !ids.is_empty());
         let wanted = task_id.to_string();
         let content = content.clone();
         let landed = self
-            .db(move |s| s.append_step(&wanted, &content, after.as_deref(), now))
+            .db(move |s| s.append_step(&wanted, &content, after.as_deref(), actor, now))
             .await?;
         let Some(landed) = landed else {
             return Err("没有找到这个任务".to_string());
@@ -145,12 +158,24 @@ impl CommandCenterService {
         after_step_id: &str,
         content: &NewStepContent,
     ) -> Result<Step, String> {
+        self.insert_step_as(task_id, after_step_id, content, ACTOR_USER)
+            .await
+    }
+
+    /// [`Self::insert_step`] 的本体（`actor` 见 [`Self::append_step_as`]）。
+    pub(crate) async fn insert_step_as(
+        self: &Arc<Self>,
+        task_id: &str,
+        after_step_id: &str,
+        content: &NewStepContent,
+        actor: &'static str,
+    ) -> Result<Step, String> {
         let now = self.now();
         let wanted = task_id.to_string();
         let anchor = after_step_id.to_string();
         let content = content.clone();
         let landed = self
-            .db(move |s| s.insert_step_after(&wanted, &anchor, &content, now))
+            .db(move |s| s.insert_step_after(&wanted, &anchor, &content, actor, now))
             .await?;
         let Some(landed) = landed else {
             return Err("没有找到这个任务".to_string());
@@ -166,9 +191,21 @@ impl CommandCenterService {
         step_id: &str,
         patch: StepEditPatch,
     ) -> Result<Step, String> {
+        self.update_step_as(step_id, patch, ACTOR_USER).await
+    }
+
+    /// [`Self::update_step`] 的本体（`actor` 见 [`Self::append_step_as`]）。
+    pub(crate) async fn update_step_as(
+        self: &Arc<Self>,
+        step_id: &str,
+        patch: StepEditPatch,
+        actor: &'static str,
+    ) -> Result<Step, String> {
         let now = self.now();
         let wanted = step_id.to_string();
-        let landed = self.db(move |s| s.edit_step(&wanted, &patch, now)).await?;
+        let landed = self
+            .db(move |s| s.edit_step(&wanted, &patch, actor, now))
+            .await?;
         let Some(landed) = landed else {
             return Err("没有找到这个步骤".to_string());
         };
@@ -183,10 +220,20 @@ impl CommandCenterService {
         step_id: &str,
         direction: MoveDirection,
     ) -> Result<Step, String> {
+        self.move_step_as(step_id, direction, ACTOR_USER).await
+    }
+
+    /// [`Self::move_step`] 的本体（`actor` 见 [`Self::append_step_as`]）。
+    pub(crate) async fn move_step_as(
+        self: &Arc<Self>,
+        step_id: &str,
+        direction: MoveDirection,
+        actor: &'static str,
+    ) -> Result<Step, String> {
         let now = self.now();
         let wanted = step_id.to_string();
         let landed = self
-            .db(move |s| s.move_step(&wanted, &direction, now))
+            .db(move |s| s.move_step(&wanted, &direction, actor, now))
             .await?;
         let Some(landed) = landed else {
             return Err("没有找到这个步骤".to_string());
@@ -199,9 +246,18 @@ impl CommandCenterService {
     /// 删掉一步（02 第 4 条，E2）：原来依赖它的步骤改成依赖「它自己的依赖」，时间线写明。
     /// 返回删掉之前的那一行。
     pub async fn remove_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        self.remove_step_as(step_id, ACTOR_USER).await
+    }
+
+    /// [`Self::remove_step`] 的本体（`actor` 见 [`Self::append_step_as`]）。
+    pub(crate) async fn remove_step_as(
+        self: &Arc<Self>,
+        step_id: &str,
+        actor: &'static str,
+    ) -> Result<Step, String> {
         let now = self.now();
         let wanted = step_id.to_string();
-        let landed = self.db(move |s| s.remove_step(&wanted, now)).await?;
+        let landed = self.db(move |s| s.remove_step(&wanted, actor, now)).await?;
         let Some(landed) = landed else {
             return Err("没有找到这个步骤".to_string());
         };
@@ -213,11 +269,19 @@ impl CommandCenterService {
     /// 暂缓一步（02 第 5 条，E39）：轮到它也不开跑，依赖它的照常等。不动方案、不记修订，
     /// 只写状态和时间线；随后的巡检只会更少跑，不急着推。
     pub async fn hold_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        self.hold_step_as(step_id, StopBy::User).await
+    }
+
+    /// [`Self::hold_step`] 的本体：`by` 记「谁暂缓的」（人 / 主会话——主会话的 `hold` 也走这里，
+    /// 「停下的说明」里要分得清）。
+    pub(crate) async fn hold_step_as(
+        self: &Arc<Self>,
+        step_id: &str,
+        by: StopBy,
+    ) -> Result<Step, String> {
         let now = self.now();
         let wanted = step_id.to_string();
-        let landed = self
-            .db(move |s| s.hold_step(&wanted, now, StopBy::User))
-            .await?;
+        let landed = self.db(move |s| s.hold_step(&wanted, now, by)).await?;
         let Some(landed) = landed else {
             return Err("没有找到这个步骤".to_string());
         };
@@ -247,6 +311,7 @@ impl Store {
         task_id: &str,
         content: &NewStepContent,
         after: Option<&[String]>,
+        actor: &'static str,
         now: i64,
     ) -> Result<Option<StepEditLanded>, String> {
         let conn = self.connect()?;
@@ -281,6 +346,7 @@ impl Store {
             &task,
             &after_steps,
             SOURCE_APPEND,
+            actor,
             &summary,
             Some(new.id.clone()),
             text,
@@ -297,6 +363,7 @@ impl Store {
         task_id: &str,
         after_step_id: &str,
         content: &NewStepContent,
+        actor: &'static str,
         now: i64,
     ) -> Result<Option<StepEditLanded>, String> {
         let conn = self.connect()?;
@@ -340,6 +407,7 @@ impl Store {
             &task,
             &after_steps,
             SOURCE_INSERT,
+            actor,
             &summary,
             Some(new.id.clone()),
             text,
@@ -354,6 +422,7 @@ impl Store {
         &self,
         step_id: &str,
         patch: &StepEditPatch,
+        actor: &'static str,
         now: i64,
     ) -> Result<Option<StepEditLanded>, String> {
         let conn = self.connect()?;
@@ -418,6 +487,7 @@ impl Store {
             &task,
             &after_steps,
             SOURCE_EDIT,
+            actor,
             &summary,
             Some(next.id.clone()),
             summary.clone(),
@@ -432,6 +502,7 @@ impl Store {
         &self,
         step_id: &str,
         direction: &MoveDirection,
+        actor: &'static str,
         now: i64,
     ) -> Result<Option<StepEditLanded>, String> {
         let conn = self.connect()?;
@@ -485,6 +556,7 @@ impl Store {
             &task,
             &after_steps,
             SOURCE_MOVE,
+            actor,
             &summary,
             Some(step.id.clone()),
             summary.clone(),
@@ -499,7 +571,12 @@ impl Store {
 
     /// 删掉一步（事务的形状见本文件头）：原来依赖它的步骤改成依赖「它自己的依赖」。
     /// 这一步不在了 → `Ok(None)`。返回删掉之前的那一行。
-    pub fn remove_step(&self, step_id: &str, now: i64) -> Result<Option<StepEditLanded>, String> {
+    pub fn remove_step(
+        &self,
+        step_id: &str,
+        actor: &'static str,
+        now: i64,
+    ) -> Result<Option<StepEditLanded>, String> {
         let conn = self.connect()?;
         let tx = immediate(&conn)?;
         let Some((step, task, before)) = read_steps_for_step(&tx, step_id)? else {
@@ -567,6 +644,7 @@ impl Store {
             &task,
             &after_steps,
             SOURCE_REMOVE,
+            actor,
             &summary,
             Some(step.id.clone()),
             text,
@@ -888,6 +966,11 @@ fn read_steps(conn: &Connection, task_id: &str) -> Result<Vec<Step>, String> {
     )
 }
 
+/// 一个任务的全部步骤（按显示序号）——别的事务里也要读这一份（主会话跳过之后记修订的快照）。
+pub(crate) fn steps_of_task(conn: &Connection, task_id: &str) -> Result<Vec<Step>, String> {
+    read_steps(conn, task_id)
+}
+
 /// 事务里读这一步、它的任务和任务的全部步骤（按显示序号）。
 fn read_steps_for_step(
     conn: &Connection,
@@ -931,6 +1014,7 @@ fn land_step_edit(
     task: &Task,
     after: &[Step],
     source: &'static str,
+    actor: &'static str,
     summary: &str,
     step_id: Option<String>,
     text: String,
@@ -952,7 +1036,7 @@ fn land_step_edit(
     }
     let revision = NewPlanRevision {
         source,
-        actor: ACTOR_USER,
+        actor,
         reason: None,
         summary: summary.to_string(),
         plan_json: plan_snapshot_json(after),

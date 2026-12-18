@@ -51,6 +51,9 @@ pub enum TalkAction {
         acceptance: Option<String>,
         plan: Option<super::prompts::PlanDoc>,
     },
+    /// 主会话的九个调度动作之一（v0.10.2 需求15 批次02，02 的 15.1）：看一步 / 让停着的这一步
+    /// 接着跑 / 先放一放 / 放出来 / 调顺序 / 加一步 / 改一步 / 跳过 / 重跑——调度单步，不重写方案。
+    Scheduling(super::lead_actions::LeadSchedulingAction),
 }
 
 /// 这个任务的分派者会话在哪儿（右栏「会话」页签用常规会话页打开它）。字段名用下划线（界面 `types.ts`）。
@@ -409,10 +412,12 @@ pub(crate) const LEAD_ACTION_ACCEPTED: &str = "已交给引擎";
 /// 认不出时回它一句它好改的话（工具结果原样给它看）——引擎这边什么都不做，不算「写坏了」。
 pub(crate) fn parse_lead_tool_action(value: &serde_json::Value) -> Result<TalkAction, String> {
     parse_action_value(&normalize_lead_tool_action(value)).ok_or_else(|| {
-        "动作认不出来，没有交上。参数是一个对象，type 只能是 plan / instruct / replan / add_batch 之一：\
+        "动作认不出来，没有交上。参数是一个对象，type 只能是 plan / instruct / replan / add_batch\
+         / look / continue / hold / release / skip / retry / move / add_step / edit_step 之一：\
          plan 带 acceptance（用户选了「不填」就给空字符串），要直接交完整方案就再带 title 和 steps\
         （steps 是数组，每一步要有 instruction 和 project）；instruct 带 step 和 text；\
-         replan、add_batch 带 instruction（只带 instruction 的必须写明是 replan 还是 add_batch）。"
+         replan、add_batch 带 instruction（只带 instruction 的必须写明是 replan 还是 add_batch）；\
+         九个调度动作都要写明 type，带 step（步骤序号或方案里的步骤 id）。"
             .to_string()
     })
 }
@@ -500,6 +505,11 @@ pub(crate) fn describe_lead_action(action: &TalkAction) -> String {
             format!(
                 "{LEAD_ACTION_ACCEPTED}：给当前任务安排下一批（要不要点「开始执行」看审批档）。"
             )
+        }
+        // 九个调度动作当场就做、回执照结果说（`land_handed_scheduling_tool`）；走到这里的只有
+        // 「同一轮里同一个动作交了两遍」的那一遍——照实说做了，不跑第二趟。
+        TalkAction::Scheduling(action) => {
+            format!("{LEAD_ACTION_ACCEPTED}：{}。", action.done_phrase())
         }
     }
 }
@@ -701,6 +711,11 @@ fn parse_action_value(value: &serde_json::Value) -> Option<TalkAction> {
                 Some(TalkAction::AddBatch { instruction })
             }
         }
+        // 九个调度动作（v0.10.2 需求15 批次02）：工具和回复里的动作块共用这一份解析。
+        "look" | "continue" | "hold" | "release" | "skip" | "retry" | "move" | "add_step"
+        | "edit_step" => {
+            super::lead_actions::LeadSchedulingAction::parse(value).map(TalkAction::Scheduling)
+        }
         _ => None,
     }
 }
@@ -759,6 +774,15 @@ pub(crate) enum LeadToolReceipt {
         /// 解好的动作（步骤 + 那句话）。
         action: TalkAction,
     },
+    /// 九个调度动作之一（v0.10.2 需求15 批次02）：**不**记动作，交给调用方当场去做
+    /// （[`CommandCenterService::land_handed_scheduling_tool`]），回执照做成的结果说——
+    /// 做成了说结果，没做成说原因（步骤状态不对、任务在「分派中」、这一步是人停的……）。
+    HandedScheduling {
+        /// 动作针对的任务。
+        task_id: String,
+        /// 解好的动作。
+        action: super::lead_actions::LeadSchedulingAction,
+    },
 }
 
 impl LeadToolReceipt {
@@ -767,8 +791,10 @@ impl LeadToolReceipt {
     pub(crate) fn done(self) -> String {
         match self {
             LeadToolReceipt::Done(receipt) => receipt,
-            LeadToolReceipt::HandedPlan { .. } | LeadToolReceipt::HandedInstruct { .. } => {
-                panic!("带了完整方案的 plan、补的一句话不在这里给回执（要看做的结果）")
+            LeadToolReceipt::HandedPlan { .. }
+            | LeadToolReceipt::HandedInstruct { .. }
+            | LeadToolReceipt::HandedScheduling { .. } => {
+                panic!("带了完整方案的 plan、补的一句话、调度动作不在这里给回执（要看做的结果）")
             }
         }
     }
@@ -1751,6 +1777,22 @@ impl CommandCenterService {
                     notes.push(miss.timeline_note());
                 }
             }
+            TalkAction::Scheduling(action) => {
+                // 文字路径的九个调度动作（第三方主会话在回复里写动作块）：和工具路径同一个执行体，
+                // 只是做不成时原因进时间线（没有工具结果那条路回给它）。`look` 在文字路径上做不到
+                // 一问一答（14.2：只有带工具的能用），明说。
+                if action.is_look() {
+                    notes.push(
+                        "「看一步」只在带 jishu_action 工具的会话里能用；要看某一步的现场，请用户打开那一步的会话"
+                            .to_string(),
+                    );
+                } else {
+                    // 不在这里等它做完：这条收尾在巡检的路径上，而调度动作落地后会立刻巡检一次
+                    // （`step_edits` 的服务层），转一圈会和自己成环（同 `handle.rs` 暂缓那一条的
+                    // 处置）。起后台任务去做，做不成的原因由它自己记进时间线。
+                    self.spawn_lead_scheduling(&task.id, action);
+                }
+            }
             TalkAction::Replan { instruction } => {
                 if task.status == TaskStatus::Done {
                     notes.push("分派者想调整方案，但任务已完成，不能再调整；要在这个任务上继续做，可以安排下一批".to_string());
@@ -1924,14 +1966,14 @@ impl CommandCenterService {
         }
     }
 
-    /// 这一轮里分派者经工具交过「补的一句话」（当场就做了的那一种）：回合结束的收尾只认工具、
-    /// 不读回复里的动作块。
+    /// 这一轮里分派者经工具交过「补的一句话」或九个调度动作（当场就做了的那几种）：回合结束的
+    /// 收尾只认工具、不读回复里的动作块。
     fn lead_tool_handed(&self, task_id: &str) -> bool {
         let rt = self.lock_rt();
         rt.sessions.values().any(|tracked| {
             tracked.role == Role::Dispatcher
                 && tracked.task_id == task_id
-                && !tracked.tool_instructs.is_empty()
+                && (!tracked.tool_instructs.is_empty() || !tracked.tool_schedulings.is_empty())
         })
     }
 
@@ -2004,6 +2046,57 @@ impl CommandCenterService {
                 })
             }
         }
+    }
+
+    /// 分派者经 `jishu_action` 工具交来九个调度动作之一：**当场做**，回执照实际结果说（照
+    /// 「补一句话」的做法，2026-12-14 公司体验反馈第 7 条的教训：先回「已交给引擎」再去做，
+    /// 做不成时主智能体看不到原因）。做成了回执以 [`LEAD_ACTION_ACCEPTED`] 开头；`look` 的回执
+    /// 就是它的内容；没做成把原因回给它，它好换一步或换个说法再交——原因照旧记进任务的时间线。
+    pub(crate) async fn land_handed_scheduling_tool(
+        self: &Arc<Self>,
+        task_id: &str,
+        action: super::lead_actions::LeadSchedulingAction,
+    ) -> Result<String, String> {
+        let landed = self.clone().apply_lead_scheduling(task_id, &action).await;
+        match landed {
+            Ok(content) => Ok(if action.is_look() {
+                content
+            } else {
+                format!(
+                    "{LEAD_ACTION_ACCEPTED}：{}",
+                    super::prompts::schedule_receipt(
+                        super::prompts::ScheduleReceipt::Ok,
+                        &[("result", content.trim_end())],
+                    )
+                )
+            }),
+            Err(reason) => {
+                // 时间线记人话的原因（给人看的）；回执给它的话包一层「没有做成」的框。
+                let _ = self
+                    .note_talk_action_failed(task_id, reason.trim().to_string())
+                    .await;
+                Err(super::prompts::schedule_receipt(
+                    super::prompts::ScheduleReceipt::Failed,
+                    &[("reason", reason.trim())],
+                ))
+            }
+        }
+    }
+
+    /// 文字路径的调度动作起后台任务去做（[`Self::apply_lead_action`] 里那条注释说的成环问题：
+    /// 单独放一个同步函数，未来在这里构造、不进调用方的类型，同 `handle.rs` 的 `spawn_handle`）。
+    fn spawn_lead_scheduling(
+        self: &Arc<Self>,
+        task_id: &str,
+        action: &super::lead_actions::LeadSchedulingAction,
+    ) {
+        let me = Arc::clone(self);
+        let (id, action) = (task_id.to_string(), action.clone());
+        self.spawn_job(async move {
+            if let Err(reason) = me.apply_lead_scheduling(&id, &action).await {
+                let _ = me.note_talk_action_failed(&id, reason).await;
+            }
+        });
     }
 
     /// 「引擎想照主智能体的意思做一件事、没做成」记进任务的时间线（`talk_action_failed`）。

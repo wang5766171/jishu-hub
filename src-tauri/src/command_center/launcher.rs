@@ -309,6 +309,10 @@ pub(super) struct Tracked {
     /// 同一轮里同一句交两遍只做一次；回合结束的收尾见这里不空，就只认工具、不读回复里的动作块
     /// （见 [`super::talk::CommandCenterService::finish_lead_reply`]）。新的一轮开始时清掉。
     pub tool_instructs: Vec<(String, String)>,
+    /// 人在说话的这一轮里，分派者经 `jishu_action` 工具交来的九个调度动作（v0.10.2 需求15 批次02）：
+    /// 同「补一句话」——当场就做、不进 `tool_actions`，这里只记交过哪些（同一轮里同一个动作交两遍
+    /// 只做一次）。新的一轮开始时清掉。
+    pub tool_schedulings: Vec<super::lead_actions::LeadSchedulingAction>,
     /// 这个任务已经有一份从对话里交上来的完整方案落了地（v0.10.1「出方案改成一段」第一段）。
     /// 只活在内存里，为的是「同一轮里再交 plan」能**当场**回绝（同步判断不能等落地结果——
     /// 那要读写档案库）。不随回合清掉：任务有了方案就不再接 plan。重启丢了也不要紧：任务
@@ -347,6 +351,7 @@ impl Tracked {
             pending_key: None,
             tool_actions: Vec::new(),
             tool_instructs: Vec::new(),
+            tool_schedulings: Vec::new(),
             plan_landed: false,
             plan_landing: false,
             step_result_tool: None,
@@ -358,6 +363,7 @@ impl Tracked {
     pub(super) fn clear_tool_actions(&mut self) {
         self.tool_actions.clear();
         self.tool_instructs.clear();
+        self.tool_schedulings.clear();
     }
 
     /// 这一轮收到过事件没有（S5：没有的话，打断要等回合一有动静再送）。

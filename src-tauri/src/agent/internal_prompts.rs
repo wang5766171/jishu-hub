@@ -497,6 +497,15 @@ pub const PROMPT_TASK_RECEIPT_INSTRUCT: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-receipt-instruct.md"),
 };
 
+/// 九个调度动作的回执（v0.10.2 需求15 批次02，02 的 15.3）：做成 / 没做成两种结果住同一份、
+/// 留一个裁剪片段：`{{#ok}}`（`{{result}}`：执行体按动作拼的结果句）、`{{#failed}}`（`{{reason}}`）。
+/// `look` 的回执就是它的内容，不走这一份。
+pub const PROMPT_TASK_RECEIPT_SCHEDULE: VersionedPrompt = VersionedPrompt {
+    id: "task-receipt-schedule",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-receipt-schedule.md"),
+};
+
 // ---- 任务指挥台「引擎请模型做事」话术的公共段（第二步去重）：几份整卷模板里逐字相同的段落只住在这里，
 // 谁用谁渲染后填进自己的占位符。四份都是单行 / 片段，文件**不带尾换行**（拼在整卷的行里）。----
 
@@ -604,6 +613,7 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_PLAN_BRIEF,
         &PROMPT_TASK_NOTES,
         &PROMPT_TASK_RECEIPT_INSTRUCT,
+        &PROMPT_TASK_RECEIPT_SCHEDULE,
         &PROMPT_TASK_CHOICE_VALUES,
         &PROMPT_TASK_REASONS,
         &PROMPT_TASK_RULE_INTERRUPT,
@@ -1170,6 +1180,10 @@ mod tests {
                     "{{steps}}",
                     "{{reason}}",
                 ],
+            ),
+            (
+                &PROMPT_TASK_RECEIPT_SCHEDULE,
+                vec!["{{#ok}}", "{{#failed}}", "{{result}}", "{{reason}}"],
             ),
             (
                 &PROMPT_TASK_CHOICE_VALUES,

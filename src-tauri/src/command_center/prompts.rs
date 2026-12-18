@@ -64,6 +64,31 @@ pub(super) fn instruct_receipt(kind: InstructReceipt, fills: &[(&str, &str)]) ->
     .to_string()
 }
 
+/// 九个调度动作（v0.10.2 需求15 批次02）的回执有做成 / 没做成两种结果，住同一份话术
+/// （`task-receipt-schedule`）、留一个裁剪片段。做成那句的 `{{result}}` 是执行体按动作拼的
+/// （哪一步、现在怎么样）；没做成那句的 `{{reason}}` 是守卫说的人话原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScheduleReceipt {
+    /// 做成了（`{{result}}`）。
+    Ok,
+    /// 没做成（`{{reason}}`）。
+    Failed,
+}
+
+/// 主智能体交来九个调度动作之一时回给它的那一句：照实际结果说，渲染后去掉尾随空白。
+pub(super) fn schedule_receipt(kind: ScheduleReceipt, fills: &[(&str, &str)]) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_RECEIPT_SCHEDULE,
+        &[
+            ("ok", kind == ScheduleReceipt::Ok),
+            ("failed", kind == ScheduleReceipt::Failed),
+        ],
+        fills,
+    )
+    .trim_end()
+    .to_string()
+}
+
 /// 执行者步骤指令的附注有六种情形，住同一份话术（`task-notes`）、留一个裁剪片段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteKind {

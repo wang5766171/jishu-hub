@@ -545,10 +545,21 @@ impl Store {
         step_id: &str,
         limit: usize,
     ) -> Result<Vec<String>, String> {
+        self.recent_event_texts(task_id, Some(step_id), limit)
+    }
+
+    /// 最近 `limit` 条时间线的文字，旧的在前（「看一步」用；`step_id` 给了只看那一步的，
+    /// 没给看整个任务的）。
+    pub fn recent_event_texts(
+        &self,
+        task_id: &str,
+        step_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
         let conn = self.connect()?;
         let mut stmt = conn
             .prepare(
-                "SELECT text FROM events WHERE task_id = ?1 AND step_id = ?2                  ORDER BY seq DESC LIMIT ?3",
+                "SELECT text FROM events WHERE task_id = ?1 AND (?2 IS NULL OR step_id = ?2)                  ORDER BY seq DESC LIMIT ?3",
             )
             .map_err(db_err)?;
         let mut texts: Vec<String> = stmt
