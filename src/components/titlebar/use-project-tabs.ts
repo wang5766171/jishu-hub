@@ -29,6 +29,9 @@ const LAST_KEY = "jishu-titlebar-last-session";
 /** 需求11：置顶标签序（头插——后置顶的更靠前，2026-12-17 用户原话）。跨重启记住
  * （localStorage，与 pins 同样的 UI 偏好态）。置顶 ⊆ pins：解除固定时一并从置顶序里去掉。 */
 const TOPPED_KEY = "jishu-titlebar-topped-projects";
+/** 需求11（甲：回到离开时正看的会话）：离开时停在新对话页的哨兵——真实会话号是
+ * UUID/pending-*，不会撞。以前离开新对话记 null、记录被删，切回落点漂到 lastSession 旧会话。 */
+export const LEAVE_NEW = "new";
 
 export type TabLight = "running" | "done" | "failed" | "waiting";
 
@@ -161,7 +164,9 @@ export interface ProjectTabsState {
   /** 需求9 补充1：项目 → 离开时正在看的会话（内存态，不持久——跨重启回落
    * lastSession 合理）。与 lastSession（最近**活跃**会话，轮询驱动，另承担
    * 状态灯/未读映射）语义分离：切回标签应回到「我离开时的会话」而非
-   * 「该项目最近活跃的会话」。 */
+   * 「该项目最近活跃的会话」。
+   * 需求11：值可以是 LEAVE_NEW（"new"）——离开时停在新对话页也记下来，
+   * 切回停在新对话页，不漂到 lastSession 旧会话。 */
   leaveSession: Record<string, string>;
   pinProject: (encoded: string) => void;
   unpinProject: (encoded: string) => void;
@@ -284,6 +289,8 @@ export function useProjectTabs(): ProjectTabsState {
   }, [pinProject]);
 
   // 需求9 补充1：离开会话记录（内存态 per-project；null 清除）。
+  // 需求11：停在新对话页离开也记下来（LEAVE_NEW 哨兵）——切回停在新对话页，
+  // 不漂到 lastSession 旧会话。null 语义保留给「清掉记录」（现存调用方）。
   const [leaveSession, setLeaveSession] = useState<Record<string, string>>({});
   const noteLeaveSession = useCallback((encoded: string, sessionId: string | null) => {
     setLeaveSession(prev => {

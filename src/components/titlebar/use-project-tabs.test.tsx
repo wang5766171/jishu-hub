@@ -23,7 +23,7 @@ vi.mock("@/features/session-kernel/session-unread", () => ({
   clearUnread: vi.fn(),
 }));
 
-import { useProjectTabs, waitingProjects } from "./use-project-tabs";
+import { LEAVE_NEW, useProjectTabs, waitingProjects } from "./use-project-tabs";
 
 interface ActiveRow {
   session_id: string;
@@ -178,6 +178,29 @@ describe("forgetLastSession：记着的会话已经不在了（点项目标签�
     act(() => result.current.forgetLastSession("s-gone"));
     expect(result.current.lastSession).toEqual({ "enc-c": keep });
     expect(stored()).toEqual({ "enc-c": keep });
+  });
+});
+
+describe("需求11：leaveSession 的新对话哨兵（甲：回到离开时正看的会话）", () => {
+  it("停在新对话页离开记下 LEAVE_NEW，不再删除记录", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.noteLeaveSession("enc-a", null)); // 旧语义：清记录
+    expect(result.current.leaveSession["enc-a"]).toBeUndefined();
+    act(() => result.current.noteLeaveSession("enc-a", LEAVE_NEW));
+    expect(result.current.leaveSession["enc-a"]).toBe(LEAVE_NEW);
+  });
+
+  it("看的是真实会话：照旧记会话号", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.noteLeaveSession("enc-a", "s-1"));
+    expect(result.current.leaveSession["enc-a"]).toBe("s-1");
+  });
+
+  it("null 仍是清除语义（切到真实会话离开不残留旧哨兵）", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.noteLeaveSession("enc-a", LEAVE_NEW));
+    act(() => result.current.noteLeaveSession("enc-a", null));
+    expect(result.current.leaveSession["enc-a"]).toBeUndefined();
   });
 });
 

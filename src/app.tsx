@@ -17,7 +17,7 @@ import { SkipToMainLink } from "@/components/skip-to-main";
 import { WindowLifecycleGuard } from "@/features/window-lifecycle/window-lifecycle-guard";
 import { LanguageSync } from "@/features/window-lifecycle/language-sync";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
-import { useProjectTabs, tabToLandOn, landingAmongSurvivors } from "@/components/titlebar/use-project-tabs";
+import { useProjectTabs, tabToLandOn, landingAmongSurvivors, LEAVE_NEW } from "@/components/titlebar/use-project-tabs";
 import logoSvg from "@/assets/logo.svg";
 import logoLightSvg from "@/assets/logo-light.svg";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -467,7 +467,14 @@ function AppContent() {
     setCurrentPage("chat");
     // 需求9 补充1：优先回「离开该项目时正在看的会话」（内存记录），无记录
     // 才回落最近活跃会话（调用方传入）——A-1 离开切 B 再回 A 直达 A-1。
+    // 需求11（甲）：离开时停在新对话页也记下来了（LEAVE_NEW 哨兵）——切回停在
+    // 新对话页，不漂到 lastSession 旧会话（以前记 null 被删，才会漂）。
     const left = projectTabs.leaveSession[project.encoded_name];
+    if (left === LEAVE_NEW) {
+      setCurrentPage("chat");
+      getCurrentWindow().setFocus().catch((e) => { devLog("ipc", "IPC failed:", e); });
+      return;
+    }
     const effective = left ?? sessionId;
     if (effective) {
       // 需求9 补充2：同步导航（原 100ms 延时）——与 setCurrentProject 同一
@@ -479,6 +486,20 @@ function AppContent() {
     }
     getCurrentWindow().setFocus().catch((e) => { devLog("ipc", "IPC failed:", e); });
   }, [chatAgentId, setChatAgent, projectTabs.leaveSession, jumpToSession]);
+
+  // 需求11（甲：回到离开时正看的会话）：从管理页/指挥台返回会话工作区时，回到离开
+  // 时正看的会话。ChatPage 重挂后选中态一律归零、落新对话页——这里经现成的
+  // navigateToSession 通道把离开时记下的会话送回去；真实会话号走凭记忆核验链
+  //（离开期间被删的进新对话并清记录，复用 use-remembered-navigation）；
+  // LEAVE_NEW（离开时停在新对话页）与无记录都不送——自然落新对话页。
+  const returnToChat = useCallback((page: "chat" | "command") => {
+    if (page === "chat") {
+      const enc = currentProject?.encoded_name;
+      const left = enc ? projectTabs.leaveSession[enc] : undefined;
+      if (left && left !== LEAVE_NEW) jumpToSession(left, true);
+    }
+    setCurrentPage(page);
+  }, [currentProject, projectTabs.leaveSession, jumpToSession]);
 
   // v0.10.0 需求2：任务指挥台「进入会话」——步骤的会话就是常规会话；项目按路径在清单里找，
   // 找不到按「添加项目」的同一流程加进来，然后切到该步骤的智能体、临时切到步骤所在的
@@ -684,12 +705,12 @@ function AppContent() {
             : currentPage === "command"
             // v0.10.0 需求2：任务指挥台（与项目、常规会话并列的顶级区域；不要求先选项目）。
             ? <CommandCenterPage
-                onBack={() => setCurrentPage("chat")}
+                onBack={() => returnToChat("chat")}
                 onOpenSession={handleOpenStepSession}
                 focusTask={commandFocus}
               />
             : <ManagePage
-                onBack={() => setCurrentPage(pageBeforeManage.current)}
+                onBack={() => returnToChat(pageBeforeManage.current)}
                 backTo={pageBeforeManage.current}
                 onEnterProject={handleEnterProject}
                 navigateToProjects={manageNavKey}
