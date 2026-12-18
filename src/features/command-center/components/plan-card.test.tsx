@@ -312,12 +312,14 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
     steps = liveSteps(),
     revisions = fixtureRevisions(),
     planRevisionPlan,
+    lastPlanIssue = null,
   }: {
     taskId?: string;
     status?: TaskStatus;
     steps?: CommandCenterStep[] | null;
     revisions?: ReturnType<typeof fixtureRevisions> | null;
     planRevisionPlan?: () => ReturnType<typeof makePlanStep>[];
+    lastPlanIssue?: { text: string; at: number } | null;
   } = {}) {
     installBackend(invokeMock, {
       planRevisions: revisions === null ? {} : { [taskId]: revisions },
@@ -336,7 +338,7 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
       agents: [],
       detail:
         steps !== null
-          ? makeDetail({ task: makeTask({ id: taskId, status, plan_revision: 2 }), steps, batches: [makeBatch(), makeBatch({ no: 2 })] })
+          ? makeDetail({ task: makeTask({ id: taskId, status, plan_revision: 2, last_plan_issue: lastPlanIssue }), steps, batches: [makeBatch(), makeBatch({ no: 2 })] })
           : null,
     } as unknown as CommandCenterState;
     const view = render(
@@ -432,6 +434,19 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
     expect(editor?.textContent).toContain("接在哪一步后面");
     // 卡片底部：「＋ 追加步骤」。
     expect(screen.getByRole("button", { name: "＋ 追加步骤" })).toBeInTheDocument();
+  });
+
+  it("上次的调整没成功（v0.10.2 需求15 批次02 17.3）：卡片上显示同一句；清空后不显示", () => {
+    const withIssue = mountCurrent({ lastPlanIssue: { text: "等待分派者回应超时，方案没有改动。", at: 1 } });
+    const section = screen.getByRole("region", { name: "调整后的方案" });
+    expect(section.querySelector("[data-plan-card-issue]")).toHaveTextContent(
+      "上次的调整没有成功：等待分派者回应超时，方案没有改动。",
+    );
+    withIssue.unmount();
+
+    mountCurrent({});
+    const plain = screen.getByRole("region", { name: "调整后的方案" });
+    expect(plain.querySelector("[data-plan-card-issue]")).toBeNull();
   });
 });
 

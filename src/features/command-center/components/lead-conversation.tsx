@@ -40,6 +40,7 @@ import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
 import { CurrentPlanCard, LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
 import { LeadFirstMessageEcho, LeadLaunchLeading } from "./lead-first-message-echo";
+import { LeadTaskNotices } from "./lead-task-notices";
 import { TaskSettingsChip } from "./task-settings-chip";
 import {
   deleteCachedSessionMessages,
@@ -369,7 +370,16 @@ export function LeadConversation({
   const detailReady = cc?.detail?.task.id === taskId;
   const leadContext = useMemo<LeadTaskContextValue>(() => ({ taskId, taskStatus, detailReady }), [taskId, taskStatus, detailReady]);
   // 消息列最后面固定画的当前方案卡：数据取任务当前的步骤（详情取不到它自己不画，由代码块那张兜底）。
-  const listTrailing = useMemo(() => <CurrentPlanCard taskId={taskId} />, [taskId]);
+  // 它上面另有两条小条（v0.10.2 需求15 批次02 17.2 / 17.3）：任务停下来等你、上次的调整没成功。
+  const listTrailing = useMemo(
+    () => (
+      <>
+        <LeadTaskNotices taskId={taskId} />
+        <CurrentPlanCard taskId={taskId} />
+      </>
+    ),
+    [taskId],
+  );
   // 输入框那一排的只读「执行设置」胶囊（v0.10.2 需求15 第 9 条）：任务建好以后一直在；详情还没到
   // （或任务已删）那一拍先不画。
   const composerAfterChip = useMemo(

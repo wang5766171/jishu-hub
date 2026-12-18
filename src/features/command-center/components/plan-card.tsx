@@ -224,6 +224,8 @@ function PlanCardBody({ title }: { title: string }) {
   const canStart = state === "awaiting" && cc !== null && taskId !== null;
   // 方案修订（v0.10.2 需求15 第 7 条）：版本行 + 折叠的「调整记录」；详情取不到（任务已删）时没有版本号，不画。
   const revision = detail !== null ? detail.task.plan_revision : null;
+  // 上次的调整没成功（v0.10.2 需求15 批次02 17.3）：方案卡上也显示同一句（主会话里那条小条带「重试」）。
+  const planIssue = detail !== null ? detail.task.last_plan_issue : null;
 
   return (
     <section
@@ -245,6 +247,11 @@ function PlanCardBody({ title }: { title: string }) {
       </div>
       {/* 版本行 + 调整记录（v0.10.2 需求15 第 7 条第 3 点）。 */}
       <PlanRevisionsArea taskId={taskId} revision={revision} />
+      {planIssue !== null && (
+        <p className="text-xs text-(--state-err-ink)" data-plan-card-issue="">
+          {t("commandCenter.lead.planIssueLine", { text: planIssue.text })}
+        </p>
+      )}
       {/* 窄卡片 + 多列（用户：「太丑了，优化下，应该窄一些，有效区域占比大一些，可以多列展示」）。列数跟卡片自己的宽度走
          （容器查询，和新建表单同一个写法）：右侧栏打开把卡片挤窄时列数跟着减。 */}
       <PlanCardStepGrid steps={steps} task={task} executorAgentId={executorAgentId} switchable={switchable} />
