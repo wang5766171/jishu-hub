@@ -320,12 +320,7 @@ function PlanCardStepGrid({
               <StepPreviousExecutor stepId={step.id} version={`${step.status}:${step.updated_at ?? ""}`} />
               {pick && task !== null && (
                 <div className="mt-1 max-w-56" data-plan-card-executor-picker={step.id}>
-                  <StepExecutorPicker
-                    step={step}
-                    defaultExecutorId={task.executor_agent_id}
-                    picker="plan-card-agent"
-                    className="w-40"
-                  />
+                  <StepExecutorPicker step={step} task={task} picker="plan-card-agent" className="w-40" />
                 </div>
               )}
             </>

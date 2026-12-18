@@ -111,8 +111,18 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // 步骤卡带执行历史（session-handoff）：后端替身按「没有历史」答。
-  invokeMock.mockImplementation(async () => null);
+  // 步骤卡带执行历史（session-handoff）按「没有历史」答；模型候选给内置智能体那两个（第 8 条的表单要读）。
+  invokeMock.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+    if (cmd === "get_model_picker_options") {
+      return [
+        { value: "zhipu/glm-5.3", label: "智谱 · glm-5.3", thinking_levels: ["off"], reasoning: false },
+        { value: "zhipu/flash", label: "智谱 · flash", thinking_levels: ["off"], reasoning: false },
+      ];
+    }
+    if (cmd === "get_active") return { provider: "zhipu", model: "glm-5.3" };
+    void args;
+    return null;
+  });
 });
 
 describe("直接调整的门（纯函数，与 contract §3 同口径）", () => {
@@ -183,6 +193,51 @@ describe("「＋ 追加步骤」与追加表单", () => {
       "task-1",
       expect.objectContaining({ title: "补一份说明文档" }),
       ["task-1-s2"],
+    );
+  });
+
+  it("执行者是内置智能体时表单里也能选模型（第 8 条）：随内容一起交给 appendStep；换到别家执行者清掉、不出下拉", async () => {
+    const task = perStepTask();
+    const steps = stepsOf(2);
+    const first = mountAppend(task, steps);
+    const container = first.container;
+    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    const editor = container.querySelector('[data-step-editor="append"]') as HTMLElement;
+    // 默认执行者是内置智能体：模型下拉在，第一项「跟任务（智谱 · glm-5.3）」——任务没定格模型，写这家此刻的激活模型。
+    const modelPicker = editor.querySelector('[data-picker="step-editor-model"]') as HTMLElement;
+    expect(modelPicker).toHaveAttribute("data-value", "");
+    fireEvent.click(modelPicker);
+    expect(await screen.findByRole("option", { name: "跟任务（智谱 · glm-5.3）" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "智谱 · flash" }));
+    fillAppendForm(editor);
+    fireEvent.click(editor.querySelector("[data-step-editor-submit]") as HTMLElement);
+    await waitFor(() => expect(actions.appendStep).toHaveBeenCalledTimes(1));
+    expect(actions.appendStep).toHaveBeenCalledWith(
+      "task-1",
+      expect.objectContaining({ agentId: null, provider: "zhipu", model: "flash" }),
+      undefined,
+    );
+
+    first.unmount();
+    // 换到别家执行者（Claude Code）：模型下拉不出，之前选的清掉（随内容交的是「跟任务」）。
+    const reopen = render(
+      <CommandCenterContext.Provider value={stateOf(makeDetail({ task, steps, batches: [] }))}>
+        <AppendStepControl task={task} steps={steps} />
+      </CommandCenterContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    const second = reopen.container.querySelector('[data-step-editor="append"]') as HTMLElement;
+    const agentPicker = second.querySelector('[data-picker="step-editor-agent"]') as HTMLElement;
+    fireEvent.click(agentPicker);
+    fireEvent.click(screen.getByRole("option", { name: "Claude Code" }));
+    expect(second.querySelector('[data-picker="step-editor-model"]')).toBeNull();
+    fillAppendForm(second);
+    fireEvent.click(second.querySelector("[data-step-editor-submit]") as HTMLElement);
+    await waitFor(() => expect(actions.appendStep).toHaveBeenCalledTimes(2));
+    expect(actions.appendStep).toHaveBeenLastCalledWith(
+      "task-1",
+      expect.objectContaining({ agentId: "claude_code", provider: null, model: null }),
+      undefined,
     );
   });
 

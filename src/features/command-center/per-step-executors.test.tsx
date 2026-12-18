@@ -332,7 +332,7 @@ describe("方案确认面板：分步指定的任务每张卡带执行者选择�
     // 像真人那样把第 2 步换成 Claude Code。
     fireEvent.click(pickers[1] as HTMLElement);
     fireEvent.click(option("claude_code") as HTMLElement);
-    expect(setStepAgent).toHaveBeenCalledWith("s-2", "claude_code");
+    expect(setStepAgent).toHaveBeenCalledWith("s-2", "claude_code", { provider: null, model: null });
 
     // 后端改完、界面重查：第 2 步是 Claude Code，这时才出「全部恢复默认」。
     rerender(
@@ -348,7 +348,44 @@ describe("方案确认面板：分步指定的任务每张卡带执行者选择�
     expect(reset).toHaveTextContent("全部恢复默认");
     fireEvent.click(reset);
     expect(setStepAgent).toHaveBeenCalledTimes(2);
-    expect(setStepAgent).toHaveBeenLastCalledWith("s-2", null);
+    expect(setStepAgent).toHaveBeenLastCalledWith("s-2", null, { provider: null, model: null });
+  });
+
+  it("执行者是内置智能体时多一个模型下拉（v0.10.2 需求15 第 8 条）：第一项「跟任务（模型名）」，选了随 set_step_agent 一起交；别家执行者不出", async () => {
+    const setStepAgent = vi.fn(async () => {});
+    // 任务定格了 glm-5.3-flash：第一项写它（候选里没有这一项时照抄模型名，绝不拼内部标识）。
+    const task = perStepTask({ executor_provider: "zhipu", executor_model: "glm-5.3-flash" });
+    const steps = [step({ id: "s-1" }), step({ id: "s-2", position: 2 })];
+    const { container, rerender } = render(
+      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+        <PlanConfirmPanel task={task} steps={steps} executorAgentId="jishu-self" />
+      </CommandCenterContext.Provider>,
+    );
+    const modelPickers = () => [...container.querySelectorAll('[data-picker="plan-agent-model"]')];
+    await waitFor(() => expect(modelPickers()).toHaveLength(2));
+    for (const picker of modelPickers()) expect(picker).toHaveAttribute("data-value", "");
+    fireEvent.click(modelPickers()[0] as HTMLElement);
+    expect(await screen.findByRole("option", { name: "跟任务（glm-5.3-flash）" })).toBeInTheDocument();
+    // 选一个模型：只动模型，执行者照这一步现在的（默认的那一步给 null）。
+    fireEvent.click(option("zhipu/flash") as HTMLElement);
+    expect(setStepAgent).toHaveBeenCalledWith("s-1", null, { provider: "zhipu", model: "flash" });
+    // 选回「跟任务」：清掉这一步自己定的模型（先等上一笔落定，下拉才不再暂禁）。
+    await waitFor(() => expect(setStepAgent).toHaveBeenCalledTimes(1));
+    fireEvent.click(modelPickers()[0] as HTMLElement);
+    fireEvent.click(option("") as HTMLElement);
+    expect(setStepAgent).toHaveBeenLastCalledWith("s-1", null, { provider: null, model: null });
+
+    // 别家执行者不出这个下拉（第 2 步换成 Claude Code 后，只剩第 1 步有）。
+    rerender(
+      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+        <PlanConfirmPanel
+          task={task}
+          steps={[steps[0]!, step({ id: "s-2", position: 2, agent_id: "claude_code" })]}
+          executorAgentId="jishu-self"
+        />
+      </CommandCenterContext.Provider>,
+    );
+    await waitFor(() => expect(modelPickers()).toHaveLength(1));
   });
 
   it("统一执行者的任务：确认面板和以前一样，没有执行者选择，也没有「全部恢复默认」", () => {
@@ -406,7 +443,7 @@ describe("会话里的方案卡片：每一步显示执行者，待确认时可�
     // 不能用的那一家选不了（禁用并写明原因），能选的选上就是改这一步。
     expect(screen.getByRole("option", { name: "Codex（未安装）" })).toBeDisabled();
     fireEvent.click(option("claude_code") as HTMLElement);
-    expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code");
+    expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code", { provider: null, model: null });
   });
 
   it("分步指定、已经在跑：只显示执行者，不给切换（只有还没开始的能换）", () => {

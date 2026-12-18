@@ -147,9 +147,10 @@ export interface CommandCenterState {
   skipStep(stepId: string): Promise<void>;
   /**
    * 改某一步的执行者（v0.10.1 需求4「按步骤指定执行智能体」）：只对分步指定的任务、只对还没开始的
-   * 步骤生效；`agentId` 为 null = 改回任务的默认执行者。失败时抛出后端给的那句话。
+   * 步骤生效；`agentId` 为 null = 改回任务的默认执行者。v0.10.2 需求15：`model` 同时定这一步的模型
+   * （只对内置智能体）；不给或里面是 null = 跟任务规则。失败时抛出后端给的那句话。
    */
-  setStepAgent(stepId: string, agentId: string | null): Promise<void>;
+  setStepAgent(stepId: string, agentId: string | null, model?: { provider: string | null; model: string | null }): Promise<void>;
   /**
    * 直接调整方案（v0.10.2 需求15 批次01）：在最后追加一步（`afterStepIds` 不给 = 接在最后）。
    * 不经过主智能体，点下去就完成；失败时抛出后端给的那句话。
@@ -526,10 +527,10 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   );
   const retryStep = useCallback((stepId: string) => stepAction(retryCommandCenterStep, stepId), [stepAction]);
   const skipStep = useCallback((stepId: string) => stepAction(skipCommandCenterStep, stepId), [stepAction]);
-  /** 换执行者只认步骤 id：重查时按「全部可能变了」处理（任务详情里的这一步、会话里的方案卡片都跟着变）。 */
+  /** 换执行者（与这一步的模型）只认步骤 id：重查时按「全部可能变了」处理（任务详情里的这一步、会话里的方案卡片都跟着变）。 */
   const setStepAgent = useCallback(
-    async (stepId: string, agentId: string | null) => {
-      await setCommandCenterStepAgent(stepId, agentId);
+    async (stepId: string, agentId: string | null, model?: { provider: string | null; model: string | null }) => {
+      await setCommandCenterStepAgent(stepId, agentId, model);
       await afterChange(null);
     },
     [afterChange],

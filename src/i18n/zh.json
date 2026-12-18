@@ -2889,6 +2889,8 @@
     "stepExecutors": {
       "executor": "执行：{{agent}}",
       "default": "默认（{{name}}）",
+      "followTaskModel": "跟任务（{{model}}）",
+      "followTask": "跟任务",
       "more": "更多操作",
       "planHint": "每一步默认用默认执行者，可以逐步切换；开始执行后，还没开始的步骤也能换",
       "resetAll": "全部恢复默认",

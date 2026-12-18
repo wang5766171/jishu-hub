@@ -21,6 +21,7 @@ import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { AgentLogo } from "@/agents/AgentLogo";
 import { InlineNotice } from "./inline-notice";
 import { PickerMenu } from "./picker-menu";
+import { StepModelPicker } from "./step-executor";
 
 /** 表单的用法：追加（接在最后或某一步后面）、在某一步后面插入、编辑一步。 */
 export type StepEditorMode = "append" | "insert" | "edit";
@@ -71,8 +72,10 @@ export function StepEditor({ mode, task, steps, step, afterStepId, onDone }: Ste
   const [title, setTitle] = useState(editing?.title ?? "");
   const [instruction, setInstruction] = useState(editing?.instruction ?? "");
   const [project, setProject] = useState(editing?.project_path ?? defaultProjectPath(task, steps));
-  // 执行者：空串 = 任务的默认执行者（下拉里的「默认（X）」那一项）。
+  // 执行者：空串 = 任务的默认执行者（下拉里的「默认（X）」那一项）。模型（v0.10.2 需求15 第 8 条）：
+  // 空串 = 跟任务（服务商/模型名）；只在执行者是内置智能体时可选。
   const [executorId, setExecutorId] = useState(editing?.agent_id?.trim() ?? "");
+  const [modelValue, setModelValue] = useState(editing?.provider && editing?.model ? `${editing.provider}/${editing.model}` : "");
   const [placementAfter, setPlacementAfter] = useState(initialAfter);
   const [placementTouched, setPlacementTouched] = useState(false);
   const perStep = isPerStep(task);
@@ -120,12 +123,16 @@ export function StepEditor({ mode, task, steps, step, afterStepId, onDone }: Ste
     void action.run("step-adjust", async () => {
       if (!trimmedTitle) throw new Error(t("commandCenter.stepAdjust.titleRequired"));
       if (!trimmedInstruction) throw new Error(t("commandCenter.stepAdjust.instructionRequired"));
+      // 模型这一栏：空串 = 跟任务。
+      const split = modelValue.split("/");
+      const chosenModel =
+        modelValue === "" ? { provider: null, model: null } : { provider: split[0] ?? null, model: split.slice(1).join("/") || null };
       const content = {
         title: trimmedTitle,
         instruction: trimmedInstruction,
         project,
-        // 执行者只对分步指定的任务开放；统一执行者的任务照任务规则，不发这一栏。
-        ...(perStep ? { agentId: executorId || null } : {}),
+        // 执行者与模型只对分步指定的任务开放；统一执行者的任务照任务规则，不发这两栏。
+        ...(perStep ? { agentId: executorId || null, ...chosenModel } : {}),
       };
       if (mode === "edit" && editing !== null) {
         // 依赖动过才重写：没动就不改（「接在最后」是按当下算出来的，人没选就不碰）。
@@ -193,17 +200,36 @@ export function StepEditor({ mode, task, steps, step, afterStepId, onDone }: Ste
         />
       </label>
       {perStep && (
-        <div className="max-w-72">
-          <PickerMenu
-            caption={t("commandCenter.detail.executor")}
-            picker="step-editor-agent"
-            value={executorId}
-            options={executorOptions}
-            onChange={setExecutorId}
-            disabled={busy}
-            emptyText={t("commandCenter.detail.executor")}
-            className="h-(--control-h-md)"
-          />
+        <div className="flex max-w-full flex-wrap items-start gap-2">
+          <div className="min-w-44 flex-1">
+            <PickerMenu
+              caption={t("commandCenter.detail.executor")}
+              picker="step-editor-agent"
+              value={executorId}
+              options={executorOptions}
+              onChange={(value) => {
+                setExecutorId(value);
+                // 换到别家执行者：它没有模型这一说，选过的清掉（回到「跟任务」）。
+                const next = cc.agents.find((agent) => agent.id === value);
+                if (next && next.builtin !== true) setModelValue("");
+              }}
+              disabled={busy}
+              emptyText={t("commandCenter.detail.executor")}
+              className="h-(--control-h-md)"
+            />
+          </div>
+          {/* 执行者是内置智能体时可以再选模型（v0.10.2 需求15 第 8 条）：和确认面板、方案卡同一份。 */}
+          <div className="min-w-44 flex-1">
+            <StepModelPicker
+              executorId={executorId || task.executor_agent_id}
+              task={task}
+              value={modelValue}
+              picker="step-editor-model"
+              onPick={(model) => setModelValue(model.provider && model.model ? `${model.provider}/${model.model}` : "")}
+              disabled={busy}
+              className="h-(--control-h-md)"
+            />
+          </div>
         </div>
       )}
       <div className="flex flex-col gap-1">

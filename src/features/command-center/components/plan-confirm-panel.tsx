@@ -85,7 +85,8 @@ export function PlanConfirmPanel({
               onClick={() =>
                 void action.run("reset-executors", async () => {
                   for (const step of changedSteps) {
-                    await cc.setStepAgent(step.id, null);
+                    // 全部恢复默认：执行者回默认、模型也回「跟任务」。
+                    await cc.setStepAgent(step.id, null, { provider: null, model: null });
                   }
                 })
               }
@@ -107,12 +108,7 @@ export function PlanConfirmPanel({
               locked
               executorPicker={
                 perStep ? (
-                  <StepExecutorPicker
-                    step={step}
-                    defaultExecutorId={task.executor_agent_id}
-                    picker="plan-agent"
-                    className="w-44"
-                  />
+                  <StepExecutorPicker step={step} task={task} picker="plan-agent" className="w-44" />
                 ) : undefined
               }
             />

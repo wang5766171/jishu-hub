@@ -2900,6 +2900,8 @@
     "stepExecutors": {
       "executor": "Runs with: {{agent}}",
       "default": "Default ({{name}})",
+      "followTaskModel": "Follow the task ({{model}})",
+      "followTask": "Follow the task",
       "more": "More actions",
       "planHint": "Every step starts on the default executor and can be switched per step; steps that have not started can still be changed after execution begins",
       "resetAll": "Reset all to default",
