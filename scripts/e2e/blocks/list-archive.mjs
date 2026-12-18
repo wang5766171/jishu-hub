@@ -19,6 +19,7 @@
  * - LA-7  新建一个测试会话、发一句话 → 归档它 → 在它里面再发一句话 → 它照常回答、还留在「已归档」里（要模型，一律 flash；
  *          只在测试自己新建的会话里说话，测试建的会话留着，收尾取消它的归档）
  * - LA-8  经表单建一个一次性的任务，趁它还没结束右键「删除任务」：确认框写明会先取消，确认后它被取消并删除（要模型，一律 flash）
+ * - LA-9  批量删里混一个「确认框开着的时候自己做完」的任务：点确认不报「不能再取消」、不整批停，其余照删、它也删掉（要模型，一律 flash）
  * 删除规矩：没结束的任务也能删，先取消再删除（人和脚本都一样）；这条用例删的只有它自己建的那个任务。
  */
 import fs from "node:fs";
@@ -707,6 +708,97 @@ export const listArchiveModelCases = [
       // ccRestore 回的是 { 还原: "…" }：摊成文字
       const restored = typeof result === "string" ? [result] : Object.values(result ?? {}).map((value) => (Array.isArray(value) ? value.join("，") : String(value)));
       return [...restored, ...notes].join("；");
+    },
+  },
+  {
+    id: "LA-9",
+    name: "批量删里混一个「确认框开着的时候自己做完」的任务：不整批停，其余照删、它也删掉",
+    feature: "批量删除 × 恰好已结束",
+    steps: "建两个一次性任务：快任务自动执行（目标是一句秒回的话）、慢任务不自动执行（停在待分派）→ 趁快任务还在跑，把两个勾上、点操作栏「删除」→ 确认框开着等快任务真的做完（档案里它已「已完成」）→ 点「删除 2 个」→ 看两个任务都从清单和档案库里没了、界面没有报错的话",
+    expect: "确认框开着的时候任务自己结束了（勾选清单在开框时已定格：快任务在缓存里没结束、后端已结束）：点确认不报「不能再取消」、也不整批停——两个任务都删掉、档案库里都读不到、顶上没有报错横幅",
+    needs: "model",
+    timeoutMs: 600000,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await ctx.app.ensureWorkspace();
+      const tag = nonce();
+      const fastTask = await createTask(ctx, {
+        goal: `只回复两个字：收到。验证标记：${tag}`,
+        scope: [],
+        tier: "全托管",
+        autoRun: true,
+      });
+      const slowTask = await createTask(ctx, {
+        goal: `只回复一句话说明你准备怎么做，不要创建或修改任何文件。验证标记：${tag}`,
+        scope: [],
+        tier: "全托管",
+        autoRun: false,
+      });
+      ctx.state.la9Tasks = [fastTask.id, slowTask.id];
+      await waitTaskList(ctx);
+      const fastRow = taskRow(ctx, fastTask.id);
+      await fastRow.waitFor({ state: "attached", timeout: 15000 });
+      // 开确认框前快任务必须还没结束（凑得出「点确认之后才结束」的时序）；已经结束了就换不出这个前提
+      const statusAtOpen = taskById(await taskListOf(ctx), fastTask.id)?.status;
+      if (statusAtOpen === "done" || statusAtOpen === "cancelled") {
+        ctx.skip(`开确认框之前快任务已经结束了（${statusAtOpen}），凑不出「点确认之后才结束」的时序`);
+      }
+      await clickMenuItem(page, fastRow, "多选");
+      await taskRow(ctx, slowTask.id).click();
+      await taskBar(ctx).locator("[data-sidebar-selection-delete]").click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor({ state: "visible", timeout: 8000 });
+      await ctx.shot("LA9-确认框开着快任务还在跑");
+      // 开着确认框等快任务真的做完：点确认那一刻它「勾选清单里没结束、后端已结束」
+      const deadline = Date.now() + 240000;
+      let endedInBackend = false;
+      while (Date.now() < deadline) {
+        const status = taskById(await taskListOf(ctx), fastTask.id)?.status;
+        if (status === "done" || status === "cancelled") {
+          endedInBackend = true;
+          break;
+        }
+        if (status === undefined) throw new Error("等快任务做完的时候它从清单里消失了");
+        await sleep(5000);
+      }
+      if (!endedInBackend) ctx.skip("快任务四分钟内没做完，凑不出时序——如实跳过");
+      await ctx.shot("LA9-确认框开着快任务已做完");
+      await dialog
+        .getByRole("button", { name: /删除 2 个|Delete 2/ })
+        .click({ timeout: 6000 });
+      await dialog.waitFor({ state: "detached", timeout: 8000 });
+      ctx.state.la9Tasks = [];
+      for (const id of [fastTask.id, slowTask.id]) {
+        await taskRow(ctx, id).waitFor({ state: "detached", timeout: 20000 });
+        const still = await ctx.app
+          .invoke("command_center_get_task", { taskId: id })
+          .then(() => true, () => false);
+        if (still) throw new Error(`清单里没有了，后端里还读得到任务 ${id.slice(0, 8)}（整批没删完，或者只有它被删了）`);
+      }
+      await ctx.shot("LA9-删除以后");
+      await leaveCommand(ctx);
+      return {
+        快任务: fastTask.id.slice(0, 8),
+        慢任务: slowTask.id.slice(0, 8),
+        结果: "点确认时快任务已结束：两个都删掉了、没有报错",
+      };
+    },
+    restore: async (ctx) => {
+      const ids = ctx.state.la9Tasks ?? [];
+      const notes = [];
+      // 用例半途失败：测试建的两个一次性任务取消并删掉，不留半截
+      for (const id of ids) {
+        await ctx.app.invoke("command_center_cancel_task", { taskId: id }).catch(() => {});
+        await sleep(1500);
+        const gone = await ctx.app
+          .invoke("command_center_delete_task", { taskId: id })
+          .then(() => true, () => false);
+        if (!gone) notes.push(`测试任务 ${id.slice(0, 8)} 收尾没删掉，它还在档案库里`);
+      }
+      await leaveCommand(ctx).catch(() => {});
+      const result = await ccRestore(ctx);
+      const restored = typeof result === "string" ? [result] : Object.values(result ?? {}).map((value) => (Array.isArray(value) ? value.join("，") : String(value)));
+      return [...restored, ...notes.filter(Boolean)].join("；");
     },
   },
 ];
