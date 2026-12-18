@@ -45,15 +45,18 @@ impl CommandCenterService {
         agent_name_with(&*self.agent_label_probe(), agent_id)
     }
 
-    /// 改某一步的执行者（v0.10.1 需求4 S3）。`agent_id` 为空 = 改回任务的默认执行者。
+    /// 改某一步的执行者，顺带这一步自己的模型（v0.10.1 需求4 S3；v0.10.2 需求15 第 8 条加模型）。
+    /// `agent_id` 为空 = 改回任务的默认执行者；`model` 为 `None` = 跟任务（清掉这一步自己记的）。
     ///
     /// 只对分步指定的任务、只对还没开始的步骤生效（比较后再写：读出步骤到落库之间它开始了就什么都不改）；
-    /// 改了记一条时间线（[`STEP_AGENT_CHANGED_EVENT`]）。智能体现在可不可用由接入层校验（命令层），
-    /// 这里不认识任何一家智能体。返回改完的步骤。
+    /// 改了记一条时间线（[`STEP_AGENT_CHANGED_EVENT`]；执行者、模型的改动不单独算一版修订，
+    /// 02 第 7 条第 4 点）。执行者可不可用、模型是不是内置智能体且在候选里，都由接入层校验
+    /// （命令层），这里不认识任何一家智能体。返回改完的步骤。
     pub async fn set_step_agent(
         &self,
         step_id: &str,
         agent_id: Option<&str>,
+        model: Option<&ModelRef>,
     ) -> Result<Step, String> {
         let wanted = step_id.to_string();
         let (step, task) = self.db(move |s| s.get_step_with_task(&wanted)).await?;
@@ -79,22 +82,45 @@ impl CommandCenterService {
             .map(str::trim)
             .filter(|a| !a.is_empty())
             .map(str::to_string);
-        if step.agent_id == agent_id {
+        let model_ref = model.cloned();
+        let agent_same = step.agent_id == agent_id;
+        let model_same = step.own_model_ref() == model_ref;
+        if agent_same && model_same {
             return Ok(step);
         }
-        let text = executor_change_text(
-            &step,
-            step.agent_id.as_deref(),
-            agent_id.as_deref(),
-            &task,
-            |id| self.agent_name(id),
-            false,
-        );
+        // 时间线：换了执行者写「由 A 改为 B」（改回默认写「改回默认执行者（…）」）；模型也动了
+        // 才提一句。只动模型时一句话只说模型。
+        let text = if agent_same {
+            match &model_ref {
+                Some(m) => format!("{}的模型用「{} · {}」", step.label(), m.provider, m.model),
+                None => format!("{}的模型改跟任务", step.label()),
+            }
+        } else {
+            let mut text = executor_change_text(
+                &step,
+                step.agent_id.as_deref(),
+                agent_id.as_deref(),
+                &task,
+                |id| self.agent_name(id),
+                false,
+            );
+            if !model_same {
+                match &model_ref {
+                    Some(m) => {
+                        text.push_str(&format!("，模型用「{} · {}」", m.provider, m.model));
+                    }
+                    None => text.push_str("，模型改跟任务"),
+                }
+            }
+            text
+        };
         let now = self.now();
         let updated = {
             let step_id = step.id.clone();
-            self.db(move |s| s.set_step_agent(&step_id, agent_id.as_deref(), now))
-                .await?
+            self.db(move |s| {
+                s.set_step_agent(&step_id, agent_id.as_deref(), model_ref.as_ref(), now)
+            })
+            .await?
         };
         let Some(next) = updated else {
             return Err("没有找到这个步骤".to_string());
@@ -102,6 +128,9 @@ impl CommandCenterService {
         let data = serde_json::json!({
             "step_id": next.id,
             "agent_id": next.agent_id,
+            // 这一步自己记的模型（v0.10.2 需求15 第 8 条）；空 = 跟任务。
+            "provider": next.provider,
+            "model": next.model,
         });
         let event = NewEvent::new(
             &next.task_id,
@@ -128,13 +157,15 @@ pub(super) fn agent_name_with(
 }
 
 impl Store {
-    /// 改一步的执行者，一个事务里做完（比较后再写）：只有这一步**此刻**还没开始（排队中 / 就绪）才改。
-    /// 返回改完的步骤；`Ok(None)` = 这一步不在了；`Err` = 它已经开始或结束，不能换（带着它此刻的状态）。
-    /// 不重算任务状态（换执行者不动任何状态）。
+    /// 改一步的执行者和它自己的模型（v0.10.2 需求15 第 8 条），一个事务里做完（比较后再写）：
+    /// 只有这一步**此刻**还没开始（排队中 / 就绪 / 已暂缓）才改。`model` 为 `None` = 跟任务
+    /// （清掉步骤自己记的）。返回改完的步骤；`Ok(None)` = 这一步不在了；`Err` = 它已经开始或
+    /// 结束，不能换（带着它此刻的状态）。不重算任务状态（换执行者、选模型不动任何状态）。
     pub(super) fn set_step_agent(
         &self,
         step_id: &str,
         agent_id: Option<&str>,
+        model: Option<&ModelRef>,
         now: i64,
     ) -> Result<Option<Step>, String> {
         let conn = self.connect()?;
@@ -159,6 +190,8 @@ impl Store {
             .map(str::trim)
             .filter(|a| !a.is_empty())
             .map(str::to_string);
+        next.provider = model.map(|m| m.provider.clone());
+        next.model = model.map(|m| m.model.clone());
         next.updated_at = now;
         update_step_row(&tx, &next, None)?;
         tx.commit().map_err(db_err)?;

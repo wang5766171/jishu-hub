@@ -8,26 +8,79 @@ use std::sync::Arc;
 
 use tauri::AppHandle;
 
-use super::candidates::{candidates, ensure_task_agent};
+use super::candidates::{
+    candidates, ensure_builtin_executor, ensure_step_model_in_candidates, ensure_task_agent,
+    CommandCenterAgent,
+};
 use super::tasks::AnswerDto;
 use super::{blocking, registry_of, service, CommandCenterState};
 use crate::command_center::artifacts::collect_step_calls;
-use crate::command_center::{MoveDirection, NewStepContent, Step, StepEditPatch, StepToolCalls};
+use crate::command_center::{
+    ExecutorMode, ModelRef, MoveDirection, NewStepContent, Step, StepEditPatch, StepToolCalls,
+};
 
 /// 这一步要换成哪个执行者（v0.10.1 需求4 S3）：不给 / 空白 = 改回任务的默认执行者；给了就按**此刻**的候选
 /// 校验它可用于任务——只收可用的智能体，不能用的写明原因（[`ensure_task_agent`]，和建任务、
-/// 换执行者重做同一个来源、同一个纯函数）。
-async fn switchable_agent(
-    app: &AppHandle,
+/// 换执行者重做同一个来源、同一个纯函数）。候选由调用方取好传进来（这条命令还要用它校验模型）。
+fn switchable_agent(
+    agents: &[CommandCenterAgent],
     agent_id: Option<&str>,
 ) -> Result<Option<String>, String> {
     let Some(agent_id) = agent_id.map(str::trim).filter(|a| !a.is_empty()) else {
         return Ok(None);
     };
-    let (_projects, agents) = candidates(app).await?;
-    ensure_task_agent(&agents, agent_id)
+    ensure_task_agent(agents, agent_id)
         .map_err(|refusal| format!("{refusal}，不能选它执行这一步"))?;
     Ok(Some(agent_id.to_string()))
+}
+
+/// 这一步要选的模型（v0.10.2 需求15 第 8 条）：不给 / 只给一半 = 跟任务（清掉步骤自己记的）；
+/// 给了就过两条守卫——`executor`（这一步换完执行者之后的那个智能体号）必须是内置智能体
+/// （[`ensure_builtin_executor`]），模型必须在它的候选里（[`ensure_step_model_in_candidates`]，
+/// 候选和发起页的模型下拉同源：登记簿的 model store）。
+async fn switchable_step_model(
+    app: &AppHandle,
+    agents: &[CommandCenterAgent],
+    executor: &str,
+    provider: Option<String>,
+    model: Option<String>,
+) -> Result<Option<ModelRef>, String> {
+    let provider = provider
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let model = model
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let Some(provider) = provider else {
+        return match model {
+            // 两个都空 = 跟任务；只给一半不算数，说人话（和任务层追加 / 编辑同一句话）。
+            None => Ok(None),
+            Some(_) => Err("要给这一步选模型，服务商和模型都要选上".to_string()),
+        };
+    };
+    let Some(model) = model else {
+        return Err("要给这一步选模型，服务商和模型都要选上".to_string());
+    };
+    ensure_builtin_executor(agents, executor)?;
+    let registry = registry_of(app)?;
+    let wanted = executor.to_string();
+    let options = blocking(move || {
+        let agent = registry.require_agent(&wanted)?;
+        let store = agent
+            .as_model_store()
+            .ok_or_else(|| format!("「{wanted}」不支持选模型"))?;
+        store.picker_options()
+    })
+    .await?;
+    ensure_step_model_in_candidates(&options, &provider, &model)?;
+    Ok(Some(ModelRef { provider, model }))
+}
+
+/// 命令参数里是不是真给了模型（v0.10.2 需求15 第 8 条）：两个都空 / 全空白 = 没给（跟任务），
+/// 不用为它去读任务行。
+fn model_given(provider: &Option<String>, model: &Option<String>) -> bool {
+    let has = |value: &Option<String>| value.as_deref().map_or(false, |v| !v.trim().is_empty());
+    has(provider) || has(model)
 }
 
 /// 命令参数里的三态（v0.10.2 需求15，contract.md `command_center_update_step`）：「键没给」=
@@ -92,7 +145,8 @@ fn as_patch_field(field: Clearable) -> Option<Option<String>> {
 }
 
 /// 在最后追加一步（v0.10.2 需求15，02 第 2 条）。校验、事务、修订、时间线都在任务层
-/// （`command_center/step_edits.rs`）；这里只校验执行者的可用性。`after_step_ids` 不给 =
+/// （`command_center/step_edits.rs`）；这里校验执行者的可用性，带了模型时走第 8 条的守卫
+/// （这一步换完执行者是谁：不给执行者 = 任务的默认那一个）。`after_step_ids` 不给 =
 /// 接在最后（依赖当前所有「后面没有别的步骤依赖它」的步骤）。
 #[tauri::command]
 pub(crate) async fn command_center_append_step(
@@ -108,7 +162,27 @@ pub(crate) async fn command_center_append_step(
     after_step_ids: Option<Vec<String>>,
 ) -> Result<Step, String> {
     let service = service(&cc)?;
-    let agent_id = switchable_agent(&app, agent_id.as_deref()).await?;
+    let (_projects, agents) = candidates(&app).await?;
+    let agent_id = switchable_agent(&agents, agent_id.as_deref())?;
+    let (provider, model) = if model_given(&provider, &model) {
+        let task = blocking({
+            let service = Arc::clone(&service);
+            let task_id = task_id.clone();
+            move || service.task_of(&task_id)
+        })
+        .await?;
+        let executor = agent_id
+            .clone()
+            .or_else(|| task.executor_agent_id.clone())
+            .unwrap_or_default();
+        let model = switchable_step_model(&app, &agents, &executor, provider, model).await?;
+        (
+            model.as_ref().map(|m| m.provider.clone()),
+            model.map(|m| m.model),
+        )
+    } else {
+        (None, None)
+    };
     let content = NewStepContent {
         title,
         instruction,
@@ -137,7 +211,27 @@ pub(crate) async fn command_center_insert_step(
     model: Option<String>,
 ) -> Result<Step, String> {
     let service = service(&cc)?;
-    let agent_id = switchable_agent(&app, agent_id.as_deref()).await?;
+    let (_projects, agents) = candidates(&app).await?;
+    let agent_id = switchable_agent(&agents, agent_id.as_deref())?;
+    let (provider, model) = if model_given(&provider, &model) {
+        let task = blocking({
+            let service = Arc::clone(&service);
+            let task_id = task_id.clone();
+            move || service.task_of(&task_id)
+        })
+        .await?;
+        let executor = agent_id
+            .clone()
+            .or_else(|| task.executor_agent_id.clone())
+            .unwrap_or_default();
+        let model = switchable_step_model(&app, &agents, &executor, provider, model).await?;
+        (
+            model.as_ref().map(|m| m.provider.clone()),
+            model.map(|m| m.model),
+        )
+    } else {
+        (None, None)
+    };
     let content = NewStepContent {
         title,
         instruction,
@@ -152,7 +246,8 @@ pub(crate) async fn command_center_insert_step(
 }
 
 /// 编辑一步（02 第 4 条）：没给的字段不改；执行者给 null = 改回任务的默认执行者，
-/// 服务商 / 模型给 null = 清掉。只对「分步指定」的任务能按步骤选执行者（任务层守卫）。
+/// 服务商 / 模型给 null = 清掉。只对「分步指定」的任务能按步骤选执行者；给了模型时走第 8 条
+/// 的守卫（这一步换完执行者是谁：执行者没动就是它现在那一个，清掉执行者 = 任务默认）。
 #[tauri::command]
 pub(crate) async fn command_center_update_step(
     app: AppHandle,
@@ -167,17 +262,48 @@ pub(crate) async fn command_center_update_step(
     depends_on: Option<Vec<String>>,
 ) -> Result<Step, String> {
     let service = service(&cc)?;
+    let (_projects, agents) = candidates(&app).await?;
     let mut agent_id = as_patch_field(agent_id);
     if let Some(Some(agent)) = agent_id.clone() {
-        agent_id = Some(switchable_agent(&app, Some(&agent)).await?);
+        agent_id = Some(switchable_agent(&agents, Some(&agent))?);
     }
+    // 三态（contract.md `command_center_update_step`）：两个都空着没给 = 不改；都给 null / 空白
+    // = 清掉（跟任务）；给了值 = 过第 8 条的守卫。只给一半（值 / null 混着）都拦下。
+    let (patch_provider, patch_model) = match (provider, model) {
+        (Clearable::Unset, Clearable::Unset) => (None, None),
+        (Clearable::Set(provider), Clearable::Set(model)) => {
+            let (step, task) = blocking({
+                let service = Arc::clone(&service);
+                let step_id = step_id.clone();
+                move || service.step_with_task(&step_id)
+            })
+            .await?;
+            // 编辑完这一步由谁执行：执行者给了值用那个；清掉 = 任务默认；没给 = 它现在那一个。
+            let executor = match agent_id.as_ref() {
+                Some(Some(agent)) => agent.clone(),
+                Some(None) => task.executor_agent_id.clone().unwrap_or_default(),
+                None => step
+                    .agent_id
+                    .clone()
+                    .or_else(|| task.executor_agent_id.clone())
+                    .unwrap_or_default(),
+            };
+            let picked =
+                switchable_step_model(&app, &agents, &executor, Some(provider), Some(model))
+                    .await?
+                    .expect("服务商和模型都给了值：守卫过了就是这一组");
+            (Some(Some(picked.provider)), Some(Some(picked.model)))
+        }
+        (Clearable::Clear, Clearable::Clear) => (Some(None), Some(None)),
+        _ => return Err("要给这一步选模型，服务商和模型都要选上；要清掉就都清掉".to_string()),
+    };
     let patch = StepEditPatch {
         title,
         instruction,
         project,
         agent_id,
-        provider: as_patch_field(provider),
-        model: as_patch_field(model),
+        provider: patch_provider,
+        model: patch_model,
         depends_on,
     };
     service.update_step(&step_id, patch).await
@@ -227,18 +353,49 @@ pub(crate) async fn command_center_release_step(
     service.release_step(&step_id).await
 }
 
-/// 改某一步的执行者（v0.10.1 需求4「按步骤指定执行智能体」S3）。只对分步指定的任务、只对还没开始的步骤
-/// 生效；改了记一条时间线。`agent_id` 不给 = 改回任务的默认执行者。返回改完的步骤。
+/// 改某一步的执行者，顺带这一步自己的模型（v0.10.1 需求4「按步骤指定执行智能体」S3；
+/// v0.10.2 需求15 第 8 条加 `provider` / `model`）。只对分步指定的任务、只对还没开始的步骤生效
+/// （任务层守卫）；执行者按此刻的候选校验，模型走第 8 条的守卫（这一步换完执行者是谁：
+/// 不给执行者 = 任务的默认那一个）。`agent_id` 不给 / 空白 = 改回任务的默认执行者；
+/// `provider` / `model` 不给 = 跟任务（清掉步骤自己记的）——选择器存的是全量状态，
+/// 「跟任务（…）」那一项就是不给。返回改完的步骤。
 #[tauri::command]
 pub(crate) async fn command_center_set_step_agent(
     app: AppHandle,
     cc: tauri::State<'_, CommandCenterState>,
     step_id: String,
     agent_id: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
 ) -> Result<Step, String> {
     let service = service(&cc)?;
-    let agent_id = switchable_agent(&app, agent_id.as_deref()).await?;
-    service.set_step_agent(&step_id, agent_id.as_deref()).await
+    let (_projects, agents) = candidates(&app).await?;
+    let agent_id = switchable_agent(&agents, agent_id.as_deref())?;
+    // 模型的守卫要看这一步换完执行者是谁：不给执行者 = 任务的默认那一个。
+    let (_step, task) = blocking({
+        let service = Arc::clone(&service);
+        let step_id = step_id.clone();
+        move || service.step_with_task(&step_id)
+    })
+    .await?;
+    if task.executor_mode != ExecutorMode::PerStep {
+        // 统一执行者的任务模型守卫不看了：换执行者这件事本身任务层就会拦下（消息以它为准）。
+        return service
+            .set_step_agent(&step_id, agent_id.as_deref(), None)
+            .await;
+    }
+    let executor = agent_id
+        .clone()
+        .or_else(|| task.executor_agent_id.clone())
+        .unwrap_or_default();
+    let model = if model_given(&provider, &model) {
+        switchable_step_model(&app, &agents, &executor, provider, model).await?
+    } else {
+        None
+    };
+    service
+        .set_step_agent(&step_id, agent_id.as_deref(), model.as_ref())
+        .await
 }
 
 /// 任务的产物查询（v0.10.0 公司实测反馈轮第 13 条）：逐个读这个任务里有会话号的步骤的

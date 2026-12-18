@@ -40,8 +40,9 @@ impl CommandCenterService {
             step.recent_progress = progress.get(&step.id).cloned().unwrap_or_default();
         }
         // 每一步实际用的模型（v0.10.0 公司实测反馈轮第 7 条）：会话里锁定的优先（人在这个会话里
-        // 手动切过），否则是任务上定格的；都没有（旧任务）→ 空。换了执行者的步骤不带任务定格的
-        // 模型（v0.10.1 需求4 S8）：它只有会话里锁定的才算数，其余是它自己的，这里不知道。
+        // 手动切过），其次这一步自己记的（v0.10.2 需求15 第 8 条，发起也用它），最后任务上定格的
+        // ——任务定格的只归没换执行者的步骤（v0.10.1 需求4 S8：换了的那一组对另一个执行智能体
+        // 不适用）。都没有（旧任务）→ 空。
         let frozen = detail.task.executor_model_ref();
         let ids: Vec<&str> = detail
             .steps
@@ -60,10 +61,22 @@ impl CommandCenterService {
                 .as_deref()
                 .and_then(|id| locked.get(id))
                 .cloned()
+                .or_else(|| step.own_model_ref().map(|m| (m.provider, m.model)))
                 .or(task_model.map(|m| (m.provider, m.model)))
                 .map(|(provider, model)| ModelRef { provider, model });
         }
         Ok(detail)
+    }
+
+    /// 任务行（只读）。命令层在追加 / 插入带模型时先看任务默认的执行者是谁——模型的守卫
+    /// （v0.10.2 需求15 第 8 条）认「这一步换完执行者是谁」，不给执行者就是任务默认那一个。
+    pub fn task_of(&self, task_id: &str) -> Result<Task, String> {
+        self.store.get_task(task_id)
+    }
+
+    /// 一步和它所属的任务（只读）。命令层在给这一步换执行者 / 选模型之前，看它现在由谁执行。
+    pub fn step_with_task(&self, step_id: &str) -> Result<(Step, Task), String> {
+        self.store.get_step_with_task(step_id)
     }
 
     /// 分派者被请过哪几轮。界面上已经不单独读这份记录（人在常规会话页里直接看分派者的会话），

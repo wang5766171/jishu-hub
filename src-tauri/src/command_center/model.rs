@@ -377,9 +377,9 @@ pub struct Step {
     /// 锁定的模型优先（人在这个会话里手动切过就是它），否则是任务上定格的；都没有 → 空。
     #[serde(default)]
     pub executor_model: Option<ModelRef>,
-    /// 这一步指定的服务商 / 模型（v0.10.2 需求15 第 8 条，档案库 v10 起落库）：空 = 照任务规则。
-    /// 与 `executor_model`（查询时算出来的「实际用的」）不是一回事。这一步只加列的读写，
-    /// 换执行者的命令带上这两个参数在第四步做。
+    /// 这一步指定的服务商 / 模型（v0.10.2 需求15 第 8 条，档案库 v10 起落库）：空 = 照任务规则
+    /// （没换执行者的用任务上定格的，换了的用它自己的激活模型）。与 `executor_model`
+    /// （查询时算出来的「实际用的」）不是一回事。
     #[serde(default)]
     pub provider: Option<String>,
     #[serde(default)]
@@ -439,6 +439,13 @@ impl Step {
     /// 人看的步骤称呼：「步骤 2「写测试」」。
     pub fn label(&self) -> String {
         format!("步骤 {}「{}」", self.position, self.title)
+    }
+
+    /// 这一步自己记的模型（v0.10.2 需求15 第 8 条）：空 = 照任务规则（[`Task::executor_model_ref`]，
+    /// 换了执行者的用它自己的激活模型）；「服务商 + 模型」成对、都不是空白才算记了。
+    /// 发起回合时它优先（[`super::executor_mode::launch_model`]），详情里也排在任务定格的之前。
+    pub fn own_model_ref(&self) -> Option<ModelRef> {
+        model_pair(&self.provider, &self.model)
     }
 }
 

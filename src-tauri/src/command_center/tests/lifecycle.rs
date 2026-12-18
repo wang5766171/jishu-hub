@@ -1059,7 +1059,7 @@ async fn replan_keeps_unchanged_rows_in_place_and_renumbers_contiguously() {
     // 你给第 3 步点过执行者：重出方案不能丢。
     let s3 = h.step(&task.id, "写文档");
     h.svc
-        .set_step_agent(&s3.id, Some("other-agent"))
+        .set_step_agent(&s3.id, Some("other-agent"), None)
         .await
         .unwrap();
     let before = h.steps(&task.id);

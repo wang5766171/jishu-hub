@@ -595,17 +595,16 @@ impl CommandCenterService {
         if let Some(key) = &fresh {
             self.track(key, &step.task_id, Some(&step.id), Role::Executor, false);
         }
-        // 执行者用任务上定格的模型（v0.10.0 公司实测反馈轮第 3 / 4 条）；旧任务没定格 → 不带，
-        // 照旧跟随全局激活模型。换了执行者的步骤不带任务定格的模型，用它自己的（v0.10.1 需求4 S8，
-        // 决策清单 E28：定格的那一组是给默认执行者选的，对另一个执行智能体不适用）。
-        let step_agent = step.agent_id.clone();
+        // 模型（v0.10.2 需求15 第 8 条）：步骤自己记的优先；没记的照旧——换了执行者的不带任务
+        // 定格的模型，用它自己的（v0.10.1 需求4 S8、决策清单 E28）；没换的带任务定格的
+        // （v0.10.0 公司实测反馈轮第 3 / 4 条）；旧任务没定格 → 不带，照旧跟随全局激活模型。
+        let step_for_model = step.clone();
         let frozen = self
             .db({
                 let task_id = step.task_id.clone();
                 move |s| {
-                    s.get_task(&task_id).map(|task| {
-                        super::executor_mode::task_model_applies(step_agent.as_deref(), &task)
-                    })
+                    s.get_task(&task_id)
+                        .map(|task| super::executor_mode::launch_model(&step_for_model, &task))
                 }
             })
             .await
