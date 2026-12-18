@@ -29,6 +29,7 @@ import { useIsSessionStreaming, useSessionStream } from "@/hooks/use-stream-stor
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Message, Project } from "@/types";
 import { getLeadSession, lastLeadWorkspaceValue } from "../api";
+import { leadPlanTurnActiveOf } from "../executor-mode";
 import { CommandCenterContext } from "../use-command-center";
 import {
   clearPendingLeadFirstMessage,
@@ -386,6 +387,18 @@ export function LeadConversation({
     () => (detailReady && cc?.detail ? <TaskSettingsChip task={cc.detail.task} /> : undefined),
     [detailReady, cc?.detail],
   );
+  // 引擎正让主智能体出方案 / 调整方案的那一轮（v0.10.2 需求15 批次02 17.4，E48）：人在主会话里发的
+  // 话排在后面——输入框上方一句提示，发送进待发送区、标「已排队」，那一轮结束由 Route 2 自动送出。
+  // 判定和方案卡「正在调整方案」同一个来源（`leadPlanTurnActiveOf`），再剔掉「主智能体在等用户接话」
+  // 的那一种（那时人说话不受阻）。
+  const planTurnQueuing = detailReady && leadPlanTurnActiveOf(cc?.detail);
+  const queueBehindPlanTurn = useMemo(
+    () =>
+      planTurnQueuing
+        ? { hint: t("commandCenter.lead.planQueueHint"), note: t("commandCenter.lead.planQueuedNote") }
+        : null,
+    [planTurnQueuing, t],
+  );
 
   // 还没有会话页可挂的几种情形（读取中 / 读不到 / 没有会话）：在这一栏正中给一句说明。
   const centered = "flex flex-1 min-h-0 items-center justify-center p-6";
@@ -471,6 +484,8 @@ export function LeadConversation({
               listTrailing={listTrailing}
               // 输入框那一排的只读「执行设置」胶囊（v0.10.2 需求15 第 9 条）。
               composerAfterChip={composerAfterChip}
+              // 主会话出方案那一轮：人的话进待发送区（v0.10.2 需求15 批次02 17.4）。
+              queueBehindPlanTurn={queueBehindPlanTurn}
             />
           </div>
         </AgentContext.Provider>

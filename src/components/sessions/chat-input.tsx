@@ -283,6 +283,13 @@ interface ChatInputProps {
   /** Called when user clicks "guide" on a staged message during streaming.
    *  For Jishu Agent: steer. For others: parent should stop + send. */
   onGuideStaged?: (content: string, toolIds?: string[]) => Promise<void>;
+  /**
+   * v0.10.2 需求15 批次02（E48，主会话出方案时的话排队）：这一栏的会话正被引擎代跑一轮方案
+   * （出方案 / 调整方案）。给了它：发送不直接发给后端——一律进待发送区；`hint` 画在输入框上方、
+   * `note` 标在待发送区的条目上（「引导」按钮收起）；那一轮结束由事件管线的 Route 2 自动送出。
+   * 普通会话不给。正常发送那条路（send_message）在后端本来就是排队的——这样输入框也不显得卡死。
+   */
+  queueBehindPlanTurn?: { hint?: ReactNode; note?: string } | null;
   /** Called when the user clicks the Stop button and the session is aborted. */
   onAbort?: () => void;
   /** When provided, the parent can auto-send staged guides at turn_complete
@@ -357,6 +364,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   interactionRequest = null,
   onInteractionSubmit,
   onGuideStaged,
+  queueBehindPlanTurn = null,
   onAbort,
   stagedApiRef,
 }: ChatInputProps, ref) {
@@ -1585,7 +1593,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     // If the agent is currently streaming, stage the message instead of
     // interrupting the output. The user can then click "Guide" on the
     // staged message to deliver it (stop+send or steer).
-    if (isStreaming) {
+    // v0.10.2 需求15 批次02（E48）：主会话正被引擎代跑一轮方案时也一样——发送不直达后端，
+    // 进待发送区等那一轮结束（那一刻不一定有流可看，所以不能只靠 isStreaming）。
+    if (isStreaming || queueBehindPlanTurn !== null) {
       // v0.9.4 需求8 补充：暂存同步入列（files 随行，UI 即时可见）；附件
       // 上传后台执行并回填 fileLines——旧实现 files 直接丢弃，带图引导
       // 丢失附件（用户实测）。引导发送时若上传未完成则兜底等待。
@@ -1593,7 +1603,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       // 卡住的时候靠这一笔对时间线。
       devLog("session", "一句话进了待发送区", {
         session: stagingSessionKey,
-        why: isSessionStreamingProp ? "页面被告知这个会话在输出" : isOwnStreaming ? "这个会话的流还没收" : "上一条发送的流还没收",
+        why:
+          queueBehindPlanTurn !== null
+            ? "等主智能体出完方案"
+            : isSessionStreamingProp
+              ? "页面被告知这个会话在输出"
+              : isOwnStreaming
+                ? "这个会话的流还没收"
+                : "上一条发送的流还没收",
       });
       const stagedId = crypto.randomUUID();
       const stagedFiles = files;
@@ -1686,6 +1703,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   // then send as a new message.
   const handleGuideStaged = async (id: string, rawContent: string) => {
     if (!projectPath || disabled) return;
+    // v0.10.2 需求15 批次02（E48）：主会话正被引擎代跑一轮方案——「引导」这时候不能发给后端
+    // （会搅了正在出的方案）。按钮在待发送区里已经收起，这里再挡一道渲染与点击之间的竞态：
+    // 什么都不做，条目照留（还没领，不用回退）。
+    if (queueBehindPlanTurn !== null) return;
     // exactly-once: if this staged message was already claimed — by a prior
     // click of the same button (claude multi-click), or by Route 2's auto-send
     // racing this manual click — do nothing. Claim synchronously BEFORE any
@@ -2129,6 +2150,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         </div>
       )}
 
+      {/* v0.10.2 需求15 批次02（E48）：主智能体正在出方案——输入框上方的一句提示（这时候发送
+          不直达后端，进待发送区等那一轮结束），免得输入框看着像卡死。 */}
+      {queueBehindPlanTurn?.hint != null && (
+        <p className="mb-1.5 px-1 text-xs text-muted-foreground" data-composer-queue-hint="">
+          {queueBehindPlanTurn.hint}
+        </p>
+      )}
+
       {/* v0.10.1 需求1 A4-3：描边画进立体三件套；聚焦时不换描边颜色、不加白圈，
           叠一圈很淡的光晕——读作「亮起来了」而不是「变颜色了」。键盘操作的焦点框仍由各控件自己画。
           B2-3（紧凑工作台）：18px 圆角，面是「抬起的面板」那一档（hairline 描边 + 很淡的投影），聚焦时叠光晕。
@@ -2154,6 +2183,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           <div className="px-3 pt-2">
             <MessageStaging
               messages={stagedMessages}
+              heldNote={queueBehindPlanTurn !== null ? queueBehindPlanTurn.note : undefined}
               onEdit={(id, content) =>
                 setCurrentStagedMessages((prev) =>
                   prev.map((m) => (m.id === id ? { ...m, content } : m)),

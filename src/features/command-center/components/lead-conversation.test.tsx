@@ -55,6 +55,7 @@ vi.mock("@/pages/chat-page", () => ({
     composerAfterChip?: import("react").ReactNode;
     navigateToSession?: string | null;
     launchPending?: { title: string };
+    queueBehindPlanTurn?: { hint?: import("react").ReactNode; note?: string } | null;
   }) => {
     // 挂了一次就记一笔（重挂 = 重读消息）。key 是 React 内部的，测试里从 props 拿不到：用挂载次数判。
     useEffect(() => {
@@ -69,6 +70,7 @@ vi.mock("@/pages/chat-page", () => ({
         data-chat-page=""
         data-session={props.navigateToSession ?? ""}
         data-session-pending={props.launchPending ? "" : undefined}
+        data-queue-behind-plan={props.queueBehindPlanTurn ? String(props.queueBehindPlanTurn.note ?? "") : undefined}
       >
         {props.launchPending && <span data-session-title="">{props.launchPending.title}</span>}
         {props.listLeading}
@@ -216,6 +218,30 @@ describe("会话页签", () => {
     const noPlan = mount("task-1", "pending");
     await waitFor(() => expect(mounts.length).toBe(1));
     expect(noPlan.container.querySelector("[data-plan-card]")).toBeNull();
+  });
+
+  it("主会话出方案那一轮（v0.10.2 需求15 批次02 17.4）：分派中给会话页排队信号、输入框上方有提示；别的状态不给", async () => {
+    // 分派中：引擎正让主智能体出方案 / 调整方案——人的话进待发送区。
+    const dispatching = mount("task-1", "dispatching", 0, [], [], [makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "queued" })]);
+    const dispatchingPage = await waitFor(() => {
+      const el = dispatching.container.querySelector("[data-chat-page]") as HTMLElement | null;
+      if (!el) throw new Error("会话页还没挂上");
+      return el;
+    });
+    expect(dispatchingPage.getAttribute("data-queue-behind-plan")).toBe("已排队，等主智能体出完方案再送");
+    dispatching.unmount();
+
+    // 进行中 / 待确认：那一轮不在，不给。
+    for (const status of ["active", "confirming"] as const) {
+      const view = mount("task-1", status, 0, [], [], [makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "queued" })]);
+      const page = await waitFor(() => {
+        const el = view.container.querySelector("[data-chat-page]") as HTMLElement | null;
+        if (!el) throw new Error("会话页还没挂上");
+        return el;
+      });
+      expect(page.getAttribute("data-queue-behind-plan")).toBeNull();
+      view.unmount();
+    }
   });
 
   it("主会话输入排挂只读的「执行设置」胶囊（v0.10.2 需求15 第 9 条）：任务建好以后一直在；按钮上的字恒为「执行设置」", async () => {

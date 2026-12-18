@@ -70,6 +70,20 @@ export function canReleaseStep(step: Pick<CommandCenterStep, "status">): boolean
   return step.status === "paused";
 }
 
+/**
+ * 主会话这一轮是不是引擎正让主智能体出方案 / 调整方案（v0.10.2 需求15 批次02 E48，17.4）：任务在
+ * 「分派中」算；「待分派」也算——除非这一轮是主智能体在等用户接话（`lead_no_plan` 的 waiting_user：
+ * 那时人在主会话里说话不受阻，拦了就没人能开口）。和方案卡「正在调整方案」那一句同一个来源
+ * （`planCardStateOf` 把 pending / dispatching 都算 adjusting；这里再剔掉等用户接话的那一种）。
+ * 人在主会话里发的话排在这一轮后面：进待发送区，那一轮结束由 Route 2 送出。
+ */
+export function leadPlanTurnActiveOf(detail: Pick<TaskDetail, "task" | "events"> | null | undefined): boolean {
+  if (!detail) return false;
+  if (detail.task.status === "dispatching") return true;
+  if (detail.task.status !== "pending") return false;
+  return planStatusOf(detail)?.kind !== "waiting_user";
+}
+
 /** 换执行者的下拉里第一项：改回任务的默认执行者。值为空串（= 不指定，用默认）。 */
 export const DEFAULT_EXECUTOR_OPTION = "";
 
