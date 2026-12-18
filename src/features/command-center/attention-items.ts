@@ -9,7 +9,8 @@
  * 不再重复出一张步骤卡。
  *
  * 步骤卡上带一条「分派者的判断」（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）：引擎在步骤出状况后请
- * 分派者看过一眼，它推进了 / 调整了方案 / 认为要你来决定 / 只给了建议——取时间线里这一步最新的那一条。
+ * 分派者看过一眼，它推进了 / 调整了方案 / 认为要你来决定 / 只给了建议。v0.10.2 需求15 批次02 起读步骤上的
+ * 「停下的说明」（`stop_note`，主会话请你定的时候 `by === "lead"`），不再翻时间线里最新一条处置事件。
  *
  * 只看最新批次的步骤（加上任何批次里还没结束的），见 [`attentionScopeSteps`]。
  */
@@ -25,7 +26,7 @@ export interface AttentionStepItem {
   minutesStuck: number | null;
   /** 用户已经答复、正在转达执行者（此时只是告知，不需要人做什么）。 */
   relaying: boolean;
-  /** 分派者对这一步出状况后的判断（时间线里最新的那一条；没有 → null）。 */
+  /** 分派者对这一步出状况后的判断（读 `stop_note`：主会话请你定的时候才有；没有 → null）。 */
   dispatcherNote: string | null;
 }
 
@@ -62,18 +63,14 @@ export function attentionScopeSteps(
   return steps.filter((step) => step.batch_no === latest || isLiveStep(step.status));
 }
 
-/** 时间线里以 `step_auto_` 开头的事件种类就是分派者处置留下的（见后端 handle.rs）。 */
-const DISPATCHER_NOTE_EVENT_PREFIX = "step_auto_";
-
-/** 这一步时间线里分派者最新的一条判断。 */
-export function dispatcherNoteOf(detail: TaskDetail, stepId: string): string | null {
-  let latest: string | null = null;
-  for (const event of detail.events) {
-    if (event.step_id === stepId && event.kind.startsWith(DISPATCHER_NOTE_EVENT_PREFIX) && event.text.trim() !== "") {
-      latest = event.text.trim();
-    }
-  }
-  return latest;
+/**
+ * 这一步的「停下的说明」（v0.10.2 需求15 批次02）里，主会话请你定的那一句（`by === "lead"`）；
+ * 其余（你停的 / 系统停的）→ null。v0.10.2 之前这里翻时间线里最新的 `step_auto_*` 处置事件，
+ * 现在处置的结论就写在 `stop_note` 上，不再翻。
+ */
+export function dispatcherNoteOf(step: CommandCenterStep): string | null {
+  const note = step.stop_note;
+  return note !== null && note.by === "lead" && note.text.trim() !== "" ? note.text.trim() : null;
 }
 
 export function deriveAttentionItems(detail: TaskDetail, now: number): AttentionItem[] {
@@ -96,7 +93,7 @@ export function deriveAttentionItems(detail: TaskDetail, now: number): Attention
         detail.open_requests.some(
           (request) => request.step_id === step.id && request.state === "answered",
         ),
-      dispatcherNote: dispatcherNoteOf(detail, step.id),
+      dispatcherNote: dispatcherNoteOf(step),
     });
   }
 

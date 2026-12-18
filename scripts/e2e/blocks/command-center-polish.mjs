@@ -783,24 +783,31 @@ export const commandCenterPolishModelCases = [
       }
       await ctx.shot(`CQ5-执行中-${nonce()}`);
 
-      // 在「…」里换一步还没开始的。
+      // 在「…」里改一步还没开始的执行者。v0.10.2 需求15 起「换执行者」并进了「编辑」：
+      // 「…」→ 编辑（data-step-more-item="edit"）→ 卡片底部出编辑表单（data-step-editor="edit"，
+      // 带步骤号）→ 表单里「执行者」下拉（data-picker="step-editor-agent"）选别家 → 保存
+      // （data-step-editor-submit）。直接调整会记一版方案（时间线上 plan_revision 那一笔）。
       const idle = byPosition(running.steps).find((s) => s.id !== runningStep.id && isIdle(s)) ?? null;
       let switchedByMore = "没测到";
       if (idle) {
         const row = stepCardOf(ctx, task.id, idle.id);
         await row.locator("[data-step-more]").click();
-        await ctx.page.getByRole("menuitem", { name: /^(换执行者|Change executor)$/ }).click();
-        const picker = row.locator('[data-picker="step-agent"]');
+        await ctx.page.locator('[data-step-more-item="edit"]').click();
+        const editor = row.locator(`[data-step-editor="edit"][data-step-editor-step="${idle.id}"]`);
+        await expect(editor).toBeVisible({ timeout: 15000 });
+        const picker = editor.locator('[data-picker="step-editor-agent"]');
         await expect(picker).toHaveAttribute("data-value", "");
         await picker.click();
         await optionOf(ctx, other.id).click();
         await expect(picker).toHaveAttribute("data-value", other.id, { timeout: 15000 });
+        await editor.locator("[data-step-editor-submit]").click();
+        await expect(editor).toHaveCount(0, { timeout: 15000 });
         const afterMore = await getTask(ctx, task.id);
         if ((afterMore.steps.find((s) => s.id === idle.id)?.agent_id ?? "") !== other.id) problems.push(`在「…」里换了第 ${idle.position} 步，档案里没变`);
-        if (!afterMore.events.some((e) => e.kind === "step_agent_changed" && e.step_id === idle.id)) problems.push("在「…」里换了执行者，时间线里没有这一笔");
+        if (!afterMore.events.some((e) => e.kind === "plan_revision")) problems.push("直接编辑了步骤，时间线里没有方案修订那一笔");
         switchedByMore = `第 ${idle.position} 步换成 ${other.label}`;
       } else {
-        ctx.warn("除了正在跑的那一步，别的步骤都已经开始了：在「…」里换执行者没测到");
+        ctx.warn("除了正在跑的那一步，别的步骤都已经开始了：在「…」里改执行者没测到");
       }
 
       // 右上角「任务」弹窗（主智能体的会话里）：每一步写着执行者。

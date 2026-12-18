@@ -181,6 +181,21 @@ describe("任务导航面板内容件", () => {
     off();
   });
 
+  it("PT-F10 步骤会话里有「进入主会话」：点了带任务号和「会话」页签（v0.10.2 需求15 第 6 条，E3）", async () => {
+    installBackend(invokeMock, { stepForSession: { "sess-step": makeStepInfo() } });
+    const seen: CommandCenterNavDetail[] = [];
+    const off = onCommandCenterNav((detail) => seen.push(detail));
+    render(<CommandCenterStepPanelBody ctx={makeCtx("sess-step")} />);
+    const leadLink = await screen.findByRole("button", { name: "进入主会话" });
+    expect(leadLink).toHaveAttribute("title", "进入主会话");
+    expect(leadLink).toHaveAttribute("data-panel-lead-link");
+    // 和「进入任务看板」并排。
+    expect(screen.getByRole("button", { name: "进入任务看板" })).toBeInTheDocument();
+    fireEvent.click(leadLink);
+    expect(seen).toEqual([{ taskId: "task-1", view: "chat" }]);
+    off();
+  });
+
   it("从步骤会话切到普通会话：内容清掉并收起面板（面板是因为那个步骤才出现的）", async () => {
     installBackend(invokeMock, { stepForSession: { "sess-step": makeStepInfo() } });
     const ctxStep = makeCtx("sess-step");
@@ -286,6 +301,8 @@ describe("任务导航面板内容件", () => {
     expect(seen).toEqual([{ projectPath: "D:\\work\\jishu-hub", sessionId: "sess-1", agentId: "jishu-self" }]);
     expect(within(list).queryByRole("button", { name: /步骤 2/ })).toBeNull();
 
+    // 主会话里自己就是主会话：不出「进入主会话」那一枚（v0.10.2 需求15 第 6 条）。
+    expect(screen.queryByRole("button", { name: "进入主会话" })).toBeNull();
     // 主会话里的面板也有同一个进看板的图标钮（PT-F9 的另一半）。
     const boardLink = screen.getByRole("button", { name: "进入任务看板" });
     expect(boardLink).toHaveAttribute("title", "进入任务看板");

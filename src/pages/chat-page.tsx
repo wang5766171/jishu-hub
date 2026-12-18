@@ -152,6 +152,8 @@ import {
   applyEditResendRollback,
   buildAssistantContentFromStreamState,
   filterInvisibleUserMessages,
+  isLeadEngineTurnRejection,
+  LEAD_ENGINE_TURN_ERROR_PREFIX,
   TerminalIcon,
   uniqueSessionsById,
 } from "./chat-page-utils";
@@ -192,6 +194,9 @@ export function ChatPage({
   includeLeadSessions = false,
   onRegisterReload,
   listLeading,
+  listTrailing,
+  composerAfterChip,
+  queueBehindPlanTurn,
   launchPending,
 }: {
   /** 一定有当前项目才画这一页（应用层保证：落在某个项目上之前画的是加载层，拿不到默认空间时画的是错误态）。
@@ -239,6 +244,16 @@ export function ChatPage({
   /** 画在这条会话消息列表最前面的东西（v0.10.1 需求4 反馈 #4：主智能体的会话页在页面从磁盘读到
    *  「发起任务的第一句话」之前，先把这句话画在第一行消息的位置上；不给 = 什么都不画）。 */
   listLeading?: ReactNode;
+  /** 画在这条会话消息列表最后面的东西（v0.10.2 需求15：主会话末尾固定的当前方案卡）。它永远排在
+   *  列表最末——消息、直播预览、排队中的引导之后；不给 = 什么都不画。 */
+  listTrailing?: ReactNode;
+  /** 「+」胶囊后面、输入框那一排里再挂的一颗（v0.10.2 需求15 第 9 条：主会话里只读的「执行设置」）。
+   *  发起适配给了就是它的（发起页的「执行设置」）；都不给 = 那个位置什么都不画。 */
+  composerAfterChip?: ReactNode;
+  /** v0.10.2 需求15 批次02（E48，17.4）：主会话视图给——引擎正让主智能体出方案 / 调整方案的那一轮，
+   *  人在主会话里发的话不直达后端：进待发送区（输入框上方一句提示、条目标一句、引导收起），
+   *  那一轮结束由 Route 2 送出。普通会话不给。原样交给输入框（chat-input.tsx）。 */
+  queueBehindPlanTurn?: { hint?: ReactNode; note?: string } | null;
   /** 发起任务以后、主智能体的会话还没建出来的那一小会儿（v0.10.1 需求4 公司体验反馈第 6 条，用户：
    *  「就应该和普通会话一样，一发送直接就进入第三张图的效果」）：这一页按会话页的样子画——标题栏
    *  写 `title`、空消息列（那句话由外面的 `listLeading` 画在第一行）、输入框在底下——不先停在发起页、
@@ -2243,6 +2258,13 @@ export function ChatPage({
                   </div>
                 );
               })()}
+                {/* 消息列最后面固定画的东西（v0.10.2 需求15 第 7 条：主会话末尾的当前方案卡）——
+                    永远排在列表最末，和消息同一条宽度规则。只在看着一条真实会话时画。 */}
+                {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER && listTrailing ? (
+                  <div className="mx-auto w-full max-w-[var(--message-content-max-width)] px-4">
+                    {listTrailing}
+                  </div>
+                ) : null}
                 </div>
                 </SessionArtifactContext.Provider>
               </div>
@@ -2317,8 +2339,11 @@ export function ChatPage({
               accessModeStatus={startAdapter ? "ready" : accessModeStatus}
               onAccessModeChange={startAdapter?.chip.onChange ?? handleAccessModeChange}
               accessModeIcon={startAdapter?.chip.icon}
-              // 那枚胶囊后面紧跟的一颗（指挥台发起页的「执行设置」）；常规会话没有。
-              afterAccessChip={startAdapter?.afterChip}
+              // 那枚胶囊后面紧跟的一颗：发起页是发起适配给的那枚「执行设置」；主会话是外面挂进来的只读那枚
+              // （v0.10.2 需求15 第 9 条）；常规会话没有。
+              afterAccessChip={startAdapter?.afterChip ?? composerAfterChip}
+              // v0.10.2 需求15 批次02（E48）：主会话出方案那一轮，人的话进待发送区（原样转给输入框）。
+              queueBehindPlanTurn={queueBehindPlanTurn}
               interactionRequest={activeInteraction?.request}
               onInteractionSubmit={handleInteractionSubmit}
               onAbort={async () => {
@@ -2558,6 +2583,12 @@ export function ChatPage({
                 if (!selectedSession || selectedSession === "new") {
                   throw new Error("session-resolving");
                 }
+                // v0.10.2 需求15 批次02（E48）：主会话正被引擎代跑一轮方案——引导这时候不能发
+                // （会搅了正在出的方案，见 17.4）。待发送区里按钮已收起，这里挡渲染与点击之间的
+                // 竞态：抛哨兵，输入框把条目留在待发送区，那一轮结束 Route 2 送出。
+                if (queueBehindPlanTurn) {
+                  throw new Error(LEAD_ENGINE_TURN_ERROR_PREFIX);
+                }
                 // Pi-RPC delivers the guide as a real mid-turn injection
                 // (steer_chat + steer_injected event). ACP (claude-code) has no
                 // mid-turn steer — steer_chat just queues a follow-up prompt and
@@ -2571,11 +2602,20 @@ export function ChatPage({
                 const queueEmptyForSend = steerCoordinator.textsOf(selectedSession).length === 0;
                 let sentToEngine = false;
                 if (supportsSteer && queueEmptyForSend) {
-                  await invokeCommand("steer_chat", {
-                    sessionId: selectedSession,
-                    message: content,
-                  });
-                  sentToEngine = true;
+                  try {
+                    await invokeCommand("steer_chat", {
+                      sessionId: selectedSession,
+                      message: content,
+                    });
+                    sentToEngine = true;
+                  } catch (err) {
+                    // v0.10.2 需求15 批次02（E48 第二道保险）：引擎问主智能体的那一轮还活着时，
+                    // 后端把「引导」拦下、错误带 [lead_engine_turn] 前缀。这句话不算发出去：抛错让
+                    // 输入框把条目留在待发送区（不报错、不丢），那一轮结束由 Route 2 送出；
+                    // 登记也没做（sentToEngine 仍为 false）。其余错误原样上抛（输入框同样保留条目）。
+                    if (!isLeadEngineTurnRejection(err)) throw err;
+                    throw new Error(LEAD_ENGINE_TURN_ERROR_PREFIX);
+                  }
                 }
                 // Queue for commit at turn_complete AND show live now.
                 // Rendered after the streaming bubble (see pendingSteerDisplay

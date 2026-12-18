@@ -500,7 +500,9 @@
       "addBatch": "Lead agent's decision: schedule the next batch — {{instruction}}",
       "plan": "Lead agent's decision: acceptance criteria — {{acceptance}}",
       "planBlank": "Lead agent's decision: skip the acceptance criteria and go straight to the plan",
-      "unknown": "The lead agent attached a decision"
+      "unknown": "The lead agent attached a decision",
+      "expand": "Expand",
+      "collapse": "Collapse"
     },
     "equipSuggestByInput": "Because you typed “{{term}}”",
     "equipSuggestByProject": "Fits this project: {{tags}}",
@@ -2741,7 +2743,12 @@
         "failed": "Failed",
         "manualReview": "Awaiting your answer"
       },
-      "stuckMinutes": "No progress for {{minutes}} min"
+      "stuckMinutes": "No progress for {{minutes}} min",
+      "whyStopped": "Why it stopped",
+      "suggestion": "Suggestion",
+      "byUserNote": " (by you)",
+      "byLeadPrefix": "The lead agent reviewed it: ",
+      "activity": "This step's activity"
     },
     "attention": {
       "title": "Needs your attention",
@@ -2842,7 +2849,8 @@
         "interrupted": "Interrupted",
         "blocked": "Blocked",
         "skipped": "Skipped",
-        "cancelled": "Cancelled"
+        "cancelled": "Cancelled",
+        "paused": "On hold"
       }
     },
     "requestKind": {
@@ -2872,14 +2880,34 @@
       "cancelled": "Cancelled",
       "startHint": "To change anything, just say so below",
       "broken": "This plan card's content couldn't be read",
-      "raw": "Show original text"
+      "raw": "Show original text",
+      "revision": {
+        "line": "Revision {{revision}} · {{time}} · {{who}}",
+        "onlyLine": "Revision {{revision}}",
+        "revisions": "Revision history",
+        "actorLead": "the lead agent",
+        "actorUser": "you",
+        "actorSystem": "the system",
+        "who": {
+          "initial": "planned by {{actor}}",
+          "leadReplan": "revised by {{actor}}",
+          "batch": "next batch by {{actor}}",
+          "append": "appended by {{actor}}",
+          "insert": "inserted by {{actor}}",
+          "edit": "edited by {{actor}}",
+          "move": "moved by {{actor}}",
+          "remove": "removed by {{actor}}",
+          "upgrade": "renumbered by {{actor}}"
+        },
+        "planEmpty": "No steps were read for this revision"
+      }
     },
     "stepExecutors": {
       "executor": "Runs with: {{agent}}",
       "default": "Default ({{name}})",
+      "followTaskModel": "Follow the task ({{model}})",
+      "followTask": "Follow the task",
       "more": "More actions",
-      "switch": "Change executor",
-      "close": "Collapse",
       "planHint": "Every step starts on the default executor and can be switched per step; steps that have not started can still be changed after execution begins",
       "resetAll": "Reset all to default",
       "planFailedTitle": "No plan was produced",
@@ -2894,6 +2922,46 @@
       "autoRunOffForPerStep": "Tasks with per-step executors need an agent chosen for each step first, so they never start right away",
       "actionPending": "Reading the lead agent's decision…",
       "actionUnfinished": "The lead agent's decision was not completed."
+    },
+    "taskSettings": {
+      "hint": "The execution settings chosen when the task was created",
+      "defaultExecutor": "Default executor",
+      "autoRun": "Auto-start",
+      "autoRunOn": "On",
+      "autoRunOff": "Off",
+      "dispatcher": "Dispatcher and model",
+      "readOnly": "To change the approval mode use the board; the executor or model of a step that has not started is changed on the step",
+      "startedNow": "At start: {{from}} · Now: {{to}}",
+      "startedNote": "\"At start\" is what was set when execution was started; items changed since then show both"
+    },
+    "stepAdjust": {
+      "append": "＋ Add step",
+      "appendHint": "Add a step directly, without going through the lead agent; it starts as soon as its dependencies are met",
+      "edit": "Edit",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "insertAfter": "Insert after",
+      "remove": "Delete",
+      "removeHint": "Delete this step; steps that depended on it will depend on what it depended on",
+      "hold": "Hold",
+      "release": "Release",
+      "moveFirst": "Already at the top",
+      "moveLast": "Already at the bottom",
+      "blockedDispatching": "Wait until the lead agent finishes the plan",
+      "blockedConfirming": "The plan awaits confirmation; change steps after confirming",
+      "blockedEnded": "The task has ended; steps can no longer be changed",
+      "titleLabel": "Title",
+      "titlePlaceholder": "What this step does (one line)",
+      "titleRequired": "Write a title first",
+      "instructionLabel": "Instructions",
+      "instructionPlaceholder": "Words for the executor: how to do it and to what degree",
+      "instructionRequired": "Write what this step should do",
+      "placement": "Runs after",
+      "placementTail": "At the end",
+      "placementAfter": "After one step",
+      "save": "Save",
+      "insert": "Insert",
+      "submitAppend": "Add"
     },
     "actionNote": {
       "name": "Lead agent's decisions",
@@ -2918,6 +2986,7 @@
       "currentStep": "This step",
       "allSteps": "All steps",
       "openBoard": "Open Task Board",
+      "openLead": "Open Lead Conversation",
       "openCommandCenter": "Open Command Center",
       "emptyTitle": "This conversation is not a task step",
       "emptyHint": "Open a step from the Command Center and this panel shows that task and step.",
@@ -2953,7 +3022,13 @@
     "lead": {
       "noSession": "The plan is not ready yet, so the lead agent has no conversation of its own.",
       "projectName": "Task command center",
-      "sessionMissing": "The lead agent's conversation for this task cannot be found (it may have been created before the upgrade); new tasks are not affected."
+      "sessionMissing": "The lead agent's conversation for this task cannot be found (it may have been created before the upgrade); new tasks are not affected.",
+      "taskStopped": "The task has stopped: {{text}}",
+      "taskStoppedSuggestion": ". My suggestion: {{suggestion}}",
+      "planIssueLine": "The last adjustment did not go through: {{text}}",
+      "planIssueRetry": "Retry",
+      "planQueueHint": "The lead agent is adjusting the plan; what you send will be delivered after it finishes",
+      "planQueuedNote": "Queued — it will be sent after the lead agent finishes the plan"
     }
   },
   "gitBranch": {

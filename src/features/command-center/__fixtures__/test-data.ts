@@ -7,6 +7,8 @@ import type {
   CommandCenterStep,
   DispatcherTurn,
   LeadInfo,
+  PlanRevisionSummary,
+  PlanStep,
   ProgressSnippet,
   RequestRecord,
   StepInfo,
@@ -36,6 +38,8 @@ export const makeTask = (overrides: Partial<TaskListItem> = {}): TaskListItem =>
   executor_mode: "unified",
   plan_summary: null,
   auto_run: false,
+  plan_revision: 1,
+  last_plan_issue: null,
   created_at: T0,
   updated_at: T0,
   finished_at: null,
@@ -74,6 +78,9 @@ export const makeStep = (overrides: Partial<CommandCenterStep> = {}): CommandCen
   updated_at: T0,
   recent_progress: [],
   executor_model: null,
+  provider: null,
+  model: null,
+  stop_note: null,
   lease_token: null,
   lease_at: null,
   ...overrides,
@@ -143,6 +150,31 @@ export const makeTurn = (overrides: Partial<DispatcherTurn> = {}): DispatcherTur
   prompt: "请把目标拆成步骤",
   output: "{\"title\":\"给登录页加验证码\",\"steps\":[]}",
   ok: true,
+  ...overrides,
+});
+
+/** 一版方案的摘要（v0.10.2 需求15 批次01）；默认是主智能体出的第 1 版。 */
+export const makePlanRevision = (overrides: Partial<PlanRevisionSummary> = {}): PlanRevisionSummary => ({
+  revision: 1,
+  createdAt: T0,
+  source: "initial",
+  actor: "lead",
+  reason: null,
+  summary: "出了方案，共 2 步",
+  ...overrides,
+});
+
+/** 某一版完整方案里的一步（只读）。 */
+export const makePlanStep = (overrides: Partial<PlanStep> = {}): PlanStep => ({
+  id: "d1",
+  position: 1,
+  title: "写验证码组件",
+  instruction: "实现验证码组件并接入登录页",
+  project: "D:\\work\\jishu-hub",
+  dependsOn: [],
+  agentId: null,
+  provider: null,
+  model: null,
   ...overrides,
 });
 

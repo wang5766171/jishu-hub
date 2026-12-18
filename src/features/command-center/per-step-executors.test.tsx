@@ -75,6 +75,12 @@ function stateOf(overrides: Partial<CommandCenterState> = {}): CommandCenterStat
     detailError: null,
     setStepAgent: vi.fn(async () => {}),
     retryPlan: vi.fn(async () => {}),
+    // v0.10.2 需求15：直接调整的动作（步骤卡「…」与编辑表单用；各用例按需覆盖断言）。
+    updateStep: vi.fn(async () => {}),
+    moveStep: vi.fn(async () => {}),
+    removeStep: vi.fn(async () => {}),
+    holdStep: vi.fn(async () => {}),
+    releaseStep: vi.fn(async () => {}),
     ...overrides,
   } as unknown as CommandCenterState;
 }
@@ -109,6 +115,11 @@ beforeEach(() => {
         return [];
       case "command_center_attention_count":
         return 0;
+      // v0.10.2 需求15：方案卡上多了版本行 / 调整记录（plan-revisions.tsx），卡片用例挂上时会读。
+      case "command_center_plan_revisions":
+        return [];
+      case "command_center_plan_revision_plan":
+        return [];
       default:
         return null;
     }
@@ -230,55 +241,61 @@ describe("步骤卡：统一执行者的任务不多显示，分步指定的任�
     expect(invokeMock.mock.calls.filter((call) => call[0] === "get_active").map((call) => call[1]?.agentId)).toEqual(["claude_code"]);
   });
 
-  it("「…」里换执行者：选了就把下拉画出来，选中别家 = 改这一步的执行者；选「默认」= 改回默认", () => {
-    const setStepAgent = vi.fn(async () => {});
+  it("「…」里的「编辑」打开表单：换执行者在这里换（保存时把执行者随内容交给 updateStep）；选「默认」= 改回默认", () => {
+    const updateStep = vi.fn(async () => {});
     const task = perStepTask({ status: "active" });
+    const steps = [step({ id: "s-1" }), step({ id: "s-2", position: 2, agent_id: "claude_code" })];
     const { container } = render(
-      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+      <CommandCenterContext.Provider value={stateOf({ updateStep })}>
         <ul>
-          <StepCard step={step({ id: "s-1" })} executorAgentId="jishu-self" task={task} />
-          <StepCard step={step({ id: "s-2", position: 2, agent_id: "claude_code" })} executorAgentId="jishu-self" task={task} />
+          {steps.map((item) => (
+            <StepCard key={item.id} step={item} steps={steps} executorAgentId="jishu-self" task={task} />
+          ))}
         </ul>
       </CommandCenterContext.Provider>,
     );
     fireEvent.click(container.querySelector('[data-step-id="s-1"] [data-step-more]') as HTMLElement);
-    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
-    const picker = container.querySelector('[data-step-id="s-1"] [data-picker="step-agent"]') as HTMLElement;
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    const editor = container.querySelector('[data-step-id="s-1"] [data-step-editor="edit"]') as HTMLElement;
+    const picker = editor.querySelector('[data-picker="step-editor-agent"]') as HTMLElement;
     expect(picker).toHaveAttribute("data-value", "");
-    expect(picker).toHaveAccessibleName("执行智能体");
     // 候选：默认 + 全部智能体（不能用的禁用并写原因）。
     fireEvent.click(picker);
     expect(screen.getByRole("option", { name: "默认（Jishu Agent）" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Codex（未安装）" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(option("claude_code") as HTMLElement);
-    expect(setStepAgent).toHaveBeenCalledTimes(1);
-    expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code");
+    expect(picker).toHaveAttribute("data-value", "claude_code");
+    fireEvent.click(editor.querySelector('[data-step-editor-submit]') as HTMLElement);
+    expect(updateStep).toHaveBeenCalledTimes(1);
+    expect(updateStep).toHaveBeenCalledWith("s-1", expect.objectContaining({ agentId: "claude_code" }));
 
-    // 已经换过的那一步：打开它的下拉，选中的就是那一家；选「默认」改回去。
+    // 已经换过的那一步：表单里选中的就是那一家；选「默认」改回去。
     fireEvent.click(container.querySelector('[data-step-id="s-2"] [data-step-more]') as HTMLElement);
-    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
-    const switched = container.querySelector('[data-step-id="s-2"] [data-picker="step-agent"]') as HTMLElement;
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    const switchedEditor = container.querySelector('[data-step-id="s-2"] [data-step-editor="edit"]') as HTMLElement;
+    const switched = switchedEditor.querySelector('[data-picker="step-editor-agent"]') as HTMLElement;
     expect(switched).toHaveAttribute("data-value", "claude_code");
     fireEvent.click(switched);
     fireEvent.click(option("") as HTMLElement);
-    expect(setStepAgent).toHaveBeenLastCalledWith("s-2", null);
+    fireEvent.click(switchedEditor.querySelector('[data-step-editor-submit]') as HTMLElement);
+    expect(updateStep).toHaveBeenLastCalledWith("s-2", expect.objectContaining({ agentId: null }));
   });
 
-  it("换不了的时候后端拒绝：原因写在卡片里", async () => {
-    const setStepAgent = vi.fn(async () => {
-      throw new Error("只有还没开始的步骤可以换执行者（步骤 2「写验证码组件」现在是「执行中」）");
+  it("改不了的时候后端拒绝：原因写在表单里", async () => {
+    const updateStep = vi.fn(async () => {
+      throw new Error("只有还没开始的步骤可以改（步骤 2「写验证码组件」现在是「执行中」）");
     });
     const task = perStepTask({ status: "active" });
+    const one = step({ id: "s-1", position: 2 });
     const { container } = render(
-      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
-        <StepCard step={step({ id: "s-1", position: 2 })} executorAgentId="jishu-self" task={task} />
+      <CommandCenterContext.Provider value={stateOf({ updateStep })}>
+        <StepCard step={one} steps={[one]} executorAgentId="jishu-self" task={task} />
       </CommandCenterContext.Provider>,
     );
     fireEvent.click(container.querySelector("[data-step-more]") as HTMLElement);
-    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
-    fireEvent.click(container.querySelector('[data-picker="step-agent"]') as HTMLElement);
-    fireEvent.click(option("claude_code") as HTMLElement);
-    expect(await screen.findByRole("alert")).toHaveTextContent("只有还没开始的步骤可以换执行者");
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    fireEvent.click(container.querySelector('[data-step-editor-submit]') as HTMLElement);
+    expect(await screen.findByRole("alert")).toHaveTextContent("只有还没开始的步骤可以改");
   });
 
   it("方案待确认的卡片只读：没有「…」（换执行者由方案确认面板给的下拉负责）", () => {
@@ -315,7 +332,7 @@ describe("方案确认面板：分步指定的任务每张卡带执行者选择�
     // 像真人那样把第 2 步换成 Claude Code。
     fireEvent.click(pickers[1] as HTMLElement);
     fireEvent.click(option("claude_code") as HTMLElement);
-    expect(setStepAgent).toHaveBeenCalledWith("s-2", "claude_code");
+    expect(setStepAgent).toHaveBeenCalledWith("s-2", "claude_code", { provider: null, model: null });
 
     // 后端改完、界面重查：第 2 步是 Claude Code，这时才出「全部恢复默认」。
     rerender(
@@ -331,7 +348,44 @@ describe("方案确认面板：分步指定的任务每张卡带执行者选择�
     expect(reset).toHaveTextContent("全部恢复默认");
     fireEvent.click(reset);
     expect(setStepAgent).toHaveBeenCalledTimes(2);
-    expect(setStepAgent).toHaveBeenLastCalledWith("s-2", null);
+    expect(setStepAgent).toHaveBeenLastCalledWith("s-2", null, { provider: null, model: null });
+  });
+
+  it("执行者是内置智能体时多一个模型下拉（v0.10.2 需求15 第 8 条）：第一项「跟任务（模型名）」，选了随 set_step_agent 一起交；别家执行者不出", async () => {
+    const setStepAgent = vi.fn(async () => {});
+    // 任务定格了 glm-5.3-flash：第一项写它（候选里没有这一项时照抄模型名，绝不拼内部标识）。
+    const task = perStepTask({ executor_provider: "zhipu", executor_model: "glm-5.3-flash" });
+    const steps = [step({ id: "s-1" }), step({ id: "s-2", position: 2 })];
+    const { container, rerender } = render(
+      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+        <PlanConfirmPanel task={task} steps={steps} executorAgentId="jishu-self" />
+      </CommandCenterContext.Provider>,
+    );
+    const modelPickers = () => [...container.querySelectorAll('[data-picker="plan-agent-model"]')];
+    await waitFor(() => expect(modelPickers()).toHaveLength(2));
+    for (const picker of modelPickers()) expect(picker).toHaveAttribute("data-value", "");
+    fireEvent.click(modelPickers()[0] as HTMLElement);
+    expect(await screen.findByRole("option", { name: "跟任务（glm-5.3-flash）" })).toBeInTheDocument();
+    // 选一个模型：只动模型，执行者照这一步现在的（默认的那一步给 null）。
+    fireEvent.click(option("zhipu/flash") as HTMLElement);
+    expect(setStepAgent).toHaveBeenCalledWith("s-1", null, { provider: "zhipu", model: "flash" });
+    // 选回「跟任务」：清掉这一步自己定的模型（先等上一笔落定，下拉才不再暂禁）。
+    await waitFor(() => expect(setStepAgent).toHaveBeenCalledTimes(1));
+    fireEvent.click(modelPickers()[0] as HTMLElement);
+    fireEvent.click(option("") as HTMLElement);
+    expect(setStepAgent).toHaveBeenLastCalledWith("s-1", null, { provider: null, model: null });
+
+    // 别家执行者不出这个下拉（第 2 步换成 Claude Code 后，只剩第 1 步有）。
+    rerender(
+      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+        <PlanConfirmPanel
+          task={task}
+          steps={[steps[0]!, step({ id: "s-2", position: 2, agent_id: "claude_code" })]}
+          executorAgentId="jishu-self"
+        />
+      </CommandCenterContext.Provider>,
+    );
+    await waitFor(() => expect(modelPickers()).toHaveLength(1));
   });
 
   it("统一执行者的任务：确认面板和以前一样，没有执行者选择，也没有「全部恢复默认」", () => {
@@ -389,7 +443,7 @@ describe("会话里的方案卡片：每一步显示执行者，待确认时可�
     // 不能用的那一家选不了（禁用并写明原因），能选的选上就是改这一步。
     expect(screen.getByRole("option", { name: "Codex（未安装）" })).toBeDisabled();
     fireEvent.click(option("claude_code") as HTMLElement);
-    expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code");
+    expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code", { provider: null, model: null });
   });
 
   it("分步指定、已经在跑：只显示执行者，不给切换（只有还没开始的能换）", () => {
@@ -608,14 +662,21 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
 
     fireEvent.click(within(card).getByRole("button", { name: "重试" }));
     await waitFor(() => expect(retryPlan).toHaveBeenCalledWith("task-1"));
+    // 点完一个动作要等按钮恢复可用再点下一个：动作的「进行中」收尾（useActionState 的
+    // setPending(null)）是异步的一拍，整包并跑时 mock 已被调用 ≠ 界面已解锁，立刻点会撞上
+    // 还没解开的 disabled（偶发红的根因——按钮在动作进行中禁用是组件本来的行为，不是缺陷）。
+    const adjustButton = within(card).getByRole("button", { name: "调整方案" });
+    await waitFor(() => expect(adjustButton).not.toBeDisabled());
 
-    fireEvent.click(within(card).getByRole("button", { name: "调整方案" }));
+    fireEvent.click(adjustButton);
     const note = within(card).getByRole("textbox", { name: "调整要求" });
     fireEvent.change(note, { target: { value: "先只做登录页" } });
     fireEvent.click(within(card).getByRole("button", { name: "按这句话重新分派" }));
     await waitFor(() => expect(replanTask).toHaveBeenCalledWith("task-1", "先只做登录页"));
+    const cancelButton = within(card).getByRole("button", { name: "取消任务" });
+    await waitFor(() => expect(cancelButton).not.toBeDisabled());
 
-    fireEvent.click(within(card).getByRole("button", { name: "取消任务" }));
+    fireEvent.click(cancelButton);
     fireEvent.click(within(card).getByRole("button", { name: "再点一次确认" }));
     await waitFor(() => expect(cancelTask).toHaveBeenCalledWith("task-1"));
   });
@@ -746,6 +807,27 @@ describe("L2：直播里的动作块", () => {
 });
 
 // ── D27 甲：步骤卡的复核摘要最多两行 ─────────────────────────────────────
+
+describe("已暂缓的步骤加「跳过」入口（v0.10.2 需求15 批次02）", () => {
+  it("已暂缓的卡上有「跳过」（两段式，点两次才跳）；没有推进 / 重试；别的状态照旧", async () => {
+    const task = makeTask({ status: "active" });
+    const skipStep = vi.fn(async () => {});
+    const paused = makeStep({ id: "s-paused", position: 1, status: "paused", session_id: null });
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf({ skipStep })}>
+        <StepCard step={paused} executorAgentId="jishu-self" task={task} />
+      </CommandCenterContext.Provider>,
+    );
+    const card = container.querySelector('[data-step-id="s-paused"]') as HTMLElement;
+    expect(within(card).queryByRole("button", { name: "推进" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "重试" })).toBeNull();
+    const skip = within(card).getByRole("button", { name: "跳过" });
+    fireEvent.click(skip);
+    expect(skipStep).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole("button", { name: "再点一次确认" }));
+    await waitFor(() => expect(skipStep).toHaveBeenCalledWith("s-paused"));
+  });
+});
 
 describe("步骤卡的复核摘要：最多两行，全文在 title 里（D27 甲）", () => {
   const summary =

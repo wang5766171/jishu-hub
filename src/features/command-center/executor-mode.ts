@@ -33,6 +33,57 @@ export function canSwitchExecutor(step: Pick<CommandCenterStep, "status">): bool
   return step.status === "queued" || step.status === "ready";
 }
 
+// ── 直接调整方案（v0.10.2 需求15 批次01 第 2、4 条）──────────────────────
+//
+// 小调整不经过主智能体：追加 / 插入 / 编辑 / 挪动 / 删除。能不能用按任务状态与步骤状态两道门，
+// 和后端那几个 `command_center_*_step` 命令的守卫同一口径：这边放行的步骤状态，后端不会驳。
+
+/**
+ * 任务的直接调整现在能不能用：主智能体正在出方案或调整方案（分派中）时不可用——避免和落地撞车；
+ * 已完成 / 已取消（那是「安排下一批」的事）、方案待确认（步骤卡只读）也不可用。
+ */
+export function directAdjustBlocked(task: Pick<CommandCenterTask, "status">): boolean {
+  return (
+    task.status === "dispatching" || task.status === "done" || task.status === "cancelled" || task.status === "confirming"
+  );
+}
+
+/** 直接调整不可用的那半句原因（`directAdjustBlocked` 为真才有意义）。 */
+export function directAdjustBlockedKey(task: Pick<CommandCenterTask, "status">): string {
+  switch (task.status) {
+    case "dispatching":
+      return "commandCenter.stepAdjust.blockedDispatching";
+    case "confirming":
+      return "commandCenter.stepAdjust.blockedConfirming";
+    default:
+      return "commandCenter.stepAdjust.blockedEnded";
+  }
+}
+
+/** 这一步现在能不能直接编辑 / 挪动 / 删除：排队中 / 就绪 / 已暂缓（已开跑的要先打断，已结束的不改）。 */
+export function canAdjustStep(step: Pick<CommandCenterStep, "status">): boolean {
+  return step.status === "queued" || step.status === "ready" || step.status === "paused";
+}
+
+/** 「取消暂缓」对哪些步骤可用：已暂缓（回到排队中）；「暂缓」对排队中 / 就绪（canAdjustStep 里必居其一）。 */
+export function canReleaseStep(step: Pick<CommandCenterStep, "status">): boolean {
+  return step.status === "paused";
+}
+
+/**
+ * 主会话这一轮是不是引擎正让主智能体出方案 / 调整方案（v0.10.2 需求15 批次02 E48，17.4）：任务在
+ * 「分派中」算；「待分派」也算——除非这一轮是主智能体在等用户接话（`lead_no_plan` 的 waiting_user：
+ * 那时人在主会话里说话不受阻，拦了就没人能开口）。和方案卡「正在调整方案」那一句同一个来源
+ * （`planCardStateOf` 把 pending / dispatching 都算 adjusting；这里再剔掉等用户接话的那一种）。
+ * 人在主会话里发的话排在这一轮后面：进待发送区，那一轮结束由 Route 2 送出。
+ */
+export function leadPlanTurnActiveOf(detail: Pick<TaskDetail, "task" | "events"> | null | undefined): boolean {
+  if (!detail) return false;
+  if (detail.task.status === "dispatching") return true;
+  if (detail.task.status !== "pending") return false;
+  return planStatusOf(detail)?.kind !== "waiting_user";
+}
+
 /** 换执行者的下拉里第一项：改回任务的默认执行者。值为空串（= 不指定，用默认）。 */
 export const DEFAULT_EXECUTOR_OPTION = "";
 

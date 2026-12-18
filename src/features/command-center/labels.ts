@@ -60,6 +60,8 @@ export const STEP_STATUS_LABEL_KEY: Record<StepStatus, string> = {
   blocked: "commandCenter.status.step.blocked",
   skipped: "commandCenter.status.step.skipped",
   cancelled: "commandCenter.status.step.cancelled",
+  // 已暂缓（v0.10.2 需求15）：轮到它也不开跑；「…」里取消暂缓后回到排队中。
+  paused: "commandCenter.status.step.paused",
 };
 
 export type MarkedAttention = Exclude<Attention, "none">;
@@ -155,9 +157,9 @@ export function isSettledTask(status: TaskStatus): boolean {
   return status === "done" || status === "attention" || status === "cancelled";
 }
 
-/** 还没到终态的步骤：排队中 / 就绪 / 执行中。 */
+/** 还没到终态的步骤：排队中 / 就绪 / 执行中 / 已暂缓（批次没结束它就不算完，v0.10.2 需求15）。 */
 export function isLiveStep(status: StepStatus): boolean {
-  return status === "queued" || status === "ready" || status === "running";
+  return status === "queued" || status === "ready" || status === "running" || status === "paused";
 }
 
 /** 步骤按批次归组后的一组。 */

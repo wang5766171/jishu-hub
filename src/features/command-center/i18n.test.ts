@@ -89,6 +89,15 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.attention.answer": "答复",
   "commandCenter.stepSessionPanel.openBoard": "进入任务看板",
   "commandCenter.timeline.title": "动态",
+  // v0.10.2 需求15：直接调整方案与「已暂缓」的入口（自动化按这些名字找）。
+  "commandCenter.stepAdjust.append": "＋ 追加步骤",
+  "commandCenter.stepAdjust.edit": "编辑",
+  "commandCenter.stepAdjust.moveUp": "上移",
+  "commandCenter.stepAdjust.moveDown": "下移",
+  "commandCenter.stepAdjust.insertAfter": "在后面插入",
+  "commandCenter.stepAdjust.remove": "删除",
+  "commandCenter.stepAdjust.hold": "暂缓",
+  "commandCenter.stepAdjust.release": "取消暂缓",
   // 任务状态
   "commandCenter.status.task.pending": "待分派",
   "commandCenter.status.task.dispatching": "分派中",
@@ -106,6 +115,8 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.status.step.blocked": "受阻",
   "commandCenter.status.step.skipped": "已跳过",
   "commandCenter.status.step.cancelled": "已取消",
+  // v0.10.2 需求15 批次01：步骤的新状态「已暂缓」。
+  "commandCenter.status.step.paused": "已暂缓",
   // 审批档 / 请求种类
   "commandCenter.tier.fullAuto": "全托管",
   "commandCenter.tier.smartReview": "智能审核",
