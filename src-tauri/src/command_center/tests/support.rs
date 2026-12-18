@@ -118,9 +118,10 @@ pub enum Call {
         message: String,
     },
     Abort(String),
-    /// 发起把用户先选的思考档位交给运行时（`None` = 发起没成，收回来）。
+    /// 发起把用户先选的思考档位交给运行时，按这一次发起的临时键记
+    /// （`None` = 发起没成，收回来，只清自己的键）。
     SetLaunchThinking {
-        agent_id: String,
+        pending_key: String,
         level: Option<String>,
     },
     ResolveApproval {
@@ -249,12 +250,13 @@ impl FakeLauncher {
             .collect()
     }
 
-    /// 发起交给运行时的思考档位，按交接先后（含发起失败后收回来的 `None`）。
+    /// 发起交给运行时的思考档位：（这次发起的临时键，档位），按交接先后
+    /// （含发起失败后收回来的 `None`）。
     pub fn thinking_handoffs(&self) -> Vec<(String, Option<String>)> {
         self.calls()
             .into_iter()
             .filter_map(|c| match c {
-                Call::SetLaunchThinking { agent_id, level } => Some((agent_id, level)),
+                Call::SetLaunchThinking { pending_key, level } => Some((pending_key, level)),
                 _ => None,
             })
             .collect()
@@ -447,10 +449,10 @@ impl TurnLauncher for FakeLauncher {
         Box::pin(async move { err.map_or(Ok(()), Err) })
     }
 
-    fn set_launch_thinking_level(&self, agent_id: &str, level: Option<&str>) {
+    fn set_launch_thinking_level(&self, pending_key: &str, level: Option<&str>) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.calls.push(Call::SetLaunchThinking {
-            agent_id: agent_id.to_string(),
+            pending_key: pending_key.to_string(),
             level: level.map(str::to_string),
         });
     }

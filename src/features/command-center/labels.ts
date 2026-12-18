@@ -255,14 +255,31 @@ const ERROR_PREFIXES = [
   "TASK_NOT_SETTLED",
 ] as const;
 
-/** 去掉 `前缀:`（例如 `TASK_NOT_CONFIRMABLE:这个任务不在待确认状态` → 后半句）；不是这些前缀则原样返回。 */
-export function stripCommandCenterErrorPrefix(error: unknown): string {
+/** 认后端错误的前缀（`前缀:话`）；不是登记过的前缀返回 null。 */
+function commandCenterErrorPrefix(error: unknown): (typeof ERROR_PREFIXES)[number] | null {
   const text = error instanceof Error ? error.message : String(error);
   for (const prefix of ERROR_PREFIXES) {
     const head = `${prefix}:`;
-    if (text.startsWith(head)) return text.slice(head.length).trim();
+    if (text.startsWith(head)) return prefix;
   }
+  return null;
+}
+
+/** 去掉 `前缀:`（例如 `TASK_NOT_CONFIRMABLE:这个任务不在待确认状态` → 后半句）；不是这些前缀则原样返回。 */
+export function stripCommandCenterErrorPrefix(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const prefix = commandCenterErrorPrefix(error);
+  if (prefix) return text.slice(prefix.length + 1).trim();
   return text;
+}
+
+/**
+ * 这个错误是不是「任务已经结束」（`TASK_DONE:`）：删除前先取消的那一步碰到它，
+ * 说明任务在列表缓存之后恰好自己结束了（评审遗留第 2 条）——取消这一步当成
+ * 了，接着删。
+ */
+export function isTaskAlreadyEndedError(error: unknown): boolean {
+  return commandCenterErrorPrefix(error) === "TASK_DONE";
 }
 
 // ── 读取执行者请求 ────────────────────────────────────────────────────

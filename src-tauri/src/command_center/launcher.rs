@@ -79,10 +79,10 @@ pub trait TurnLauncher: Send + Sync {
     /// 发起一轮（会话空闲时作为新一轮发送）。
     fn send(&self, req: SendRequest) -> BoxFut<SendResult>;
     /// 「在会话里发起」的第一句带的思考档位（用户在发起页先选的）：引擎把它从
-    /// 一次性意图里取走后经这里交给运行时，由运行时在起会话前登记成「这个智能体
-    /// 的下一个新会话」的一次性意图，会话起来时取走、记为那个会话的档位。
-    /// `None` = 撤掉（发起没成的时候把交出去的收回来，免得溜进无关的新会话）。
-    fn set_launch_thinking_level(&self, agent_id: &str, level: Option<&str>);
+    /// 一次性意图里取走后经这里交给运行时，由运行时按**这一次发起的临时键**登记
+    /// （评审遗留第 1 条：两个发起并发互不覆盖），会话起来时按同一个键取走、记为
+    /// 那个会话的档位。`None` = 撤掉（发起没成的时候把交出去的收回来，只清自己的键）。
+    fn set_launch_thinking_level(&self, pending_key: &str, level: Option<&str>);
     /// 往**正在进行**的一轮里补一句话（引导插话）。
     fn steer(&self, session_key: String, message: String) -> BoxFut<()>;
     /// 中止该会话当前这一轮。

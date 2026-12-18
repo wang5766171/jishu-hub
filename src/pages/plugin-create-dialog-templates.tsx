@@ -262,7 +262,7 @@ command = "curl -s -o /dev/null -w \"%{http_code}\" https://app.example.com"
 
 [[panel.items]]
 label = ${tomlStr(i18n.t("plugins.tplPanelItemDisk", "磁盘水位"))}
-command = "wmic logicaldisk get caption,freespace,size"
+command = "powershell -NoProfile -Command \"Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,@{n='FreeGB';e={[math]::Round($_.FreeSpace/1GB,1)}},@{n='SizeGB';e={[math]::Round($_.Size/1GB,1)}} | Format-Table -AutoSize\""
 `;
     },
     get form(): FormState {
@@ -274,7 +274,7 @@ command = "wmic logicaldisk get caption,freespace,size"
         panelTitle: i18n.t("plugins.tplPanelTitle", "服务状态一览"),
         panelItems: [
           { label: i18n.t("plugins.tplPanelItemFrontend", "前端站点"), command: 'curl -s -o /dev/null -w "%{http_code}" https://app.example.com' },
-          { label: i18n.t("plugins.tplPanelItemDisk", "磁盘水位"), command: "wmic logicaldisk get caption,freespace,size" },
+          { label: i18n.t("plugins.tplPanelItemDisk", "磁盘水位"), command: 'powershell -NoProfile -Command "Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,@{n=\'FreeGB\';e={[math]::Round($_.FreeSpace/1GB,1)}},@{n=\'SizeGB\';e={[math]::Round($_.Size/1GB,1)}} | Format-Table -AutoSize"' },
         ],
       };
     },

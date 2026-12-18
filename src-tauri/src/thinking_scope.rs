@@ -7,7 +7,10 @@
 //! 选的档位就这样被带进了新会话。现在 Hub 不再存、不再盖；这里只记「会话还没起来时
 //! 用户先选了档位」这一种一次性意图，起会话时取走即失效：
 //! - 按会话：用户在看一个没在跑的旧会话时选了档位 → 这个会话下次起来时带上；
-//! - 按智能体：用户在还没发首条消息的新对话页选了档位 → 这个智能体的下一个新会话带上。
+//! - 按智能体：用户在还没发首条消息的新对话页选了档位 → 这个智能体的下一个新会话带上；
+//! - 按发起（评审遗留第 1 条）：发起流程取走上面的选择后，按这一次发起的临时键转交，
+//!   两个发起并发互不覆盖，起会话时按键取走、发起失败只清自己的键。
+//!
 //! 不落盘：重启后不存在「还没发出去的选择」。
 
 use std::collections::HashMap;
@@ -17,6 +20,10 @@ use std::sync::Mutex;
 pub(crate) struct PendingThinkingLevels {
     by_session: HashMap<String, String>,
     next_new_by_agent: HashMap<String, String>,
+    /// 发起流程按「这一次发起的临时键」登记的档位（评审遗留第 1 条，照
+    /// `models_to_lock` 的做法）：两个发起并发各记各的键，互不覆盖；
+    /// 引擎进程起来时按自己的键取走，发起失败只清自己的键。
+    by_spawn_key: HashMap<String, String>,
 }
 
 static PENDING: Mutex<Option<PendingThinkingLevels>> = Mutex::new(None);
@@ -56,6 +63,43 @@ pub(crate) fn clear_for_next_new_session(agent_id: &str) {
     with_pending(|pending| {
         pending.next_new_by_agent.remove(agent_id);
     });
+}
+
+/// 发起任务时随这一次发起带的档位：按发起预分配的临时键记。两个发起并发互不覆盖；
+/// 引擎进程起来时按同一个键取走（一次性），发起失败只清自己的键。
+pub(crate) fn set_for_spawn_key(spawn_key: &str, level: &str) {
+    with_pending(|pending| {
+        pending
+            .by_spawn_key
+            .insert(spawn_key.to_string(), level.to_string());
+    });
+}
+
+pub(crate) fn clear_for_spawn_key(spawn_key: &str) {
+    with_pending(|pending| {
+        pending.by_spawn_key.remove(spawn_key);
+    });
+}
+
+/// 引擎进程起来时按临时键取走（一次性）：发起流程交给它的那份。
+pub(crate) fn take_for_spawn_key(spawn_key: &str) -> Option<String> {
+    with_pending(|pending| pending.by_spawn_key.remove(spawn_key))
+}
+
+/// 起会话时该带上的一次性档位（唯一的取走入口）：续聊取「这个会话」的；新会话先按
+/// 「这一次发起的临时键」取（评审遗留第 1 条：两个发起并发互不覆盖），没有（人在
+/// 对话页发的新会话）再看这家智能体的下一个新会话。
+pub(crate) fn take_for_session_start(
+    pending_session_id: &str,
+    agent_id: &str,
+    resuming: bool,
+) -> Option<String> {
+    if resuming {
+        take_for_spawn(pending_session_id, agent_id, true)
+    } else {
+        take_for_spawn_key(pending_session_id)
+            .or_else(|| take_for_spawn(pending_session_id, agent_id, false))
+    }
 }
 
 /// 界面上的「选中会话」是不是一个真会话：新对话页在页面上记成占位的 "new"（或空），
@@ -181,6 +225,63 @@ mod tests {
         assert_eq!(
             real_session_id(Some("20251125_032155_sid-abc")),
             Some("20251125_032155_sid-abc")
+        );
+    }
+
+    /// 评审遗留第 1 条：发起按「这一次发起的临时键」登记档位——两个键并发登记互不
+    /// 覆盖；一个发起失败只清自己的键，不影响另一个；起会话时按键取走，一次性。
+    /// 不清场（登记表全局共享，并行时清场会扫掉别的用例刚记的档位）：断言只认自己的键。
+    #[test]
+    fn spawn_keys_register_independently_and_a_failure_clears_only_its_own() {
+        let _serial = serial();
+        // 两个发起几乎同时、档位不同：各记各的键，后登记的覆盖不了先登记的。
+        set_for_spawn_key("pending-a", "high");
+        set_for_spawn_key("pending-b", "low");
+        assert_eq!(take_for_spawn_key("pending-a").as_deref(), Some("high"));
+        // 一个发起失败只清自己的键：另一个的档位还在，起会话时照常取到。
+        clear_for_spawn_key("pending-b");
+        assert_eq!(take_for_spawn_key("pending-a"), None, "一次性：取走即失效");
+        set_for_spawn_key("pending-a", "high");
+        set_for_spawn_key("pending-b", "low");
+        clear_for_spawn_key("pending-a");
+        assert_eq!(
+            take_for_spawn_key("pending-b").as_deref(),
+            Some("low"),
+            "清了一个键，另一个的档位不受影响"
+        );
+        assert_eq!(take_for_spawn_key("pending-b"), None);
+        // 清不存在的键不出事。
+        clear_for_spawn_key("nope");
+        assert_eq!(take_for_spawn_key("nope"), None);
+    }
+
+    /// 起会话取档位的唯一入口：新会话先按发起临时键，没有再看智能体的下一个新会话；
+    /// 续聊只认会话自己的。发起临时键优先于智能体槽位（评审遗留第 1 条）。
+    /// 不清场（同上）：键与智能体号都用自己的，别的用例不碰。
+    #[test]
+    fn session_start_prefers_the_spawn_key_over_the_agent_slot() {
+        let _serial = serial();
+        // 同一家智能体：一个发起临时键带着 high，另一个（对话页发的）记了 low。
+        set_for_spawn_key("pending-a", "high");
+        set_for_next_new_session("jishu", "low");
+        // 发起的那个会话起来：按自己的键取，不误领智能体槽位上的。
+        assert_eq!(
+            take_for_session_start("pending-a", "jishu", false).as_deref(),
+            Some("high")
+        );
+        // 对话页发的那个新会话起来：发起键上没有它的，取智能体槽位。
+        assert_eq!(
+            take_for_session_start("pending-b", "jishu", false).as_deref(),
+            Some("low")
+        );
+        assert_eq!(take_for_session_start("pending-c", "jishu", false), None);
+        // 续聊：只认会话自己的，新会话的两条路都不取。
+        set_for_session("sess-a", "max");
+        set_for_spawn_key("sess-a", "high");
+        set_for_next_new_session("jishu", "low");
+        assert_eq!(
+            take_for_session_start("sess-a", "jishu", true).as_deref(),
+            Some("max")
         );
     }
 }

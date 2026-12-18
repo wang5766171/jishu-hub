@@ -82,6 +82,18 @@ describe("任务列表右键菜单", () => {
     expect(cancelTask).toHaveBeenCalledWith("t-live");
   });
 
+  // 评审遗留第 2 条：点删除的那一下任务恰好自己结束了（列表里还是没结束的状态），
+  // 取消那步报「已完成，不能再取消」——它已经结束了，当取消成了、接着删。
+  it("删除时任务恰好已结束（取消报 TASK_DONE:）：当取消成了、接着删，不报错", async () => {
+    const { cancelTask, deleteTask } = renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+    cancelTask.mockRejectedValueOnce(new Error("TASK_DONE:任务已完成，不能再取消"));
+    fireEvent.contextMenu(row("进行中的任务"), { button: 2, clientX: 10, clientY: 10 });
+    fireEvent.click(screen.getByRole("menuitem", { name: /^删除任务$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "取消并删除" }));
+    await waitFor(() => expect(deleteTask).toHaveBeenCalledWith("t-live"));
+    expect(screen.queryByText(/任务已完成，不能再取消/)).toBeNull();
+  });
+
   it("没结束的任务：取消没成——什么都不删，说取消的原因", async () => {
     const { cancelTask, deleteTask } = renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
     cancelTask.mockRejectedValueOnce(new Error("这个任务取消不了"));
@@ -326,6 +338,30 @@ describe("任务列表 · 归档与多选——需求11", () => {
     fireEvent.click(await screen.findByRole("button", { name: "删除 2 个" }));
     await screen.findByText("取消不了");
     expect(deleteTasks).not.toHaveBeenCalled();
+  });
+
+  // 评审遗留第 2 条：批量删里混进一个「勾选后、点删除前」恰好自己结束的任务——
+  // 取消它报「已完成，不能再取消」，不再因为这一条把整批停住：其余照删，它也删。
+  it("批量删里有一条恰好已结束（取消报 TASK_DONE:）：不整批停，其余照删、它也删", async () => {
+    const { cancelTask, deleteTasks } = renderArchiveList([
+      rowOf({ id: "t-live", title: "进行中的任务", status: "active" }),
+      rowOf({ id: "t-done", title: "已结束的任务", status: "done" }),
+      rowOf({ id: "t-just", title: "刚结束的任务", status: "active" }),
+    ]);
+    // 选择次序：t-done（已结束，不用取消）→ t-live → t-just；第二次取消落在 t-just 上
+    cancelTask.mockResolvedValueOnce(undefined);
+    cancelTask.mockRejectedValueOnce(new Error("TASK_DONE:任务已完成，不能再取消"));
+    enterMulti("已结束的任务");
+    fireEvent.click(row("进行中的任务"));
+    fireEvent.click(row("刚结束的任务"));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(await screen.findByRole("button", { name: "删除 3 个" }));
+    await waitFor(() => expect(deleteTasks).toHaveBeenCalledWith(["t-done", "t-live", "t-just"]));
+    // 没报错；已结束的那个（t-done）不用取消，另两个没结束的都试过取消
+    expect(cancelTask).toHaveBeenCalledTimes(2);
+    expect(cancelTask).toHaveBeenCalledWith("t-live");
+    expect(cancelTask).toHaveBeenCalledWith("t-just");
+    await waitFor(() => expect(bar()).toBeNull());
   });
 
   it("勾着的全是还没结束的：「删除」照样能点；确认框写明会先取消；确认后先取消再删除", async () => {

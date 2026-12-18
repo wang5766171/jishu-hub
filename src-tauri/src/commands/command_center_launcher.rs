@@ -431,12 +431,13 @@ async fn lock_model_to_session(
 }
 
 impl TurnLauncher for HubLauncher {
-    /// 发起交给运行时的思考档位：登记成「这家智能体的下一个新会话」的一次性意图，
-    /// 下面的 `send` 起会话时取走、在会话上生效（和人在输入框里发新对话同一条路）。
-    fn set_launch_thinking_level(&self, agent_id: &str, level: Option<&str>) {
+    /// 发起交给运行时的思考档位：按**这一次发起的临时键**登记（评审遗留第 1 条，照
+    /// `models_to_lock` 的做法——按临时键记、按临时键取走，两个发起并发互不覆盖，
+    /// 发起失败只清自己的键），下面的 `send` 起会话时按同一个键取走、在会话上生效。
+    fn set_launch_thinking_level(&self, pending_key: &str, level: Option<&str>) {
         match level {
-            Some(level) => crate::thinking_scope::set_for_next_new_session(agent_id, level),
-            None => crate::thinking_scope::clear_for_next_new_session(agent_id),
+            Some(level) => crate::thinking_scope::set_for_spawn_key(pending_key, level),
+            None => crate::thinking_scope::clear_for_spawn_key(pending_key),
         }
     }
 
@@ -1436,7 +1437,7 @@ mod tests {
         }
 
         // 这里的用例不经过「在会话里发起」，档位交接收下即弃。
-        fn set_launch_thinking_level(&self, _agent_id: &str, _level: Option<&str>) {}
+        fn set_launch_thinking_level(&self, _pending_key: &str, _level: Option<&str>) {}
 
         fn abort(&self, _session_key: String) -> BoxFut<()> {
             Box::pin(async { Ok(()) })
