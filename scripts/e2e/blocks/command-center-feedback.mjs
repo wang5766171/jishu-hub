@@ -209,7 +209,7 @@ export const commandCenterFeedbackCases = [
     name: "发起页的「执行设置」和项目范围多选：审批方式右边一枚「执行设置」，里面是执行者方式 / 执行者 / 方案出来后直接开始执行；项目范围能勾几个、能搜索",
     feature: "发起页 / 会话模式对齐看板（执行设置 + 项目范围多选）",
     steps: "进指挥台（默认落会话页）→ 点左栏「新建任务」（停在会话页签就是发起页）→ 看输入框下面那一行胶囊的次序 → 点「执行设置」看里面三样 → 点「分步指定执行者」看按钮上的字、看「直接开始执行」→ 切回「统一执行者」→ 点底行的项目范围：勾两个、搜一个 → 选「不限项目」清空",
-    expect: "胶囊的次序是 审批方式 → 执行设置，没动过时写「执行设置」；点开有执行者方式（默认统一执行者）、执行者（智能体 + 模型）、「方案出来后直接开始执行」；选了分步：按钮上写「执行设置 · 分步」，「直接开始执行」灰着、下面写明原因；项目范围：勾两个底行写「2 个项目」、两个都打着勾，搜索后只剩对得上的，点「不限项目」清空",
+    expect: "胶囊的次序是 审批方式 → 执行设置，按钮恒写「执行设置」（不带后缀和记号）；点开有执行者方式（默认统一执行者）、执行者（智能体 + 模型）、「方案出来后直接开始执行」；选了分步按钮仍写「执行设置」，「直接开始执行」灰着、下面写明原因；项目范围：勾两个底行写「2 个项目」、两个都打着勾，搜索后只剩对得上的，点「不限项目」清空",
     needs: "none",
     restore: async (ctx) => {
       const chip = ctx.page.locator("[data-execution-settings-chip]");
@@ -223,7 +223,8 @@ export const commandCenterFeedbackCases = [
       }
       await ccSessionsEntry(ctx).click({ timeout: 5000 }).catch(() => {});
     },
-    // 判别线：没有「执行设置」/ 它不在审批方式右边 / 点开缺哪一样 / 选了分步按钮上的字没变、「直接开始执行」还能勾 /
+    // 判别线：没有「执行设置」/ 它不在审批方式右边 / 点开缺哪一样 / 选了分步按钮上的字变了（带了后缀或记号）、
+    // 「直接开始执行」还能勾 /
     // 项目范围点一个就收起（选不了第二个）/ 底行不写几个 / 搜索不筛 / 「不限项目」清不掉 —— 会红
     run: async (ctx) => {
       const { page } = ctx;
@@ -252,7 +253,8 @@ export const commandCenterFeedbackCases = [
       await expect(auto).not.toBeChecked();
       await ctx.shot("FB29-执行设置");
       await popover.locator('[data-executor-mode="per_step"]').click();
-      await expect(chip).toHaveText(/执行设置 · 分步/);
+      // 按钮恒显示「执行设置」：动过哪几项都不带后缀和记号（想看选了什么点开弹层）
+      await expect(chip).toHaveText(/^执行设置$/);
       await expect(auto).toBeDisabled();
       await expect(popover.locator("[data-start-auto-run-off]")).toContainText(/分步指定的任务要先为每一步选执行者/);
       await ctx.shot("FB29-执行设置-分步");
@@ -290,7 +292,7 @@ export const commandCenterFeedbackCases = [
       await expect(list).toBeHidden({ timeout: 5000 });
       await expect(scopeLabel).toContainText("不限项目");
       if ((await scope.getAttribute("data-value")) !== "") throw new Error("点了「不限项目」没有清空");
-      return { 次序: "审批方式 → 执行设置", 没动过: idle, 分步时: "执行设置 · 分步；直接开始执行灰着", 项目范围: `勾了两个（清单 ${count - 1} 个项目）；搜索、清空都对` };
+      return { 次序: "审批方式 → 执行设置", 按钮字: idle, 分步时: "仍恒写「执行设置」；直接开始执行灰着", 项目范围: `勾了两个（清单 ${count - 1} 个项目）；搜索、清空都对` };
     },
   },
   {
