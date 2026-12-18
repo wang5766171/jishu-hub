@@ -494,7 +494,9 @@
       "addBatch": "主智能体的决定：安排下一批——{{instruction}}",
       "plan": "主智能体的决定：验收标准——{{acceptance}}",
       "planBlank": "主智能体的决定：不填验收标准，直接出方案",
-      "unknown": "主智能体附带了一个决定"
+      "unknown": "主智能体附带了一个决定",
+      "expand": "展开",
+      "collapse": "收起"
     },
     "equipSuggestByInput": "因为你输入了“{{term}}”",
     "equipSuggestByProject": "适合这个项目：{{tags}}",

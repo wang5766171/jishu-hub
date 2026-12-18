@@ -500,7 +500,9 @@
       "addBatch": "Lead agent's decision: schedule the next batch — {{instruction}}",
       "plan": "Lead agent's decision: acceptance criteria — {{acceptance}}",
       "planBlank": "Lead agent's decision: skip the acceptance criteria and go straight to the plan",
-      "unknown": "The lead agent attached a decision"
+      "unknown": "The lead agent attached a decision",
+      "expand": "Expand",
+      "collapse": "Collapse"
     },
     "equipSuggestByInput": "Because you typed “{{term}}”",
     "equipSuggestByProject": "Fits this project: {{tags}}",
