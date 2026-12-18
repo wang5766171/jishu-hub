@@ -167,8 +167,10 @@ impl CommandCenterService {
         }
         let mut next = task;
         next.plan_summary = Some(plan_summary(&steps));
-        // 分步指定的任务一律先过确认门（`runs_automatically`）：新一批的步骤也要逐步选执行者（决策清单 E30）。
-        let confirm_plan = !super::executor_mode::runs_automatically(&next);
+        // 新一批的方案要不要过确认门看审批档（v0.10.2 需求15，02 第 4 节的规则表，D1）：全托管、
+        // 智能审核的落地就接着跑；人工审核的、分步指定的（新一批的步骤也要逐步选执行者，决策清单
+        // E30）、还有第一次的确认欠着的照旧回「方案待确认」。
+        let confirm_plan = confirm::confirm_after_adjustment(&next);
         let awaiting = confirm_plan;
         next.status = confirm::status_after_plan(confirm_plan, &steps, false);
         next.updated_at = now;

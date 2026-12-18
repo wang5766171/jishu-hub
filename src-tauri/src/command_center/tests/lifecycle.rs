@@ -488,11 +488,12 @@ async fn a_step_without_a_session_restarts_from_scratch() {
 
 /// 任务停在「方案待确认」时，它名下还在执行的步骤被重启打断：照常重新排队，但这种任务要等人
 /// 确认方案（巡检不推进），时间线上不能写「已自动重新执行」；确认之后才接着跑。
+/// v0.10.2 需求15 起这个场景用人工审核的任务（调整后的方案照旧回「方案待确认」，02 第 4 节的
+/// 规则表）；全托管 / 智能审核的不再回，另有用例钉着。
 #[tokio::test]
 async fn a_running_step_of_a_task_awaiting_confirmation_is_requeued_but_waits() {
-    // 不勾「自动执行」的任务：改方案后多出没开始的步骤时要再确认一次（勾了的不再确认）。
     let first = Harness::new();
-    let task = first.create_gated(Tier::FullAuto).await;
+    let task = first.create_gated(Tier::ManualReview).await;
     first
         .dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
         .await;
@@ -569,6 +570,133 @@ async fn a_running_step_of_a_task_awaiting_confirmation_is_requeued_but_waits() 
         "{}",
         sends[0].message
     );
+}
+
+/// v0.10.2 需求15（02 第 4 节的规则表，D1）：第一次出方案看「自动执行」开关（不变）；**之后**的调整看
+/// 审批档——全托管、智能审核的任务，主智能体重出方案落地后不回「方案待确认」，接着跑，也不清
+/// 「方案确认过没有」；新步骤依赖一满足就自动开跑。方案从没被人确认过的任务（第一次的确认还欠着）
+/// 不论审批档都照旧等人确认——上面 CQ-11 那一组钉着。
+#[tokio::test]
+async fn a_replan_of_a_confirmed_full_auto_or_smart_task_lands_and_keeps_running() {
+    for tier in [Tier::FullAuto, Tier::SmartReview] {
+        // 不勾「自动执行」（第一次的确认门关着），人点了「开始执行」之后方案才跑起来。
+        let h = Harness::new();
+        let task = h.create_gated(tier).await;
+        h.dispatch_plan(
+            &task.id,
+            &plan(&[
+                ("s1", "写接口", PROJECT_A, &[]),
+                ("s2", "写测试", PROJECT_A, &["s1"]),
+            ]),
+        )
+        .await;
+        h.svc.start_task(&task.id).await.unwrap();
+        h.settle().await;
+        assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+
+        // 在跑的时候调整方案：改写还没开始的「写测试」。落地不回「方案待确认」。
+        let awaiting_before = h
+            .kinds()
+            .into_iter()
+            .filter(|k| k == "plan_awaiting_confirmation")
+            .count();
+        let replan = spawn_replan(&h, &task.id, "测试换成只写接口测试");
+        h.await_dispatcher(2).await;
+        h.dispatcher_reply(
+            2,
+            &plan(&[
+                ("s1", "写接口", PROJECT_A, &[]),
+                ("s2", "接口测试", PROJECT_A, &["s1"]),
+            ]),
+        )
+        .await;
+        let landed = replan.await.unwrap().unwrap();
+        assert_eq!(
+            landed.status,
+            TaskStatus::Active,
+            "{tier:?}：调整后的方案落地就接着跑"
+        );
+        assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+        assert!(h.task(&task.id).plan_confirmed, "{tier:?}：确认标记不清");
+        assert_eq!(
+            h.kinds()
+                .into_iter()
+                .filter(|k| k == "plan_awaiting_confirmation")
+                .count(),
+            awaiting_before,
+            "{tier:?}：落地后不再写「等人确认」（第一次方案等确认的那条还在）"
+        );
+
+        // 写接口做完，改写后的测试不用人点「开始执行」就自己开跑。
+        let key = h.step_key(&h.step(&task.id, "写接口")).await;
+        h.push(
+            &key,
+            vec![text_event("STEP_RESULT: done"), complete_event()],
+        );
+        h.tick_now().await;
+        h.dispatcher_key(3).await;
+        h.dispatcher_reply(3, r#"{"verdict": "done"}"#).await;
+        h.tick().await;
+        assert_eq!(
+            h.step(&task.id, "接口测试").status,
+            StepStatus::Running,
+            "{tier:?}：依赖一满足就自动开跑"
+        );
+    }
+}
+
+/// 同上（02 第 4 节的规则表）：人工审核的任务照旧回「方案待确认」、清掉「方案确认过没有」，
+/// 人点了「开始执行」才接着跑——哪怕它勾着「自动执行」（调整后的规则看审批档，不看这个开关）。
+#[tokio::test]
+async fn a_replan_of_a_confirmed_manual_review_task_goes_back_to_awaiting() {
+    let h = Harness::new();
+    // 勾着「自动执行」的统一执行者任务：第一次出方案直接开跑（开关只管第一次）。
+    let task = h.create(Tier::ManualReview).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+
+    let replan = spawn_replan(&h, &task.id, "测试换成只写接口测试");
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(
+        2,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "接口测试", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    let landed = replan.await.unwrap().unwrap();
+    assert_eq!(
+        landed.status,
+        TaskStatus::Confirming,
+        "人工审核：调整后的方案要再点一次「开始执行」"
+    );
+    assert!(!h.task(&task.id).plan_confirmed, "等确认：清掉确认标记");
+    assert!(h.has_kind("plan_awaiting_confirmation"));
+    assert!(h.has_event("方案已调整，其中 1 步还没开始，确认后才会开始执行"));
+    // 在跑的照常跑；人点了「开始执行」，改写后的测试接着跑。
+    assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+    h.svc.start_task(&task.id).await.unwrap();
+    h.settle().await;
+    assert_eq!(h.step(&task.id, "接口测试").status, StepStatus::Queued);
+    let key = h.step_key(&h.step(&task.id, "写接口")).await;
+    h.push(
+        &key,
+        vec![text_event("STEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_key(3).await;
+    h.dispatcher_reply(3, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "接口测试").status, StepStatus::Running);
 }
 
 #[tokio::test]

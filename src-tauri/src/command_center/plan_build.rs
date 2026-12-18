@@ -461,15 +461,15 @@ pub(super) fn replan_landing(
         .collect();
     let mut next = task.clone();
     next.plan_summary = Some(plan_summary(&latest_steps));
-    // R1：新方案里还有没开始的步骤，就再过一次确认门（任务勾了「自动执行」的不再确认）；
-    // 已经在跑的照常跑。
+    // 调整后的方案要不要回「方案待确认」看审批档（v0.10.2 需求15，02 第 4 节的规则表，D1）：
+    // 全托管、智能审核的落地就接着跑（新方案里还有没开始的步骤时也一样）；人工审核的、分步指定的、
+    // 还有第一次的确认欠着的照旧回。已经在跑的照常跑。
     let queued = latest_steps
         .iter()
         .filter(|s| s.status == StepStatus::Queued)
         .count();
-    // R1 里的「勾了自动执行」：分步指定的任务不算勾（一律先确认，逐步选执行者）。
     next.status = super::confirm::status_after_plan(
-        !super::executor_mode::runs_automatically(&next),
+        super::confirm::confirm_after_adjustment(&next),
         &latest_steps,
         true,
     );

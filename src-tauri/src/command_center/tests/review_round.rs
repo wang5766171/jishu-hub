@@ -173,10 +173,12 @@ fn rows_for(h: &Harness, table: &str, task_id: &str) -> i64 {
 
 // ── R1（续）：重新分派、取消、重启 ────────────────────────────────────────
 
+/// 在跑的时候重新分派，新方案里还有没开始的步骤：v0.10.2 需求15（02 第 4 节的规则表）起这个
+/// 「再问一次」是人工审核任务的事（全托管 / 智能审核的落地就接着跑，另有用例钉着）。
 #[tokio::test]
 async fn replanning_while_steps_are_still_queued_asks_again() {
     let h = gated();
-    let task = h.create_gated(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::ManualReview).await;
     h.dispatch_plan(
         &task.id,
         &plan(&[

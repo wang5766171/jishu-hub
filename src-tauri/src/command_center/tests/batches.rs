@@ -363,11 +363,12 @@ async fn adding_a_batch_to_a_done_task_briefs_the_dispatcher_with_everything_bef
     );
 }
 
-/// BU-5 的另一半：没勾「自动执行」的任务，第 2 批同样先停在「方案待确认」，点了开始执行才跑。
+/// BU-5 的另一半：第 2 批过确认门。v0.10.2 需求15（02 第 4 节的规则表）起看审批档：人工审核的任务
+/// 第 2 批照旧先停在「方案待确认」，点了开始执行才跑（全托管 / 智能审核的不再回，另有用例钉着）。
 #[tokio::test]
 async fn a_new_batch_passes_through_the_confirmation_gate_like_the_first() {
     let h = Harness::new();
-    let task = h.create_gated(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::ManualReview).await;
     h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
         .await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
@@ -867,6 +868,15 @@ async fn adding_a_batch_seals_a_step_that_is_waiting_for_the_user() {
         "failed",
         "作废的请求不会被转述那一轮复活"
     );
+    // v0.10.2 需求15（02 第 4 节的规则表）：人工审核的任务新一批照旧回「方案待确认」，
+    // 人点了「开始执行」新一批才开始。
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+    assert_eq!(
+        h.steps(&task.id)[1].status,
+        StepStatus::Queued,
+        "确认之前不跑"
+    );
+    h.svc.start_task(&task.id).await.unwrap();
     finish_running(&h, &task.id).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
 }
@@ -1216,4 +1226,38 @@ async fn a_new_batch_of_an_auto_run_task_starts_without_confirmation() {
         statuses(&h, &task.id),
         vec![TaskStatus::Done, TaskStatus::Done]
     );
+}
+
+/// v0.10.2 需求15（02 第 4 节的规则表，D1）：第一次出方案看「自动执行」开关；**之后**的调整看审批档。
+/// 全托管、智能审核的任务安排下一批，落地就接着跑（上面那条勾着自动执行的已经是它）；人工审核的
+/// 照旧回「方案待确认」——哪怕勾着「自动执行」。
+#[tokio::test]
+async fn a_new_batch_of_a_manual_review_task_goes_back_to_awaiting() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::ManualReview).await; // `request()` 勾着「自动执行」
+    let n = finish_turn(&h, &key, "建好了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+
+    let adding = spawn_add_batch(&h, &task.id, "合并文件");
+    h.await_dispatcher(3).await;
+    h.dispatcher_reply(3, &plan(&[("s1", "合并文件", PROJECT_A, &[])]))
+        .await;
+    adding.await.unwrap().unwrap();
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "人工审核：新一批的方案要再点一次「开始执行」"
+    );
+    assert!(!h.task(&task.id).plan_confirmed, "等确认：清掉确认标记");
+    assert!(h.has_event("第 2 批方案已出，共 1 步，确认后才会开始执行"));
+    // 人点了「开始执行」，新一批才开始。
+    assert_eq!(
+        h.steps(&task.id)[1].status,
+        StepStatus::Queued,
+        "确认之前不跑"
+    );
+    h.svc.start_task(&task.id).await.unwrap();
+    finish_running(&h, &task.id).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
 }
