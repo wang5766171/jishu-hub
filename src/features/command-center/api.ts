@@ -18,6 +18,7 @@ import type {
   CommandCenterStep,
   CommandCenterTask,
   CreateTaskInput,
+  ExecutionSettingsSnapshot,
   LeadInfo,
   LeadSessionInfo,
   LeadWorkspace,
@@ -331,6 +332,17 @@ export function fetchCommandCenterPlanRevisions(taskId: string): Promise<PlanRev
 /** 某一版的完整方案（只读）。 */
 export function fetchCommandCenterPlanRevisionPlan(taskId: string, revision: number): Promise<PlanStep[]> {
   return invokeCommand<PlanStep[]>("command_center_plan_revision_plan", { taskId, revision });
+}
+
+/** 「开始执行」那一刻的执行设置（快照；还没点过开始执行 → null）与任务行上的现值
+ *  （v0.10.2 需求15 批次02，只读面板用）。 */
+export function fetchCommandCenterExecutionSettings(
+  taskId: string,
+): Promise<{ started: ExecutionSettingsSnapshot | null; current: ExecutionSettingsSnapshot }> {
+  return invokeCommand<{ started: ExecutionSettingsSnapshot | null; current: ExecutionSettingsSnapshot }>(
+    "command_center_execution_settings",
+    { taskId },
+  );
 }
 
 // ── 执行者请求 ────────────────────────────────────────────────────────

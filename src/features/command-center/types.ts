@@ -490,3 +490,21 @@ export interface PlanStep {
   provider?: string | null;
   model?: string | null;
 }
+
+// ── 执行设置的「开启时」快照（v0.10.2 需求15 批次02，只读面板用）─────────────
+//
+// 「开始执行」那一刻任务行上的执行设置（升级前就开始的任务、还没点过开始执行的 → null）。
+// 按前后端约定是 camelCase（Rust 侧 `#[serde(rename_all = "camelCase")]`）。
+
+export interface ExecutionSettingsSnapshot {
+  executorMode: ExecutorMode;
+  executorAgentId: string | null;
+  executorProvider: string | null;
+  executorModel: string | null;
+  autoRun: boolean;
+  projectScope: string[];
+  tier: Tier;
+  dispatcherAgentId: string | null;
+  dispatcherProvider: string | null;
+  dispatcherModel: string | null;
+}
