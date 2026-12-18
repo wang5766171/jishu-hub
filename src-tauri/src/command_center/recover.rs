@@ -112,6 +112,17 @@ pub(super) fn recover_in_store(
                 None,
                 now,
             ));
+            // 「停下的说明」：重启打断的也写一行，面板上说得清为什么要处理（02 的 17.1）。
+            store.add_step_stop(
+                &step.task_id,
+                &step.id,
+                StopKind::Restart,
+                &format!("{}在应用重启时被中断。已经做到的部分都还在", step.label()),
+                Some("要继续，点「推进」或「重试」"),
+                StopBy::System,
+                now,
+                None,
+            )?;
         }
         store.update_step(&step)?;
     }

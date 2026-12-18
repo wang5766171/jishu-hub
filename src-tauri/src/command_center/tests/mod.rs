@@ -39,6 +39,8 @@ mod queries;
 mod review_round;
 mod risk;
 mod store;
+// v0.10.2 需求15 批次02：「停下的说明」（step_stops）——每种停下来等人的路径一行。
+mod stops;
 mod support;
 mod talk;
 // 「引擎请模型做事」的话术搬进模板前后的逐字节对照（夹具在 fixtures/task-prompts/）。

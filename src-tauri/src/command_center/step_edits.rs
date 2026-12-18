@@ -25,9 +25,9 @@ use super::projects::existing_dir;
 use super::reply_parse::checked_deps;
 use super::service::CommandCenterService;
 use super::store::{
-    db_err, from_json, insert_event_row, insert_step_row, query_all, query_one,
-    refresh_task_status, row_step, row_task, set_plan_confirmed, update_step_row, Store, STEP_COLS,
-    TASK_COLS,
+    db_err, from_json, insert_event_row, insert_step_row, insert_stop_row, query_all, query_one,
+    refresh_task_status, resolve_open_step_stops, row_step, row_task, set_plan_confirmed,
+    update_step_row, Store, STEP_COLS, TASK_COLS,
 };
 use super::task_state::{immediate, update_task_row};
 
@@ -215,7 +215,9 @@ impl CommandCenterService {
     pub async fn hold_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
         let now = self.now();
         let wanted = step_id.to_string();
-        let landed = self.db(move |s| s.hold_step(&wanted, now)).await?;
+        let landed = self
+            .db(move |s| s.hold_step(&wanted, now, StopBy::User))
+            .await?;
         let Some(landed) = landed else {
             return Err("没有找到这个步骤".to_string());
         };
@@ -529,6 +531,8 @@ impl Store {
         check_and_clean_deps(&after_steps)?;
         renumber_as_listed(&mut after_steps);
         write_step_edit_rows(&tx, &before, &after_steps, &[step.id.clone()])?;
+        // 删掉的步骤不会再等人：它没解决的「停下的说明」一并标掉（行留着当历史）。
+        resolve_open_step_stops(&tx, &step.id, None, now)?;
         // 时间线写删除那一刻各步的编号（旧号是当时的事实）。
         let mut text = format!("移除了步骤 {}「{}」", step.position, step.title);
         if !lifted.is_empty() {
@@ -578,7 +582,12 @@ impl Store {
     /// 暂缓一步（02 第 5 条，E39）：`Queued` / `Ready` → `Paused`。不动方案、不记修订，
     /// 时间线记 `step_paused`；任务状态按步骤重算（已暂缓算「没结束」，一批里只剩它
     /// 时任务不转「已完成」）。这一步不在了 → `Ok(None)`。
-    pub fn hold_step(&self, step_id: &str, now: i64) -> Result<Option<StepEditLanded>, String> {
+    pub fn hold_step(
+        &self,
+        step_id: &str,
+        now: i64,
+        by: StopBy,
+    ) -> Result<Option<StepEditLanded>, String> {
         let conn = self.connect()?;
         let tx = immediate(&conn)?;
         let Some((step, task, _)) = read_steps_for_step(&tx, step_id)? else {
@@ -591,6 +600,19 @@ impl Store {
         next.updated_at = now;
         update_step_row(&tx, &next, None)?;
         refresh_task_status(&tx, &task.id, now)?;
+        // 暂缓也是「停下来等人」：面板上要说清为什么要处理（02 的 17.1）。
+        resolve_open_step_stops(&tx, &step.id, None, now)?;
+        insert_stop_row(
+            &tx,
+            &task.id,
+            &step.id,
+            StopKind::Paused,
+            &format!("{}已暂缓", step.label()),
+            Some("取消暂缓，或跳过这一步"),
+            by,
+            now,
+            None,
+        )?;
         let event = insert_event_row(
             &tx,
             &NewEvent::new(
@@ -626,6 +648,8 @@ impl Store {
         next.updated_at = now;
         update_step_row(&tx, &next, None)?;
         refresh_task_status(&tx, &task.id, now)?;
+        // 回到排队不在「回到执行中」那一组里，暂停的说明在这里收口。
+        resolve_open_step_stops(&tx, &step.id, None, now)?;
         let event = insert_event_row(
             &tx,
             &NewEvent::new(

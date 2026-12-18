@@ -551,6 +551,14 @@ impl CommandCenterService {
                         now,
                     ))
                     .await;
+                self.write_stop(
+                    &step,
+                    StopKind::AutoGaveUp,
+                    format!("{}{}", step.label(), why),
+                    None,
+                    StopBy::System,
+                )
+                .await;
             }
             return;
         }
@@ -666,6 +674,19 @@ impl CommandCenterService {
                     now,
                 ))
                 .await;
+            self.write_stop(
+                &step,
+                StopKind::AutoGaveUp,
+                format!(
+                    "{}{}分派者没能给出意见（{}），这一步留给你处理",
+                    step.label(),
+                    trigger.noun(),
+                    truncate_chars(failure.trim(), 300)
+                ),
+                None,
+                StopBy::System,
+            )
+            .await;
             return;
         };
 
@@ -690,7 +711,8 @@ impl CommandCenterService {
             ev.data = Some(data.clone());
             ev
         };
-        // 人工审核档：只记建议，步骤不动。
+        // 人工审核档：只记建议，步骤不动。「停下的说明」换成主会话看过的那一行：
+        // 建议用它写的，来路记主会话（02 的 17.1）。
         if task.tier == Tier::ManualReview {
             let _ = self
                 .push_event(event(
@@ -702,6 +724,9 @@ impl CommandCenterService {
                         decision.advice()
                     ),
                 ))
+                .await;
+            let (kind, text) = trigger_stop_note(&trigger, &now_step);
+            self.write_stop(&now_step, kind, text, Some(decision.advice()), StopBy::Lead)
                 .await;
             return;
         }
@@ -761,6 +786,30 @@ impl CommandCenterService {
                 }
             }
             HandleAction::Continue => {
+                // 人亲手停的步骤主会话不能替人继续（E43，02 的 15.2）：回它一句写明原因，
+                // 这一步停给人，不再问第二遍。
+                let wanted = now_step.id.clone();
+                let user_stopped = self
+                    .db(move |s| s.open_stop_of(&wanted))
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|note| note.by == StopBy::User);
+                if user_stopped {
+                    let _ = self
+                        .push_event(step_event(
+                            &now_step,
+                            "step_auto_failed",
+                            format!(
+                                "{}{}分派者想让这一步接着做，但这一步是人停的，要继续请人点推进或重试",
+                                now_step.label(),
+                                trigger.noun()
+                            ),
+                            now,
+                        ))
+                        .await;
+                    return;
+                }
                 // 让停着的这一步接着跑：等于人点了「推进」，可以不带话（不带就补一句照步骤指令接着做）。
                 let instruction = if decision.instruction.trim().is_empty() {
                     "请继续完成这一步。".to_string()
@@ -833,7 +882,9 @@ impl CommandCenterService {
                 // （`spawn_job` 要 Send），转一圈 `tick` 会和自己成环。
                 let hold_at = self.now();
                 let wanted = now_step.id.clone();
-                let landed = self.db(move |s| s.hold_step(&wanted, hold_at)).await;
+                let landed = self
+                    .db(move |s| s.hold_step(&wanted, hold_at, StopBy::Lead))
+                    .await;
                 match landed {
                     Ok(Some(landed)) => {
                         self.emit_all(&landed.events);
@@ -932,6 +983,19 @@ impl CommandCenterService {
                         ),
                     ))
                     .await;
+                // 上报时写的那句 reason 就是停给用户的说明（02 的 16.2 第 4 点）。
+                self.write_stop(
+                    &now_step,
+                    StopKind::LeadEscalated,
+                    format!(
+                        "{}主会话看过，认为要你来定：{}",
+                        now_step.label(),
+                        truncate_chars(&decision.reason, 400)
+                    ),
+                    None,
+                    StopBy::Lead,
+                )
+                .await;
             }
         }
     }
@@ -941,6 +1005,46 @@ impl CommandCenterService {
 /// 取消 / 已完成的不打扰分派者。
 fn auto_allowed(task: &Task) -> bool {
     matches!(task.status, TaskStatus::Active | TaskStatus::Attention)
+}
+
+/// 这一种出状况对应「停下的说明」的哪一类、那句话怎么说（人工审核档的建议行用它：
+/// 情况是引擎记下的那一句，建议换成主会话写的）。
+fn trigger_stop_note(trigger: &HandleTrigger, step: &Step) -> (StopKind, String) {
+    match trigger {
+        HandleTrigger::Stuck { idle_secs } => (
+            StopKind::Stuck,
+            format!(
+                "{}已经有 {} 分钟没有新进展，被标为疑似卡住",
+                step.label(),
+                idle_secs / 60
+            ),
+        ),
+        HandleTrigger::Blocked { question, .. } => (
+            StopKind::ExecutorBlocked,
+            format!("{}受阻，需要你决定：{question}", step.label()),
+        ),
+        HandleTrigger::Failed { reason, .. } => (
+            StopKind::TurnError,
+            format!("{}失败了：{reason}。可重试、跳过或推进", step.label()),
+        ),
+        HandleTrigger::DepsBlocked {
+            dep_title,
+            happened,
+        } => (
+            StopKind::DepsBlocked,
+            format!("{}在等「{dep_title}」，它{happened}", step.label()),
+        ),
+        HandleTrigger::Interrupted { reason } => (
+            StopKind::SystemAbort,
+            format!(
+                "{}被系统中止：{reason}（不是你操作的）。已经做到的部分都还在",
+                step.label()
+            ),
+        ),
+        HandleTrigger::NotStarted { reason } => {
+            (StopKind::NotStarted, format!("{}{reason}", step.label()))
+        }
+    }
 }
 
 #[cfg(test)]

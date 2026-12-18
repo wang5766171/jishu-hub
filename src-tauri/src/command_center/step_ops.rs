@@ -114,6 +114,14 @@ impl CommandCenterService {
         };
         let event = step_event(&next, "step_interrupted", text, now);
         self.push_event(event).await?;
+        self.write_stop(
+            &next,
+            StopKind::UserInterrupt,
+            format!("{}被你打断了。已经做到的部分都还在", next.label()),
+            Some("要继续，点「推进」或「重试」".to_string()),
+            StopBy::User,
+        )
+        .await;
         self.retire_step(&step.id, "步骤已打断，请求作废", now, deferred)
             .await;
         Ok(next)
@@ -305,6 +313,23 @@ impl CommandCenterService {
             now,
         );
         self.push_event(event).await?;
+        // 「你跳过的」也留一行：写下来就已解决（跳过是终态），只是历史里能看见。
+        let (task_id, step_id, skipped_label, stop_at) =
+            (next.task_id.clone(), next.id.clone(), next.label(), now);
+        let _ = self
+            .db(move |s| {
+                s.add_step_stop(
+                    &task_id,
+                    &step_id,
+                    StopKind::UserSkip,
+                    &format!("{skipped_label}被你跳过了"),
+                    None,
+                    StopBy::User,
+                    stop_at,
+                    Some(stop_at),
+                )
+            })
+            .await;
         self.retire_step(&step.id, "步骤已跳过，请求作废", now, false)
             .await;
         Ok(next)

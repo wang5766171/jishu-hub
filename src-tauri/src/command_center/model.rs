@@ -384,6 +384,10 @@ pub struct Step {
     pub provider: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// 当前没解决的「停下的说明」（v0.10.2 需求15 批次02，02 的 17.1）：查询时从 `step_stops`
+    /// 读出来补上的，档案的步骤行里没有这一列。
+    #[serde(default)]
+    pub stop_note: Option<StopNote>,
 }
 
 fn default_batch_no() -> u32 {
@@ -433,6 +437,7 @@ impl Step {
             executor_model: None,
             provider: None,
             model: None,
+            stop_note: None,
         }
     }
 
@@ -447,6 +452,118 @@ impl Step {
     pub fn own_model_ref(&self) -> Option<ModelRef> {
         model_pair(&self.provider, &self.model)
     }
+}
+
+/// 「停下的说明」的原因类别（v0.10.2 需求15 批次02，02 的 17.1）：每次步骤停下来等人写一行
+/// `step_stops`，类别照 RB 的 26 条路径归并。取值与前端约定（`contract.md` 第 1 节）一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopKind {
+    /// 你在指挥台点了打断。
+    UserInterrupt,
+    /// 你在指挥台点了跳过。
+    UserSkip,
+    /// 你在步骤的会话里点了停止。
+    UserStop,
+    /// 被系统中止（重派撞车、运行时自愈）。
+    SystemAbort,
+    /// 应用重启时被打断、没有自动重试。
+    Restart,
+    /// 执行中出错。
+    TurnError,
+    /// 连续没跑起来。
+    NotStarted,
+    /// 依赖的步骤没完成。
+    DepsBlocked,
+    /// 执行者说受阻 / 复核判受阻 / 复核无结论。
+    ExecutorBlocked,
+    /// 返工超限。
+    ReviewReworkExhausted,
+    /// 等你答复（执行者的询问转给了你）。
+    AwaitingAnswer,
+    /// 疑似卡住。
+    Stuck,
+    /// 主会话请你定（处置里选了上报）。
+    LeadEscalated,
+    /// 自动处置次数用尽 / 处置没能给出意见。
+    AutoGaveUp,
+    /// 已暂缓。
+    Paused,
+}
+
+impl StopKind {
+    /// (落库名, 取值, 中文名)
+    const FORMS: [(&'static str, StopKind, &'static str); 15] = [
+        ("user_interrupt", StopKind::UserInterrupt, "你打断的"),
+        ("user_skip", StopKind::UserSkip, "你跳过的"),
+        ("user_stop", StopKind::UserStop, "你在会话里停的"),
+        ("system_abort", StopKind::SystemAbort, "被系统中止"),
+        ("restart", StopKind::Restart, "重启打断"),
+        ("turn_error", StopKind::TurnError, "执行中出错"),
+        ("not_started", StopKind::NotStarted, "连续没跑起来"),
+        ("deps_blocked", StopKind::DepsBlocked, "依赖没完成"),
+        ("executor_blocked", StopKind::ExecutorBlocked, "受阻"),
+        (
+            "review_rework_exhausted",
+            StopKind::ReviewReworkExhausted,
+            "返工超限",
+        ),
+        ("awaiting_answer", StopKind::AwaitingAnswer, "等你答复"),
+        ("stuck", StopKind::Stuck, "疑似卡住"),
+        ("lead_escalated", StopKind::LeadEscalated, "主会话请你定"),
+        ("auto_gave_up", StopKind::AutoGaveUp, "自动处置用尽"),
+        ("paused", StopKind::Paused, "已暂缓"),
+    ];
+
+    string_forms!(FORMS);
+}
+
+/// 这一行说明是谁停的。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopBy {
+    /// 用户。
+    User,
+    /// 主会话（分派者）。
+    Lead,
+    /// 系统（引擎 / 运行时）。
+    System,
+}
+
+impl StopBy {
+    /// (落库名, 取值, 中文名)
+    const FORMS: [(&'static str, StopBy, &'static str); 3] = [
+        ("user", StopBy::User, "你"),
+        ("lead", StopBy::Lead, "主会话"),
+        ("system", StopBy::System, "系统"),
+    ];
+
+    string_forms!(FORMS);
+}
+
+/// 当前没解决的「停下的说明」（任务详情里每步带一份；历史行都在 `step_stops` 表里）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopNote {
+    pub kind: StopKind,
+    /// 一句给用户看的话，中文，不写内部术语。
+    pub text: String,
+    /// 建议；没有就是 `None`（前端显示默认按钮）。
+    pub suggestion: Option<String>,
+    pub by: StopBy,
+    pub at: i64,
+}
+
+/// 写「停下的说明」前的描述（同一步骤旧行什么时候被标掉、这一行什么时候算解决，
+/// 都由档案库定）。
+#[derive(Debug, Clone)]
+pub struct NewStop {
+    pub task_id: String,
+    pub step_id: String,
+    pub kind: StopKind,
+    pub text: String,
+    pub suggestion: Option<String>,
+    pub by: StopBy,
+    pub at: i64,
 }
 
 /// 时间线上的一条记录。`text` 直接显示给用户（说人话，不出现内部代号）。

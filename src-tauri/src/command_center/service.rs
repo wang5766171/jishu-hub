@@ -841,6 +841,46 @@ impl CommandCenterService {
         }
     }
 
+    /// 写一行「停下的说明」（v0.10.2 需求15 批次02，02 的 17.1）：步骤停下来等人时，为什么、
+    /// 建议怎么办、是谁停的。同一步骤之前没解决的行由档案库顺手标掉（新的说明取代旧的）。
+    /// 写不进去只记一笔引擎错误——说明挂得住的前提是任务还在，任务关上了就不该再挂。
+    pub(super) async fn write_stop(
+        &self,
+        step: &Step,
+        kind: StopKind,
+        text: String,
+        suggestion: Option<String>,
+        by: StopBy,
+    ) {
+        let now = self.now();
+        let stop = NewStop {
+            task_id: step.task_id.clone(),
+            step_id: step.id.clone(),
+            kind,
+            text,
+            suggestion,
+            by,
+            at: now,
+        };
+        if let Err(e) = self
+            .db(move |s| {
+                s.add_step_stop(
+                    &stop.task_id,
+                    &stop.step_id,
+                    stop.kind,
+                    &stop.text,
+                    stop.suggestion.as_deref(),
+                    stop.by,
+                    stop.at,
+                    None,
+                )
+            })
+            .await
+        {
+            self.record_error(format!("写「停下的说明」失败：{e}"));
+        }
+    }
+
     /// 这一轮收到过事件没有（S5）。会话不在册返回 `None`。
     pub(super) fn turn_has_started(&self, key: &str) -> Option<bool> {
         let rt = self.lock_rt();
@@ -1231,7 +1271,9 @@ impl CommandCenterService {
         let plan = engine::plan_tick(&all, &settings, &infos, &open, &held, self.now());
         // 6. 先落盘，再起副作用：落盘失败就什么都不做，下一轮重来。
         let events = self
-            .db(move |s| s.apply_step_batch(&plan.updates, &plan.progress, &plan.events))
+            .db(move |s| {
+                s.apply_step_batch(&plan.updates, &plan.progress, &plan.events, &plan.stops)
+            })
             .await?;
         for ev in &events {
             self.emit_event(ev);

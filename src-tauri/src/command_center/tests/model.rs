@@ -530,7 +530,7 @@ fn cross_boundary_structs_serialize_snake_case() {
     assert_eq!(value["acceptance"], json!(null));
 
     let value = serde_json::to_value(sample_step("s", "t", StepStatus::Running)).unwrap();
-    let keys: [&str; 29] = [
+    let keys: [&str; 30] = [
         "id",
         "task_id",
         "position",
@@ -561,6 +561,8 @@ fn cross_boundary_structs_serialize_snake_case() {
         // v0.10.2 需求15：这一步指定的服务商 / 模型（空 = 照任务规则）。
         "provider",
         "model",
+        // v0.10.2 需求15 批次02：当前没解决的「停下的说明」（没有就是 null）。
+        "stop_note",
     ];
     assert_eq!(value.as_object().map(|o| o.len()), Some(keys.len()));
     for key in keys {

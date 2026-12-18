@@ -149,7 +149,7 @@ impl Store {
             params![id],
             row_task,
         )?;
-        let steps = query_all(
+        let mut steps = query_all(
             &tx,
             &format!("SELECT {STEP_COLS} FROM steps WHERE task_id = ?1 ORDER BY position, id"),
             params![id],
@@ -173,13 +173,29 @@ impl Store {
             params![id],
             row_batch,
         )?;
+        // 列的次序按 row_stop_note 的读法排（kind 在前），步骤号另占一列。
+        let stops = query_all(
+            &tx,
+            "SELECT kind, text, suggestion, by, at, step_id FROM step_stops              WHERE task_id = ?1 AND resolved_at IS NULL ORDER BY id",
+            params![id],
+            |row| Ok((row.get::<_, String>(5)?, row_stop_note(row)?)),
+        )?;
         tx.commit().map_err(db_err)?;
-        Ok(task.map(|task| TaskDetail {
-            task,
-            steps,
-            events,
-            open_requests,
-            batches,
+        Ok(task.map(|task| {
+            for step in steps.iter_mut() {
+                step.stop_note = stops
+                    .iter()
+                    .rev()
+                    .find(|(step_id, _)| step_id == &step.id)
+                    .map(|(_, note)| note.clone());
+            }
+            TaskDetail {
+                task,
+                steps,
+                events,
+                open_requests,
+                batches,
+            }
         }))
     }
 
@@ -375,13 +391,14 @@ impl Store {
             .next())
     }
 
-    /// tick 的一次性落盘：若干步骤整行覆盖 + 刷新最近进展时刻 + 追加时间线，
+    /// tick 的一次性落盘：若干步骤整行覆盖 + 刷新最近进展时刻 + 追加时间线 + 写「停下的说明」，
     /// 在同一个事务里完成。返回带序号的事件。
     pub fn apply_step_batch(
         &self,
         steps: &[Step],
         progress: &[(String, i64)],
         events: &[NewEvent],
+        stops: &[NewStop],
     ) -> Result<Vec<TaskEvent>, String> {
         let conn = self.connect()?;
         let tx = conn.unchecked_transaction().map_err(db_err)?;
@@ -407,6 +424,23 @@ impl Store {
         for ev in events {
             written.push(insert_event_row(&tx, ev)?);
             touched.push(ev.task_id.clone());
+        }
+        for stop in stops {
+            // 先标掉旧行再插新行（和 add_step_stop 一个次序），上面的步骤覆盖先落：
+            // 回到执行中的步骤顺带解决了旧说明，随后插的这一行是新一轮的。
+            resolve_open_step_stops(&tx, &stop.step_id, None, stop.at)?;
+            insert_stop_row(
+                &tx,
+                &stop.task_id,
+                &stop.step_id,
+                stop.kind,
+                &stop.text,
+                stop.suggestion.as_deref(),
+                stop.by,
+                stop.at,
+                None,
+            )?;
+            touched.push(stop.task_id.clone());
         }
         let now = steps
             .iter()
@@ -513,6 +547,81 @@ impl Store {
             .map_err(db_err)?;
         texts.reverse();
         Ok(texts)
+    }
+
+    // ── 停下的说明（v0.10.2 需求15 批次02，02 的 17.1；表 `step_stops` 档案库 v10 已建） ──────
+
+    /// 写一行「停下的说明」：这一步停下来等人了，为什么、建议怎么办、是谁停的。同一步骤
+    /// 之前没解决的行一并标成已解决（新的说明取代旧的；旧行留在表里，能看「上次为什么停」）。
+    /// `resolved_at`：写下来就已经解决的（人跳过那种终态动作）给它一个时刻，不挂在面板上。
+    pub fn add_step_stop(
+        &self,
+        task_id: &str,
+        step_id: &str,
+        kind: StopKind,
+        text: &str,
+        suggestion: Option<&str>,
+        by: StopBy,
+        at: i64,
+        resolved_at: Option<i64>,
+    ) -> Result<(), String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        // 先把旧的没解决的行标掉、再插新行：反过来会把刚插的这行也标掉。
+        resolve_open_step_stops(&tx, step_id, None, at)?;
+        insert_stop_row(
+            &tx,
+            task_id,
+            step_id,
+            kind,
+            text,
+            suggestion,
+            by,
+            at,
+            resolved_at,
+        )?;
+        tx.commit().map_err(db_err)
+    }
+
+    /// 一个步骤当前没解决的那一行（没有 → `None`）。同一步骤同时只有一行没解决
+    /// （写新的会解决旧的），这里取最新的一行兜底。
+    pub fn open_stop_of(&self, step_id: &str) -> Result<Option<StopNote>, String> {
+        let conn = self.connect()?;
+        query_one(
+            &conn,
+            "SELECT kind, text, suggestion, by, at FROM step_stops              WHERE step_id = ?1 AND resolved_at IS NULL ORDER BY id DESC LIMIT 1",
+            params![step_id],
+            row_stop_note,
+        )
+    }
+
+    /// 把一个步骤没解决的行标成已解决（步骤回到执行中 / 完成 / 跳过 / 取消，或等答复的请求答完了）。
+    /// `kind` 给了就只解决那一类（答复落地时只收「等你答复」那行，不碰这一步别的原因）。
+    pub fn resolve_step_stops(
+        &self,
+        step_id: &str,
+        kind: Option<StopKind>,
+        at: i64,
+    ) -> Result<(), String> {
+        let conn = self.connect()?;
+        resolve_open_step_stops(&conn, step_id, kind, at)?;
+        Ok(())
+    }
+
+    /// 一个步骤的全部「停下的说明」（旧的新的、解决没解决），按写入先后。只给测试对账用：
+    /// 界面只看当前没解决的那行。
+    #[cfg(test)]
+    pub fn all_step_stops(&self, step_id: &str) -> Result<Vec<(StopNote, Option<i64>)>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT kind, text, suggestion, by, at, resolved_at FROM step_stops              WHERE step_id = ?1 ORDER BY id",
+            params![step_id],
+            |row| {
+                let note = row_stop_note(row)?;
+                Ok((note, row.get(5)?))
+            },
+        )
     }
 
     /// 一个步骤在时间线上有多少条某种事件（自动处置的次数上限靠它数；v0.10.0 公司实测反馈轮第 9 条后半）。
@@ -884,6 +993,9 @@ pub(super) fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), Stri
 }
 
 /// `expect_lease` 为 `Some` 时只有租约仍相符才写（`None` 要求租约为空）。
+///
+/// 步骤回到执行中 / 完成 / 跳过 / 取消时，顺手把它没解决的「停下的说明」标成已解决
+/// （v0.10.2 需求15 批次02，02 的 17.1）：所有让步骤动起来的路都过这里，解决跟着落。
 pub(super) fn update_step_row(
     conn: &Connection,
     step: &Step,
@@ -905,6 +1017,17 @@ pub(super) fn update_step_row(
             conn.execute(&sql, values.as_slice()).map_err(db_err)?
         }
     };
+    if applied > 0
+        && matches!(
+            step.status,
+            StepStatus::Running
+                | StepStatus::Completed
+                | StepStatus::Skipped
+                | StepStatus::Cancelled
+        )
+    {
+        resolve_open_step_stops(conn, &step.id, None, step.updated_at)?;
+    }
     Ok(applied > 0)
 }
 
@@ -986,6 +1109,8 @@ pub(super) fn row_step(row: &Row<'_>) -> rusqlite::Result<Step> {
         provider: row.get(24)?,
         model: row.get(25)?,
         batch_no: row.get::<_, i64>(26)?.max(1) as u32,
+        // 「停下的说明」查询时另读 step_stops 补上，不在步骤行里。
+        stop_note: None,
     })
 }
 
@@ -1011,6 +1136,64 @@ pub(super) fn insert_event_row(conn: &Connection, ev: &NewEvent) -> Result<TaskE
         kind: ev.kind.clone(),
         text: ev.text.clone(),
         data: ev.data.clone(),
+    })
+}
+
+/// 事务里写一行「停下的说明」。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn insert_stop_row(
+    conn: &Connection,
+    task_id: &str,
+    step_id: &str,
+    kind: StopKind,
+    text: &str,
+    suggestion: Option<&str>,
+    by: StopBy,
+    at: i64,
+    resolved_at: Option<i64>,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO step_stops (task_id, step_id, at, kind, text, suggestion, by, resolved_at)          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE EXISTS (SELECT 1 FROM steps WHERE id = ?2)",
+        params![task_id, step_id, at, kind.as_str(), text, suggestion, by.as_str(), resolved_at],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// 事务里把一个步骤没解决的「停下的说明」标成已解决。`kind` 给了就只解决那一类。
+pub(super) fn resolve_open_step_stops(
+    conn: &Connection,
+    step_id: &str,
+    kind: Option<StopKind>,
+    at: i64,
+) -> Result<(), String> {
+    let changed = match kind {
+        None => conn
+            .execute(
+                "UPDATE step_stops SET resolved_at = ?2 WHERE step_id = ?1 AND resolved_at IS NULL",
+                params![step_id, at],
+            )
+            .map_err(db_err)?,
+        Some(kind) => conn
+            .execute(
+                "UPDATE step_stops SET resolved_at = ?3 WHERE step_id = ?1 AND resolved_at IS NULL AND kind = ?2",
+                params![step_id, kind.as_str(), at],
+            )
+            .map_err(db_err)?,
+    };
+    let _ = changed;
+    Ok(())
+}
+
+fn row_stop_note(row: &Row<'_>) -> rusqlite::Result<StopNote> {
+    let kind: String = row.get(0)?;
+    let by: String = row.get(3)?;
+    Ok(StopNote {
+        kind: StopKind::parse(&kind).ok_or_else(|| bad("kind", "未知停下的说明类别"))?,
+        text: row.get(1)?,
+        suggestion: row.get(2)?,
+        by: StopBy::parse(&by).ok_or_else(|| bad("by", "未知停下的说明来路"))?,
+        at: row.get(4)?,
     })
 }
 

@@ -365,10 +365,17 @@ impl CommandCenterService {
         let step_id = rec.step_id.clone();
         let request_id = rec.id.clone();
         let task_id = rec.task_id.clone();
+        // 答复落地（已答复 / 已转达）就收掉「等你答复」那一行说明（02 的 17.1：回到正路时解决）。
+        let settling = matches!(state, RequestState::Answered | RequestState::Resolved);
         let now = self.now();
         let written = self
             .db(move |s| {
                 s.update_request(&rec)?;
+                if settling {
+                    if let Some(step_id) = step_id.as_deref() {
+                        s.resolve_step_stops(step_id, Some(StopKind::AwaitingAnswer), now)?;
+                    }
+                }
                 if let (Some(step_id), Some(flag)) = (step_id, step_flag) {
                     if let Ok(mut step) = s.get_step(&step_id) {
                         let change = match flag {
@@ -549,6 +556,12 @@ impl CommandCenterService {
 
     /// 全托管下的高风险请求：留在处理面板等人答复（R5 乙）。
     async fn escalate_high_risk(self: Arc<Self>, rec: RequestRecord, event: NewEvent) {
+        let category = self
+            .request_meta(&rec.id)
+            .risk_category
+            .unwrap_or("高风险操作")
+            .to_string();
+        let stop_step_id = rec.step_id.clone();
         if let Err(e) = self
             .close_request(
                 rec,
@@ -559,6 +572,20 @@ impl CommandCenterService {
             .await
         {
             self.record_error(format!("高风险请求没能转给用户：{e}"));
+            return;
+        }
+        // 「停下的说明」：全托管下的高风险操作停下来等你确认（02 的 17.1）。
+        if let Some(step_id) = stop_step_id {
+            if let Ok((step, _)) = self.db(move |s| s.get_step_with_task(&step_id)).await {
+                self.write_stop(
+                    &step,
+                    StopKind::AwaitingAnswer,
+                    format!("全托管下这属于高风险操作（{category}），已转给你确认"),
+                    None,
+                    StopBy::System,
+                )
+                .await;
+            }
         }
     }
 
@@ -690,6 +717,18 @@ impl CommandCenterService {
             event,
         )
         .await?;
+        // 「停下的说明」：分派者转述过、建议也用它给的（02 的 17.1：主会话看过的那一行）。
+        self.write_stop(
+            &step,
+            StopKind::AwaitingAnswer,
+            format!(
+                "执行者有询问，需要你答复：{}（分派者建议：{suggestion}{reason}）",
+                escalation.summary
+            ),
+            Some(suggestion),
+            StopBy::Lead,
+        )
+        .await;
         Ok(true)
     }
 
@@ -725,6 +764,7 @@ impl CommandCenterService {
             request_data(&rec),
             self.now(),
         );
+        let stop_step_id = rec.step_id.clone();
         let _ = self
             .close_request(
                 rec,
@@ -733,6 +773,20 @@ impl CommandCenterService {
                 event,
             )
             .await;
+        if let Some(step_id) = stop_step_id {
+            if let Ok((step, _)) = self.db(move |s| s.get_step_with_task(&step_id)).await {
+                self.write_stop(
+                    &step,
+                    StopKind::AwaitingAnswer,
+                    format!(
+                        "分派者连续 {MAX_REQUEST_TRIES} 次都没能处理执行者的请求，需要你直接答复（{err}）"
+                    ),
+                    None,
+                    StopBy::System,
+                )
+                .await;
+            }
+        }
         self.retire_request(id);
     }
 
@@ -941,6 +995,7 @@ impl CommandCenterService {
             request_data(&rec),
             self.now(),
         );
+        let stop_step_id = rec.step_id.clone();
         let _ = self
             .close_request(
                 rec,
@@ -949,6 +1004,18 @@ impl CommandCenterService {
                 event,
             )
             .await;
+        if let Some(step_id) = stop_step_id {
+            if let Ok((step, _)) = self.db(move |s| s.get_step_with_task(&step_id)).await {
+                self.write_stop(
+                    &step,
+                    StopKind::AwaitingAnswer,
+                    format!("{err}；已停止自动重试，你可以直接答复，或推进 / 重试这一步"),
+                    None,
+                    StopBy::System,
+                )
+                .await;
+            }
+        }
         self.retire_request(id);
     }
 

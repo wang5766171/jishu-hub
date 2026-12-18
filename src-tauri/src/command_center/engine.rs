@@ -136,6 +136,8 @@ pub(crate) struct TickPlan {
     /// 领取了租约、要去拉起执行者的步骤：(步骤 id, 租约)。
     pub leases: Vec<(String, String)>,
     pub turn_ends: Vec<TurnEndJob>,
+    /// 要写的「停下的说明」（看护标疑似卡住、排队步骤依赖被挡；v0.10.2 需求15 批次02，02 的 17.1）。
+    pub stops: Vec<NewStop>,
     /// 出了状况、要请分派者处置的步骤：(步骤 id, 为什么)。方案还没被人确认的任务不进这里
     /// （v0.10.0 公司实测反馈轮第 9 条后半、第 14 条，见 `handle.rs`）。
     pub handles: Vec<(String, HandleTrigger)>,
@@ -336,6 +338,19 @@ fn schedule_task(
                             .unwrap_or_default(),
                         now,
                     ));
+                    plan.stops.push(NewStop {
+                        task_id: step.task_id.clone(),
+                        step_id: step.id.clone(),
+                        kind: StopKind::Stuck,
+                        text: format!(
+                            "{}已经有 {} 分钟没有新进展，被标为疑似卡住",
+                            step.label(),
+                            idle_secs / 1000 / 60
+                        ),
+                        suggestion: None,
+                        by: StopBy::System,
+                        at: now,
+                    });
                     let mut next = step.clone();
                     next.suspected_stuck = true;
                     next.stuck_since = Some(now);
@@ -448,6 +463,15 @@ fn schedule_task(
                     ),
                     now,
                 ));
+                plan.stops.push(NewStop {
+                    task_id: step.task_id.clone(),
+                    step_id: step.id.clone(),
+                    kind: StopKind::DepsBlocked,
+                    text: format!("{}在等「{}」，它{}", step.label(), dep.0, dep.1),
+                    suggestion: Some(format!("等「{}」重新执行，或跳过{}", dep.0, step.label())),
+                    by: StopBy::System,
+                    at: now,
+                });
                 let mut next = step.clone();
                 next.attention = Attention::Blocked;
                 next.updated_at = now;
@@ -817,8 +841,22 @@ impl CommandCenterService {
         step: &Step,
         reason: String,
         executor_text: &str,
+        stop_kind: StopKind,
     ) {
         self.fail_step(step, reason.clone()).await;
+        // 「停下的说明」照这回来的原因记（返工超限是分派者判的 / 执行中出错是运行时的事）。
+        let by = match stop_kind {
+            StopKind::ReviewReworkExhausted => StopBy::Lead,
+            _ => StopBy::System,
+        };
+        self.write_stop(
+            step,
+            stop_kind,
+            format!("{}失败了：{}。可重试、跳过或推进", step.label(), reason),
+            None,
+            by,
+        )
+        .await;
         let executor_text = truncate_chars(executor_text.trim(), 6000);
         self.spawn_handle(
             &step.id,
@@ -833,6 +871,14 @@ impl CommandCenterService {
     /// 先问一次主会话（新触发 [`HandleTrigger::NotStarted`]`），人工审核照旧直接留给人。
     async fn fail_step_not_started(self: &Arc<Self>, step: &Step, reason: String) {
         self.fail_step(step, reason.clone()).await;
+        self.write_stop(
+            step,
+            StopKind::NotStarted,
+            format!("{}{}", step.label(), reason),
+            Some("重试".to_string()),
+            StopBy::System,
+        )
+        .await;
         let wanted = step.id.clone();
         let Ok((_again, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
             return;
@@ -938,7 +984,7 @@ impl CommandCenterService {
                     });
                 match abort.by {
                     super::launcher::AbortSource::User => {
-                        // 人停的：写明是人在会话里点的停止，停给人，不请主会话。
+                        // 人停的：写明是人在会话里点了停止，停给人，不请主会话。
                         let event = step_event(
                             &step,
                             "step_interrupted",
@@ -954,6 +1000,17 @@ impl CommandCenterService {
                             self.commit_step(&next, lease.as_deref(), Some(event)).await
                         {
                             self.untrack_step(&step.id);
+                            self.write_stop(
+                                &step,
+                                StopKind::UserStop,
+                                format!(
+                                    "{}停下来了：你在这一步的会话里点了停止。已经做到的部分都还在",
+                                    step.label()
+                                ),
+                                Some("要继续，点「推进」或「重试」".to_string()),
+                                StopBy::User,
+                            )
+                            .await;
                         }
                     }
                     super::launcher::AbortSource::System => {
@@ -977,6 +1034,18 @@ impl CommandCenterService {
                             self.commit_step(&next, lease.as_deref(), Some(event)).await
                         {
                             self.untrack_step(&step.id);
+                            self.write_stop(
+                                &step,
+                                StopKind::SystemAbort,
+                                format!(
+                                    "{}被系统中止：{}（不是你操作的）。已经做到的部分都还在",
+                                    step.label(),
+                                    abort.reason
+                                ),
+                                Some("让它接着做".to_string()),
+                                StopBy::System,
+                            )
+                            .await;
                             if asked {
                                 self.spawn_handle(
                                     &step_id,
@@ -1218,7 +1287,13 @@ impl CommandCenterService {
                         "返工 {MAX_REWORK} 轮后分派者仍认为没有完成：{}",
                         verdict.note
                     );
-                    self.fail_step_handled(step, reason, &outcome.text).await;
+                    self.fail_step_handled(
+                        step,
+                        reason,
+                        &outcome.text,
+                        StopKind::ReviewReworkExhausted,
+                    )
+                    .await;
                     return;
                 }
                 let round = step.rework_rounds + 1;
@@ -1290,6 +1365,14 @@ impl CommandCenterService {
                 let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
                 let step_id = next.id.clone();
                 self.settle(next, lease, event).await;
+                self.write_stop(
+                    step,
+                    StopKind::ExecutorBlocked,
+                    format!("{}受阻，需要你决定：{question}", step.label()),
+                    None,
+                    StopBy::Lead,
+                )
+                .await;
                 // 受阻：写完之后再请分派者看一眼能不能替人决定（人工审核档只记建议）。
                 // 顺序不能反：处置的后台任务一起来就去看步骤状态，要先让它看到的是「受阻」。
                 self.spawn_handle(
@@ -1334,6 +1417,17 @@ impl CommandCenterService {
         );
         let next = settled_step(step, StepStatus::Blocked, Attention::ManualReview, now);
         self.settle(next, lease, event).await;
+        self.write_stop(
+            step,
+            StopKind::ExecutorBlocked,
+            format!(
+                "{}：分派者复核没有结论，执行者也没有说明是否完成，需要你判断",
+                step.label()
+            ),
+            None,
+            StopBy::System,
+        )
+        .await;
     }
 
     /// 按执行者自己给的结果收场：`STEP_RESULT: done` → 已完成；`STEP_RESULT: blocked` →
@@ -1391,6 +1485,20 @@ impl CommandCenterService {
         let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
         let step_id = next.id.clone();
         self.settle(next, lease, event).await;
+        // 是谁停的：分派者明示不复核（或复核给了受阻结论）→ 它把这一步留给了人；复核这一环
+        // 没能给出结论 → 系统兜底转的人。
+        self.write_stop(
+            step,
+            StopKind::ExecutorBlocked,
+            format!("{}受阻，需要你决定：{reason}", step.label()),
+            None,
+            if then_handle {
+                StopBy::Lead
+            } else {
+                StopBy::System
+            },
+        )
+        .await;
         if then_handle {
             // 受阻：写完之后再请分派者看一眼能不能替人决定（人工审核档只记建议）。
             // 顺序不能反：处置的后台任务一起来就去看步骤状态，要先让它看到的是「受阻」。
@@ -1437,8 +1545,13 @@ impl CommandCenterService {
                 .await;
             } else {
                 // 已经有产出后出错：请分派者看一眼（v0.10.0 公司实测反馈轮第 14 条）。
-                self.fail_step_handled(step, format!("执行中途出错：{err}"), &outcome.text)
-                    .await;
+                self.fail_step_handled(
+                    step,
+                    format!("执行中途出错：{err}"),
+                    &outcome.text,
+                    StopKind::TurnError,
+                )
+                .await;
             }
         }
     }
