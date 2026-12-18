@@ -313,6 +313,9 @@ pub struct ExamArgs<'a> {
     pub mode: ExecutorMode,
     pub known_agents: &'a [String],
     pub corrective: Option<&'a str>,
+    /// 【自你上次看过以后】渲染好的整段（v0.10.2 需求15 批次02，02 的 14.1）：调整方案 /
+    /// 安排下一批的考卷带；空 = 不带（首次出方案还没有「上次」）。
+    pub since_seen: &'a str,
 }
 
 /// 请分派者出考卷的提示词：按 [`ExamKind`] 选整卷模板（`task-dispatch` / `task-replan` /
@@ -345,10 +348,12 @@ pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
             clips.push(("no_steps", args.current.is_empty()));
             fills.push(("instruction", instruction));
             fills.push(("current_plan", current_plan.as_str()));
+            fills.push(("since_seen", args.since_seen));
         }
         ExamKind::Batch => {
             fills.push(("instruction", instruction));
             fills.push(("history", history.as_str()));
+            fills.push(("since_seen", args.since_seen));
         }
     }
     if args.corrective.is_some() {
@@ -398,7 +403,7 @@ fn current_plan_lines(current: &[Step], mode: ExecutorMode, default_executor: &s
 /// 执行者报结果有两种方式（2026-12-10 反馈第 5 条：内置 jishu agent 用 jishu_step_result 工具，
 /// 其它智能体在回复最后一行写 STEP_RESULT 行），分派者可能是任何一家，措辞两种都认。这里只约定
 /// 答法的形状（引擎要解析），不规定它该复核哪一步。
-pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String {
+pub fn review_prompt(step: &Step, task: &Task, executor_output: &str, since_seen: &str) -> String {
     let json_only = json_only_seg();
     let goal = goal_seg(&task.goal, task.acceptance.as_deref());
     let instruction = truncate_chars(step.instruction.trim(), INSTRUCTION_CHARS);
@@ -417,6 +422,7 @@ pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String 
             ("step_title", step.title.as_str()),
             ("step_instruction", instruction.as_str()),
             ("executor_output", shown.as_str()),
+            ("since_seen", since_seen),
         ],
     )
 }

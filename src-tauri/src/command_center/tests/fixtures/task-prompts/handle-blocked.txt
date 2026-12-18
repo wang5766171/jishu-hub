@@ -14,6 +14,7 @@
 【执行者最后的回复】
 STEP_RESULT: blocked — 不知道口令
 
+
 【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）
 {"action": "continue", "instruction": "（可不填）接着做时要交代的一句话", "reason": "为什么让它接着做"}
 {"action": "skip", "instruction": "", "reason": "为什么这一步不用做了"}

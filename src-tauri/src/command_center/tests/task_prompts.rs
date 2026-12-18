@@ -120,6 +120,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 mode: ExecutorMode::Unified,
                 known_agents: &agents_two,
                 corrective: None,
+                since_seen: "",
             },
         ),
     ));
@@ -296,16 +297,16 @@ fn cases() -> Vec<(&'static str, String)> {
     // ── 分派者·复核：有回复 / 空回复 / 超长回复（截断） ──
     out.push((
         "review-text",
-        prompts::review_prompt(&step, &task, "我写好了接口，测试通过"),
+        prompts::review_prompt(&step, &task, "我写好了接口，测试通过", ""),
     ));
     out.push((
         "review-empty",
-        prompts::review_prompt(&step, &task, "   \n  "),
+        prompts::review_prompt(&step, &task, "   \n  ", ""),
     ));
     let long_output = "长".repeat(10_000);
     out.push((
         "review-long",
-        prompts::review_prompt(&step, &task, &long_output),
+        prompts::review_prompt(&step, &task, &long_output, ""),
     ));
 
     // ── 分派者·处置：四种 trigger × 最后一次 × 空回复 × 纠正 ──
@@ -334,6 +335,7 @@ fn cases() -> Vec<(&'static str, String)> {
             false,
             1_000_000,
             &[],
+            "",
         ),
     ));
     out.push((
@@ -349,6 +351,7 @@ fn cases() -> Vec<(&'static str, String)> {
             true,
             1_000_000,
             &[],
+            "",
         ),
     ));
     out.push((
@@ -367,6 +370,7 @@ fn cases() -> Vec<(&'static str, String)> {
             false,
             1_000_000,
             &[],
+            "",
         ),
     ));
     out.push((
@@ -385,6 +389,7 @@ fn cases() -> Vec<(&'static str, String)> {
             false,
             1_000_000,
             &[],
+            "",
         ),
     ));
     out.push((
@@ -403,6 +408,7 @@ fn cases() -> Vec<(&'static str, String)> {
             false,
             1_000_000,
             &[],
+            "",
         ),
     ));
     out.push((
@@ -421,6 +427,7 @@ fn cases() -> Vec<(&'static str, String)> {
             false,
             1_000_000,
             &[],
+            "",
         ),
     ));
 
@@ -453,6 +460,7 @@ fn cases() -> Vec<(&'static str, String)> {
             false,
             1_000_000,
             &history,
+            "",
         ),
     ));
     out.push((
@@ -470,6 +478,7 @@ fn cases() -> Vec<(&'static str, String)> {
             false,
             1_000_000,
             &history,
+            "",
         ),
     ));
 
@@ -702,6 +711,7 @@ fn dispatcher_exam(
             },
             known_agents,
             corrective,
+            since_seen: "",
         },
     )
 }

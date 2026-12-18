@@ -221,7 +221,7 @@ fn parse_verdict() {
 fn review_prompt_leaves_whether_to_review_to_the_dispatcher() {
     let step = sample_step();
     let task = sample_task(Tier::FullAuto);
-    let review = prompts::review_prompt(&step, &task, "做完了");
+    let review = prompts::review_prompt(&step, &task, "做完了", "");
     assert!(review.contains("要不要复核这一步，由你自己决定"));
     assert!(review.contains("{\"verdict\": \"skip\""));
     assert!(review.contains("不必每一步都检查"));
@@ -425,6 +425,7 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
             mode: ExecutorMode::Unified,
             known_agents: &req.known_agents,
             corrective: Some("步骤「s2」的项目不在清单里"),
+            since_seen: "",
         },
     );
     assert!(prompt.contains(&format!("beta — {PROJECT_B}")));
@@ -453,11 +454,11 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
 fn review_and_approval_prompts_carry_the_request() {
     let step = sample_step();
     let task = sample_task(Tier::ManualReview);
-    let review = prompts::review_prompt(&step, &task, "我写好了，测试通过");
+    let review = prompts::review_prompt(&step, &task, "我写好了，测试通过", "");
     assert!(review.contains("我写好了，测试通过"));
     assert!(review.contains("写登录接口"));
     assert!(review.contains("\"verdict\""));
-    let empty = prompts::review_prompt(&step, &task, "   ");
+    let empty = prompts::review_prompt(&step, &task, "   ", "");
     assert!(empty.contains("没有任何文字回复"));
 
     let options = vec![
@@ -708,7 +709,7 @@ fn follow_up_family_reminder_follows_the_report_variant() {
 fn review_prompt_wording_accepts_both_result_forms() {
     let step = sample_step();
     let task = sample_task(Tier::SmartReview);
-    let review = prompts::review_prompt(&step, &task, "做完了");
+    let review = prompts::review_prompt(&step, &task, "做完了", "");
     // 分派者可能是任何一家：skip 与 blocked 的措辞两种上报方式都认。
     assert!(review.contains("结果工具上报了 done / blocked"));
     assert!(review.contains("STEP_RESULT: done / STEP_RESULT: blocked"));
@@ -753,6 +754,7 @@ fn replan_prompt_shows_the_current_plan() {
             mode: ExecutorMode::Unified,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(prompt.contains("测试不用写了"));

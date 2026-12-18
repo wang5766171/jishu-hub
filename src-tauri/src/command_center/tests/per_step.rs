@@ -698,6 +698,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             mode: ExecutorMode::PerStep,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(per_step.contains("这个任务按步骤指定执行者"));
@@ -723,6 +724,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             mode: ExecutorMode::PerStep,
             known_agents: &alone_agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(alone.contains("除默认的之外，目前没有别的可用执行智能体"));
@@ -743,6 +745,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             mode: ExecutorMode::Unified,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(unified.contains("这个任务是统一执行者"));
@@ -765,6 +768,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             mode: ExecutorMode::PerStep,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(batch.contains("这个任务按步骤指定执行者"));
@@ -791,6 +795,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             mode: ExecutorMode::PerStep,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(
@@ -819,6 +824,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             mode: ExecutorMode::Unified,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     // 统一执行者的「当前方案」不写每一步的执行者（只有【执行智能体】那一节说它是统一执行者）。
@@ -854,7 +860,13 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
     assigned.agent_id = Some(CODEX.to_string());
     let plain = sample_step("t2-s1", "t2", StepStatus::Running);
     let steps = vec![plain, assigned];
-    let block = talk_context_block_with(&per_step, &steps, LeadHandoff::Tool, &Default::default());
+    let block = talk_context_block_with(
+        &per_step,
+        &steps,
+        LeadHandoff::Tool,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(
         block.contains("【执行者方式】这个任务按步骤指定执行者：每一步用哪个执行智能体由用户决定，默认是 executor-agent。"),
         "{block}"
@@ -869,7 +881,13 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
         "没写的 = 默认，不另写"
     );
     // 两种措辞（工具 / 动作块）都带这一节。
-    let text = talk_context_block_with(&per_step, &steps, LeadHandoff::Text, &Default::default());
+    let text = talk_context_block_with(
+        &per_step,
+        &steps,
+        LeadHandoff::Text,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(text.contains("【执行者方式】这个任务按步骤指定执行者"));
 }
 

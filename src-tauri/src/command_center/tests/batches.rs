@@ -936,6 +936,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             mode: ExecutorMode::PerStep,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     for needle in [
@@ -983,6 +984,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             mode: ExecutorMode::Unified,
             known_agents: &alone,
             corrective: Some("步骤「s9」的项目不在可用项目清单里"),
+            since_seen: "",
         },
     );
     assert!(corrected.contains("上一次的输出有问题：步骤「s9」的项目不在可用项目清单里"));

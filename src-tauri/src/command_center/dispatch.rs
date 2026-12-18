@@ -118,6 +118,13 @@ impl CommandCenterService {
                     .ok_or_else(|| format!("第 {no} 批的安排已经撤回"))?,
             ),
         };
+        // 【自你上次看过以后】一轮只取一次（02 的 14.1）：重试的那几张考卷不带新截点，
+        // 同一次轮次里的后续拼装不要把自己刚写的当成「上次」。首次出方案（Initial）不带——
+        // 那时还没有「上次」。
+        let since_seen = match &job {
+            DispatchJob::Initial => String::new(),
+            _ => self.since_seen_of(&task.id).await,
+        };
         let mut corrective: Option<String> = initial_corrective;
         let mut last_error = String::new();
         let mut plan: Option<(Vec<PlannedStep>, String)> = None;
@@ -156,6 +163,7 @@ impl CommandCenterService {
                     mode: task.executor_mode,
                     known_agents: &context.known_agents,
                     corrective: corrective.as_deref(),
+                    since_seen: &since_seen,
                 },
             );
             let failure = match self

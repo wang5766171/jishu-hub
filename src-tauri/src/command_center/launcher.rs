@@ -871,6 +871,9 @@ impl CommandCenterService {
         let _ = self
             .db(move |s| s.add_dispatcher_turn(&task_id, &turn))
             .await;
+        // 主会话这一轮结束了：写「此刻看过」（02 的 14.1，「上次看过」= 最近一次轮次结束的时间）。
+        let (task_id, seen_at) = (task.id.clone(), self.now());
+        let _ = self.db(move |s| s.touch_lead_seen(&task_id, seen_at)).await;
         outcome
     }
 

@@ -19,7 +19,7 @@
 {{/not_started}}{{#has_history}}
 【这一步最近的动态】（旧 → 新，被重派过几次、每次的原因都在里面）：
 {{history_lines}}{{/has_history}}{{#has_dependents}}注意：还等着这一步的步骤有{{dependents}}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。
-{{/has_dependents}}
+{{/has_dependents}}{{since_seen}}
 
 【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）
 {{#can_wait}}{"action": "wait", "instruction": "", "reason": "为什么判断它还在正常进行"}

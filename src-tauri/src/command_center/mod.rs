@@ -67,6 +67,8 @@ mod handle;
 pub(crate) mod handoff;
 // v0.10.2 需求15 批次02：主会话的九个调度动作（看一步、接着做、放一放、调顺序、加改跳重跑）。
 mod lead_actions;
+// v0.10.2 需求15 批次02：【自你上次看过以后】（02 的 14.1）——给主会话的考卷与现状块带的那一段。
+mod lead_view;
 // v0.10.2 需求15 批次02：「看一步」的内容（02 的 14.2）。
 pub mod launcher;
 mod look;

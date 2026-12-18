@@ -181,8 +181,15 @@ impl CommandCenterService {
         // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里带上考卷上的那几样。
         let used: Vec<String> = steps.iter().map(|s| s.project_path.clone()).collect();
         let plan_materials = talk::PlanMaterials::of_task(&task, &context, &used);
-        let block =
-            talk::talk_context_block_with(&task, &[], self.lead_handoff(&task), &plan_materials);
+        let block = talk::talk_context_block_with(
+            &task,
+            &[],
+            self.lead_handoff(&task),
+            &plan_materials,
+            // 在会话里发起的第一句：任务才建，「自你上次看过以后」还没有内容；后面每轮由
+            // `lead_talk_block` 按时间线带上。
+            &super::lead_view::LeadExtras::default(),
+        );
         let key = engine::new_pending_key();
         self.begin_lead_turn_new_session(&task.id, &key).await;
         // 发起页选的思考档位（记成「这家智能体的下一个新会话」的一次性意图）：这次发起把它

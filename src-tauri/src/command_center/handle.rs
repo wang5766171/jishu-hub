@@ -297,6 +297,7 @@ pub(crate) fn handle_prompt(
     last_chance: bool,
     now: i64,
     history: &[String],
+    since_seen: &str,
 ) -> String {
     use crate::command_center::prompt_render::render;
     let json_only = prompts::json_only_seg();
@@ -366,10 +367,9 @@ pub(crate) fn handle_prompt(
         .join("、");
     // 被系统中止 / 连续没跑起来的考卷带「这一步最近的动态」（02 的 16.2 第 1 点）：这一步最近
     // 10 条时间线（被重派过几次、每次的原因都在里面），加上已经发起过几轮。
-    let wants_history = matches!(
-        trigger,
-        HandleTrigger::Interrupted { .. } | HandleTrigger::NotStarted { .. }
-    );
+    // 处置考卷带上这一步最近 10 条时间线（02 的 14.3）：重启以后也还在（读的是档案库），
+    // 不只靠内存里的 3 条进展——v0.10.2 需求15 批次02 起对每一种触发都带。
+    let wants_history = true;
     let history_lines = wants_history
         .then(|| {
             history
@@ -484,6 +484,7 @@ pub(crate) fn handle_prompt(
             ("corrective_tail", corrective_tail.as_str()),
             ("history_lines", history_lines.as_str()),
             ("attempt", attempt.as_str()),
+            ("since_seen", since_seen),
         ],
     )
 }
@@ -586,6 +587,9 @@ impl CommandCenterService {
             })
             .await
             .unwrap_or_default();
+        // 【自你上次看过以后】一轮只取一次（含纠正重问）：同一次轮次里的后续拼装不要把
+        // 自己刚写的当成「上次」。
+        let since_seen = self.since_seen_of(&task.id).await;
         let mut decision = None;
         let mut failure = String::new();
         let mut corrective: Option<String> = None;
@@ -604,6 +608,7 @@ impl CommandCenterService {
                 last_chance,
                 now,
                 &history,
+                &since_seen,
             );
             match self
                 .ask_dispatcher(&task, DispatcherTurn::HANDLE, Some(&step.id), prompt)
@@ -1249,6 +1254,7 @@ mod tests {
             false,
             0,
             &[],
+            "",
         );
         assert!(stuck.contains("\"action\": \"wait\""));
         assert!(stuck.contains("\"action\": \"instruct\""));
@@ -1275,6 +1281,7 @@ mod tests {
             true,
             0,
             &[],
+            "",
         );
         assert!(
             !last.contains("\"action\": \"wait\""),
@@ -1301,6 +1308,7 @@ mod tests {
             false,
             0,
             &[],
+            "",
         );
         assert!(deps.contains("\"action\": \"replan\""));
         assert!(
@@ -1322,6 +1330,7 @@ mod tests {
             false,
             0,
             &[],
+            "",
         );
         assert!(blocked.contains("用哪个口令") && blocked.contains("STEP_RESULT: blocked"));
         assert!(blocked.contains("（上一次回复不是 JSON）"));

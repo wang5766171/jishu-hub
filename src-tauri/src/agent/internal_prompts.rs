@@ -287,7 +287,7 @@ pub const PROMPT_TASK_DISPATCH: VersionedPrompt = VersionedPrompt {
 /// `{{#corrective}}`、`{{#no_steps}}`（还没有任何步骤）。
 pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     id: "task-replan",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-replan.md"),
 };
 
@@ -296,7 +296,7 @@ pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
 /// 裁剪片段 `{{#corrective}}`。
 pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
     id: "task-batch",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-batch.md"),
 };
 
@@ -305,7 +305,7 @@ pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
 /// （执行者这一轮没有任何文字回复时的兜底句）。
 pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
     id: "task-review",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-review.md"),
 };
 
@@ -319,7 +319,7 @@ pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
 /// `{{#rules_stuck}}` / `{{#rules_other}}`（判定规则三选一）。
 pub const PROMPT_TASK_HANDLE: VersionedPrompt = VersionedPrompt {
     id: "task-handle",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-handle.md"),
 };
 
@@ -497,6 +497,15 @@ pub const PROMPT_TASK_RECEIPT_INSTRUCT: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-receipt-instruct.md"),
 };
 
+/// 【自你上次看过以后】那一段的抬头（v0.10.2 需求15 批次02，02 的 14.1）：给主会话的每张考卷
+/// 和人在主会话里说话时附的现状块都带；占位符 `{{lines}}` 是代码按时间线挑好的「- 」行。
+/// 段落整体（含前后的换行）由代码拼，这一份只管抬头句。
+pub const PROMPT_TASK_SINCE_SEEN: VersionedPrompt = VersionedPrompt {
+    id: "task-since-seen",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-since-seen.md"),
+};
+
 /// 九个调度动作的回执（v0.10.2 需求15 批次02，02 的 15.3）：做成 / 没做成两种结果住同一份、
 /// 留一个裁剪片段：`{{#ok}}`（`{{result}}`：执行体按动作拼的结果句）、`{{#failed}}`（`{{reason}}`）。
 /// `look` 的回执就是它的内容，不走这一份。
@@ -614,6 +623,7 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_NOTES,
         &PROMPT_TASK_RECEIPT_INSTRUCT,
         &PROMPT_TASK_RECEIPT_SCHEDULE,
+        &PROMPT_TASK_SINCE_SEEN,
         &PROMPT_TASK_CHOICE_VALUES,
         &PROMPT_TASK_REASONS,
         &PROMPT_TASK_RULE_INTERRUPT,
@@ -1185,6 +1195,7 @@ mod tests {
                 &PROMPT_TASK_RECEIPT_SCHEDULE,
                 vec!["{{#ok}}", "{{#failed}}", "{{result}}", "{{reason}}"],
             ),
+            (&PROMPT_TASK_SINCE_SEEN, vec!["{{lines}}"]),
             (
                 &PROMPT_TASK_CHOICE_VALUES,
                 vec!["\"approve\"", "\"text:<你的回答>\""],

@@ -50,3 +50,5 @@ mod support;
 mod talk;
 // 「引擎请模型做事」的话术搬进模板前后的逐字节对照（夹具在 fixtures/task-prompts/）。
 mod task_prompts;
+// v0.10.2 需求15 批次02：【自你上次看过以后】的那一段（02 的 14.1）。
+mod lead_view;

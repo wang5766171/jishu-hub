@@ -1176,9 +1176,11 @@ impl CommandCenterService {
         // 写完才发得出去，看到的才是这一步定了之后的状态。
         let permit = self.dispatcher_permit(&task.id).await;
         let mut declined = false;
+        // 【自你上次看过以后】一轮只取一次（02 的 14.1）：追问的那几张考卷不带新截点。
+        let since_seen = self.since_seen_of(&task.id).await;
         // 最多三轮：答复不对 → 追问 → 再不对就按复核不了处理。「不复核」却没法采信只追问一次。
         for _ in 0..3u32 {
-            let mut prompt = prompts::review_prompt(step, task, &output);
+            let mut prompt = prompts::review_prompt(step, task, &output, &since_seen);
             if let Some(note) = &corrective {
                 prompt.push_str(&format!("\n\n（{note}）"));
             }

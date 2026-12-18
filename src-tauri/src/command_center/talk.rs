@@ -125,7 +125,13 @@ pub(crate) fn lead_handoff(task: &Task, has_tool: &dyn Fn(&str) -> bool) -> Lead
 /// （[`CommandCenterService::lead_handoff`] → [`talk_context_block_with`]），没有一个入口写死不带工具。
 #[cfg(test)]
 pub(crate) fn talk_context_block(task: &Task, steps: &[Step]) -> String {
-    talk_context_block_with(task, steps, LeadHandoff::Text, &PlanMaterials::default())
+    talk_context_block_with(
+        task,
+        steps,
+        LeadHandoff::Text,
+        &PlanMaterials::default(),
+        &super::lead_view::LeadExtras::default(),
+    )
 }
 
 /// [`talk_context_block`] 的本体：动作怎么交由调用方指定（两种措辞的单测都要钉）；
@@ -136,6 +142,7 @@ pub(crate) fn talk_context_block_with(
     steps: &[Step],
     handoff: LeadHandoff,
     plan_materials: &PlanMaterials,
+    extras: &super::lead_view::LeadExtras,
 ) -> String {
     let mut out = String::new();
     out.push_str(crate::agent::internal_prompts::TASK_TALK_OPEN);
@@ -215,8 +222,20 @@ pub(crate) fn talk_context_block_with(
         if step.attention != Attention::None {
             out.push_str(&format!("（{}）", step.attention.label()));
         }
+        // 第三方主会话（读回答文字、没有工具）的现状块里，每个没结束的步骤自带最近两行
+        // 动态（02 的 14.2，E42）：它做不到一问一答地「看一步」，动态跟着步骤行走；带工具的
+        // 主会话用 look，不占这两行。数据由调用方按时间线备好（`CommandCenterService::lead_talk_extras`）。
+        if handoff == LeadHandoff::Text {
+            if let Some(recent) = extras.step_recent.get(&step.id) {
+                if !recent.is_empty() {
+                    out.push_str(&format!("（最近：{}）", recent.join("；")));
+                }
+            }
+        }
         out.push('\n');
     }
+    // 【自你上次看过以后】（02 的 14.1）：先「发生了什么」，再「怎么回答」。空的整段不出。
+    out.push_str(&extras.since_seen);
     // 措辞都在话术文件里（终审 Z-P1-8：`resources/prompts/task-talk-*.md`，登记见 `internal_prompts`）；
     // 这里只做拼装。任务目标、任务现状、步骤清单按档案算，上面已经写完。
     //
@@ -1635,6 +1654,21 @@ impl CommandCenterService {
     /// 前一件也回了「已交给引擎」却没做）。同一个动作交了两遍只做一遍；几个 plan 以后一个为准
     /// （[`settle_lead_actions`]）。写了动作块却认不出的那几件做不了——明说，认得出的照做。
     pub(super) async fn finish_lead_reply(
+        self: Arc<Self>,
+        task_id: &str,
+        reply: Result<String, String>,
+        tool_actions: Vec<TalkAction>,
+    ) {
+        let me = Arc::clone(&self);
+        me.finish_lead_reply_inner(task_id, reply, tool_actions)
+            .await;
+        // 主会话这一轮结束了：写「此刻看过」（02 的 14.1，「上次看过」= 最近一次轮次结束的时间）。
+        let (id, seen_at) = (task_id.to_string(), self.now());
+        let _ = self.db(move |s| s.touch_lead_seen(&id, seen_at)).await;
+    }
+
+    /// [`Self::finish_lead_reply`] 的本体。
+    async fn finish_lead_reply_inner(
         self: Arc<Self>,
         task_id: &str,
         reply: Result<String, String>,

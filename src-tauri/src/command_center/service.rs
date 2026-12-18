@@ -1801,9 +1801,12 @@ impl CommandCenterService {
     }
 
     /// 人往分派者会话里发话：要附在消息后面的说明块（不是分派者会话 → `None`）。
+    /// v0.10.2 需求15 批次02 起，块里带【自你上次看过以后】（02 的 14.1）：拼之前取截点
+    /// （`lead_seen_at` 推到现在），同一轮里后面的拼装不会再把这段带上。
     pub async fn lead_talk_block(&self, session_id: &str) -> Option<(String, String)> {
         let wanted = session_id.to_string();
         let has_tool = self.lead_action_tool_probe();
+        let now = self.now();
         self.db(move |s| -> Result<Option<(String, String)>, String> {
             let Some(task) = s.task_by_lead_session(&wanted)? else {
                 return Ok(None);
@@ -1817,6 +1820,20 @@ impl CommandCenterService {
             let used: Vec<String> = steps.iter().map(|s| s.project_path.clone()).collect();
             let plan_materials =
                 crate::command_center::talk::PlanMaterials::of_task(&task, &context, &used);
+            // 附加段：那一段 + 第三方主会话每步的两行动态（同一套时间线）。读不成（档案库这一刻
+            // 写不了）就当没有——说明块本身照常给，人说话不该被这段挡住。
+            let extras = (|| -> Result<super::lead_view::LeadExtras, String> {
+                let since = s.take_lead_seen_at(&task.id, now)?;
+                let events = s.list_events(&task.id, None)?;
+                Ok(super::lead_view::lead_extras_of(
+                    &steps,
+                    &events,
+                    since,
+                    now,
+                    handoff == crate::command_center::talk::LeadHandoff::Text,
+                ))
+            })()
+            .unwrap_or_default();
             Ok(Some((
                 task.id.clone(),
                 crate::command_center::talk::talk_context_block_with(
@@ -1824,12 +1841,30 @@ impl CommandCenterService {
                     &steps,
                     handoff,
                     &plan_materials,
+                    &extras,
                 ),
             )))
         })
         .await
         .ok()
         .flatten()
+    }
+
+    /// 考卷要带的【自你上次看过以后】（02 的 14.1）：取截点（`lead_seen_at` 推到现在）、
+    /// 按时间线挑、拼成段。调用方一轮（含考卷重试）只取一次——同一次轮次里的后续拼装不要
+    /// 把自己刚写的当成「上次」。
+    pub(super) async fn since_seen_of(&self, task_id: &str) -> String {
+        let now = self.now();
+        let wanted = task_id.to_string();
+        let picked = self
+            .db(move |s| {
+                let since = s.take_lead_seen_at(&wanted, now)?;
+                let events = s.list_events(&wanted, None)?;
+                Ok(super::lead_view::since_seen_lines(&events, since, now))
+            })
+            .await
+            .unwrap_or_default();
+        super::lead_view::since_seen_segment(&picked)
     }
 
     /// 分派者会话在哪儿（右栏「会话」页签打开它用）。顺带把这条会话登记进追踪：重启后追踪是空的，

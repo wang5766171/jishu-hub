@@ -573,6 +573,52 @@ impl Store {
         Ok(texts)
     }
 
+    // ── 主会话上次看过（v0.10.2 需求15 批次02，02 的 14.1；列 `tasks.lead_seen_at` 档案库 v10 已建） ──
+
+    /// 「主会话上次看过」的时刻，并把这一列推到现在：返回**旧值**（还没有过 → `None`）。
+    /// 拼考卷 / 现状块前取截点用（「先取这个时间之前定好的那一段，再更新它」）。只往前走。
+    pub fn take_lead_seen_at(&self, task_id: &str, now: i64) -> Result<Option<i64>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let seen = Self::lead_seen_at_in(&tx, task_id)?;
+        if seen.is_none_or(|at| at < now) {
+            tx.execute(
+                "UPDATE tasks SET lead_seen_at = ?2 WHERE id = ?1",
+                params![task_id, now],
+            )
+            .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(seen)
+    }
+
+    /// 轮次结束时写「主会话此刻看过」（只往前走；任务不在了就算了）。
+    pub fn touch_lead_seen(&self, task_id: &str, now: i64) -> Result<(), String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let seen = Self::lead_seen_at_in(&tx, task_id)?;
+        if seen.is_none_or(|at| at < now) {
+            tx.execute(
+                "UPDATE tasks SET lead_seen_at = ?2 WHERE id = ?1",
+                params![task_id, now],
+            )
+            .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 事务里读这一列（任务不在了 → `None`）。
+    fn lead_seen_at_in(conn: &Connection, task_id: &str) -> Result<Option<i64>, String> {
+        query_one(
+            conn,
+            "SELECT lead_seen_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .map(|value| value.flatten())
+    }
+
     // ── 停下的说明（v0.10.2 需求15 批次02，02 的 17.1；表 `step_stops` 档案库 v10 已建） ──────
 
     /// 写一行「停下的说明」：这一步停下来等人了，为什么、建议怎么办、是谁停的。同一步骤
