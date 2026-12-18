@@ -2831,7 +2831,8 @@
         "interrupted": "已打断",
         "blocked": "受阻",
         "skipped": "已跳过",
-        "cancelled": "已取消"
+        "cancelled": "已取消",
+        "paused": "已暂缓"
       }
     },
     "requestKind": {

@@ -60,6 +60,8 @@ export const STEP_STATUS_LABEL_KEY: Record<StepStatus, string> = {
   blocked: "commandCenter.status.step.blocked",
   skipped: "commandCenter.status.step.skipped",
   cancelled: "commandCenter.status.step.cancelled",
+  // 已暂缓（v0.10.2 需求15）：轮到它也不开跑；「…」里取消暂缓后回到排队中。
+  paused: "commandCenter.status.step.paused",
 };
 
 export type MarkedAttention = Exclude<Attention, "none">;

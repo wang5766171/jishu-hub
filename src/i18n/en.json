@@ -2842,7 +2842,8 @@
         "interrupted": "Interrupted",
         "blocked": "Blocked",
         "skipped": "Skipped",
-        "cancelled": "Cancelled"
+        "cancelled": "Cancelled",
+        "paused": "On hold"
       }
     },
     "requestKind": {

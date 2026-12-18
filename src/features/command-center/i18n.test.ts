@@ -106,6 +106,8 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.status.step.blocked": "受阻",
   "commandCenter.status.step.skipped": "已跳过",
   "commandCenter.status.step.cancelled": "已取消",
+  // v0.10.2 需求15 批次01：步骤的新状态「已暂缓」。
+  "commandCenter.status.step.paused": "已暂缓",
   // 审批档 / 请求种类
   "commandCenter.tier.fullAuto": "全托管",
   "commandCenter.tier.smartReview": "智能审核",

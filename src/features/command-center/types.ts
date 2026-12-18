@@ -33,7 +33,9 @@ export type StepStatus =
   | "interrupted"
   | "blocked"
   | "skipped"
-  | "cancelled";
+  | "cancelled"
+  /** 已暂缓（v0.10.2 需求15）：轮到它也不开跑，依赖它的步骤照常等；「…」里取消暂缓后回到排队中。 */
+  | "paused";
 
 /** 步骤上「需要人留意」的标记。 */
 export type Attention = "none" | "stuck" | "blocked" | "failed" | "manual_review";
@@ -126,6 +128,10 @@ export interface CommandCenterTask {
   plan_summary: string | null;
   /** 方案出来直接开始执行、不等人确认（v0.10.0 公司实测反馈轮第 1 条；按任务记）。分步指定的任务不认这一项。 */
   auto_run: boolean;
+  /** 当前是第几版方案（v0.10.2 需求15）；还没有方案时 0。换执行者、选模型不单独算一版。 */
+  plan_revision: number;
+  /** 最近一次「主会话交的调整方案没成功」（v0.10.2 需求15）；之后有方案成功落地时后端清空。 */
+  last_plan_issue: { text: string; at: number } | null;
   created_at: number;
   updated_at: number;
   finished_at: number | null;
@@ -150,6 +156,38 @@ export interface ProgressSnippet {
   at: number;
   kind: "tool_start" | "tool_end" | "text";
   text: string;
+}
+
+/**
+ * 停下的说明（v0.10.2 需求15 前后端约定）：步骤停下来等人时引擎写的一句给人看的话 + 建议。
+ * 批次01 只进字段集；步骤卡上「为什么停 / 建议」的显示属批次02。
+ */
+export type StopNoteBy = "user" | "lead" | "system";
+
+export type StopKind =
+  | "user_interrupt"
+  | "user_skip"
+  | "user_stop"
+  | "system_abort"
+  | "restart"
+  | "turn_error"
+  | "not_started"
+  | "deps_blocked"
+  | "executor_blocked"
+  | "review_rework_exhausted"
+  | "awaiting_answer"
+  | "stuck"
+  | "lead_escalated"
+  | "auto_gave_up";
+
+export interface StopNote {
+  kind: StopKind;
+  /** 一句给用户看的话，中文，不写内部术语。 */
+  text: string;
+  /** 建议；没有就是 null（界面显示默认的那一个按钮）。 */
+  suggestion: string | null;
+  by: StopNoteBy;
+  at: number;
 }
 
 /** 一个模型：服务商 + 模型名。 */
@@ -196,6 +234,12 @@ export interface CommandCenterStep {
   updated_at: number;
   /** 这一步实际用的模型（公司实测反馈轮第 7 条；后端查询时算出来）：会话里锁定的优先，否则是任务上定格的；都没有 → null。 */
   executor_model: ModelRef | null;
+  /** 这一步指定的服务商（v0.10.2 需求15；只对内置智能体的步骤有意义）；null = 照任务规则。 */
+  provider: string | null;
+  /** 这一步指定的模型（v0.10.2 需求15）；null = 照任务规则。 */
+  model: string | null;
+  /** 当前没解决的「停下的说明」（v0.10.2 需求15）；没有 → null。 */
+  stop_note: StopNote | null;
 }
 
 /** 时间线上的一条记录；`text` 是直接给用户看的一句话。 */
@@ -397,4 +441,52 @@ export interface CreateTaskInput {
   autoRun: boolean;
   /** 执行者方式（v0.10.1 需求4）：统一（缺省）/ 分步指定。 */
   executorMode: ExecutorMode;
+}
+
+// ── 方案修订记录（v0.10.2 需求15 批次01）───────────────────────────────
+//
+// 方案是任务名下的记录：每改一次记一版（谁、什么时候、为什么、改了什么、当时的完整方案）。
+// 摘要走 `command_center_plan_revisions`，某一版的完整方案走 `command_center_plan_revision_plan`（只读）。
+// 这两个新返回结构按契约是 camelCase（Rust 侧 `#[serde(rename_all = "camelCase")]`），
+// 与 Task / Step 那些原有的 snake_case 字段不同。
+
+/** 方案是因哪种改动记的这一版。 */
+export type PlanRevisionSource =
+  | "initial"
+  | "lead_replan"
+  | "batch"
+  | "append"
+  | "insert"
+  | "edit"
+  | "move"
+  | "remove"
+  | "upgrade";
+
+/** 谁改的这一版方案。 */
+export type PlanRevisionActor = "lead" | "user" | "system";
+
+/** 一版方案的摘要（旧前新后）。 */
+export interface PlanRevisionSummary {
+  /** 第几版，从 1 起。 */
+  revision: number;
+  createdAt: number;
+  source: PlanRevisionSource;
+  actor: PlanRevisionActor;
+  /** 你或主智能体说的调整要求；初次出方案没有 → null。 */
+  reason: string | null;
+  /** 一句话：「新增 1 步」「改了步骤 6 的内容」。 */
+  summary: string;
+}
+
+/** 某一版完整方案里的一步（只读）。 */
+export interface PlanStep {
+  id: string;
+  position: number;
+  title: string;
+  instruction: string;
+  project: string;
+  dependsOn: string[];
+  agentId?: string | null;
+  provider?: string | null;
+  model?: string | null;
 }

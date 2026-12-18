@@ -21,6 +21,8 @@ import type {
   LeadInfo,
   LeadSessionInfo,
   LeadWorkspace,
+  PlanRevisionSummary,
+  PlanStep,
   StepInfo,
   StepToolCalls,
   TaskDetail,
@@ -193,9 +195,19 @@ export function skipCommandCenterStep(stepId: string): Promise<void> {
 /**
  * 改某一步的执行者（v0.10.1 需求4「按步骤指定执行智能体」）。只对分步指定的任务、只对还没开始的步骤
  * 生效；`agentId` 为 null = 改回任务的默认执行者。返回改完的步骤。
+ * v0.10.2 需求15：同时定这一步的模型（只对内置智能体）；`model` 不给、或给了里面是 null = 跟任务规则。
  */
-export function setCommandCenterStepAgent(stepId: string, agentId: string | null): Promise<CommandCenterStep> {
-  return invokeCommand<CommandCenterStep>("command_center_set_step_agent", { stepId, agentId });
+export function setCommandCenterStepAgent(
+  stepId: string,
+  agentId: string | null,
+  model?: { provider: string | null; model: string | null },
+): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_set_step_agent", {
+    stepId,
+    agentId,
+    provider: model?.provider ?? null,
+    model: model?.model ?? null,
+  });
 }
 
 /**
@@ -204,6 +216,121 @@ export function setCommandCenterStepAgent(stepId: string, agentId: string | null
  */
 export function retryCommandCenterPlan(taskId: string): Promise<CommandCenterTask> {
   return invokeCommand<CommandCenterTask>("command_center_retry_plan", { taskId });
+}
+
+// ── 直接调整方案（v0.10.2 需求15 批次01）───────────────────────────────
+//
+// 小调整不经过主智能体：人在界面上改（追加 / 插入 / 编辑 / 挪动 / 删除），点下去就完成。
+// 每个写命令后端在一个事务里校验（任务没结束、不在分派中、依赖存在且不成环），出错时 reject
+// 一句给用户看的话。执行者与模型两栏只对内置智能体的步骤有意义；不给 = 照任务规则。
+
+/** 新一步的内容（追加 / 插入共用一份形状）。 */
+export interface StepContentInput {
+  title: string;
+  instruction: string;
+  project: string;
+  /** 不给 = 用任务的默认执行者。 */
+  agentId?: string | null;
+  provider?: string | null;
+  model?: string | null;
+}
+
+/** 在最后追加一步（`afterStepIds` 不给 = 依赖当前所有「后面没有别的步骤依赖它」的步骤）。 */
+export function appendCommandCenterStep(
+  taskId: string,
+  input: StepContentInput,
+  afterStepIds?: string[],
+): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_append_step", {
+    taskId,
+    title: input.title,
+    instruction: input.instruction,
+    project: input.project,
+    agentId: input.agentId ?? null,
+    provider: input.provider ?? null,
+    model: input.model ?? null,
+    afterStepIds,
+  });
+}
+
+/** 在某一步后面插入一步（和别的步骤并行）。 */
+export function insertCommandCenterStep(
+  taskId: string,
+  afterStepId: string,
+  input: StepContentInput,
+): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_insert_step", {
+    taskId,
+    afterStepId,
+    title: input.title,
+    instruction: input.instruction,
+    project: input.project,
+    agentId: input.agentId ?? null,
+    provider: input.provider ?? null,
+    model: input.model ?? null,
+  });
+}
+
+/** 改一步的入参：没给（undefined）的字段不改；`agentId` 给 null = 改回任务默认执行者；`provider` / `model` 给 null = 清掉。 */
+export interface UpdateStepInput {
+  title?: string;
+  instruction?: string;
+  project?: string;
+  agentId?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  /** 依赖的步骤 id（全部完成后本步骤才会开始）；不给 = 不改。 */
+  dependsOn?: string[];
+}
+
+/** 改一步还没开跑的内容（标题 / 本步内容 / 项目 / 执行者与模型 / 依赖）。 */
+export function updateCommandCenterStep(stepId: string, input: UpdateStepInput): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_update_step", {
+    stepId,
+    title: input.title,
+    instruction: input.instruction,
+    project: input.project,
+    agentId: input.agentId,
+    provider: input.provider,
+    model: input.model,
+    dependsOn: input.dependsOn,
+  });
+}
+
+/** 上移 / 下移 / 挪到某一步后面。 */
+export function moveCommandCenterStep(
+  stepId: string,
+  direction: "up" | "down" | "to",
+  targetStepId?: string,
+): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_move_step", { stepId, direction, targetStepId });
+}
+
+/** 删一步；原来依赖它的步骤改成依赖「它自己的依赖」。 */
+export function removeCommandCenterStep(stepId: string): Promise<void> {
+  return invokeCommand<void>("command_center_remove_step", { stepId });
+}
+
+/** 暂缓一步（只对排队中 / 就绪）。 */
+export function holdCommandCenterStep(stepId: string): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_hold_step", { stepId });
+}
+
+/** 取消暂缓，回到排队中。 */
+export function releaseCommandCenterStep(stepId: string): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_release_step", { stepId });
+}
+
+// ── 方案修订记录（v0.10.2 需求15 批次01，只读）────────────────────────
+
+/** 这个任务的历次方案（摘要，旧前新后）。 */
+export function fetchCommandCenterPlanRevisions(taskId: string): Promise<PlanRevisionSummary[]> {
+  return invokeCommand<PlanRevisionSummary[]>("command_center_plan_revisions", { taskId });
+}
+
+/** 某一版的完整方案（只读）。 */
+export function fetchCommandCenterPlanRevisionPlan(taskId: string, revision: number): Promise<PlanStep[]> {
+  return invokeCommand<PlanStep[]>("command_center_plan_revision_plan", { taskId, revision });
 }
 
 // ── 执行者请求 ────────────────────────────────────────────────────────

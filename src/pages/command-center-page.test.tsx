@@ -50,6 +50,7 @@ const STEP_STATUS_ZH: Record<StepStatus, string> = {
   blocked: "受阻",
   skipped: "已跳过",
   cancelled: "已取消",
+  paused: "已暂缓",
 };
 
 const TASK_STATUS_ZH: Record<TaskStatus, string> = {

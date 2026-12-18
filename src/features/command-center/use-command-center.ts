@@ -21,6 +21,7 @@ import {
   addCommandCenterBatch,
   answerCommandCenterRequest,
   advanceCommandCenterStep,
+  appendCommandCenterStep,
   archiveCommandCenterTasks,
   cancelCommandCenterTask,
   createCommandCenterTask,
@@ -31,9 +32,14 @@ import {
   getCommandCenterLeadTaskForSession,
   getCommandCenterTask,
   getCommandCenterStepForSession,
+  holdCommandCenterStep,
+  insertCommandCenterStep,
   startCommandCenterTaskFromConversation,
   interruptCommandCenterStep,
   listCommandCenterTasks,
+  moveCommandCenterStep,
+  releaseCommandCenterStep,
+  removeCommandCenterStep,
   replanCommandCenterTask,
   retryCommandCenterPlan,
   retryCommandCenterStep,
@@ -41,6 +47,7 @@ import {
   setCommandCenterTier,
   skipCommandCenterStep,
   startCommandCenterTask,
+  updateCommandCenterStep,
 } from "./api";
 import { groupTasks, projectLabelOf } from "./labels";
 import { useCommandCenterEvents } from "./use-command-center-events";
@@ -56,6 +63,7 @@ import type {
   TaskListItem,
   Tier,
 } from "./types";
+import type { StepContentInput, UpdateStepInput } from "./api";
 
 export interface UseCommandCenterStateOptions {
   /** 打开时就选中的任务（从别处带任务 id 跳转过来）。 */
@@ -142,6 +150,26 @@ export interface CommandCenterState {
    * 步骤生效；`agentId` 为 null = 改回任务的默认执行者。失败时抛出后端给的那句话。
    */
   setStepAgent(stepId: string, agentId: string | null): Promise<void>;
+  /**
+   * 直接调整方案（v0.10.2 需求15 批次01）：在最后追加一步（`afterStepIds` 不给 = 接在最后）。
+   * 不经过主智能体，点下去就完成；失败时抛出后端给的那句话。
+   */
+  appendStep(taskId: string, input: StepContentInput, afterStepIds?: string[]): Promise<void>;
+  /** 直接调整：在某一步后面插入一步（和别的步骤并行）。 */
+  insertStep(taskId: string, afterStepId: string, input: StepContentInput): Promise<void>;
+  /**
+   * 直接调整：改一步还没开跑的内容。没给的字段不改；`agentId` 给 null = 改回任务默认执行者；
+   * `provider` / `model` 给 null = 清掉。
+   */
+  updateStep(stepId: string, input: UpdateStepInput): Promise<void>;
+  /** 直接调整：上移 / 下移 / 挪到某一步后面。 */
+  moveStep(stepId: string, direction: "up" | "down" | "to", targetStepId?: string): Promise<void>;
+  /** 直接调整：删一步（原来依赖它的步骤改成依赖「它自己的依赖」）。 */
+  removeStep(stepId: string): Promise<void>;
+  /** 暂缓一步（只对排队中 / 就绪；v0.10.2 需求15）。 */
+  holdStep(stepId: string): Promise<void>;
+  /** 取消暂缓，回到排队中。 */
+  releaseStep(stepId: string): Promise<void>;
   /**
    * 「没拿到方案」之后重试（v0.10.1 需求4）：还没有方案的任务重新请分派者出方案。和重新分派一样
    * 等到方案出来才返回，失败时抛出后端给的那句话。
@@ -506,6 +534,48 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     },
     [afterChange],
   );
+  // 直接调整（v0.10.2 需求15 批次01）：都只认步骤 / 任务 id，改完按「全部可能变了」重查——步骤、编号、
+  // 时间线、方案修订都跟着变。
+  const appendStep = useCallback(
+    async (taskId: string, input: StepContentInput, afterStepIds?: string[]) => {
+      await appendCommandCenterStep(taskId, input, afterStepIds);
+      await afterChange(null);
+    },
+    [afterChange],
+  );
+  const insertStep = useCallback(
+    async (taskId: string, afterStepId: string, input: StepContentInput) => {
+      await insertCommandCenterStep(taskId, afterStepId, input);
+      await afterChange(null);
+    },
+    [afterChange],
+  );
+  const updateStep = useCallback(
+    async (stepId: string, input: UpdateStepInput) => {
+      await updateCommandCenterStep(stepId, input);
+      await afterChange(null);
+    },
+    [afterChange],
+  );
+  const moveStep = useCallback(
+    async (stepId: string, direction: "up" | "down" | "to", targetStepId?: string) => {
+      await moveCommandCenterStep(stepId, direction, targetStepId);
+      await afterChange(null);
+    },
+    [afterChange],
+  );
+  const removeStep = useCallback(async (stepId: string) => {
+    await removeCommandCenterStep(stepId);
+    await afterChange(null);
+  }, [afterChange]);
+  const holdStep = useCallback(async (stepId: string) => {
+    await holdCommandCenterStep(stepId);
+    await afterChange(null);
+  }, [afterChange]);
+  const releaseStep = useCallback(async (stepId: string) => {
+    await releaseCommandCenterStep(stepId);
+    await afterChange(null);
+  }, [afterChange]);
   const retryPlan = useCallback(async (taskId: string) => {
     await retryCommandCenterPlan(taskId);
     await afterChange(taskId);
@@ -557,6 +627,13 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     retryStep,
     skipStep,
     setStepAgent,
+    appendStep,
+    insertStep,
+    updateStep,
+    moveStep,
+    removeStep,
+    holdStep,
+    releaseStep,
     retryPlan,
     answerRequest,
     refresh,

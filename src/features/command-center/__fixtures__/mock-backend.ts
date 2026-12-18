@@ -9,10 +9,13 @@ import type { ModelPickerOption } from "@/features/chat-core/use-model-picker";
 import type {
   CommandCenterAgent,
   CommandCenterProject,
+  CommandCenterStep,
   CommandCenterTask,
   CreateTaskInput,
   DispatcherTurn,
   LeadInfo,
+  PlanRevisionSummary,
+  PlanStep,
   StepInfo,
   StepToolCalls,
   TaskDetail,
@@ -21,6 +24,7 @@ import type {
   LeadSessionInfo,
   LeadWorkspace,
 } from "../types";
+import type { StepContentInput, UpdateStepInput } from "../api";
 import { clearCreateTaskDraft } from "../create-task-draft";
 import { makeTask, sampleAgents, sampleModelOptions, sampleProjects } from "./test-data";
 
@@ -65,6 +69,18 @@ export interface BackendData {
   deleteTask?: (taskId: string) => void;
   /** 归档 / 取消归档一批之后做什么（v0.10.1 需求11）。默认：把清单里这几条的 `archived` 改成给的那个值。 */
   archiveTasks?: (taskIds: string[], archived: boolean) => void;
+  /** 直接调整方案（v0.10.2 需求15 批次01）：各命令之后做什么（默认一律成功、返回 null——用例多经 argsOf 断言入参）。 */
+  appendStep?: (taskId: string, input: StepContentInput, afterStepIds?: string[]) => CommandCenterStep | null;
+  insertStep?: (taskId: string, afterStepId: string, input: StepContentInput) => CommandCenterStep | null;
+  updateStep?: (stepId: string, input: UpdateStepInput) => CommandCenterStep | null;
+  moveStep?: (stepId: string, direction: "up" | "down" | "to", targetStepId?: string) => CommandCenterStep | null;
+  removeStep?: (stepId: string) => void;
+  holdStep?: (stepId: string) => CommandCenterStep | null;
+  releaseStep?: (stepId: string) => CommandCenterStep | null;
+  /** 按任务 id 的历次方案摘要（旧前新后）；默认空清单。 */
+  planRevisions?: Record<string, PlanRevisionSummary[] | (() => PlanRevisionSummary[])>;
+  /** 某一版的完整方案（只读）；默认空清单。 */
+  planRevisionPlan?: (taskId: string, revision: number) => PlanStep[];
 }
 
 export type InvokeArgs = Record<string, unknown> | undefined;
@@ -164,6 +180,28 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
         if (found && typeof found !== "function") found.task.tier = args.tier as Tier;
         return null;
       }
+      // 直接调整方案（v0.10.2 需求15 批次01）：默认成功（返回 null）；用例要改状态时给回调。
+      case "command_center_append_step":
+        return data.appendStep?.(String(args.taskId), args as unknown as StepContentInput, args.afterStepIds as string[] | undefined) ?? null;
+      case "command_center_insert_step":
+        return data.insertStep?.(String(args.taskId), String(args.afterStepId), args as unknown as StepContentInput) ?? null;
+      case "command_center_update_step":
+        return data.updateStep?.(String(args.stepId), args as unknown as UpdateStepInput) ?? null;
+      case "command_center_move_step":
+        return data.moveStep?.(String(args.stepId), args.direction as "up" | "down" | "to", args.targetStepId as string | undefined) ?? null;
+      case "command_center_remove_step":
+        data.removeStep?.(String(args.stepId));
+        return null;
+      case "command_center_hold_step":
+        return data.holdStep?.(String(args.stepId)) ?? null;
+      case "command_center_release_step":
+        return data.releaseStep?.(String(args.stepId)) ?? null;
+      case "command_center_plan_revisions": {
+        const own = data.planRevisions?.[String(args.taskId)];
+        return typeof own === "function" ? own() : (own ?? []);
+      }
+      case "command_center_plan_revision_plan":
+        return data.planRevisionPlan?.(String(args.taskId), Number(args.revision)) ?? [];
       case "command_center_create_task":
         return data.createTask
           ? data.createTask(args as unknown as CreateTaskInput)
