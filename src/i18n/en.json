@@ -2664,8 +2664,6 @@
       "notReady": "Still getting the agents and models ready for starting a task. Try again in a moment.",
       "executionSettings": "Execution settings",
       "executionSettingsHint": "How this task runs: executor mode, executor, and whether it starts right after the plan",
-      "summaryPerStep": "per step",
-      "summaryAutoRun": "auto-run",
       "scopeAny": "Any project",
       "scopeCount": "{{count}} selected",
       "scopeLine": "Project scope: {{summary}}",

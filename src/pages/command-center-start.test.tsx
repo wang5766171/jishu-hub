@@ -909,14 +909,48 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
     expect(screen.getByRole("checkbox", { name: "方案出来后直接开始执行" })).not.toBeChecked();
   });
 
-  it("EX-G2 选「分步指定执行者」：按钮上写「执行设置 · 分步」，「直接开始执行」勾不了，发起时下发的就是分步", async () => {
+  it("B01-按钮恒显示 没动过 / 选了分步 / 勾了直接执行 / 手动关掉直接执行：按钮上的字都是「执行设置」，不带后缀也不带记号", async () => {
+    backend();
+    renderPage({ agents: ["jishu-self", "claude_code"] });
+    await ready();
+    const chipEl = () => document.querySelector("[data-command-center-start] [data-execution-settings-chip]") as HTMLElement;
+    const labelOf = () => (chipEl().querySelector("[data-execution-settings-label]") as HTMLElement).textContent ?? "";
+    const ariaOf = () => chipEl().getAttribute("aria-label") ?? "";
+    const classOf = () => chipEl().className;
+    // 没动过
+    const baseClass = classOf();
+    expect(labelOf()).toBe("执行设置");
+    expect(ariaOf()).toBe("执行设置");
+    // 选了分步
+    fireEvent.click(chipEl());
+    const mode = await screen.findByRole("radiogroup", { name: "执行者方式" });
+    fireEvent.click(within(mode).getByRole("radio", { name: "分步指定执行者" }));
+    expect(labelOf()).toBe("执行设置");
+    expect(ariaOf()).toBe("执行设置");
+    // 切回统一执行者，勾「直接开始执行」再手动关掉（以前勾上带记号、关掉不带，例外也一起消失）
+    fireEvent.click(within(mode).getByRole("radio", { name: "统一执行者" }));
+    const auto = screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
+    fireEvent.click(auto);
+    expect(auto.checked).toBe(true);
+    expect(labelOf()).toBe("执行设置");
+    expect(ariaOf()).toBe("执行设置");
+    fireEvent.click(auto);
+    expect(auto.checked).toBe(false);
+    expect(labelOf()).toBe("执行设置");
+    expect(ariaOf()).toBe("执行设置");
+    // 记号也没有：四种情形下按钮的样式一个样（以前动过会换更亮的字色）
+    expect(classOf()).toBe(baseClass);
+    await settle();
+  });
+
+  it("EX-G2 选「分步指定执行者」：按钮恒写「执行设置」，「直接开始执行」勾不了，发起时下发的就是分步", async () => {
     backend();
     renderPage({ agents: ["jishu-self"] });
     await ready();
     fireEvent.click(execChip()!);
     const mode = await screen.findByRole("radiogroup", { name: "执行者方式" });
     fireEvent.click(within(mode).getByRole("radio", { name: "分步指定执行者" }));
-    expect(execChip()!.textContent).toBe("执行设置 · 分步");
+    expect(execChip()!.textContent).toBe("执行设置");
     const auto = screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
     expect(auto.disabled).toBe(true);
     expect(document.querySelector("[data-start-auto-run-off]")).not.toBeNull();
@@ -926,7 +960,7 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
     await settle();
   });
 
-  it("EX-G3 换执行者、勾「直接开始执行」：按钮上带着改过的项，发起时都下发", async () => {
+  it("EX-G3 换执行者、勾「直接开始执行」：按钮恒写「执行设置」，发起时都下发", async () => {
     backend();
     renderPage({ agents: ["jishu-self", "claude_code"] });
     await ready();
@@ -934,7 +968,7 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
     fireEvent.click(pickerTrigger("executor", "agent"));
     fireEvent.click(await screen.findByRole("option", { name: "Claude Code" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }));
-    expect(execChip()!.textContent).toBe("执行设置 · 直接执行");
+    expect(execChip()!.textContent).toBe("执行设置");
     await typeAndSend("给登录页加验证码");
     await waitFor(() => expect(startArgs()).toHaveLength(1));
     expect(startArgs()[0]).toEqual({ ...DEFAULTS, executorAgentId: "claude_code", autoRun: true });
@@ -995,13 +1029,13 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
       fireEvent.click(within(list).getByRole("option", { name: "beta" }));
       expect(scopeLabel().trim()).toBe("Project scope: 2 selected");
       expect(scopeLabel()).not.toContain("\uFF1A");
-      // 「执行设置」按钮：无障碍名就是它显示的字（改过以后也一致）
+      // 「执行设置」按钮：无障碍名就是它显示的字（恒为 Execution settings，不带后缀）
       const visible = () => execChip()!.querySelector("[data-execution-settings-label]")?.textContent ?? "";
       expect(execChip()!.getAttribute("aria-label")).toBe(visible());
       fireEvent.click(execChip()!);
       const mode = await screen.findByRole("radiogroup");
       fireEvent.click(within(mode).getAllByRole("radio")[1]);
-      expect(visible()).toContain("per step");
+      expect(visible()).toBe("Execution settings");
       expect(execChip()!.getAttribute("aria-label")).toBe(visible());
       await settle();
     } finally {
