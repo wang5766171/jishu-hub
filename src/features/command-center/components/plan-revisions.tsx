@@ -26,6 +26,7 @@ const REVISION_WHO_KEY: Record<PlanRevisionSource, string> = {
   move: "commandCenter.planCard.revision.who.move",
   remove: "commandCenter.planCard.revision.who.remove",
   upgrade: "commandCenter.planCard.revision.who.upgrade",
+  skip: "commandCenter.planCard.revision.who.skip",
 };
 
 const ACTOR_KEY: Record<PlanRevisionActor, string> = {

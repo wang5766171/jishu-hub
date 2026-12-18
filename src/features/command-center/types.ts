@@ -178,7 +178,9 @@ export type StopKind =
   | "awaiting_answer"
   | "stuck"
   | "lead_escalated"
-  | "auto_gave_up";
+  | "auto_gave_up"
+  /** 已暂缓（v0.10.2 需求15 批次02）：暂缓那一下写的说明。 */
+  | "paused";
 
 export interface StopNote {
   kind: StopKind;
@@ -450,7 +452,7 @@ export interface CreateTaskInput {
 // 这两个新返回结构按契约是 camelCase（Rust 侧 `#[serde(rename_all = "camelCase")]`），
 // 与 Task / Step 那些原有的 snake_case 字段不同。
 
-/** 方案是因哪种改动记的这一版。 */
+/** 方案是因哪种改动记的这一版。`skip` = 主会话或用户跳过一步也记一版（批次02 补的取值）。 */
 export type PlanRevisionSource =
   | "initial"
   | "lead_replan"
@@ -460,7 +462,8 @@ export type PlanRevisionSource =
   | "edit"
   | "move"
   | "remove"
-  | "upgrade";
+  | "upgrade"
+  | "skip";
 
 /** 谁改的这一版方案。 */
 export type PlanRevisionActor = "lead" | "user" | "system";
@@ -507,4 +510,16 @@ export interface ExecutionSettingsSnapshot {
   dispatcherAgentId: string | null;
   dispatcherProvider: string | null;
   dispatcherModel: string | null;
+}
+
+/** 主会话忙不忙（v0.10.2 需求15 批次02，只读）：引擎问着的那一轮还活着时，
+ * 人在主会话里发的话会排队。前端暂不调用，封装按契约先备着（命令清单的锚定里有它）。 */
+export interface LeadBusy {
+  busy: boolean;
+  /** 那一轮是什么（`DispatcherTurn` 的 kind：dispatch / replan / review / decide / relay / batch / handle）。 */
+  kind: string | null;
+  /** 引擎已经等到超时、不再等了（那一轮还在跑）。 */
+  timedOut: boolean;
+  /** 排队等送的话的句数。 */
+  queuedMessages: number;
 }

@@ -19,6 +19,7 @@ import type {
   CommandCenterTask,
   CreateTaskInput,
   ExecutionSettingsSnapshot,
+  LeadBusy,
   LeadInfo,
   LeadSessionInfo,
   LeadWorkspace,
@@ -343,6 +344,12 @@ export function fetchCommandCenterExecutionSettings(
     "command_center_execution_settings",
     { taskId },
   );
+}
+
+/** 这个任务的主会话忙不忙（v0.10.2 需求15 批次02，只读）：引擎问着的那一轮还活着时，
+ * 人在主会话里发的话会排队。前端暂不调用，封装按契约先备着（命令清单的锚定里有它）。 */
+export function fetchCommandCenterLeadBusy(taskId: string): Promise<LeadBusy> {
+  return invokeCommand<LeadBusy>("command_center_lead_busy", { taskId });
 }
 
 // ── 执行者请求 ────────────────────────────────────────────────────────

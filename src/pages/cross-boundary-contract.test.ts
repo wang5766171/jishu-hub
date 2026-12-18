@@ -427,12 +427,16 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_cancel_task",
       "command_center_create_task",
       "command_center_delete_task",
+      // v0.10.2 需求15 批次02：执行设置的「开启时 / 现在」两份（只读面板用）。
+      "command_center_execution_settings",
       "command_center_get_task",
       // v0.10.2 需求15 批次01（「已暂缓」两命令按批次02 的契约一并登记，前端已按同一份契约调用）。
       "command_center_hold_step",
       // v0.10.2 需求15 批次01：在某一步后面插入一步（和别的步骤并行）。
       "command_center_insert_step",
       "command_center_interrupt_step",
+      // v0.10.2 需求15 批次02：主会话忙不忙（只读；前端暂不调用，封装按契约备着）。
+      "command_center_lead_busy",
       // v0.10.0 公司实测反馈轮装包后第二轮：右栏「会话」页签用常规会话页看分派者的会话。
       "command_center_lead_session",
       // v0.10.0 需求2 装包后第九轮反馈：会话页「任务」面板认得出任务的主会话（先问属于哪一步，不是再问这里）。

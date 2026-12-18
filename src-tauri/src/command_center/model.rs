@@ -1104,7 +1104,9 @@ impl DispatcherTurn {
 /// 主会话（分派者的会话）此刻忙不忙（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的
 /// 那一轮活着时，人在主会话里说的话会排队——前端用这个只读状态显示「正在出方案 / 调整方案，
 /// 你的话已排队」（`commands::command_center` 的 `command_center_lead_busy`）。
+/// 字段名按前后端约定是 camelCase（`timedOut` / `queuedMessages`，见 contract）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct LeadBusy {
     /// 引擎问着的那一轮还活着（这时人在主会话里发话 / 引导会排队）。
     pub busy: bool,

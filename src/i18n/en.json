@@ -2897,7 +2897,8 @@
           "edit": "edited by {{actor}}",
           "move": "moved by {{actor}}",
           "remove": "removed by {{actor}}",
-          "upgrade": "renumbered by {{actor}}"
+          "upgrade": "renumbered by {{actor}}",
+          "skip": "step skipped by {{actor}}"
         },
         "planEmpty": "No steps were read for this revision"
       }

@@ -2886,7 +2886,8 @@
           "edit": "{{actor}}改的",
           "move": "{{actor}}挪动的",
           "remove": "{{actor}}删除的",
-          "upgrade": "{{actor}}重排的"
+          "upgrade": "{{actor}}重排的",
+          "skip": "{{actor}}跳过的"
         },
         "planEmpty": "这一版没有读到步骤"
       }
