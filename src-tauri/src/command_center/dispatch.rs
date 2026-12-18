@@ -409,7 +409,7 @@ impl CommandCenterService {
             let id = allocate_step_id(&task.id, &p.id, &mut used, 1);
             real.insert(p.id.clone(), id);
         }
-        let steps = steps_from_plan(
+        let mut steps = steps_from_plan(
             &task.id,
             plan,
             &|plan_id: &str| real.get(plan_id).cloned().unwrap_or_default(),
@@ -417,6 +417,8 @@ impl CommandCenterService {
             1,
             now,
         );
+        // 落库前把编号排成连续的 1 … N（02 第 5 条）：初次方案本来就是，过一遍是立规矩。
+        let moved = super::plan_build::renumber(&mut steps);
         let mut next = task;
         if let Some(title) = doc.and_then(|doc| doc.title.as_deref()) {
             let title = title.trim().to_string();
@@ -454,7 +456,7 @@ impl CommandCenterService {
         let from = from.to_vec();
         // 比较后再写（D1）：任务此刻还在 `from` 里的状态才落地；被取消 / 删除的，方案作废。
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events, &from))
+            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events, &moved, &from))
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();

@@ -708,13 +708,16 @@ fn merge_only_redoes_finished_steps_marked_redo() {
         (Some(B), Some("native-2"))
     );
     // s3（还没开始）按普通改写走，不算重做；s4（执行中）原样保留。
-    assert_eq!(merged.insert.len(), 1, "只有 s3 被改写");
-    assert_eq!(merged.insert[0].status, StepStatus::Queued);
+    // v0.10.2 需求15（02 第 4 条第 6 点）：改写是原地更新——没有新插入的行，旧行也不删。
+    assert_eq!(merged.insert.len(), 0, "没有新增的步骤");
+    assert_eq!(merged.update.len(), 1, "只有 s3 被原地改写");
+    assert_eq!(merged.update[0].id, "t1-s3", "行还是这一行");
+    assert_eq!(merged.update[0].status, StepStatus::Queued);
     assert!(
         !merged
             .delete
             .iter()
-            .any(|id| id == "t1-s1" || id == "t1-s2"),
-        "重做的旧行不删，整行覆盖"
+            .any(|id| id == "t1-s1" || id == "t1-s2" || id == "t1-s3"),
+        "改写与重做的旧行不删"
     );
 }

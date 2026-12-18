@@ -425,8 +425,8 @@ impl Store {
     }
 
     /// 方案落地的一次性落盘（新任务与重新分派共用）：删掉被替换 / 移除的、写入
-    /// 新的、覆盖要改的旧行（例如标为跳过）、写任务行（状态由调用方算好）、
-    /// 追加时间线。
+    /// 新的、覆盖要改的旧行（例如标为跳过）、只改编号的行（v0.10.2 需求15 的重排）、
+    /// 写任务行（状态由调用方算好）、追加时间线。
     ///
     /// 「比较后再写」（D1）：只有任务**此刻**还在 `from` 列出的状态里才落地——
     /// 状态检查与写入在同一个事务里，不能先改状态再落地。引擎问出来的方案落地时
@@ -441,6 +441,7 @@ impl Store {
         delete: &[String],
         update: &[Step],
         events: &[NewEvent],
+        reposition: &[(String, u32)],
         from: &[TaskStatus],
     ) -> Result<Option<Vec<TaskEvent>>, String> {
         let conn = self.connect()?;
@@ -448,7 +449,7 @@ impl Store {
         if !task_in_state(&tx, &task.id, from)? {
             return Ok(None);
         }
-        let written = write_plan_rows(&tx, task, insert, delete, update, events)?;
+        let written = write_plan_rows(&tx, task, insert, delete, update, events, reposition)?;
         tx.commit().map_err(db_err)?;
         Ok(Some(written))
     }
@@ -795,7 +796,8 @@ pub(super) fn set_plan_confirmed(
 }
 
 /// 方案落地的事务里真正写库的那一段（[`Store::apply_plan`] 和改写方案的 [`Store::apply_replan`] 共用）：
-/// 删掉被替换 / 移除的、写入新的、覆盖要改的旧行、写任务行、追加时间线。返回写下的时间线。
+/// 删掉被替换 / 移除的、写入新的、覆盖要改的旧行、只改编号的行（v0.10.2 需求15 的重排——只是编号
+/// 变了的行不整行覆盖，别的列不碰）、写任务行、追加时间线。返回写下的时间线。
 ///
 /// 「方案确认过没有」跟着落地结果一起写：落地后任务停在「方案待确认」，这个方案就还没人确认——人之前确认过
 /// 旧方案不算数；落到别的状态（勾了自动执行直接开跑，或者调整后的方案里没有还没开始的步骤）就不用再确认。
@@ -806,6 +808,7 @@ pub(super) fn write_plan_rows(
     delete: &[String],
     update: &[Step],
     events: &[NewEvent],
+    reposition: &[(String, u32)],
 ) -> Result<Vec<TaskEvent>, String> {
     for id in delete {
         conn.execute("DELETE FROM steps WHERE id = ?1", params![id])
@@ -816,6 +819,13 @@ pub(super) fn write_plan_rows(
     }
     for step in update {
         update_step_row(conn, step, None)?;
+    }
+    for (id, position) in reposition {
+        conn.execute(
+            "UPDATE steps SET position = ?2 WHERE id = ?1",
+            params![id, i64::from(*position)],
+        )
+        .map_err(db_err)?;
     }
     update_task_row(conn, task)?;
     set_plan_confirmed(conn, &task.id, task.status != TaskStatus::Confirming)?;

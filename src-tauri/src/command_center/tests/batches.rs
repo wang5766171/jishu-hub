@@ -771,8 +771,9 @@ async fn replanning_only_touches_the_latest_batch() {
     assert_eq!(after.len(), 3, "检查被删、写文档新增");
     assert_eq!(after[0], first, "第 1 批的步骤一个字段都没变");
     let doc = after.iter().find(|s| s.title == "写文档").unwrap();
-    // 被改写的排队步骤（合并文件）与新增的（写文档）都接在原有最大序号之后——既有行为。
-    assert_eq!((doc.batch_no, doc.position), (2, 5), "序号接在全部步骤之后");
+    // 没改的步骤行不动（v0.10.2 需求15：按内容比，合并文件原样保留、编号不变）；被删的
+    // 「检查结果」空出一位，新增的（写文档）补上，全表连续 1 … N。
+    assert_eq!((doc.batch_no, doc.position), (2, 3), "编号连续");
     assert_eq!(doc.id, format!("{}-b2-s3", task.id));
     assert!(!h.has_event("新方案不再包含这些步骤"), "没有步骤被标跳过");
 }

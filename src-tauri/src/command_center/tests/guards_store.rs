@@ -60,6 +60,7 @@ fn nothing_but_insert_can_create_a_task_row() {
                 &[],
                 &[],
                 &[event.clone()],
+                &[],
                 &[TaskStatus::Dispatching]
             )
             .unwrap(),
@@ -118,6 +119,7 @@ fn plan_landing_is_a_compare_and_set_on_dispatching() {
                     &[],
                     &[],
                     &[event(id)],
+                    &[],
                     &[TaskStatus::Dispatching]
                 )
                 .unwrap(),
@@ -142,6 +144,7 @@ fn plan_landing_is_a_compare_and_set_on_dispatching() {
             &[],
             &[],
             &[event("dispatching")],
+            &[],
             &[TaskStatus::Dispatching],
         )
         .unwrap()
@@ -180,6 +183,7 @@ fn plan_landing_from_a_pending_conversation_task_is_also_compare_and_set() {
             &[],
             &[],
             &[event("pending")],
+            &[],
             &[TaskStatus::Pending],
         )
         .unwrap()
@@ -201,6 +205,7 @@ fn plan_landing_from_a_pending_conversation_task_is_also_compare_and_set() {
                 &[],
                 &[],
                 &[event("cancelled")],
+                &[],
                 &[TaskStatus::Pending],
             )
             .unwrap(),
@@ -223,6 +228,7 @@ fn plan_landing_from_a_pending_conversation_task_is_also_compare_and_set() {
                 &[],
                 &[],
                 &[event("pending")],
+                &[],
                 &[TaskStatus::Pending],
             )
             .unwrap(),

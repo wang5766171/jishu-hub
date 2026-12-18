@@ -469,7 +469,7 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
     assert_eq!(h.step(&task.id, "写测试").agent_id.as_deref(), Some(OTHER));
     let events = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT);
     assert_eq!(events.len(), 2);
-    // 序号按这一步此刻的写（改写过的步骤在方案里重新排到后面，这是合并方案的既有规矩）。
+    // 序号按这一步此刻的写（v0.10.2 需求15：改写是原地更新，编号不动）。
     assert_eq!(
         events[1].text,
         format!(

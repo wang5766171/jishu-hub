@@ -121,6 +121,7 @@ impl Store {
             &landing.delete,
             &landing.overwritten,
             &landing.events,
+            &landing.reposition,
         )?;
         tx.commit().map_err(db_err)?;
         Ok(Some((landing, written)))

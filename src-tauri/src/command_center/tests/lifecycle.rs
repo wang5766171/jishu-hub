@@ -880,10 +880,11 @@ async fn replan_keeps_running_and_completed_replaces_queued_drops_omitted() {
     let review = get("代码评审");
     assert_eq!(review.status, StepStatus::Queued);
     assert_eq!(review.depends_on, vec![by_title("写文档").id]);
-    assert_eq!(review.position, 5, "新步骤排在留下的旧步骤后面");
+    // 部署被删、评审补上空位：编号连续（v0.10.2 需求15 的重排）。
+    assert_eq!(review.position, 4);
     assert_eq!(
         h.task(&task.id).plan_summary.as_deref(),
-        Some("1. 写接口；2. 写测试；3. 写文档；5. 代码评审")
+        Some("1. 写接口；2. 写测试；3. 写文档；4. 代码评审")
     );
     assert!(h.has_event("方案已调整：新增 1 步，改写 0 步，移除 1 个尚未开始的旧步骤"));
     assert!(h.launcher.aborts().is_empty(), "留下的步骤不受影响");
@@ -904,6 +905,84 @@ async fn replan_keeps_running_and_completed_replaces_queued_drops_omitted() {
 
 fn kinds(turns: &[DispatcherTurn]) -> Vec<&str> {
     turns.iter().map(|t| t.kind.as_str()).collect()
+}
+
+/// v0.10.2 需求15（02 第 4 条第 6 点、第 5 条）：重出方案按内容比——没改的步骤行不动（id、编号、
+/// 执行者都在），改了的原地更新（还是这一行），不再有的删掉；编号重排成连续的 1 … N，删掉一位
+/// 后面的补上空位。分步指定的任务（能点执行者）验证点过的执行者不丢。
+#[tokio::test]
+async fn replan_keeps_unchanged_rows_in_place_and_renumbers_contiguously() {
+    let h = Harness::new();
+    // 分步指定 + 不勾自动执行：方案落地停在「方案待确认」，步骤都还是排队中。
+    let mut req = request(Tier::FullAuto);
+    req.executor_mode = ExecutorMode::PerStep;
+    req.auto_run = false;
+    let task = h.create_with(req).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &[]),
+            ("s4", "部署", PROJECT_B, &["s3"]),
+        ]),
+    )
+    .await;
+    // 你给第 3 步点过执行者：重出方案不能丢。
+    let s3 = h.step(&task.id, "写文档");
+    h.svc
+        .set_step_agent(&s3.id, Some("other-agent"))
+        .await
+        .unwrap();
+    let before = h.steps(&task.id);
+    let old = |title: &str| before.iter().find(|s| s.title == title).cloned().unwrap();
+
+    // 新方案：s1 原样；s2 改了内容；s3 原样（新方案没写执行者，沿用点过的）；s4 不要了；s5 新增。
+    let replan = spawn_replan(&h, &task.id, "测试只改内容，部署不要，加一步评审");
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(
+        2,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "接口测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &[]),
+            ("s5", "代码评审", PROJECT_A, &["s3"]),
+        ]),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+
+    let after = h.steps(&task.id);
+    assert_eq!(after.len(), 4, "部署被删、评审新增");
+    let get = |title: &str| after.iter().find(|s| s.title == title).cloned().unwrap();
+    // 没改的行一个字段都没动：id、编号、点过的执行者、更新时刻。
+    assert_eq!(get("写接口"), old("写接口"), "s1 原样：行不动");
+    let doc = get("写文档");
+    assert_eq!(doc.id, old("写文档").id, "s3 原样：行不动");
+    assert_eq!(doc.position, 3);
+    assert_eq!(
+        doc.agent_id.as_deref(),
+        Some("other-agent"),
+        "点过的执行者不丢"
+    );
+    assert_eq!(doc.updated_at, old("写文档").updated_at, "没改的行不重写");
+    // 改了内容的：还是原来那一行（id 不变），原地更新，编号不动。
+    let test = get("接口测试");
+    assert_eq!(test.id, old("写测试").id, "被改写的步骤还是原来那一行");
+    assert_eq!(test.title, "接口测试");
+    assert_eq!(test.position, 2);
+    // 删掉 s4 之后编号连续：新增的评审补在第 4 位。
+    let review = get("代码评审");
+    assert_eq!(review.position, 4);
+    assert_eq!(
+        after.iter().map(|s| s.position).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4],
+        "编号连续 1 … N"
+    );
+    assert_eq!(
+        h.task(&task.id).plan_summary.as_deref(),
+        Some("1. 写接口；2. 接口测试；3. 写文档；4. 代码评审")
+    );
 }
 
 #[tokio::test]
@@ -947,15 +1026,13 @@ async fn replan_rewrites_queued_steps_and_skips_omitted_running_ones() {
         .iter()
         .find(|s| s.title == "接口测试")
         .expect("改写后的步骤");
-    assert_ne!(rewritten.id, old("写测试").id, "被改写的步骤换了新行");
+    // v0.10.2 需求15（02 第 4 条第 6 点）：改了的原地更新——还是原来那一行（id、编号都在），
+    // 不再删掉重插。
+    assert_eq!(rewritten.id, old("写测试").id, "被改写的步骤还是原来那一行");
     assert_eq!(rewritten.status, StepStatus::Queued);
     assert_eq!(rewritten.project_path, PROJECT_B);
     assert_eq!(rewritten.depends_on, vec![kept.id.clone()]);
-    assert_eq!(rewritten.position, 4, "新步骤排在留下的旧步骤后面");
-    assert!(
-        after.iter().all(|s| s.id != old("写测试").id),
-        "旧的未开始步骤被替换"
-    );
+    assert_eq!(rewritten.position, 2, "编号不动");
     let skipped = after
         .iter()
         .find(|s| s.id == old("写文档").id)
@@ -964,7 +1041,7 @@ async fn replan_rewrites_queued_steps_and_skips_omitted_running_ones() {
     assert_eq!(skipped.attention, Attention::None);
     assert_eq!(
         h.task(&task.id).plan_summary.as_deref(),
-        Some("1. 写接口；3. 写文档；4. 接口测试")
+        Some("1. 写接口；2. 接口测试；3. 写文档")
     );
     assert!(h.has_event("方案已调整：新增 0 步，改写 1 步，不再保留 1 步"));
     assert!(h.has_event("新方案不再包含这些步骤，已标记为跳过：3. 写文档"));

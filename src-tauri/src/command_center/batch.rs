@@ -143,7 +143,7 @@ impl CommandCenterService {
             real.insert(p.id.clone(), id);
         }
         let first_position = existing.iter().map(|s| s.position).max().unwrap_or(0) + 1;
-        let steps = steps_from_plan(
+        let mut steps = steps_from_plan(
             &task.id,
             plan,
             &|plan_id: &str| real.get(plan_id).cloned().unwrap_or_default(),
@@ -151,6 +151,20 @@ impl CommandCenterService {
             batch_no,
             now,
         );
+        // 落库前把**整个任务**的步骤排成连续的 1 … N（02 第 5 条）：前面的批次本来就连续，
+        // 这一过是立规矩；万一存量有跳号，也在这里一并压齐（只动编号那一列，不整行覆盖）。
+        let mut combined: Vec<Step> = existing.to_vec();
+        combined.extend(steps.iter().cloned());
+        let moved = super::plan_build::renumber(&mut combined);
+        let position_of: HashMap<&str, u32> = combined
+            .iter()
+            .map(|s| (s.id.as_str(), s.position))
+            .collect();
+        for step in &mut steps {
+            if let Some(position) = position_of.get(step.id.as_str()) {
+                step.position = *position;
+            }
+        }
         let mut next = task;
         next.plan_summary = Some(plan_summary(&steps));
         // 分步指定的任务一律先过确认门（`runs_automatically`）：新一批的步骤也要逐步选执行者（决策清单 E30）。
@@ -188,6 +202,7 @@ impl CommandCenterService {
                     &[],
                     &[],
                     &events,
+                    &moved,
                     &[TaskStatus::Dispatching],
                 )
             })

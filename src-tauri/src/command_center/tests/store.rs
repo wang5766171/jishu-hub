@@ -732,6 +732,7 @@ fn batch_and_plan_writes_are_atomic_units() {
                 None,
                 now(),
             )],
+            &[],
             &[TaskStatus::Dispatching],
         )
         .unwrap()
