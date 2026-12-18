@@ -34,7 +34,7 @@
     "reload": "Reload interface",
     "fatalWhat": "The interface hit an unexpected error, and this page replaced the window.",
     "fatalWhy": "Most likely a defect in this version. Agents keep running in the background; reloading usually brings the interface back.",
-    "fatalHow": "If this page comes back after reloading, expand the technical details below and post them to the project's issues (Gitee\u00a0/\u00a0GitHub).",
+    "fatalHow": "If this page comes back after reloading, expand the technical details below and post them to the project's issues (Gitee / GitHub).",
     "fatalDetails": "Technical details (for troubleshooting)",
     "how": "Click “Retry” — that usually brings it back. If not, reload the interface. If this page comes back after reloading, expand the technical details and post them to the project's issues."
   },
@@ -66,8 +66,11 @@
     "restore": "Restore",
     "pinWindow": "Always on top",
     "unpinWindow": "Stop always on top",
-    "devWindow": "DEV build window"
-
+    "devWindow": "DEV build window",
+    "closeOthers": "Close other tabs",
+    "closeRight": "Close tabs to the right",
+    "topTab": "Pin tab to front",
+    "untopTab": "Unpin tab"
   },
   "manage": {
     "back": "Back to workspace",

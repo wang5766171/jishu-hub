@@ -108,6 +108,7 @@ import { ChatSidebar } from "./chat-sidebar";
 import { sessionListArgs } from "./session-list-args";
 import { useSessionSelection, type ReloadSessionMessages } from "./use-session-selection";
 import { useRememberedNavigation } from "./use-remembered-navigation";
+import { LEAVE_NEW } from "@/components/titlebar/use-project-tabs";
 import { useChatScroll } from "./use-chat-scroll";
 // v0.10.1 需求6：跨智能体会话共享——在原会话上切换智能体；别家智能体做过的那几段折叠成组、
 // 切换说明卡、标题一个都在这一层里算（见 features/session-handoff）。没有切换过的会话不受影响。
@@ -760,9 +761,11 @@ export function ChatPage({
   // Clear session state when project changes
   useEffect(() => {
     // 离开上报（补充1）：旧项目 + 清理前仍在看的会话。
+    // 需求11：停在新对话页也记下来（LEAVE_NEW 哨兵）——以前记 null 记录被删，
+    // 切回落点漂到 lastSession 旧会话，新对话的半句话看不见。
     const leavingEnc = prevProjectEncodedRef.current;
     if (leavingEnc && leavingEnc !== projectId) {
-      onProjectLeaveSession?.(leavingEnc, selectedSessionRef.current);
+      onProjectLeaveSession?.(leavingEnc, selectedSessionRef.current ?? LEAVE_NEW);
     }
     prevProjectEncodedRef.current = projectId;
     setSelectedSession(null);
@@ -774,6 +777,15 @@ export function ChatPage({
     // 空闲缓存」是切换必重读 JSONL 的主因）；内存由 set 侧上限保护。
     newSessionStreamIdsRef.current.clear();
     clearImageCache();
+    // 需求11：卸载（切管理页/指挥台，ChatPage 整棵拔掉）也上报离开位置——
+    // 回来时经 returnToChat 恢复。项目切换路径的卸载上报与上面 body 重复，
+    // 值相同、写入幂等，无害。
+    return () => {
+      const unmountEnc = prevProjectEncodedRef.current;
+      if (unmountEnc) {
+        onProjectLeaveSession?.(unmountEnc, selectedSessionRef.current ?? LEAVE_NEW);
+      }
+    };
   }, [projectId, onProjectLeaveSession]);
 
   useEffect(() => {

@@ -4,6 +4,7 @@ import { Pin, X } from "lucide-react";
 import type { Project } from "@/types";
 import { cn } from "@/lib/utils";
 import { projectDisplayName } from "@/lib/project-display-name";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import type { ProjectTabsState, TabLight } from "./use-project-tabs";
 import { canCloseCurrentTab } from "./use-project-tabs";
 
@@ -38,6 +39,12 @@ export interface ProjectTabsProps {
   onSwitchToProject: (project: Project, sessionId: string | null, agentId: string | null) => void;
   /** 关闭当前项目标签（回管理页，复用既有切换流程）。 */
   onCloseCurrentProject: () => void;
+  /** 需求11 右键菜单：关闭这个标签（当前标签走完整关闭链，非当前=取消固定）。 */
+  onCloseTab?: (project: Project) => void;
+  /** 需求11 右键菜单：关闭其他标签（保留被右键的这个；当前项目被关时壳层决定落点）。 */
+  onCloseOthers?: (project: Project) => void;
+  /** 需求11 右键菜单：关闭右侧标签（渲染序里它右边的全关）。 */
+  onCloseRight?: (project: Project) => void;
   /** v0.9.8 需求15-F4：管理页占用内容区时当前项目标签降级弱化样式——
    * 白底高亮只属于「正在查看该项目」态（首跑 P2：高亮与内容不一致）。 */
   inactive?: boolean;
@@ -117,6 +124,9 @@ export function ProjectTabs({
   tabs,
   onSwitchToProject,
   onCloseCurrentProject,
+  onCloseTab,
+  onCloseOthers,
+  onCloseRight,
   inactive = false,
 }: ProjectTabsProps) {
   const { t } = useTranslation();
@@ -125,15 +135,15 @@ export function ProjectTabs({
   const currentRef = useRef<HTMLDivElement | null>(null);
   const [edges, setEdges] = useState<TabStripEdges>(NO_EDGES);
 
-  // ── 显示序（补充③）：pins 顺序为准（当前项目在其中按其固定位置渲染，
-  // 未固定过的当前项目排末尾）——切换项目时标签位置不跳动。 ──
+  // ── 显示序（补充③）：置顶的在前（需求11，后置顶的更靠前），其余按 pins 原序
+  //（当前项目在其中按其固定位置渲染，未固定过的当前项目排末尾）——切换项目时标签位置不跳动。 ──
   const orderedEntries: {
     enc: string;
     project: Project | null;
     isCurrent: boolean;
     light?: TabLight;
     last?: { sessionId: string; agentId: string };
-  }[] = tabs.pins.map(enc => {
+  }[] = tabs.tabOrder.map(enc => {
     const isCurrent = enc === currentProject?.encoded_name;
     return {
       enc,
@@ -148,7 +158,7 @@ export function ProjectTabs({
     return projectDisplayName(proj, projectMetas?.[proj.encoded_name], t);
   };
 
-  if (currentProject && !tabs.pins.includes(currentProject.encoded_name)) {
+  if (currentProject && !tabs.tabOrder.includes(currentProject.encoded_name)) {
     orderedEntries.push({ enc: currentProject.encoded_name, project: currentProject, isCurrent: true });
   }
   const visible = orderedEntries.filter(e => e.project);
@@ -214,6 +224,54 @@ export function ProjectTabs({
 
   if (visible.length === 0) return null;
 
+  /** 需求11：单个标签的右键菜单（关闭/关闭其他/关闭右侧/置顶标签）。
+   * 置灰：关了以后一个标签都不剩（当前标签同 canCloseCurrent 口径）；
+   * 只剩自己一个（关闭其他）；右边没有别的标签（关闭右侧）。 */
+  const renderTabMenu = (enc: string, project: Project, isCurrent: boolean, at: number) => {
+    const canCloseThis = isCurrent ? canCloseCurrent : true;
+    const canCloseOthers = visible.length > 1;
+    const canCloseRight = at < visible.length - 1;
+    const toppedHere = tabs.topped.includes(enc);
+    const topIt = () => {
+      // 当前标签可能还未固定（不在 pins）：置顶先补固定（置顶 ⊆ pins 的不变式）
+      if (!tabs.pins.includes(enc)) tabs.pinProject(enc);
+      tabs.topProject(enc);
+    };
+    return (
+      <ContextMenuContent>
+        <ContextMenuItem
+          data-tab-menu-close
+          disabled={!canCloseThis}
+          onClick={() => (isCurrent ? onCloseCurrentProject() : onCloseTab?.(project))}
+        >
+          <X className="h-3.5 w-3.5 mr-2" />
+          {t("titlebar.closeTab", "关闭标签")}
+        </ContextMenuItem>
+        <ContextMenuItem
+          data-tab-menu-close-others
+          disabled={!canCloseOthers}
+          onClick={() => onCloseOthers?.(project)}
+        >
+          {t("titlebar.closeOthers", "关闭其他标签")}
+        </ContextMenuItem>
+        <ContextMenuItem
+          data-tab-menu-close-right
+          disabled={!canCloseRight}
+          onClick={() => onCloseRight?.(project)}
+        >
+          {t("titlebar.closeRight", "关闭右侧标签")}
+        </ContextMenuItem>
+        <ContextMenuItem
+          data-tab-menu-top
+          onClick={toppedHere ? () => tabs.untopProject(enc) : topIt}
+        >
+          <Pin className={cn("h-3.5 w-3.5 mr-2", toppedHere && "fill-current")} />
+          {toppedHere ? t("titlebar.untopTab", "取消置顶") : t("titlebar.topTab", "置顶标签")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    );
+  };
+
   const overflowKind =
     edges.left && edges.right ? "both" : edges.left ? "left" : edges.right ? "right" : undefined;
 
@@ -240,12 +298,13 @@ export function ProjectTabs({
         onWheel={onWheel}
         className="relative flex h-full min-w-0 items-end gap-0.5 overflow-x-auto pr-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {visible.map(({ enc, project, isCurrent, light, last }) =>
+        {visible.map(({ enc, project, isCurrent, light, last }, at) =>
           isCurrent ? (
             // ── 当前项目标签（带关闭操作；不可拖拽——不在 pins 序中） ──
+            <ContextMenu key={enc}>
+              <ContextMenuTrigger asChild>
             <div
               ref={currentRef}
-              key={enc}
               data-project-tab=""
               data-light={light}
               className={cn(
@@ -292,11 +351,15 @@ export function ProjectTabs({
                 <span data-tab-close-placeholder="" className="h-4.5 w-4.5 shrink-0" />
               )}
             </div>
+              </ContextMenuTrigger>
+              {renderTabMenu(enc, project!, true, at)}
+            </ContextMenu>
           ) : (
             // ── 固定标签（可拖拽重排；状态灯；hover 解除固定） ──
+            <ContextMenu key={enc}>
+              <ContextMenuTrigger asChild>
             <div
-              key={enc}
-              draggable
+              draggable={!tabs.topped.includes(enc)}
               data-project-tab=""
               data-light={light}
               onDragStart={e => {
@@ -308,7 +371,7 @@ export function ProjectTabs({
               onDragOver={e => e.preventDefault()}
               onDrop={e => {
                 e.preventDefault();
-                if (dragEnc.current && dragEnc.current !== enc) {
+                if (dragEnc.current && dragEnc.current !== enc && !tabs.topped.includes(enc)) {
                   tabs.reorderPins(dragEnc.current, enc);
                 }
                 dragEnc.current = null;
@@ -359,6 +422,9 @@ export function ProjectTabs({
                 <X className="h-3 w-3" />
               </button>
             </div>
+              </ContextMenuTrigger>
+              {renderTabMenu(enc, project!, false, at)}
+            </ContextMenu>
           ),
         )}
         {/* 无当前项目（管理页）但存在固定标签时的视觉锚 */}

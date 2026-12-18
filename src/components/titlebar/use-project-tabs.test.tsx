@@ -23,7 +23,7 @@ vi.mock("@/features/session-kernel/session-unread", () => ({
   clearUnread: vi.fn(),
 }));
 
-import { useProjectTabs, waitingProjects } from "./use-project-tabs";
+import { LEAVE_NEW, useProjectTabs, waitingProjects } from "./use-project-tabs";
 
 interface ActiveRow {
   session_id: string;
@@ -178,5 +178,81 @@ describe("forgetLastSession：记着的会话已经不在了（点项目标签�
     act(() => result.current.forgetLastSession("s-gone"));
     expect(result.current.lastSession).toEqual({ "enc-c": keep });
     expect(stored()).toEqual({ "enc-c": keep });
+  });
+});
+
+describe("需求11：leaveSession 的新对话哨兵（甲：回到离开时正看的会话）", () => {
+  it("停在新对话页离开记下 LEAVE_NEW，不再删除记录", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.noteLeaveSession("enc-a", null)); // 旧语义：清记录
+    expect(result.current.leaveSession["enc-a"]).toBeUndefined();
+    act(() => result.current.noteLeaveSession("enc-a", LEAVE_NEW));
+    expect(result.current.leaveSession["enc-a"]).toBe(LEAVE_NEW);
+  });
+
+  it("看的是真实会话：照旧记会话号", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.noteLeaveSession("enc-a", "s-1"));
+    expect(result.current.leaveSession["enc-a"]).toBe("s-1");
+  });
+
+  it("null 仍是清除语义（切到真实会话离开不残留旧哨兵）", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.noteLeaveSession("enc-a", LEAVE_NEW));
+    act(() => result.current.noteLeaveSession("enc-a", null));
+    expect(result.current.leaveSession["enc-a"]).toBeUndefined();
+  });
+});
+
+describe("需求11：置顶标签（头插，跨重启记住）", () => {
+  const stored = () => JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") ?? "[]");
+
+  it("置顶：头插到置顶序最前（后置顶的更靠前），localStorage 持久化", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.topProject("enc-a"));
+    act(() => result.current.topProject("enc-b"));
+    expect(result.current.topped).toEqual(["enc-b", "enc-a"]);
+    expect(stored()).toEqual(["enc-b", "enc-a"]);
+  });
+
+  it("重复置顶同一个：序不变", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.topProject("enc-a"));
+    act(() => result.current.topProject("enc-b"));
+    act(() => result.current.topProject("enc-b"));
+    expect(result.current.topped).toEqual(["enc-b", "enc-a"]);
+  });
+
+  it("取消置顶：从置顶序移除；别的置顶不动", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.topProject("enc-a"));
+    act(() => result.current.topProject("enc-b"));
+    act(() => result.current.untopProject("enc-b"));
+    expect(result.current.topped).toEqual(["enc-a"]);
+    expect(stored()).toEqual(["enc-a"]);
+  });
+
+  it("跨重启记住：新 hook 实例从 localStorage 读回置顶序", () => {
+    localStorage.setItem("jishu-titlebar-topped-projects", JSON.stringify(["enc-b", "enc-a"]));
+    const { result } = renderHook(() => useProjectTabs());
+    expect(result.current.topped).toEqual(["enc-b", "enc-a"]);
+  });
+
+  it("解除固定（关标签）：置顶一并解除，不留下幽灵置顶", () => {
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.pinProject("enc-a"));
+    act(() => result.current.topProject("enc-a"));
+    expect(result.current.topped).toEqual(["enc-a"]);
+    act(() => result.current.unpinProject("enc-a"));
+    expect(result.current.topped).toEqual([]);
+    expect(stored()).toEqual([]);
+  });
+
+  it("渲染序经 tabOrder 出去：置顶在前，普通固定跟随", () => {
+    localStorage.setItem("jishu-titlebar-pinned-projects", JSON.stringify(["enc-a", "enc-b", "enc-c"]));
+    const { result } = renderHook(() => useProjectTabs());
+    act(() => result.current.topProject("enc-c"));
+    expect(result.current.topped).toEqual(["enc-c"]);
+    expect(result.current.tabOrder).toEqual(["enc-c", "enc-a", "enc-b"]);
   });
 });

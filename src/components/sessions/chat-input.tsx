@@ -416,6 +416,23 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   // 草稿改成了后端读取（异步）：切会话时缓存里还没有就读到以后再填。用户在
   // 草稿到达前已经开始打字的话，旧草稿不能盖掉他打的字。
   const typedSinceSessionSwitchRef = useRef(false);
+  // 需求11（串字根因）：项目切换时输入框必须跟新项目的草稿键对齐。以前切到
+  // 「落新对话页」的项目时 sessionId 前后都是 null、下面的 [sessionId] effect 不重跑，
+  // [initialDraft] effect 又被 typedSince 闸门挡住——上一项目的字留在框里，接着打就
+  // 写进新项目的 new 键（串字），切回原项目框里还是串字内容、原文找不回。
+  // 这里在项目变更（historyScope 即 projectId）时把闸门复位，且声明必须在
+  // [initialDraft] effect 之前：同一提交内先复位后填，新项目草稿（常为空）一到就换上。
+  // 用户切换后已打下的新字仍受 onChange 置回的闸门保护，不被后到的草稿盖掉（语义不变）。
+  const draftScopeRef = useRef(historyScope);
+  useEffect(() => {
+    if (draftScopeRef.current !== historyScope) {
+      draftScopeRef.current = historyScope;
+      typedSinceSessionSwitchRef.current = false;
+      // 按新项目草稿键的当前快照重设输入框：initialDraft 值可能没变（两边的 new 键都是空），
+      // [initialDraft] effect 不会触发——必须由这里直接换上，否则上一项目的字留在框里（串字）。
+      setMessage(initialDraftRef.current ?? "");
+    }
+  }, [historyScope]);
   useEffect(() => {
     setHistoryPos(null);
     // 新对话的第一句发出去以后，会话号才从「还没有」换成真实会话号：这是同一个对话接着往下，不是切到别的对话。

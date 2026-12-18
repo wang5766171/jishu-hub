@@ -26,6 +26,12 @@ import type { Project } from "@/types";
 
 const PINS_KEY = "jishu-titlebar-pinned-projects";
 const LAST_KEY = "jishu-titlebar-last-session";
+/** 需求11：置顶标签序（头插——后置顶的更靠前，2026-12-17 用户原话）。跨重启记住
+ * （localStorage，与 pins 同样的 UI 偏好态）。置顶 ⊆ pins：解除固定时一并从置顶序里去掉。 */
+const TOPPED_KEY = "jishu-titlebar-topped-projects";
+/** 需求11（甲：回到离开时正看的会话）：离开时停在新对话页的哨兵——真实会话号是
+ * UUID/pending-*，不会撞。以前离开新对话记 null、记录被删，切回落点漂到 lastSession 旧会话。 */
+export const LEAVE_NEW = "new";
 
 export type TabLight = "running" | "done" | "failed" | "waiting";
 
@@ -99,6 +105,47 @@ export function canCloseCurrentTab(
   return tabToLandOn(pins, current, isOpen) !== null;
 }
 
+/**
+ * 需求11：置顶感知的标签渲染序——置顶的在最前（按置顶序，后置顶的更靠前），
+ * 其余按 pins 原序；当前项目不在其中时排末尾（现行语义：位置不跳动）。
+ * 置顶里可能留着已不在 pins 的条目（解除固定时已同步去掉，这里不重复设防）。
+ */
+export function tabOrderWithTops(
+  pins: readonly string[],
+  topped: readonly string[],
+  current: string | null,
+): string[] {
+  const topSet = new Set(topped);
+  const ordered = [...topped.filter(enc => pins.includes(enc)), ...pins.filter(enc => !topSet.has(enc))];
+  if (current && !ordered.includes(current)) ordered.push(current);
+  return ordered;
+}
+
+/**
+ * 需求11（确认36）：关闭其他/关闭右侧把当前标签也关掉时，落到「左边那个标签」——
+ * 在幸存标签里找渲染序在当前标签左边的最后一个；没有左邻取右邻，再没有取幸存里的
+ * 唯一一个；一个幸存的都没有时返回 null（不该发生：关闭其他至少保留被右键的那个）。
+ */
+export function landingAmongSurvivors(
+  ordered: readonly string[],
+  current: string,
+  survivors: readonly string[],
+): string | null {
+  if (survivors.includes(current)) return current;
+  const curAt = ordered.indexOf(current);
+  const left = survivors.filter(enc => {
+    const at = ordered.indexOf(enc);
+    return at >= 0 && curAt >= 0 && at < curAt;
+  });
+  if (left.length) return left[left.length - 1];
+  const right = survivors.filter(enc => {
+    const at = ordered.indexOf(enc);
+    return at >= 0 && curAt >= 0 && at > curAt;
+  });
+  if (right.length) return right[0];
+  return survivors[0] ?? null;
+}
+
 interface LastSessionInfo {
   sessionId: string;
   agentId: string;
@@ -106,6 +153,10 @@ interface LastSessionInfo {
 
 export interface ProjectTabsState {
   pins: string[];
+  /** 需求11：置顶标签序（最前 = 最新置顶）。渲染序见 tabOrder。 */
+  topped: string[];
+  /** 需求11：置顶感知的渲染序（tabOrderWithTops 的结果，含当前项目补尾）。 */
+  tabOrder: string[];
   /** 项目 → 状态灯（内存态：running 随轮询实时，done/failed 由回合结束信号
    * 驱动；重启后无活跃即中性——历史结果不跨重启追忆）。 */
   lights: Record<string, TabLight>;
@@ -113,10 +164,16 @@ export interface ProjectTabsState {
   /** 需求9 补充1：项目 → 离开时正在看的会话（内存态，不持久——跨重启回落
    * lastSession 合理）。与 lastSession（最近**活跃**会话，轮询驱动，另承担
    * 状态灯/未读映射）语义分离：切回标签应回到「我离开时的会话」而非
-   * 「该项目最近活跃的会话」。 */
+   * 「该项目最近活跃的会话」。
+   * 需求11：值可以是 LEAVE_NEW（"new"）——离开时停在新对话页也记下来，
+   * 切回停在新对话页，不漂到 lastSession 旧会话。 */
   leaveSession: Record<string, string>;
   pinProject: (encoded: string) => void;
   unpinProject: (encoded: string) => void;
+  /** 需求11：置顶标签（头插到置顶序——后置顶的更靠前；跨重启记住）。 */
+  topProject: (encoded: string) => void;
+  /** 需求11：取消置顶（回普通固定，按 pins 原序排）。 */
+  untopProject: (encoded: string) => void;
   /** v0.9.6 补充③：拖拽重排固定标签顺序（持久化——标签位置固定不跳动）。 */
   reorderPins: (from: string, to: string) => void;
   /** 离开项目时调用（自动固定入口）。 */
@@ -150,6 +207,7 @@ const POLL_MS = 3000;
 
 export function useProjectTabs(): ProjectTabsState {
   const [pins, setPins] = useState<string[]>(() => readJson<string[]>(PINS_KEY, []));
+  const [topped, setTopped] = useState<string[]>(() => readJson<string[]>(TOPPED_KEY, []));
   const [lights, setLights] = useState<Record<string, TabLight>>({});
   const [lastSession, setLastSession] = useState<Record<string, LastSessionInfo>>(() =>
     readJson<Record<string, LastSessionInfo>>(LAST_KEY, {}));
@@ -177,7 +235,33 @@ export function useProjectTabs(): ProjectTabsState {
       localStorage.setItem(PINS_KEY, JSON.stringify(next));
       return next;
     });
+    // 需求11：关闭标签=取消固定，置顶也一并解除（置顶 ⊆ pins；留着的话重开
+    // 标签会突然出现在最前面，谁也没置顶过它）。
+    setTopped(prev => {
+      if (!prev.includes(encoded)) return prev;
+      const next = prev.filter(p => p !== encoded);
+      localStorage.setItem(TOPPED_KEY, JSON.stringify(next));
+      return next;
+    });
     // v0.9.6 补充⑨：解除固定不清未读（绿/红保留直到查看）。
+  }, []);
+
+  // 需求11：置顶/取消置顶——置顶序头插（后置顶的更靠前），跨重启持久。
+  const topProject = useCallback((encoded: string) => {
+    setTopped(prev => {
+      if (prev[0] === encoded) return prev;
+      const next = [encoded, ...prev.filter(p => p !== encoded)];
+      localStorage.setItem(TOPPED_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+  const untopProject = useCallback((encoded: string) => {
+    setTopped(prev => {
+      if (!prev.includes(encoded)) return prev;
+      const next = prev.filter(p => p !== encoded);
+      localStorage.setItem(TOPPED_KEY, JSON.stringify(next));
+      return next;
+    });
   }, []);
 
   const reorderPins = useCallback((from: string, to: string) => {
@@ -205,6 +289,8 @@ export function useProjectTabs(): ProjectTabsState {
   }, [pinProject]);
 
   // 需求9 补充1：离开会话记录（内存态 per-project；null 清除）。
+  // 需求11：停在新对话页离开也记下来（LEAVE_NEW 哨兵）——切回停在新对话页，
+  // 不漂到 lastSession 旧会话。null 语义保留给「清掉记录」（现存调用方）。
   const [leaveSession, setLeaveSession] = useState<Record<string, string>>({});
   const noteLeaveSession = useCallback((encoded: string, sessionId: string | null) => {
     setLeaveSession(prev => {
@@ -351,5 +437,7 @@ export function useProjectTabs(): ProjectTabsState {
   // v0.10.1 需求1 C-8：这个项目下有任何一条会话有事等用户回答 = 黄点，压过别的灯（回合正卡在用户这儿）。
   // 按项目下所有会话算，不只最近的那一条
   for (const encoded of waitingProjects(waiting, sessionProject)) mergedLights[encoded] = "waiting";
-  return { pins, lights: mergedLights, lastSession, leaveSession, pinProject, unpinProject, reorderPins, noteLeave, noteLeaveSession, clearLight, suppressPinOnce, forgetLastSession };
+  // 当前项目补尾在渲染层做（hook 不掌握当前项目；project-tabs 的 orderedEntries 已有该逻辑）
+  const tabOrder = tabOrderWithTops(pins, topped, null);
+  return { pins, topped, tabOrder, lights: mergedLights, lastSession, leaveSession, pinProject, unpinProject, topProject, untopProject, reorderPins, noteLeave, noteLeaveSession, clearLight, suppressPinOnce, forgetLastSession };
 }
