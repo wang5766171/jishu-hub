@@ -101,6 +101,7 @@ import { listArchiveCases, listArchiveModelCases } from "./blocks/list-archive.m
 import { panelPillsCases } from "./blocks/panel-pills-live.mjs";
 import { memoryProjectCases } from "./blocks/memory-project-live.mjs";
 import { messageActionCases } from "./blocks/message-actions-live.mjs";
+import { req11Cases } from "./blocks/req11-tabs-drafts.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
@@ -354,6 +355,11 @@ export const SUITES = {
     name: "记忆页添加项目记忆·真实路径",
     desc: "记忆与进化页「项目记忆」分区的真实路径。MP-1（要模型）：点「添加项目记忆」→ 选项目清单里点当前项目（直接落新建态）→ 保存 → 退回清单这个项目带着条数出现 → 同一个项目里新会话问暗号，智能体答得出（落盘原文里看得出这条记忆是注入块直接带的还是智能体自己读的，两种都算带上）；MP-2（不要模型）：入口在、选项目视图的行 = 后端项目清单全量（含还没有记忆的，行上写「还没有记忆」）、没有「新建」入口、取消回清单、从清单点进项目（原有路径）不自动落新建态。测试记忆与测试会话在 restore 里经界面删掉",
     cases: memoryProjectCases,
+  },
+  "req11-live": {
+    name: "切换项目时的体验·真实路径",
+    desc: "不要模型（只打字不发送）。TD-1 标签右键菜单四项与置顶顺序（后置顶的更靠前、落盘）；TD-2 关闭其他/关闭右侧（当前被关落到幸存者左邻，确认36；名单快照还原）；TD-3 切项目落点与草稿（已有会话/新对话哨兵各一格、串字消失按后端真值逐字比）；TD-4 切管理页/从指挥台回来（三路落点与草稿）；重启实例行后 TD-5 跨重启（置顶序+TD-4 留下的那笔已知草稿）。只用 e2e 测试项目，标签名单/置顶序/测试草稿用例内还原",
+    cases: req11Cases,
   },
   "message-actions-live": {
     name: "消息上的复制与改动清单行操作·真实路径",
