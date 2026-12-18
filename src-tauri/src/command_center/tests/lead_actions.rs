@@ -4,6 +4,8 @@
 //! 当场回执），第三方主会话在回复里写同样 JSON 的动作块（回合结束逐个执行）。落库走人直接
 //! 调整那一套（`step_edits.rs` 的守卫与函数），不另写一套校验。
 
+use std::sync::Arc;
+
 use super::support::*;
 use crate::command_center::lead_actions::LeadSchedulingAction;
 use crate::command_center::model::*;
@@ -567,4 +569,125 @@ async fn the_block_path_executes_scheduling_actions_at_turn_end() {
         "{}",
         h.texts().join(" | ")
     );
+}
+
+#[tokio::test]
+async fn look_shows_the_executors_recent_words_tool_calls_and_hanging_requests() {
+    let h = Harness::new();
+    let (task, _second) = task_with_two_steps(&h, Tier::FullAuto).await;
+    let first = h.step(&task.id, "干活");
+    // 执行者的会话解析成真实会话号（步骤行上才记着会话号）。
+    let key = h.step_key(&first).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "sess-exec-1".to_string(),
+        }],
+    );
+    h.tick_now().await;
+    let first = h.step(&task.id, "干活");
+    assert_eq!(first.session_id.as_deref(), Some("sess-exec-1"));
+    // 挂着一个提问（直接落一行未解决的请求，不走路由——路由会去问分派者）。
+    h.store
+        .insert_request(&RequestRecord {
+            id: "rq-1".into(),
+            task_id: task.id.clone(),
+            step_id: Some(first.id.clone()),
+            session_key: "pending-x".into(),
+            kind: REQUEST_KIND_INTERACTION.to_string(),
+            request_key: "rk-look".into(),
+            payload: serde_json::json!({"prompt": "用哪个数据库？"}),
+            state: "held".into(),
+            tier: Tier::SmartReview,
+            dispatcher_summary: None,
+            dispatcher_suggestion: None,
+            final_answer: None,
+            created_at: now(),
+            resolved_at: None,
+            risk: RISK_NORMAL.to_string(),
+            escalated_reason: None,
+            dispatcher_reason: None,
+        })
+        .unwrap();
+    // 执行者的会话（假的读取器：两段话 + 两个工具调用）。
+    let messages = vec![
+        crate::session::Message {
+            role: "assistant".into(),
+            content: vec![crate::session::ContentBlock::Text {
+                text: "我开始改登录页。".into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+        },
+        crate::session::Message {
+            role: "assistant".into(),
+            content: vec![
+                crate::session::ContentBlock::ToolUse {
+                    id: "t1".into(),
+                    name: "bash".into(),
+                    input: serde_json::json!({"command": "npm test"}),
+                    view: None,
+                },
+                crate::session::ContentBlock::Text {
+                    text: "测试跑过了，接着收尾。".into(),
+                    tool_ids: Vec::new(),
+                },
+            ],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+        },
+    ];
+    h.svc
+        .set_session_reader(Arc::new(move |_agent, _encoded, _session| {
+            Ok(messages.clone())
+        }));
+    open_lead_turn(&h).await;
+    let one = hand(&h, serde_json::json!({"type": "look", "step": 1}))
+        .await
+        .expect("看一步");
+    assert!(one.contains("【执行者最近说的】"), "{one}");
+    assert!(one.contains("我开始改登录页。"), "{one}");
+    assert!(one.contains("测试跑过了，接着收尾。"), "{one}");
+    assert!(one.contains("【最近的工具调用】"), "{one}");
+    assert!(one.contains("bash"), "{one}");
+    assert!(one.contains("npm test"), "{one}");
+    assert!(one.contains("【挂着的提问或审批】"), "{one}");
+    assert!(one.contains("用哪个数据库？"), "{one}");
+}
+
+#[tokio::test]
+async fn look_explains_when_the_session_cannot_be_read() {
+    let h = Harness::new();
+    let (task, _second) = task_with_two_steps(&h, Tier::FullAuto).await;
+    let first = h.step(&task.id, "干活");
+    let key = h.step_key(&first).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "sess-exec-2".to_string(),
+        }],
+    );
+    h.tick_now().await;
+    h.svc
+        .set_session_reader(Arc::new(|_agent, _encoded, _session| {
+            Err("会话文件不在了".to_string())
+        }));
+    open_lead_turn(&h).await;
+    let one = hand(&h, serde_json::json!({"type": "look", "step": 1}))
+        .await
+        .expect("读不到会话不报错，回执说明原因");
+    assert!(one.contains("会话文件不在了"), "{one}");
+    // 没有读取器（老版本接入层 / 测试没装）：也说一句，不报错。
+    let h2 = Harness::new();
+    let (_task2, _s2) = task_with_two_steps(&h2, Tier::FullAuto).await;
+    open_lead_turn(&h2).await;
+    let one = hand(&h2, serde_json::json!({"type": "look", "step": 1}))
+        .await
+        .expect("照样给得出别的部分");
+    assert!(one.contains("【这一步】"), "{one}");
 }

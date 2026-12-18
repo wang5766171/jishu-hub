@@ -263,6 +263,19 @@ pub(crate) fn setup(app: &AppHandle) {
             service.set_step_result_tool_probe(Arc::new(step_result_tool_probe(app.clone())));
             // 时间线里写到执行者时用显示名（v0.10.1 需求4 分步执行）：引擎不认识任何一家智能体，由这里告诉它。
             service.set_agent_label_probe(Arc::new(agent_label_probe(app.clone())));
+            // 「看一步」读执行者的会话（v0.10.2 需求15 批次02）：和界面上打开步骤会话同一条读法
+            // （产物查询那一条），引擎不自己碰智能体的会话文件。
+            {
+                let app_for_reader = app.clone();
+                service.set_session_reader(Arc::new(
+                    move |agent_id: &str, encoded: &str, session_id: &str| {
+                        let registry = registry_of(&app_for_reader)?;
+                        registry
+                            .require_agent(agent_id)?
+                            .get_session_messages(session_id, encoded)
+                    },
+                ));
+            }
             backfill_lead_marks_once(&service);
             crate::acp_runtime::set_event_gate(Some(command_center_gate(
                 service.clone(),

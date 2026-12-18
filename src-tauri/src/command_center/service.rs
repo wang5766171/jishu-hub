@@ -184,6 +184,14 @@ pub(super) struct LeadTurn {
     permit: tokio::sync::OwnedMutexGuard<()>,
 }
 
+/// 读一个会话的消息（接入层建服务之后交给引擎，[`CommandCenterService::set_session_reader`]）：
+/// （智能体号，按步骤项目路径换算的编码名，会话号）→ 这条会话的消息。`look`（看一步）用它读
+/// 执行者的会话——和界面上打开步骤会话同一条读法（`commands::command_center` 的产物查询是
+/// 现成范例）。引擎不自己碰智能体的会话文件。
+pub type SessionReader = std::sync::Arc<
+    dyn Fn(&str, &str, &str) -> Result<Vec<crate::session::Message>, String> + Send + Sync,
+>;
+
 /// 人在分派者会话里开始说话：发送入口要的两样东西。
 #[derive(Debug, Clone)]
 pub struct LeadTurnStarted {
@@ -458,6 +466,9 @@ pub struct CommandCenterService {
     /// 「这家智能体叫什么」——接入层建服务之后告诉引擎（[`Self::set_agent_label_probe`]，见 `step_agent.rs`）：
     /// 时间线里写到执行者时用显示名，不露内部代号；没告诉过 = 都叫不出名字。
     pub(super) agent_labels: Mutex<AgentLabelProbe>,
+    /// 「怎么读一个会话的消息」——接入层建服务之后告诉引擎（[`Self::set_session_reader`]）。
+    /// `look`（看一步）用它读执行者的会话；没告诉过 = 读不到，回执里说明原因。
+    session_reader: Mutex<Option<SessionReader>>,
     /// 事件门有新东西时叫醒巡检循环。
     wake: Notify,
     /// 分派者会话上一轮收场了：等上一轮收场的提问（`launcher.rs` 的 `await_dispatcher_idle`）靠它立刻继续。
@@ -529,6 +540,7 @@ impl CommandCenterService {
             lead_action_tool: Mutex::new(Arc::new(|_| false)),
             step_result_tool: Mutex::new(Arc::new(|_| false)),
             agent_labels: Mutex::new(Arc::new(|_| None)),
+            session_reader: Mutex::new(None),
             wake: Notify::new(),
             turn_settled: Notify::new(),
             jobs: Arc::new(AtomicUsize::new(0)),
@@ -579,6 +591,22 @@ impl CommandCenterService {
 
     /// 告诉引擎「哪家智能体当执行者时会带 `jishu_step_result` 工具」（接入层在服务建好之后调用）：
     /// `probe` 收智能体号、答带不带。引擎据此选跟执行者说的收尾方式（[`Self::step_report`]），
+    /// 把「怎么读一个会话的消息」交给引擎（见 [`SessionReader`]）。
+    pub fn set_session_reader(&self, reader: SessionReader) {
+        *self
+            .session_reader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(reader);
+    }
+
+    /// 现在装着的会话读取器（没装过 → `None`）。
+    pub(super) fn session_reader(&self) -> Option<SessionReader> {
+        self.session_reader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// 自己不按身份认任何一家智能体。
     pub fn set_step_result_tool_probe(&self, probe: StepResultToolProbe) {
         *self
