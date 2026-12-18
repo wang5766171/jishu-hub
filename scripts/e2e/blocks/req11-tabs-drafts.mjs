@@ -250,7 +250,8 @@ export const req11Cases = [
       await type(ctx, mark3);
       await switchTo(ctx, A);
       await app.sleep(900);
-      await expect(app.composer()).toHaveValue("");
+      // 框跟新键对齐：显示的是 A 自己的草稿（②留下的 mark2），B 的 mark3 不出现（串字消失）
+      await expect(app.composer()).toHaveValue(mark2);
       const headBleed = await app.sessionHeader();
       expect(headBleed).toBeNull();
       await type(ctx, mark4);
