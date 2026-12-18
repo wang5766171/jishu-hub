@@ -67,6 +67,7 @@
         "src/components/titlebar/use-project-tabs.ts::const raw = localStorage.getItem(key);",
         "src/components/titlebar/use-project-tabs.ts::localStorage.setItem(LAST_KEY, JSON.stringify(nextLast));",
         "src/components/titlebar/use-project-tabs.ts::localStorage.setItem(PINS_KEY, JSON.stringify(next));",
+        "src/components/titlebar/use-project-tabs.ts::localStorage.setItem(TOPPED_KEY, JSON.stringify(next));",
         "src/features/command-center/command-center-view.ts::window.localStorage.removeItem(LEGACY_MODE_KEY);",
         "src/features/command-center/last-selection.ts::const raw = window.localStorage.getItem(STORAGE_KEY);",
         "src/features/command-center/last-selection.ts::window.localStorage.removeItem(STORAGE_KEY);",
