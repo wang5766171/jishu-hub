@@ -4,7 +4,8 @@
  *
  * - 进入会话：步骤已有会话时出现；
  * - 执行中：打断（两段式）+ 推进（补一句话）；
- * - 已打断 / 受阻 / 失败：推进 + 重试 + 跳过（两段式）。
+ * - 已打断 / 受阻 / 失败：推进 + 重试 + 跳过（两段式）；
+ * - 已暂缓：跳过（两段式，v0.10.2 需求15 批次02——先放一放的步骤后来决定不做，不用先取消暂缓）。
  *
  * 打断与推进由人决定：这里只把人的决定送出去。
  */
@@ -66,7 +67,8 @@ export function StepActions({
   // 后端只允许对这三种状态的步骤重试。
   const canRetry = step.status === "failed" || step.status === "interrupted" || step.status === "blocked";
   const canAdvance = running || needsHand;
-  const canSkip = needsHand;
+  // 已暂缓的也能跳过（v0.10.2 需求15 批次02：先放一放的步骤后来决定不做，不用先取消暂缓）。
+  const canSkip = needsHand || step.status === "paused";
   const busy = action.pending !== null;
   const sessionId = step.session_id;
 

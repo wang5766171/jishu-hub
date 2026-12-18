@@ -808,6 +808,27 @@ describe("L2：直播里的动作块", () => {
 
 // ── D27 甲：步骤卡的复核摘要最多两行 ─────────────────────────────────────
 
+describe("已暂缓的步骤加「跳过」入口（v0.10.2 需求15 批次02）", () => {
+  it("已暂缓的卡上有「跳过」（两段式，点两次才跳）；没有推进 / 重试；别的状态照旧", async () => {
+    const task = makeTask({ status: "active" });
+    const skipStep = vi.fn(async () => {});
+    const paused = makeStep({ id: "s-paused", position: 1, status: "paused", session_id: null });
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf({ skipStep })}>
+        <StepCard step={paused} executorAgentId="jishu-self" task={task} />
+      </CommandCenterContext.Provider>,
+    );
+    const card = container.querySelector('[data-step-id="s-paused"]') as HTMLElement;
+    expect(within(card).queryByRole("button", { name: "推进" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: "重试" })).toBeNull();
+    const skip = within(card).getByRole("button", { name: "跳过" });
+    fireEvent.click(skip);
+    expect(skipStep).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole("button", { name: "再点一次确认" }));
+    await waitFor(() => expect(skipStep).toHaveBeenCalledWith("s-paused"));
+  });
+});
+
 describe("步骤卡的复核摘要：最多两行，全文在 title 里（D27 甲）", () => {
   const summary =
     "已核对 C:\\Users\\someone\\projects\\a-really-long-project-directory-name\\src\\components\\very\\deep\\nested\\file.tsx：" +

@@ -2919,7 +2919,9 @@
       "autoRunOn": "已开启",
       "autoRunOff": "未开启",
       "dispatcher": "分派者和模型",
-      "readOnly": "要改审批方式还在看板改；没开跑步骤的执行者或模型，在步骤上改"
+      "readOnly": "要改审批方式还在看板改；没开跑步骤的执行者或模型，在步骤上改",
+      "startedNow": "开启时 {{from}} · 现在 {{to}}",
+      "startedNote": "「开启时」是点「开始执行」那一刻的设置；后来改过的项两个都写"
     },
     "stepAdjust": {
       "append": "＋ 追加步骤",

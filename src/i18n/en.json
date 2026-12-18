@@ -2930,7 +2930,9 @@
       "autoRunOn": "On",
       "autoRunOff": "Off",
       "dispatcher": "Dispatcher and model",
-      "readOnly": "To change the approval mode use the board; the executor or model of a step that has not started is changed on the step"
+      "readOnly": "To change the approval mode use the board; the executor or model of a step that has not started is changed on the step",
+      "startedNow": "At start: {{from}} · Now: {{to}}",
+      "startedNote": "\"At start\" is what was set when execution was started; items changed since then show both"
     },
     "stepAdjust": {
       "append": "＋ Add step",

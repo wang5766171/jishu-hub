@@ -4,7 +4,7 @@
  * 分派者和模型、审批方式）。任务执行中、需要你处理、已完成都一样挂着——它只随任务建好出现，不看状态。
  */
 import i18n from "@/i18n";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import { TaskSettingsChip } from "./task-settings-chip";
@@ -102,6 +102,57 @@ describe("「执行设置」胶囊：点开是只读面板", () => {
     expect(panel.textContent).toContain("智能审核");
     // 只读的那句说明。
     expect(panel.textContent).toContain("要改审批方式还在看板改");
+  });
+
+  it("「开启时 / 现在」两份（v0.10.2 需求15 批次02）：审批档后来改过的那一项两个都写，其余只写一份", async () => {
+    // 快照除了审批档都和现在一样（执行模型都没定格）——只有审批档一项改过。
+    const snapshot = {
+      executorMode: "unified",
+      executorAgentId: "jishu-self",
+      executorProvider: null,
+      executorModel: null,
+      autoRun: false,
+      projectScope: [],
+      tier: "full_auto",
+      dispatcherAgentId: "jishu-self",
+      dispatcherProvider: "zhipu",
+      dispatcherModel: "glm-5.3",
+    };
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "command_center_execution_settings") return { started: snapshot, current: { ...snapshot, tier: "manual_review" } };
+      if (cmd === "get_model_picker_options") {
+        return [{ value: "zhipu/glm-5.3", label: "智谱 · glm-5.3", thinking_levels: ["off"], reasoning: false }];
+      }
+      return null;
+    });
+    mount(makeTask({ tier: "manual_review" }));
+    fireEvent.click(screen.getByRole("button", { name: "执行设置" }));
+    const panel = await waitFor(() => {
+      const el = document.querySelector("[data-task-settings-popover]") as HTMLElement | null;
+      if (!el || !el.textContent?.includes("开启时")) throw new Error("快照还没到");
+      return el;
+    });
+    expect(invokeMock).toHaveBeenCalledWith("command_center_execution_settings", { taskId: "task-1" });
+    // 改过的那一项：「开启时 全托管 · 现在 人工审核」。
+    expect(panel.textContent).toContain("开启时 全托管 · 现在 人工审核");
+    expect(panel.textContent).toContain("「开启时」是点「开始执行」那一刻的设置");
+    // 没改过的项只写一份（不出现第二个「开启时」）。
+    expect(panel.textContent?.match(/开启时/g)?.length).toBe(2);
+  });
+
+  it("还没有「开启时」的那一份（没点过开始执行）：只显示现在的那份，不写两份的说明", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "command_center_execution_settings") return { started: null, current: null };
+      if (cmd === "get_model_picker_options") return [];
+      return null;
+    });
+    mount(makeTask({ tier: "full_auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "执行设置" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("command_center_execution_settings", { taskId: "task-1" }));
+    const panel = document.querySelector("[data-task-settings-popover]") as HTMLElement;
+    expect(panel.textContent).toContain("全托管");
+    expect(panel.textContent).not.toContain("开启时");
+    expect(panel.querySelector("[data-task-settings-started]")).toBeNull();
   });
 
   it("项目范围不限写「不限」；自动执行开着写「已开启」；统一执行者的任务写「统一执行者」", () => {
