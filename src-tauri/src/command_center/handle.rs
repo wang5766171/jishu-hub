@@ -64,6 +64,10 @@ pub(crate) enum HandleTrigger {
     /// 不是人停的——人停的不请分派者，直接停给人。上游被系统中止时问的就是上游本身，提示词里
     /// 会写明还等着它的下游步骤。
     Interrupted { reason: String },
+    /// 连续没跑起来（v0.10.2 需求15 批次02，02 的 16.1）：发送失败 / 无任何产出就出错，自动重试用尽。
+    /// 原来直接留给人（运行时 / 传输的问题处置不了）；现在全托管、智能审核先问主会话一次，人工审核
+    /// 照旧停给人。
+    NotStarted { reason: String },
 }
 
 impl HandleTrigger {
@@ -88,6 +92,7 @@ impl HandleTrigger {
                 step.status == StepStatus::Queued && step.attention == Attention::Blocked
             }
             HandleTrigger::Interrupted { .. } => step.status == StepStatus::Interrupted,
+            HandleTrigger::NotStarted { .. } => step.status == StepStatus::Failed,
         }
     }
 
@@ -99,6 +104,7 @@ impl HandleTrigger {
             HandleTrigger::Failed { .. } => "失败后",
             HandleTrigger::DepsBlocked { .. } => "无法开始后",
             HandleTrigger::Interrupted { .. } => "被系统中止后",
+            HandleTrigger::NotStarted { .. } => "连续没跑起来后",
         }
     }
 
@@ -122,7 +128,7 @@ impl HandleTrigger {
                 HandleAction::Replan,
                 HandleAction::Escalate,
             ],
-            HandleTrigger::Interrupted { .. } => &[
+            HandleTrigger::Interrupted { .. } | HandleTrigger::NotStarted { .. } => &[
                 HandleAction::Instruct,
                 HandleAction::Replan,
                 HandleAction::Escalate,
@@ -242,6 +248,7 @@ pub(crate) fn handle_prompt(
     corrective: Option<&str>,
     last_chance: bool,
     now: i64,
+    history: &[String],
 ) -> String {
     use crate::command_center::prompt_render::render;
     let json_only = prompts::json_only_seg();
@@ -288,7 +295,7 @@ pub(crate) fn handle_prompt(
                 ),
             }
         }
-        HandleTrigger::Interrupted { reason } => {
+        HandleTrigger::Interrupted { reason } | HandleTrigger::NotStarted { reason } => {
             (String::new(), truncate_chars(reason, 800), String::new())
         }
         _ => (String::new(), String::new(), String::new()),
@@ -309,6 +316,29 @@ pub(crate) fn handle_prompt(
         .map(|t| format!("「{}」", truncate_chars(t, 80)))
         .collect::<Vec<_>>()
         .join("、");
+    // 被系统中止 / 连续没跑起来的考卷带「这一步最近的动态」（02 的 16.2 第 1 点）：这一步最近
+    // 10 条时间线（被重派过几次、每次的原因都在里面），加上已经发起过几轮。
+    let wants_history = matches!(
+        trigger,
+        HandleTrigger::Interrupted { .. } | HandleTrigger::NotStarted { .. }
+    );
+    let history_lines = wants_history
+        .then(|| {
+            history
+                .iter()
+                .map(|line| {
+                    format!(
+                        "- {}
+",
+                        truncate_chars(line, 200)
+                    )
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    let attempt = wants_history
+        .then(|| step.attempt.to_string())
+        .unwrap_or_default();
     let allowed = trigger.allowed(last_chance);
     let has = |action: &HandleAction| allowed.contains(action);
     let is_stuck = matches!(trigger, HandleTrigger::Stuck { .. });
@@ -356,6 +386,11 @@ pub(crate) fn handle_prompt(
                 "interrupted",
                 matches!(trigger, HandleTrigger::Interrupted { .. }),
             ),
+            (
+                "not_started",
+                matches!(trigger, HandleTrigger::NotStarted { .. }),
+            ),
+            ("has_history", wants_history && !history.is_empty()),
             ("no_progress", is_stuck && recent_progress.is_empty()),
             ("has_progress", is_stuck && !recent_progress.is_empty()),
             (
@@ -390,6 +425,8 @@ pub(crate) fn handle_prompt(
             ("rule_instruct", rule_instruct.as_str()),
             ("rule_escalate", rule_escalate.as_str()),
             ("corrective_tail", corrective_tail.as_str()),
+            ("history_lines", history_lines.as_str()),
+            ("attempt", attempt.as_str()),
         ],
     )
 }
@@ -462,6 +499,14 @@ impl CommandCenterService {
         }
 
         let progress = self.recent_progress().remove(&step.id).unwrap_or_default();
+        // 被系统中止 / 连续没跑起来的考卷要带「这一步最近的动态」（最近 10 条时间线）。
+        let history = self
+            .db({
+                let (task_id, step_id) = (task.id.clone(), step.id.clone());
+                move |s| s.recent_step_event_texts(&task_id, &step_id, 10)
+            })
+            .await
+            .unwrap_or_default();
         // 还等着这一步的下游步骤：写进提示词，让分派者调整方案时一并考虑。
         let dependents = self
             .db({
@@ -493,6 +538,7 @@ impl CommandCenterService {
                 corrective.as_deref(),
                 last_chance,
                 now,
+                &history,
             );
             match self
                 .ask_dispatcher(&task, DispatcherTurn::HANDLE, Some(&step.id), prompt)
@@ -877,6 +923,7 @@ mod tests {
             None,
             false,
             0,
+            &[],
         );
         assert!(stuck.contains("\"action\": \"wait\""));
         assert!(stuck.contains("\"action\": \"instruct\""));
@@ -902,6 +949,7 @@ mod tests {
             None,
             true,
             0,
+            &[],
         );
         assert!(
             !last.contains("\"action\": \"wait\""),
@@ -927,6 +975,7 @@ mod tests {
             None,
             false,
             0,
+            &[],
         );
         assert!(deps.contains("\"action\": \"replan\""));
         assert!(
@@ -947,6 +996,7 @@ mod tests {
             Some("上一次回复不是 JSON"),
             false,
             0,
+            &[],
         );
         assert!(blocked.contains("用哪个口令") && blocked.contains("STEP_RESULT: blocked"));
         assert!(blocked.contains("（上一次回复不是 JSON）"));

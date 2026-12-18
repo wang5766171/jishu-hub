@@ -15,7 +15,10 @@
 {{executor_reply_block}}{{/blocked}}{{#failed}}这一步失败了：{{reason}}
 {{executor_reply_block}}{{/failed}}{{#deps_blocked}}这一步还没开始，也没法开始：它依赖的「{{dep_title}}」{{happened}}。要让它能继续，只能调整方案（改掉或去掉这个依赖、换一种做法），或者交给人。
 {{/deps_blocked}}{{#interrupted}}这一轮是被系统中止的：{{reason}}。不是用户停的，也不是执行者自己停的——多半是上一轮还没收场又有新安排，系统先把旧的一轮停掉了。这一步已经做到的部分都还在。
-{{/interrupted}}{{#has_dependents}}注意：还等着这一步的步骤有{{dependents}}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。
+{{/interrupted}}{{#not_started}}这一步连续没有跑起来：{{reason}}。已经是第 {{attempt}} 次尝试，每一次都没能开始执行（多半是运行环境或传输的问题，不是执行者做得不对）。
+{{/not_started}}{{#has_history}}
+【这一步最近的动态】（旧 → 新，被重派过几次、每次的原因都在里面）：
+{{history_lines}}{{/has_history}}{{#has_dependents}}注意：还等着这一步的步骤有{{dependents}}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。
 {{/has_dependents}}
 
 【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）

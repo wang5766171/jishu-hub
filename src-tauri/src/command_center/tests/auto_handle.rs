@@ -871,3 +871,91 @@ async fn under_manual_review_interrupt_is_only_a_suggestion() {
     })
     .await;
 }
+
+/// 连续没跑起来（v0.10.2 需求15 批次02）：人工审核照旧不问，直接留给人。
+#[tokio::test]
+async fn not_started_stays_with_the_user_under_manual_review() {
+    let h = Harness::new();
+    let (task, _step, _key) = h.start_single(Tier::ManualReview).await;
+    let mut sends: usize = 1;
+    for _ in 0..2 {
+        let key = h.step_key(&h.step(&task.id, "干活")).await;
+        fail_turn(&h, &key, "进程崩溃");
+        h.tick_now().await;
+        // 等自动重试排定（attempt 已加一），再拨时钟——重试的等待从排定那一刻起算。
+        let scheduled = (sends + 1) as u32;
+        until(|| h.step(&task.id, "干活").attempt >= scheduled).await;
+        // 重试的等待从排定那一刻起算：一步步拨时钟，重试任务先登记等待、随后到点醒来。
+        sends += 1;
+        let target = sends;
+        // 重试的等待从排定那一刻起算，排定本身又是异步落库的：一边小步拨时钟一边等，
+        // 别数死步数（数死了会在「排定晚于拨钟」时永远等不到）。
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while h.executor_sends().len() < target {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "自动重试没有发起（第 {target} 次）"
+            );
+            h.clock.advance_secs(1);
+            yield_a_few().await;
+        }
+    }
+    let key = h.step_key(&h.step(&task.id, "干活")).await;
+    fail_turn(&h, &key, "进程还是崩溃");
+    h.tick().await;
+    let failed = h
+        .wait_step_status(&task.id, "干活", StepStatus::Failed)
+        .await;
+    assert_eq!(failed.attention, Attention::Failed);
+    h.settle().await;
+    assert!(
+        h.handle_sends().is_empty(),
+        "人工审核：连续没跑起来照旧直接留给人"
+    );
+}
+
+/// 上游被系统中止、下游等着它：问的是上游本身，考卷里写明下游；下游不再单独没人管
+/// （v0.10.2 需求15 批次02，02 的 16.2 第 2 点）。
+#[tokio::test]
+async fn an_interrupted_upstream_is_asked_with_its_dependents_spelled_out() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "上游", PROJECT_A, &[]),
+            ("s2", "下游", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    let upstream = h.step(&task.id, "上游");
+    assert_eq!(upstream.status, StepStatus::Running);
+    let key = h.step_key(&upstream).await;
+    // 上游被系统中止（运行时自愈）。
+    h.svc.note_runtime_abort(
+        &key,
+        "智能体仍在执行上一任务，系统把滞留的那一轮停掉了",
+        false,
+    );
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    // 上游落成「已打断」要再巡检一次，下游才标受阻（依赖被挡）；但请的是上游的处置，不是
+    // 下游：一次问清楚，不打两架。
+    h.tick().await;
+    let downstream = h.step(&task.id, "下游");
+    assert_eq!(downstream.status, StepStatus::Queued);
+    assert!(h.has_event("「下游」无法开始：它依赖的「上游」被打断了"));
+    until(|| h.handle_sends().len() == 1).await;
+    let exam = h.handle_sends()[0].message.clone();
+    let exam = crate::command_center::tests::support::strip_lead_marker(&exam);
+    assert!(exam.contains("上游"), "问的是上游本身：{exam}");
+    assert!(exam.contains("还等着这一步的步骤有「下游」"), "{exam}");
+    h.settle().await;
+    assert_eq!(h.handle_sends().len(), 1, "下游不另请一次");
+}

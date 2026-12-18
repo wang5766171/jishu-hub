@@ -490,6 +490,31 @@ impl Store {
         )
     }
 
+    /// 一个步骤最近 `limit` 条时间线的文字，旧的在前（处置考卷带「这一步最近的动态」用，
+    /// v0.10.2 需求15 批次02）。重启以后也还在（读的是档案库，不是内存）。
+    pub fn recent_step_event_texts(
+        &self,
+        task_id: &str,
+        step_id: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT text FROM events WHERE task_id = ?1 AND step_id = ?2                  ORDER BY seq DESC LIMIT ?3",
+            )
+            .map_err(db_err)?;
+        let mut texts: Vec<String> = stmt
+            .query_map(params![task_id, step_id, (limit as i64).max(0)], |row| {
+                row.get(0)
+            })
+            .map_err(db_err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db_err)?;
+        texts.reverse();
+        Ok(texts)
+    }
+
     /// 一个步骤在时间线上有多少条某种事件（自动处置的次数上限靠它数；v0.10.0 公司实测反馈轮第 9 条后半）。
     pub fn count_step_events(
         &self,

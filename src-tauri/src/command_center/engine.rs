@@ -736,7 +736,7 @@ impl CommandCenterService {
         if step.attempt < MAX_ATTEMPTS {
             self.schedule_auto_retry(step, err).await;
         } else {
-            self.fail_step(
+            self.fail_step_not_started(
                 step,
                 format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
             )
@@ -751,7 +751,7 @@ impl CommandCenterService {
             .get(retry_no.saturating_sub(1) as usize)
             .copied()
         else {
-            self.fail_step(
+            self.fail_step_not_started(
                 step,
                 format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
             )
@@ -827,6 +827,24 @@ impl CommandCenterService {
                 executor_text,
             },
         );
+    }
+
+    /// 连续没跑起来的收场（v0.10.2 需求15 批次02，02 的 16.1）：照旧标失败；全托管、智能审核的
+    /// 先问一次主会话（新触发 [`HandleTrigger::NotStarted`]`），人工审核照旧直接留给人。
+    async fn fail_step_not_started(self: &Arc<Self>, step: &Step, reason: String) {
+        self.fail_step(step, reason.clone()).await;
+        let wanted = step.id.clone();
+        let Ok((_again, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
+            return;
+        };
+        if task.tier != Tier::ManualReview {
+            self.spawn_handle(
+                &step.id,
+                HandleTrigger::NotStarted {
+                    reason: truncate_chars(&reason, 800),
+                },
+            );
+        }
     }
 
     /// 标记失败（转人工：重试 / 跳过 / 推进）。连续没跑起来那种走这里：是运行时 / 传输的问题，
@@ -1411,8 +1429,8 @@ impl CommandCenterService {
             self.schedule_auto_retry(step, err).await;
         } else {
             if no_output {
-                // 连续没跑起来：运行时 / 传输的问题，处置不了，留给人。
-                self.fail_step(
+                // 连续没跑起来：运行时 / 传输的问题；全托管、智能审核先问一次主会话（02 的 16.1）。
+                self.fail_step_not_started(
                     step,
                     format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
                 )

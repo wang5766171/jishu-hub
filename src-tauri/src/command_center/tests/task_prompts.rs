@@ -333,6 +333,7 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             false,
             1_000_000,
+            &[],
         ),
     ));
     out.push((
@@ -347,6 +348,7 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             true,
             1_000_000,
+            &[],
         ),
     ));
     out.push((
@@ -364,6 +366,7 @@ fn cases() -> Vec<(&'static str, String)> {
             Some("上一次回复不是要求的 JSON 对象"),
             false,
             1_000_000,
+            &[],
         ),
     ));
     out.push((
@@ -381,6 +384,7 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             false,
             1_000_000,
+            &[],
         ),
     ));
     out.push((
@@ -398,6 +402,7 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             false,
             1_000_000,
+            &[],
         ),
     ));
     out.push((
@@ -415,6 +420,56 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             false,
             1_000_000,
+            &[],
+        ),
+    ));
+
+    // ── 分派者·处置（v0.10.2 需求15 批次02 的两种新触发）：被系统中止 / 连续没跑起来，
+    // 考卷带「这一步最近的动态」与下游步骤 ──
+    let mut retried = sample_step();
+    retried.attempt = 3;
+    let history = vec![
+        "步骤 1「建配置」开始执行（项目：alpha）".to_string(),
+        "步骤 1「建配置」这次没有跑起来（进程崩溃），10 秒后自动重试（第 1/2 次）".to_string(),
+        "步骤 1「建配置」这次没有跑起来（进程又崩溃），30 秒后自动重试（第 2/2 次）".to_string(),
+    ]
+    .into_iter()
+    .chain(std::iter::once(
+        "步骤 1「建配置」已标记为失败：连续 3 次都没有跑起来：进程还是崩溃".to_string(),
+    ))
+    .collect::<Vec<_>>();
+    out.push((
+        "handle-interrupted",
+        handle_prompt(
+            &task,
+            &retried,
+            &HandleTrigger::Interrupted {
+                reason: "智能体仍在执行上一任务，系统把滞留的那一轮停掉了".into(),
+            },
+            &[],
+            600,
+            &["验收".to_string()],
+            None,
+            false,
+            1_000_000,
+            &history,
+        ),
+    ));
+    out.push((
+        "handle-not-started",
+        handle_prompt(
+            &task,
+            &retried,
+            &HandleTrigger::NotStarted {
+                reason: "连续 3 次都没有跑起来：进程还是崩溃".into(),
+            },
+            &[],
+            600,
+            &[],
+            None,
+            false,
+            1_000_000,
+            &history,
         ),
     ));
 
