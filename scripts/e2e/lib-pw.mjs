@@ -256,6 +256,10 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     await sleep(200);
   }
   page.setDefaultTimeout(actionTimeout);
+  // 置前再驱动：窗口无焦点或被其它窗口遮挡时，WebView2 的渲染泵被节流，弹层类组件
+  // （Radix 的 Select/Popover）还会在窗口失焦时自动收起——点击选项就变成「元素反复
+  // detach、重试到超时」。置前让输入事件与焦点状态都可靠。
+  await page.bringToFront().catch(() => {});
 
   // 错误捕获：Playwright 事件订阅挂在 Page 对象上，同一目标跨 reload 存活。
   // ⚠ 本应用的全局错误处理器会把整个界面替换成兜底错误页（带 data-frontend-error 标记）——
