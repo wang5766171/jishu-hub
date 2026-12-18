@@ -193,6 +193,7 @@ export function ChatPage({
   onRegisterReload,
   listLeading,
   listTrailing,
+  composerAfterChip,
   launchPending,
 }: {
   /** 一定有当前项目才画这一页（应用层保证：落在某个项目上之前画的是加载层，拿不到默认空间时画的是错误态）。
@@ -243,6 +244,9 @@ export function ChatPage({
   /** 画在这条会话消息列表最后面的东西（v0.10.2 需求15：主会话末尾固定的当前方案卡）。它永远排在
    *  列表最末——消息、直播预览、排队中的引导之后；不给 = 什么都不画。 */
   listTrailing?: ReactNode;
+  /** 「+」胶囊后面、输入框那一排里再挂的一颗（v0.10.2 需求15 第 9 条：主会话里只读的「执行设置」）。
+   *  发起适配给了就是它的（发起页的「执行设置」）；都不给 = 那个位置什么都不画。 */
+  composerAfterChip?: ReactNode;
   /** 发起任务以后、主智能体的会话还没建出来的那一小会儿（v0.10.1 需求4 公司体验反馈第 6 条，用户：
    *  「就应该和普通会话一样，一发送直接就进入第三张图的效果」）：这一页按会话页的样子画——标题栏
    *  写 `title`、空消息列（那句话由外面的 `listLeading` 画在第一行）、输入框在底下——不先停在发起页、
@@ -2328,8 +2332,9 @@ export function ChatPage({
               accessModeStatus={startAdapter ? "ready" : accessModeStatus}
               onAccessModeChange={startAdapter?.chip.onChange ?? handleAccessModeChange}
               accessModeIcon={startAdapter?.chip.icon}
-              // 那枚胶囊后面紧跟的一颗（指挥台发起页的「执行设置」）；常规会话没有。
-              afterAccessChip={startAdapter?.afterChip}
+              // 那枚胶囊后面紧跟的一颗：发起页是发起适配给的那枚「执行设置」；主会话是外面挂进来的只读那枚
+              // （v0.10.2 需求15 第 9 条）；常规会话没有。
+              afterAccessChip={startAdapter?.afterChip ?? composerAfterChip}
               interactionRequest={activeInteraction?.request}
               onInteractionSubmit={handleInteractionSubmit}
               onAbort={async () => {

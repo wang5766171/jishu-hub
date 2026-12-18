@@ -2905,6 +2905,15 @@
       "actionPending": "正在读取主智能体的决定…",
       "actionUnfinished": "主智能体的决定没有写完。"
     },
+    "taskSettings": {
+      "hint": "开启任务时定的执行设置",
+      "defaultExecutor": "默认执行者",
+      "autoRun": "自动执行",
+      "autoRunOn": "已开启",
+      "autoRunOff": "未开启",
+      "dispatcher": "分派者和模型",
+      "readOnly": "要改审批方式还在看板改；没开跑步骤的执行者或模型，在步骤上改"
+    },
     "stepAdjust": {
       "append": "＋ 追加步骤",
       "appendHint": "直接加一步，不经过主智能体；新步骤依赖满足就自动开跑",
@@ -2957,6 +2966,7 @@
       "currentStep": "本步骤",
       "allSteps": "全部步骤",
       "openBoard": "进入任务看板",
+      "openLead": "进入主会话",
       "openCommandCenter": "打开指挥台",
       "emptyTitle": "这个会话不是任务的步骤",
       "emptyHint": "在指挥台里点某个步骤的「进入会话」，这里会显示那个任务和这一步的进展。",

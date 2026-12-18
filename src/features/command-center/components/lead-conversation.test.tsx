@@ -14,7 +14,7 @@ import { resolve } from "node:path";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import type { TaskStatus } from "../types";
 import { LeadConversation, focusLeadComposer, lastHandInSeq, lastPlanRecordSeq } from "./lead-conversation";
-import { makeStep } from "../__fixtures__/test-data";
+import { makeStep, makeTask } from "../__fixtures__/test-data";
 import {
   getPendingLeadFirstMessage,
   resetLeadFirstMessageForTests,
@@ -52,6 +52,7 @@ vi.mock("@/pages/chat-page", () => ({
     onRegisterReload?: (reload: (sessionId: string | null) => void) => void;
     listLeading?: import("react").ReactNode;
     listTrailing?: import("react").ReactNode;
+    composerAfterChip?: import("react").ReactNode;
     navigateToSession?: string | null;
     launchPending?: { title: string };
   }) => {
@@ -72,6 +73,7 @@ vi.mock("@/pages/chat-page", () => ({
         {props.launchPending && <span data-session-title="">{props.launchPending.title}</span>}
         {props.listLeading}
         {props.listTrailing}
+        {props.composerAfterChip}
         <textarea aria-label="message" />
       </div>
     );
@@ -86,6 +88,10 @@ vi.mock("../api", () => ({
     agent_id: "jishu-self",
   }),
   lastLeadWorkspaceValue: () => leadWorkspace.current,
+  // v0.10.2 需求15：主会话输入排的只读「执行设置」读模型的显示名（use-model-label）；方案卡上的
+  // 调整记录读历次方案——候选与历次方案都按空清单答（界面降级成只写「第 N 版」）。
+  fetchModelOptions: async () => [],
+  fetchCommandCenterPlanRevisions: async () => [],
 }));
 
 type TimelineEvent = { seq: number; kind: string; text: string; data: unknown; step_id: string | null; at: number; task_id: string };
@@ -95,7 +101,8 @@ function stateOf(taskId: string, status: TaskStatus, planSeqs: number[] = [], ha
   // 中间夹着别的种类，确认只认方案记录
   events.splice(Math.min(1, events.length), 0, { seq: 999, kind: "step_started", text: "", data: null, step_id: null, at: 0, task_id: taskId });
   events.push(...handIns.map((event) => ({ ...event, text: "", data: null, step_id: null, at: 0, task_id: taskId })));
-  return { detail: { task: { id: taskId, status }, steps, events, open_requests: [], batches: [] } } as unknown as CommandCenterState;
+  // 任务对象用夹具的整份（v0.10.2 需求15：主会话输入排挂的只读「执行设置」要读任务的各栏）。
+  return { detail: { task: makeTask({ id: taskId, status }), steps, events, open_requests: [], batches: [] } } as unknown as CommandCenterState;
 }
 
 function mount(taskId: string, status: TaskStatus, focusNonce = 0, planSeqs: number[] = [], handIns: Array<{ seq: number; kind: string }> = [], steps: NonNullable<CommandCenterState["detail"]>["steps"] = []) {
@@ -135,7 +142,8 @@ describe("会话页签", () => {
       view.rerenderWith({ status });
       const root = view.container;
       expect(root.querySelector("[data-lead-skip-acceptance]"), status).toBeNull();
-      expect(root.querySelector("button"), `${status}：会话页签里不该有任何按钮`).toBeNull();
+      // v0.10.2 需求15：任务建好以后输入排常挂只读的「执行设置」胶囊；除了它不该再有任何按钮。
+      expect(root.querySelector("button:not([data-task-settings-chip])"), `${status}：会话页签里不该有别的按钮`).toBeNull();
       expect(root.textContent, status).not.toContain("不填验收标准");
     }
     // 想不填验收标准：主智能体问的时候选项里带「不填」（提示词，cargo 用例 EB-G2）；人也可以自己打一句话。
@@ -208,6 +216,24 @@ describe("会话页签", () => {
     const noPlan = mount("task-1", "pending");
     await waitFor(() => expect(mounts.length).toBe(1));
     expect(noPlan.container.querySelector("[data-plan-card]")).toBeNull();
+  });
+
+  it("主会话输入排挂只读的「执行设置」胶囊（v0.10.2 需求15 第 9 条）：任务建好以后一直在；按钮上的字恒为「执行设置」", async () => {
+    // 详情到了（任务建好）：胶囊挂上。
+    const withTask = mount("task-1", "active", 0, [], [], [makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed" })]);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    const chip = withTask.container.querySelector("[data-task-settings-chip]") as HTMLElement | null;
+    expect(chip).not.toBeNull();
+    expect(chip?.textContent).toBe("执行设置");
+    withTask.unmount();
+    // 详情还没有（任务删了 / 还没读到）：那一拍不画。
+    const noDetail = render(
+      <CommandCenterContext.Provider value={{ detail: null } as unknown as CommandCenterState}>
+        <LeadConversation taskId="task-1" taskTitle="T" hasPlan focusNonce={0} />
+      </CommandCenterContext.Provider>,
+    );
+    await waitFor(() => expect(noDetail.container.querySelector("[data-lead-conversation]")).not.toBeNull());
+    expect(noDetail.container.querySelector("[data-task-settings-chip]")).toBeNull();
   });
 
   it("时间线里多了一笔方案记录（新方案落地）→ 会话页就地重读一次（卡片自然画出，不重挂；2026-12-10 反馈第 3 条）；只换状态、多别的事件不重读", async () => {

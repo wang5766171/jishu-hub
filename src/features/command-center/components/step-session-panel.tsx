@@ -22,7 +22,7 @@
  * 守卫扫描，不得出现旧任务实现的任何标识符。
  */
 import { useEffect, useRef } from "react";
-import { SquareKanban } from "lucide-react";
+import { MessagesSquare, SquareKanban } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { openCommandCenter, openStepSession } from "@/lib/command-center-nav";
@@ -174,18 +174,35 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
         <h3 className="min-w-0 break-words text-sm font-semibold text-foreground" title={info.task_title}>
           {info.task_title}
         </h3>
-        {/* 进这个任务的看板：图标钮，悬停提示与读屏名字同一个文案。 */}
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="-mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
-          title={t("commandCenter.stepSessionPanel.openBoard")}
-          aria-label={t("commandCenter.stepSessionPanel.openBoard")}
-          data-panel-board-link
-          onClick={() => openCommandCenter(info.task_id, "board")}
-        >
-          <SquareKanban className="size-4" aria-hidden />
-        </Button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {/* 步骤会话里：进这个任务的主会话（v0.10.2 需求15 第 6 条，E3）——落在指挥台的「会话」页签。
+              主会话里自己就是主会话，不出这一枚。 */}
+          {step !== null && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="-mt-0.5 text-muted-foreground hover:text-foreground"
+              title={t("commandCenter.stepSessionPanel.openLead")}
+              aria-label={t("commandCenter.stepSessionPanel.openLead")}
+              data-panel-lead-link
+              onClick={() => openCommandCenter(info.task_id, "chat")}
+            >
+              <MessagesSquare className="size-4" aria-hidden />
+            </Button>
+          )}
+          {/* 进这个任务的看板：图标钮，悬停提示与读屏名字同一个文案。 */}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="-mt-0.5 text-muted-foreground hover:text-foreground"
+            title={t("commandCenter.stepSessionPanel.openBoard")}
+            aria-label={t("commandCenter.stepSessionPanel.openBoard")}
+            data-panel-board-link
+            onClick={() => openCommandCenter(info.task_id, "board")}
+          >
+            <SquareKanban className="size-4" aria-hidden />
+          </Button>
+        </div>
       </div>
 
       {step !== null && (
