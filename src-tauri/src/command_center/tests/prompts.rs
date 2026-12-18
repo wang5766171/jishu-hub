@@ -221,7 +221,7 @@ fn parse_verdict() {
 fn review_prompt_leaves_whether_to_review_to_the_dispatcher() {
     let step = sample_step();
     let task = sample_task(Tier::FullAuto);
-    let review = prompts::review_prompt(&step, &task, "做完了");
+    let review = prompts::review_prompt(&step, &task, "做完了", "");
     assert!(review.contains("要不要复核这一步，由你自己决定"));
     assert!(review.contains("{\"verdict\": \"skip\""));
     assert!(review.contains("不必每一步都检查"));
@@ -324,6 +324,8 @@ fn sample_task(tier: Tier) -> Task {
         plan_summary: None,
         auto_run: false,
         plan_confirmed: true,
+        plan_revision: 0,
+        last_plan_issue: None,
         created_at: 1,
         updated_at: 1,
         finished_at: None,
@@ -418,10 +420,12 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::Unified,
             known_agents: &req.known_agents,
             corrective: Some("步骤「s2」的项目不在清单里"),
+            since_seen: "",
         },
     );
     assert!(prompt.contains(&format!("beta — {PROJECT_B}")));
@@ -450,11 +454,11 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
 fn review_and_approval_prompts_carry_the_request() {
     let step = sample_step();
     let task = sample_task(Tier::ManualReview);
-    let review = prompts::review_prompt(&step, &task, "我写好了，测试通过");
+    let review = prompts::review_prompt(&step, &task, "我写好了，测试通过", "");
     assert!(review.contains("我写好了，测试通过"));
     assert!(review.contains("写登录接口"));
     assert!(review.contains("\"verdict\""));
-    let empty = prompts::review_prompt(&step, &task, "   ");
+    let empty = prompts::review_prompt(&step, &task, "   ", "");
     assert!(empty.contains("没有任何文字回复"));
 
     let options = vec![
@@ -617,7 +621,10 @@ fn the_tool_variant_reports_by_tool_and_the_text_variant_keeps_the_marker() {
     // 2026-12-14 公司体验反馈第 3 条：收尾只讲两条路——默认调工具；工具报错重试一次，仍不成就写 STEP_RESULT 行。
     // 不写「不要在回复里写 STEP_RESULT 行」这类本来没提的事，也不写「老办法」这种开发过程的说法。
     assert!(tool.contains("工具报错时重试一次"), "{tool}");
-    assert!(!tool.contains("老办法") && !tool.contains("不要在回复里写"), "{tool}");
+    assert!(
+        !tool.contains("老办法") && !tool.contains("不要在回复里写"),
+        "{tool}"
+    );
     assert!(tool.contains("重试一次"));
     assert!(tool.contains("STEP_RESULT: done"), "兜底写法还留着");
     assert!(!tool.contains("回复的最后一行必须是下面两行之一"));
@@ -702,7 +709,7 @@ fn follow_up_family_reminder_follows_the_report_variant() {
 fn review_prompt_wording_accepts_both_result_forms() {
     let step = sample_step();
     let task = sample_task(Tier::SmartReview);
-    let review = prompts::review_prompt(&step, &task, "做完了");
+    let review = prompts::review_prompt(&step, &task, "做完了", "");
     // 分派者可能是任何一家：skip 与 blocked 的措辞两种上报方式都认。
     assert!(review.contains("结果工具上报了 done / blocked"));
     assert!(review.contains("STEP_RESULT: done / STEP_RESULT: blocked"));
@@ -742,10 +749,12 @@ fn replan_prompt_shows_the_current_plan() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::Unified,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(prompt.contains("测试不用写了"));
@@ -769,4 +778,58 @@ fn project_label_prefers_the_known_name() {
     assert_eq!(prompts::project_label("/srv/other/app/", &[]), "app");
     assert_eq!(prompts::project_label("C:\\work\\beta", &[]), "beta");
     assert_eq!(prompts::project_label("", &[]), "");
+}
+
+/// 没限定范围时考卷里列哪些项目（v0.10.2 需求15，02 第 7 节）：这个任务**已经用到的**优先，
+/// 加上清单里排前面的最多 [`prompts::EXAM_PROJECTS_CAP`] 个（清单建任务那一刻就按最近活跃排，
+/// 排前面 = 最近用过的）；其余不列，个数回给末尾那句「另有 M 个…」。
+#[test]
+fn unlocked_exams_list_used_projects_plus_the_thirty_most_recent() {
+    let known: Vec<KnownProject> = (0..40)
+        .map(|n| KnownProject {
+            path: format!("D:/work/p{n:02}"),
+            name: format!("p{n:02}"),
+        })
+        .collect();
+    // 任务已经用到的是排第 35 的那个：不在前 30 里也得列出来。
+    let used = vec!["D:/work/p35".to_string()];
+    let (listed, omitted) = prompts::capped_projects(&known, &used, prompts::EXAM_PROJECTS_CAP);
+    assert_eq!(listed.len(), 31, "用到的 1 个 + 最近的 30 个");
+    assert_eq!(listed[0].name, "p35", "任务用到的排最前");
+    assert_eq!(omitted, 9, "40 - 31 = 9 个没列");
+    let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
+    assert!(
+        names.contains(&"p00") && names.contains(&"p29"),
+        "最近的前 30 个"
+    );
+    assert!(!names.contains(&"p34") && !names.contains(&"p36"));
+    // 用到的路径写法不一样（大小写 / 反斜杠）也算同一个。
+    let used = vec![r"d:\WORK\P35".to_string()];
+    let (listed, _) = prompts::capped_projects(&known, &used, prompts::EXAM_PROJECTS_CAP);
+    assert!(listed.iter().any(|p| p.name == "p35"), "路径按规范化比");
+    // 不超过上限：全列，没有「另有」。
+    let (listed, omitted) = prompts::capped_projects(&known[..5], &[], prompts::EXAM_PROJECTS_CAP);
+    assert_eq!(listed.len(), 5);
+    assert_eq!(omitted, 0);
+    // 上限是 30。
+    assert_eq!(prompts::EXAM_PROJECTS_CAP, 30);
+}
+
+/// 【可用项目】末尾的「另有 M 个项目没有列出」：只在没限定范围且真有没列的才说；
+/// 限定了范围的任务清单是封闭的，照旧全列、不说这句。
+#[test]
+fn the_projects_seg_names_the_omitted_count_only_when_capped() {
+    let known = vec![KnownProject {
+        path: PROJECT_A.into(),
+        name: "alpha".into(),
+    }];
+    let plain = prompts::projects_seg(&known, 0, false);
+    assert!(!plain.contains("没有列出"), "{plain}");
+    let capped = prompts::projects_seg(&known, 7, false);
+    assert!(
+        capped.contains("另有 7 个项目没有列出") && capped.contains("完整路径"),
+        "{capped}"
+    );
+    let locked = prompts::projects_seg(&known, 7, true);
+    assert!(!locked.contains("没有列出"), "{locked}");
 }

@@ -142,3 +142,17 @@ export function applyEditResendRollback(
   }
   return { reload: false, messages: msgs.slice(0, cut), restoreText: outgoing };
 }
+
+// ── 主会话出方案时的「引导」拦下（v0.10.2 需求15 批次02 E48，17.4 第二道保险）──────────
+//
+// 引擎正让主智能体出方案 / 调整方案的那一轮还活着时，后端把「引导」（steer_chat）拦下、返回带
+// 这个前缀的错误（意思是已排队/已被拦下，不是失败）。前端拿到它：这句话留在待发送区、不报错、
+// 不丢——那一轮结束由事件管线的 Route 2 自动送出（正常发送那条路 send_message 在后端本来就排队）。
+
+/** 后端约定的错误前缀：引擎问主智能体的那一轮还活着，「引导」没有发出去。 */
+export const LEAD_ENGINE_TURN_ERROR_PREFIX = "[lead_engine_turn]";
+
+/** 这个错误是不是「引擎那一轮还活着，引导被拦下」。 */
+export function isLeadEngineTurnRejection(err: unknown): boolean {
+  return String(err).includes(LEAD_ENGINE_TURN_ERROR_PREFIX);
+}

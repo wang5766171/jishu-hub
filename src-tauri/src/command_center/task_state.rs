@@ -71,12 +71,16 @@ impl Store {
     }
 
     /// 人确认了方案（`confirm::confirm_in_store` 用）：任务离开「方案待确认」，同一个事务里记下
-    /// 「方案确认过」（[`super::store::set_plan_confirmed`]）——两笔同生同灭，不会出现「状态已经不在等确认、
-    /// 巡检却还按着它」或者反过来。比较后再写：任务此刻还在「方案待确认」才动，否则什么都不写，返回 `Ok(None)`。
+    /// 「方案确认过」（[`super::store::set_plan_confirmed`]），并把开启任务时的那份设置存进当前这一版
+    /// 方案修订的 `settings_json`（v0.10.2 需求15，02 第 9 条第 3 点——几笔同生同灭，不会出现
+    /// 「状态已经不在等确认、巡检却还按着它」或者反过来。比较后再写：任务此刻还在「方案待确认」才动，
+    /// 否则什么都不写，返回 `Ok(None)`。`settings` 给 `None` 或任务还没有修订记录（升级前就开始的）
+    /// 时那一格不写，读的一侧回落到任务行上的现值。
     pub(super) fn confirm_plan(
         &self,
         task: &Task,
         event: Option<&NewEvent>,
+        settings: Option<&str>,
     ) -> Result<Option<TaskEvent>, String> {
         let conn = self.connect()?;
         let tx = immediate(&conn)?;
@@ -85,6 +89,13 @@ impl Store {
         }
         update_task_row(&tx, task)?;
         super::store::set_plan_confirmed(&tx, &task.id, true)?;
+        if let Some(settings) = settings {
+            tx.execute(
+                "UPDATE plan_revisions SET settings_json = ?3 WHERE task_id = ?1 AND revision = ?2",
+                params![task.id, i64::from(task.plan_revision), settings],
+            )
+            .map_err(db_err)?;
+        }
         let written = event.map(|ev| insert_event_row(&tx, ev)).transpose()?;
         tx.commit().map_err(db_err)?;
         Ok(written)
@@ -121,6 +132,8 @@ impl Store {
             &landing.delete,
             &landing.overwritten,
             &landing.events,
+            &landing.reposition,
+            landing.revision.as_ref(),
         )?;
         tx.commit().map_err(db_err)?;
         Ok(Some((landing, written)))
@@ -354,9 +367,9 @@ pub(super) fn insert_task_row(
          dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
          executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
          known_projects, known_agents, auto_run, executor_provider, executor_model, executor_mode, \
-         plan_confirmed) \
+         plan_confirmed, plan_revision) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
-         ?20, ?21, ?22, ?23)",
+         ?20, ?21, ?22, ?23, ?24)",
         params![
             task.id,
             task.title,
@@ -381,6 +394,8 @@ pub(super) fn insert_task_row(
             task.executor_model,
             task.executor_mode.as_str(),
             i64::from(task.plan_confirmed),
+            // 新任务还没有方案；之后只由方案落地的定向写点改（`plan_revisions.rs`）。
+            i64::from(task.plan_revision),
         ],
     )
     .map_err(db_err)?;
@@ -391,8 +406,9 @@ pub(super) fn insert_task_row(
 /// 任务此刻的状态（任务批次：批次在它还是最新批次期间跟着任务走，之后冻结；这里是唯一的
 /// 写点）。任务不在了就什么都不写，返回 `false`——没有 upsert：删掉的任务不会被写回来（D1）。
 ///
-/// 不写审批档、分派者会话号、方案确认过没有这三列：它们只由定向写点改（`set_task_tier`、
-/// `set_task_dispatcher_session`、`set_plan_confirmed`）。这里的 `task` 多半是更早读出来的——方案落地用的就是发起
+/// 不写审批档、分派者会话号、方案确认过没有、当前修订号这四列：它们只由定向写点改（`set_task_tier`、
+/// `set_task_dispatcher_session`、`set_plan_confirmed`、方案落地时随修订行一起写，见 `plan_revisions.rs`）。
+/// 这里的 `task` 多半是更早读出来的——方案落地用的就发起
 /// 分派之前读的那一份——照着它整行写回去，会把这期间人改的审批档写回旧的、把刚落盘的会话号
 /// 写回空。人在会话页里给分派者发话、重启后打开它的会话，都按会话号那一列认会话
 /// （v0.10.0 装包后第二轮补修）。

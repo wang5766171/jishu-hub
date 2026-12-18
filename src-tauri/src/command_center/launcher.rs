@@ -169,6 +169,9 @@ pub(super) struct TurnTracker {
     pub end: Option<TurnEnd>,
     /// 是引擎自己要求中止的（人打断 / 跳过 / 取消，或新方案不再保留这一步）。
     pub abort_requested: bool,
+    /// 这一轮的外部中止是谁发起的（[`AbortSource`]）：引擎没有要求、回合却以中止收场时，
+    /// 靠它分清是人停的还是系统停的。收场时随 [`super::engine::TurnOutcome`] 交给引擎。
+    pub external_abort: Option<ExternalAbort>,
     /// 本轮里模型有没有说过话或调过工具。
     pub had_output: bool,
     /// 回合结束已被引擎取走处理。
@@ -184,6 +187,29 @@ pub(super) struct TurnTracker {
 /// 「最近进展」保留几条。
 pub(super) const MAX_PROGRESS_SNIPPETS: usize = 3;
 
+/// 一轮的外部中止是谁发起的（v0.10.2 需求15 批次02，02 的 16.2 第 3 点）。引擎自己要求的中止
+/// （人点打断 / 跳过 / 取消、处置的「打断并继续」、新方案不再保留这一步）走 [`TurnTracker::abort_requested`]，
+/// 由发起方写时间线，不用这个标记；这个标记只给**引擎没有要求、回合却以中止收场**的那几种分清来路：
+/// 人在步骤会话里点了停止（`chat.rs` 的 `abort_chat` 打的），和运行时自己停掉滞留的一轮
+/// （`pi_rpc_runtime` 的两处自愈，经事件门打的）。只活在内存里，不落库。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AbortSource {
+    /// 人停的：步骤会话页里的停止按钮。
+    User,
+    /// 系统停的：运行时自愈的中止、重派撞车的中止。
+    System,
+}
+
+/// 一次外部中止的标记：谁发起的、一句原因（写进时间线和「停下的说明」）。`resent`：系统停的、
+/// 而且刚发的那句话由运行时缓冲、旧一轮收场后会重发（Prompting 态撞车）——这一份「中止」是
+/// 没人再追踪的旧一轮的**幽灵收场**（[`Tracked::absorb_turn`] 会把它吞掉），不能当成新一轮的结局。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExternalAbort {
+    pub by: AbortSource,
+    pub reason: String,
+    pub resent: bool,
+}
+
 impl TurnTracker {
     pub(super) fn fresh(now: i64) -> TurnTracker {
         TurnTracker {
@@ -194,6 +220,7 @@ impl TurnTracker {
             error_flags: Vec::new(),
             end: None,
             abort_requested: false,
+            external_abort: None,
             had_output: false,
             end_handled: false,
             events_seen: 0,
@@ -282,6 +309,10 @@ pub(super) struct Tracked {
     /// 同一轮里同一句交两遍只做一次；回合结束的收尾见这里不空，就只认工具、不读回复里的动作块
     /// （见 [`super::talk::CommandCenterService::finish_lead_reply`]）。新的一轮开始时清掉。
     pub tool_instructs: Vec<(String, String)>,
+    /// 人在说话的这一轮里，分派者经 `jishu_action` 工具交来的九个调度动作（v0.10.2 需求15 批次02）：
+    /// 同「补一句话」——当场就做、不进 `tool_actions`，这里只记交过哪些（同一轮里同一个动作交两遍
+    /// 只做一次）。新的一轮开始时清掉。
+    pub tool_schedulings: Vec<super::lead_actions::LeadSchedulingAction>,
     /// 这个任务已经有一份从对话里交上来的完整方案落了地（v0.10.1「出方案改成一段」第一段）。
     /// 只活在内存里，为的是「同一轮里再交 plan」能**当场**回绝（同步判断不能等落地结果——
     /// 那要读写档案库）。不随回合清掉：任务有了方案就不再接 plan。重启丢了也不要紧：任务
@@ -320,6 +351,7 @@ impl Tracked {
             pending_key: None,
             tool_actions: Vec::new(),
             tool_instructs: Vec::new(),
+            tool_schedulings: Vec::new(),
             plan_landed: false,
             plan_landing: false,
             step_result_tool: None,
@@ -331,6 +363,7 @@ impl Tracked {
     pub(super) fn clear_tool_actions(&mut self) {
         self.tool_actions.clear();
         self.tool_instructs.clear();
+        self.tool_schedulings.clear();
     }
 
     /// 这一轮收到过事件没有（S5：没有的话，打断要等回合一有动静再送）。
@@ -356,6 +389,27 @@ impl Tracked {
 
     /// 把一个**非请求**事件记进这一轮的追踪。事件本身总是继续放行给界面。
     pub(super) fn absorb_turn(&mut self, ev: &TapEvent, now: i64) -> TurnSignal {
+        // 幽灵收场（v0.10.2 需求15 批次02）：执行者会话上，旧一轮被运行时停掉、刚发的那句话缓冲着
+        // 等重发（`resent` 标记）——这份「中止」属于没人再追踪的旧一轮，而新一轮一句话都还没说
+        // （没收到过任何事件）。吞掉它（这一轮照旧等重发的那句），不然新一轮会被记成「被系统中止」。
+        if self.role == Role::Executor
+            && matches!(
+                ev,
+                TapEvent::TurnComplete {
+                    end: TurnEnd::Aborted
+                }
+            )
+            && self.turn.events_seen == 0
+            && !self.turn.had_output
+            && self
+                .turn
+                .external_abort
+                .as_ref()
+                .is_some_and(|abort| abort.resent)
+        {
+            self.turn.external_abort = None;
+            return TurnSignal::None;
+        }
         let turn = &mut self.turn;
         turn.events_seen += 1;
         let show_progress = self.role == Role::Executor;
@@ -802,6 +856,11 @@ impl CommandCenterService {
                 }
             } else {
                 rt.pending_dispatch.remove(&task.id);
+                // 这一轮没有真的发起 / 中途就没了（收场事件不一定再来冲待发队列；正常收场的
+                // 那条路在事件门里已经冲过，这里再冲一次是空的）：人在主会话里排队的话不能跟着
+                // 没了——按正常路径送出去（v0.10.2 需求15 批次02，02 的 17.4 / E48）。
+                drop(rt);
+                self.flush_lead_pending(&task.id);
             }
         }
         let turn = DispatcherTurn {
@@ -817,6 +876,9 @@ impl CommandCenterService {
         let _ = self
             .db(move |s| s.add_dispatcher_turn(&task_id, &turn))
             .await;
+        // 主会话这一轮结束了：写「此刻看过」（02 的 14.1，「上次看过」= 最近一次轮次结束的时间）。
+        let (task_id, seen_at) = (task.id.clone(), self.now());
+        let _ = self.db(move |s| s.touch_lead_seen(&task_id, seen_at)).await;
         outcome
     }
 

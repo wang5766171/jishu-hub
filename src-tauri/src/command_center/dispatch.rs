@@ -15,14 +15,32 @@ use super::executor_mode::runs_automatically;
 use super::launcher::{AskTurn, DISPATCH_BUSY_ERR, DISPATCH_STOPPED_ERR, DISPATCH_TIMEOUT_ERR};
 use super::model::*;
 use super::plan_build::{
-    allocate_step_id, plan_summary, replan_landing, steps_from_plan, ReplanLanding,
+    allocate_step_id, expand_kept_steps, plan_summary, replan_landing, steps_from_plan,
+    ReplanLanding,
 };
 use super::prompts::PlannedStep;
+use super::reply_parse;
 use super::step_agent::agent_name_with;
 use super::{batch, confirm, prompts, talk, CommandCenterService};
 
 /// 出方案最多请分派者 3 次。
 pub(crate) const MAX_PLAN_TRIES: u32 = 3;
+
+/// 解析分派者交的方案，重出方案的那一种把简写展开（v0.10.2 需求15，02 第 7 节）：只写了 id 的
+/// 步骤按当前方案补成完整的一步，校验、登记、记录用的都是展开后的。初次出方案和安排下一批没有
+/// 「当前方案」，简写了也不展开（校验会以「要给这一步写个标题」拦下）。
+fn parse_replan_output(
+    text: &str,
+    job: &DispatchJob,
+    current: &[Step],
+    task_id: &str,
+) -> Option<reply_parse::PlanDoc> {
+    let mut doc = prompts::parse_plan(text)?;
+    if matches!(job, DispatchJob::Replan(_)) {
+        expand_kept_steps(&mut doc, current, task_id);
+    }
+    Some(doc)
+}
 
 impl CommandCenterService {
     /// 请分派者出方案并落地。三种来路（[`DispatchJob`]）共用同一个重试循环：方案无效时
@@ -66,6 +84,15 @@ impl CommandCenterService {
         let mut projects: Vec<KnownProject> = listed.clone();
         // 任务限定了项目范围：清单是封闭的，清单外的目录不自动登记。
         let projects_locked = !task.project_scope.is_empty();
+        // 没限定范围：考卷里的清单设上限（v0.10.2 需求15，02 第 7 节）——这个任务已经用到的
+        // + 最近用过的 30 个（`listed` 建任务那一刻就按最近活跃排）。校验照旧对全量清单做，
+        // 只是考卷上不列，末尾说一句「另有 M 个没有列出」。
+        let (exam_projects, projects_omitted) = if projects_locked {
+            (listed.clone(), 0)
+        } else {
+            let used: Vec<String> = all_steps.iter().map(|s| s.project_path.clone()).collect();
+            prompts::capped_projects(&listed, &used, prompts::EXAM_PROJECTS_CAP)
+        };
         let default_executor = task.executor_agent_id.clone().unwrap_or_default();
         // 重新分派只动最新批次：给它看的、要它合并的都是最新批次的步骤；新步骤的 id 却
         // 不能和任何批次的撞（任务批次）。
@@ -90,6 +117,13 @@ impl CommandCenterService {
                     .and_then(|b| b.instruction.clone())
                     .ok_or_else(|| format!("第 {no} 批的安排已经撤回"))?,
             ),
+        };
+        // 【自你上次看过以后】一轮只取一次（02 的 14.1）：重试的那几张考卷不带新截点，
+        // 同一次轮次里的后续拼装不要把自己刚写的当成「上次」。首次出方案（Initial）不带——
+        // 那时还没有「上次」。
+        let since_seen = match &job {
+            DispatchJob::Initial => String::new(),
+            _ => self.since_seen_of(&task.id).await,
         };
         let mut corrective: Option<String> = initial_corrective;
         let mut last_error = String::new();
@@ -122,12 +156,14 @@ impl CommandCenterService {
                     },
                     current: &current,
                     history: &batch_records,
-                    projects: &projects,
+                    projects: &exam_projects,
                     projects_locked,
+                    projects_omitted,
                     default_executor: &default_executor,
                     mode: task.executor_mode,
                     known_agents: &context.known_agents,
                     corrective: corrective.as_deref(),
+                    since_seen: &since_seen,
                 },
             );
             let failure = match self
@@ -142,7 +178,7 @@ impl CommandCenterService {
                     Some(e)
                 }
                 Ok(text) => {
-                    let checked = match prompts::parse_plan(&text) {
+                    let checked = match parse_replan_output(&text, &job, &current, &task.id) {
                         Some(doc) => {
                             self.admit_and_validate_plan(
                                 &task,
@@ -171,6 +207,10 @@ impl CommandCenterService {
             // 以前把它当「这次没拿到」自己再来，得连点三次才停。
             if error == DISPATCH_STOPPED_ERR {
                 self.dispatch_stopped(&task, &job, &all_steps).await;
+                if matches!(job, DispatchJob::Replan(_)) {
+                    self.note_plan_issue(&task.id, "被你点停了，方案没有改动".to_string())
+                        .await;
+                }
                 return Err(error);
             }
             // 上一轮还没收场、这一轮没发出去：照超时同样处理，不重试（再试还是发不出去）。
@@ -212,7 +252,19 @@ impl CommandCenterService {
                 }
                 _ => {
                     self.dispatch_gave_up(&task, &all_steps, &last_error, attempts, timeout_secs)
-                        .await
+                        .await;
+                    // 调整方案没成功要让人看见（02 的 17.3）：在跑的任务这一下只是回到原方案，
+                    // 任务不停，不记一条 `plan_issue` 就只剩时间线上几行字。
+                    if matches!(job, DispatchJob::Replan(_)) {
+                        let why = if last_error == DISPATCH_TIMEOUT_ERR {
+                            format!("等待超时：出方案超过 {timeout_secs} 秒还没拿到")
+                        } else if last_error == DISPATCH_BUSY_ERR {
+                            "被搅了：分派者上一轮还没停下来，这一轮没有发出去".to_string()
+                        } else {
+                            format!("没通过校验：{last_error}")
+                        };
+                        self.note_plan_issue(&task.id, why).await;
+                    }
                 }
             }
             return Err(if last_error.is_empty() {
@@ -228,7 +280,7 @@ impl CommandCenterService {
             DispatchJob::Replan(text) => (latest_no, Some(text.trim().to_string()), true),
             DispatchJob::Batch { batch_no } => (*batch_no, batch_instruction.clone(), false),
         };
-        let parsed = prompts::parse_plan(&text);
+        let parsed = parse_replan_output(&text, &job, &current, &task.id);
         // 方案就要落地：它用到的、清单外的目录这时才真正登记成项目。登记不成这一版方案不落地。
         if let Some(doc) = &parsed {
             if let Err(error) = self.register_new_projects(&task, doc, &listed).await {
@@ -247,6 +299,10 @@ impl CommandCenterService {
                     },
                 )
                 .await;
+                if matches!(job, DispatchJob::Replan(_)) {
+                    self.note_plan_issue(&task.id, format!("没通过校验：{reason}"))
+                        .await;
+                }
                 return Err(error);
             }
         }
@@ -366,6 +422,22 @@ impl CommandCenterService {
         }
     }
 
+    /// 记一条「调整方案没成功」（v0.10.2 需求15 批次02，02 的 17.3）：说清是等待超时、被什么搅了
+    /// 还是没通过校验。任务不停（现状）；这条经 14.1 那一段带给主会话，任务详情带着它
+    /// （`Task.last_plan_issue`，之后有方案成功落地时清空）。
+    async fn note_plan_issue(&self, task_id: &str, text: String) {
+        let _ = self
+            .push_event(NewEvent::new(
+                task_id,
+                None,
+                "plan_issue",
+                text,
+                None,
+                self.now(),
+            ))
+            .await;
+    }
+
     /// 任务此刻是否还在等分派者的方案。
     async fn still_dispatching(&self, task_id: &str) -> Result<bool, String> {
         let wanted = task_id.to_string();
@@ -409,7 +481,7 @@ impl CommandCenterService {
             let id = allocate_step_id(&task.id, &p.id, &mut used, 1);
             real.insert(p.id.clone(), id);
         }
-        let steps = steps_from_plan(
+        let mut steps = steps_from_plan(
             &task.id,
             plan,
             &|plan_id: &str| real.get(plan_id).cloned().unwrap_or_default(),
@@ -417,6 +489,8 @@ impl CommandCenterService {
             1,
             now,
         );
+        // 落库前把编号排成连续的 1 … N（02 第 5 条）：初次方案本来就是，过一遍是立规矩。
+        let moved = super::plan_build::renumber(&mut steps);
         let mut next = task;
         if let Some(title) = doc.and_then(|doc| doc.title.as_deref()) {
             let title = title.trim().to_string();
@@ -450,11 +524,31 @@ impl CommandCenterService {
         };
         let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
         events.extend(talk::plan_record_event(&next.id, record, now));
+        // 记第 1 版方案修订（v0.10.2 需求15，02 第 7 条）：和 `plan_adopted` 在同一个事务里。
+        let revision = super::plan_revisions::NewPlanRevision {
+            source: super::plan_revisions::SOURCE_INITIAL,
+            actor: super::plan_revisions::ACTOR_LEAD,
+            reason: None,
+            summary: format!("初次出方案，共 {} 步", steps.len()),
+            plan_json: super::plan_revisions::plan_snapshot_json(&steps),
+            settings_json: None,
+        };
         let stored = next.clone();
         let from = from.to_vec();
         // 比较后再写（D1）：任务此刻还在 `from` 里的状态才落地；被取消 / 删除的，方案作废。
         let written = self
-            .db(move |s| s.apply_plan(&stored, &steps, &[], &[], &events, &from))
+            .db(move |s| {
+                s.apply_plan(
+                    &stored,
+                    &steps,
+                    &[],
+                    &[],
+                    &events,
+                    &moved,
+                    Some(&revision),
+                    &from,
+                )
+            })
             .await?;
         let Some(written) = written else {
             let id = next.id.clone();

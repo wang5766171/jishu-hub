@@ -1062,10 +1062,25 @@ async fn pi_rpc_connection_loop(
                                     &mut pending_interaction_ids,
                                 )
                                 .await;
-                                pending_turn_complete = Some(NormalizedEvent::TurnComplete {
-                                    reason: TurnEndReason::Aborted,
-                                    usage: None,
+                                // v0.10.2 需求15 批次02：这一轮是运行时自己停的（不是用户、也不是
+                                // 引擎要求的中止）——先给指挥台打「系统停的」标记，再补回合结束；
+                                // 标记事件由事件门摘下，不发往界面。
+                                buf.push(NormalizedEvent::RuntimeTurnAbort {
+                                    reason: "发新话时上一轮还没停下来，系统先把旧的一轮停掉了"
+                                        .to_string(),
+                                    resent: true,
                                 });
+                                flush_buf(&emit, &session_id, &mut buf);
+                                // v0.10.2 需求15 批次02（02 的 17.4 / E48）：合成的 Aborted 只在
+                                // 还没有真收场时补位——上一轮已经 turn_end 收场、只是 settle 没到，
+                                // 就不能拿合成的把真实的盖掉（那一轮真做完了）。
+                                if pending_turn_complete.is_none() {
+                                    pending_turn_complete =
+                                        Some(NormalizedEvent::TurnComplete {
+                                            reason: TurnEndReason::Aborted,
+                                            usage: None,
+                                        });
+                                }
                                 let _ = send_pi_command(&stdin_arc, &json!({
                                     "type": "clear_queue"
                                 })).await;
@@ -1274,10 +1289,16 @@ async fn pi_rpc_connection_loop(
                         }
                         match &state {
                             LoopState::Prompting => {
-                                pending_turn_complete = Some(NormalizedEvent::TurnComplete {
-                                    reason: TurnEndReason::Aborted,
-                                    usage: None,
-                                });
+                                // 合成的 Aborted 只在没有真收场时补位：上一轮已经 turn_end
+                                // 收场、只是 settle 没到，就保留真实的（那一轮真做完了，
+                                // v0.10.2 需求15 批次02，02 的 17.4 / E48）。
+                                if pending_turn_complete.is_none() {
+                                    pending_turn_complete =
+                                        Some(NormalizedEvent::TurnComplete {
+                                            reason: TurnEndReason::Aborted,
+                                            usage: None,
+                                        });
+                                }
                                 // v0.9.1 需求3 #1：pi 的 abort 会继续执行残留的排队
                                 // 消息（rpc.md），hub 停止语义为「作废」——先清空
                                 // 队列再 abort；被清空的文本经 clear_queue 响应回传
@@ -1301,10 +1322,14 @@ async fn pi_rpc_connection_loop(
                                 };
                             }
                             LoopState::CancelPending { .. } => {
-                                pending_turn_complete = Some(NormalizedEvent::TurnComplete {
-                                    reason: TurnEndReason::Aborted,
-                                    usage: None,
-                                });
+                                // 同上：不覆盖已捕获的真实收场。
+                                if pending_turn_complete.is_none() {
+                                    pending_turn_complete =
+                                        Some(NormalizedEvent::TurnComplete {
+                                            reason: TurnEndReason::Aborted,
+                                            usage: None,
+                                        });
+                                }
                             }
                             LoopState::Idle => {
                                 // v0.9.8 需求7 补充轮：Idle 且引擎正在压缩（纯压缩——
@@ -1659,6 +1684,13 @@ async fn pi_rpc_connection_loop(
                                                 buf.push(NormalizedEvent::Error {
                                                     message: "智能体仍在执行上一任务（状态失同步），已自动取消滞留回合——请重新发送这条消息。".to_string(),
                                                     recoverable: true,
+                                                });
+                                                // v0.10.2 需求15 批次02：同上——运行时自己停的，
+                                                // 给指挥台打「系统停的」标记（事件门摘下，不发界面）。
+                                                buf.push(NormalizedEvent::RuntimeTurnAbort {
+                                                    reason: "智能体仍在执行上一任务，系统把滞留的那一轮停掉了"
+                                                        .to_string(),
+                                                    resent: false,
                                                 });
                                                 buf.push(NormalizedEvent::TurnComplete {
                                                     reason: TurnEndReason::Aborted,
@@ -2289,6 +2321,16 @@ async fn pi_rpc_connection_loop(
                             .iter()
                             .position(|event| matches!(event, NormalizedEvent::TurnComplete { .. }))
                         {
+                            // v0.10.2 需求15 批次02（02 的 17.4 / E48）：同一个 run 里又跑出一个
+                            // turn_end（agent_end 的扩展钩子 / 排队的引导把话接着跑了）时，前一个已经
+                            // 收场的回合不能被后来这个覆盖——以前缓冲里只留最后一个，第一个
+                            // TurnComplete 永远不出去，等它的那一路被扣到超时。先把前一个发出去，
+                            // 再压新的。
+                            if let Some(previous) = pending_turn_complete.take() {
+                                buf.push(previous);
+                                flush_buf(&emit, &session_id, &mut buf);
+                                last_flush = std::time::Instant::now();
+                            }
                             pending_turn_complete = Some(events.remove(index));
                         }
 
@@ -2345,7 +2387,11 @@ async fn pi_rpc_connection_loop(
                             if !turn_prompt.as_ref().is_some_and(|record| record.extension) {
                                 finalize_turn_prompt(&mut turn_prompt, &session_id);
                             }
-                            if matches!(state, LoopState::CancelPending { .. }) {
+                            if matches!(state, LoopState::CancelPending { .. })
+                                && pending_turn_complete.is_none()
+                            {
+                                // 停止善中收的口也是合成的：已有真实收场（turn_end 到过、
+                                // settle 压后）就保留真实的（v0.10.2 需求15 批次02，02 的 17.4 / E48）。
                                 pending_turn_complete = Some(NormalizedEvent::TurnComplete {
                                     reason: TurnEndReason::Aborted,
                                     usage: None,

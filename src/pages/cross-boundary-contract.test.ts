@@ -262,6 +262,10 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Task", ts: "CommandCenterTask", fields: ["auto_run"] },
     // v0.10.1 需求4：执行者方式（统一 / 分步指定）记在任务上；侧边面板据此决定显不显示每一步的执行者。
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Task", ts: "CommandCenterTask", fields: ["executor_mode"] },
+    // v0.10.2 需求15 批次01：方案是任务名下的记录——任务上记当前是第几版、最近一次调整没成功；
+    // 步骤上记自己指定的模型与「停下的说明」。Rust 侧由并行工作树补上，合并后这里应绿。
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Task", ts: "CommandCenterTask", fields: ["plan_revision", "last_plan_issue"] },
+    { file: commandCenterModelRs, fileLabel: "model.rs", struct: "Step", ts: "CommandCenterStep", fields: ["provider", "model", "stop_note"] },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "StepInfo", ts: "StepInfo", fields: ["executor_mode"] },
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "LeadInfo", ts: "LeadInfo", fields: ["executor_mode"] },
     // 终审 Z-P1-4：面板点一步要带上这一步的执行智能体（步骤自己记的，或任务定格的那家）。
@@ -316,6 +320,14 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
       sortedFields(rustEnumVariants(commandCenterModelRs, "TaskStatus", "model.rs")),
     );
     expect(tsUnionValues(commandCenterTypesTs, "TaskStatus")).toContain("confirming");
+  });
+
+  // v0.10.2 需求15 批次01：步骤多一种「已暂缓」。Rust 侧由并行工作树补上，合并后这里应绿。
+  it("步骤状态取值：Rust 枚举 ↔ TS 联合类型一一对应（含「已暂缓」）", () => {
+    expect(sortedFields(tsUnionValues(commandCenterTypesTs, "StepStatus"))).toEqual(
+      sortedFields(rustEnumVariants(commandCenterModelRs, "StepStatus", "model.rs")),
+    );
+    expect(tsUnionValues(commandCenterTypesTs, "StepStatus")).toContain("paused");
   });
 
   // v0.10.0 任务批次（原「需求3」）：分派者对话多了一轮「安排批次」——后端的种类常量与前端的种类联合、文案键表一一对应。
@@ -405,6 +417,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_advance_step",
       "command_center_agents",
       "command_center_answer_request",
+      // v0.10.2 需求15 批次01：直接调整方案——在最后追加一步（不经过主智能体，点下去就完成）。
+      "command_center_append_step",
       // v0.10.0 公司实测反馈轮第 13 条：产物页签——各步骤会话里的工具调用。
       "command_center_artifacts",
       "command_center_attention_count",
@@ -413,8 +427,16 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_cancel_task",
       "command_center_create_task",
       "command_center_delete_task",
+      // v0.10.2 需求15 批次02：执行设置的「开启时 / 现在」两份（只读面板用）。
+      "command_center_execution_settings",
       "command_center_get_task",
+      // v0.10.2 需求15 批次01（「已暂缓」两命令按批次02 的契约一并登记，前端已按同一份契约调用）。
+      "command_center_hold_step",
+      // v0.10.2 需求15 批次01：在某一步后面插入一步（和别的步骤并行）。
+      "command_center_insert_step",
       "command_center_interrupt_step",
+      // v0.10.2 需求15 批次02：主会话忙不忙（只读；前端暂不调用，封装按契约备着）。
+      "command_center_lead_busy",
       // v0.10.0 公司实测反馈轮装包后第二轮：右栏「会话」页签用常规会话页看分派者的会话。
       "command_center_lead_session",
       // v0.10.0 需求2 装包后第九轮反馈：会话页「任务」面板认得出任务的主会话（先问属于哪一步，不是再问这里）。
@@ -422,9 +444,19 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       // v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页就是常规会话页，任务还没建时问分派者的会话在哪个目录。
       "command_center_lead_workspace",
       "command_center_list_tasks",
+      // v0.10.2 需求15 批次01：上移 / 下移 / 挪到某一步后面。
+      "command_center_move_step",
+      // v0.10.2 需求15 批次01：某一版的完整方案（只读）。
+      "command_center_plan_revision_plan",
+      // v0.10.2 需求15 批次01：这个任务的历次方案（摘要，旧前新后）。
+      "command_center_plan_revisions",
       // v0.10.0 需求2 装包后第七轮反馈第 2 条：界面接上跑到一半的出方案轮次时补那条「正在出方案」分隔线。
       "command_center_plan_turn_title",
       "command_center_projects",
+      // v0.10.2 需求15 批次01（「已暂缓」两命令按批次02 的契约一并登记，前端已按同一份契约调用）。
+      "command_center_release_step",
+      // v0.10.2 需求15 批次01：删一步（原来依赖它的步骤改成依赖「它自己的依赖」）。
+      "command_center_remove_step",
       "command_center_replan_task",
       // v0.10.1 需求4：「没拿到方案」之后重试（出方案超时 / 人点了停止）。
       "command_center_retry_plan",
@@ -436,6 +468,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       // v0.10.0 需求2 装包后第七轮反馈第 1 条：在会话里直接发起任务（默认值建任务，主智能体先对验收标准）。
       "command_center_start_task_from_conversation",
       "command_center_step_for_session",
+      // v0.10.2 需求15 批次01：改一步还没开跑的内容（标题 / 内容 / 项目 / 执行者与模型 / 依赖）。
+      "command_center_update_step",
     ]);
   });
 

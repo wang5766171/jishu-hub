@@ -14,13 +14,20 @@
 {{/stuck}}{{#blocked}}执行者停下来了，说需要有人决定：{{question}}
 {{executor_reply_block}}{{/blocked}}{{#failed}}这一步失败了：{{reason}}
 {{executor_reply_block}}{{/failed}}{{#deps_blocked}}这一步还没开始，也没法开始：它依赖的「{{dep_title}}」{{happened}}。要让它能继续，只能调整方案（改掉或去掉这个依赖、换一种做法），或者交给人。
-{{/deps_blocked}}{{#has_dependents}}注意：还等着这一步的步骤有{{dependents}}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。
-{{/has_dependents}}
+{{/deps_blocked}}{{#interrupted}}这一轮是被系统中止的：{{reason}}。不是用户停的，也不是执行者自己停的——多半是上一轮还没收场又有新安排，系统先把旧的一轮停掉了。这一步已经做到的部分都还在。
+{{/interrupted}}{{#not_started}}这一步连续没有跑起来：{{reason}}。已经是第 {{attempt}} 次尝试，每一次都没能开始执行（多半是运行环境或传输的问题，不是执行者做得不对）。
+{{/not_started}}{{#has_history}}
+【这一步最近的动态】（旧 → 新，被重派过几次、每次的原因都在里面）：
+{{history_lines}}{{/has_history}}{{#has_dependents}}注意：还等着这一步的步骤有{{dependents}}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。
+{{/has_dependents}}{{since_seen}}
 
 【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）
 {{#can_wait}}{"action": "wait", "instruction": "", "reason": "为什么判断它还在正常进行"}
 {{/can_wait}}{{#can_instruct}}{"action": "instruct", "instruction": "给执行者的一句话：告诉它该怎么做、缺的信息是什么", "reason": "为什么补这一句就能继续"}
-{{/can_instruct}}{{#can_interrupt}}{"action": "interrupt", "instruction": "打断后让它怎么继续：换一种做法、跳过卡住的那一步、先别做哪件事", "reason": "为什么判断它真的卡住了"}
+{{/can_instruct}}{{#can_continue}}{"action": "continue", "instruction": "（可不填）接着做时要交代的一句话", "reason": "为什么让它接着做"}
+{{/can_continue}}{{#can_skip}}{"action": "skip", "instruction": "", "reason": "为什么这一步不用做了"}
+{{/can_skip}}{{#can_hold}}{"action": "hold", "instruction": "", "reason": "为什么先放一放"}
+{{/can_hold}}{{#can_interrupt}}{"action": "interrupt", "instruction": "打断后让它怎么继续：换一种做法、跳过卡住的那一步、先别做哪件事", "reason": "为什么判断它真的卡住了"}
 {{/can_interrupt}}{{#can_replan}}{"action": "replan", "instruction": "怎么调整方案：改哪些步骤、依赖怎么改", "reason": "为什么原方案走不通"}
 {{/can_replan}}{{#can_escalate}}{"action": "escalate", "instruction": "", "reason": "为什么必须由用户决定"}
 {{/can_escalate}}{{#rules_stuck_last}}

@@ -186,7 +186,11 @@ async fn switching_a_step_executor_only_works_on_steps_that_have_not_started() {
     assert_eq!(s2.agent_id, None, "方案留空 = 用默认执行者");
 
     // 换成别家：成功，记一条时间线。
-    let changed = h.svc.set_step_agent(&s2.id, Some(OTHER)).await.unwrap();
+    let changed = h
+        .svc
+        .set_step_agent(&s2.id, Some(OTHER), None)
+        .await
+        .unwrap();
     assert_eq!(changed.agent_id.as_deref(), Some(OTHER));
     assert_eq!(h.step(&task.id, "写测试").agent_id.as_deref(), Some(OTHER));
     let events = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT);
@@ -201,14 +205,17 @@ async fn switching_a_step_executor_only_works_on_steps_that_have_not_started() {
     assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
 
     // 再换成第三家：由上一家改为它。
-    h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(CODEX), None)
+        .await
+        .unwrap();
     assert_eq!(
         events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT)[1].text,
         "步骤 2「写测试」的执行者由 Claude Code 改为 Codex"
     );
 
     // 改回默认执行者。
-    let back = h.svc.set_step_agent(&s2.id, None).await.unwrap();
+    let back = h.svc.set_step_agent(&s2.id, None, None).await.unwrap();
     assert_eq!(back.agent_id, None);
     assert_eq!(
         events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT)[2].text,
@@ -216,14 +223,17 @@ async fn switching_a_step_executor_only_works_on_steps_that_have_not_started() {
     );
 
     // 开始执行：第 1 步在跑，它不能再换；第 2 步还没开始，能换。
-    h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(CODEX), None)
+        .await
+        .unwrap();
     h.svc.start_task(&task.id).await.unwrap();
     h.tick().await;
     let running = h.step(&task.id, "干活");
     assert_eq!(running.status, StepStatus::Running);
     let error = h
         .svc
-        .set_step_agent(&running.id, Some(OTHER))
+        .set_step_agent(&running.id, Some(OTHER), None)
         .await
         .unwrap_err();
     assert!(
@@ -237,23 +247,33 @@ async fn switching_a_step_executor_only_works_on_steps_that_have_not_started() {
     );
     // 换成和现在一样的：什么都不做，也不多记一条。
     let before = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len();
-    h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(CODEX), None)
+        .await
+        .unwrap();
     assert_eq!(
         events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len(),
         before
     );
 
     // 空白串 = 改回默认。
-    h.svc.set_step_agent(&s2.id, Some("   ")).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some("   "), None)
+        .await
+        .unwrap();
     assert_eq!(h.step(&task.id, "写测试").agent_id, None);
 
     // 任务已取消：不能再换。
     h.svc.cancel_task(&task.id).await.unwrap();
-    let error = h.svc.set_step_agent(&s2.id, Some(OTHER)).await.unwrap_err();
+    let error = h
+        .svc
+        .set_step_agent(&s2.id, Some(OTHER), None)
+        .await
+        .unwrap_err();
     assert!(error.contains("任务已取消"), "{error}");
     assert!(h
         .svc
-        .set_step_agent("no-such-step", Some(OTHER))
+        .set_step_agent("no-such-step", Some(OTHER), None)
         .await
         .is_err());
 }
@@ -266,7 +286,11 @@ async fn a_unified_task_refuses_per_step_executors() {
     h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
         .await;
     let s1 = h.step(&task.id, "干活");
-    let error = h.svc.set_step_agent(&s1.id, Some(OTHER)).await.unwrap_err();
+    let error = h
+        .svc
+        .set_step_agent(&s1.id, Some(OTHER), None)
+        .await
+        .unwrap_err();
     assert!(
         error.contains("这个任务是统一执行者") && error.contains("分步指定执行者"),
         "{error}"
@@ -281,7 +305,10 @@ async fn the_timeline_never_shows_an_agent_id() {
     let h = Harness::new();
     let task = gated_per_step(&h).await;
     let s1 = h.step(&task.id, "干活");
-    h.svc.set_step_agent(&s1.id, Some(OTHER)).await.unwrap();
+    h.svc
+        .set_step_agent(&s1.id, Some(OTHER), None)
+        .await
+        .unwrap();
     let text = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT)[0]
         .text
         .clone();
@@ -311,7 +338,10 @@ async fn a_step_with_another_executor_does_not_carry_the_frozen_model() {
     )
     .await;
     let s2 = h.step(&task.id, "写测试");
-    h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(CODEX), None)
+        .await
+        .unwrap();
     h.svc.start_task(&task.id).await.unwrap();
     h.tick().await;
     h.settle().await;
@@ -368,10 +398,11 @@ fn the_frozen_model_follows_the_executor_rule() {
     // 任务没定格：都是空。
     task.executor_model = None;
     assert_eq!(executor_mode::task_model_applies(None, &task), None);
-    // 只有还没开始的步骤能换（E26）。
+    // 只有还没开始的步骤能换（E26）；已暂缓也没开跑，照旧能换（v0.10.2 需求15，contract 第 3 节）。
     for (status, expected) in [
         (StepStatus::Queued, true),
         (StepStatus::Ready, true),
+        (StepStatus::Paused, true),
         (StepStatus::Running, false),
         (StepStatus::Completed, false),
         (StepStatus::Failed, false),
@@ -390,6 +421,155 @@ fn the_frozen_model_follows_the_executor_rule() {
     }
 }
 
+// ── v0.10.2 需求15 第 8 条：每一步可以选模型 ─────────────────────────────
+
+/// 步骤自己记的模型优先（02 第 8 条）：记了就用它（换没换执行者都一样）；没记的照旧——
+/// 没换执行者的带任务定格的，换了的带它自己的激活模型。只填一半不算记了。
+#[test]
+fn the_step_own_model_wins_over_the_task_rules() {
+    let mut task = sample_task("t", TaskStatus::Active);
+    task.executor_provider = Some("provider-x".to_string());
+    task.executor_model = Some("model-x".to_string());
+    let mut step = sample_step("t-s1", "t", StepStatus::Queued);
+    assert_eq!(
+        executor_mode::launch_model(&step, &task),
+        Some(ModelRef {
+            provider: "provider-x".to_string(),
+            model: "model-x".to_string()
+        }),
+        "没自己记的：照旧带任务定格的"
+    );
+    // 换了执行者又没自己记的：不带任务定格的（用它自己的激活模型）。
+    step.agent_id = Some(CODEX.to_string());
+    assert_eq!(executor_mode::launch_model(&step, &task), None);
+    // 自己记了：优先，换没换执行者都一样。
+    step.provider = Some("provider-y".to_string());
+    step.model = Some("model-y".to_string());
+    assert_eq!(
+        executor_mode::launch_model(&step, &task),
+        Some(ModelRef {
+            provider: "provider-y".to_string(),
+            model: "model-y".to_string()
+        })
+    );
+    step.agent_id = None;
+    assert_eq!(
+        executor_mode::launch_model(&step, &task),
+        Some(ModelRef {
+            provider: "provider-y".to_string(),
+            model: "model-y".to_string()
+        }),
+        "没换执行者时自己记的也压过任务定格的"
+    );
+    // 只填一半（只有服务商没有模型）：不算记了，照旧。
+    step.provider = None;
+    assert_eq!(
+        executor_mode::launch_model(&step, &task),
+        Some(ModelRef {
+            provider: "provider-x".to_string(),
+            model: "model-x".to_string()
+        })
+    );
+}
+
+/// 人在确认面板给某一步选了模型：发起那一轮用它，详情里「这一步实际用的模型」也是它。
+/// 时间线只说模型（没换执行者）；模型和执行者的改动都不算一版修订（02 第 7 条第 4 点）。
+#[tokio::test]
+async fn a_step_with_its_own_model_launches_with_it() {
+    let h = Harness::new();
+    let mut req = per_step_request(Tier::FullAuto);
+    req.executor_provider = Some("provider-x".to_string());
+    req.executor_model = Some("model-x".to_string());
+    let task = h.create_with(req).await;
+    h.dispatch_plan(&task.id, &plan_with(&[("s1", "干活", PROJECT_A, &[], "")]))
+        .await;
+
+    // 确认面板上给这一步选了模型（哪家模型在不在候选里由命令层校验，任务层只存）。
+    let s1 = h.step(&task.id, "干活");
+    h.svc
+        .set_step_agent(
+            &s1.id,
+            None,
+            Some(&ModelRef {
+                provider: "provider-y".to_string(),
+                model: "model-y".to_string(),
+            }),
+        )
+        .await
+        .unwrap();
+    let picked = h.step(&task.id, "干活");
+    assert_eq!(picked.provider.as_deref(), Some("provider-y"));
+    assert_eq!(picked.model.as_deref(), Some("model-y"));
+    let events = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT);
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].text, "步骤 1「干活」的模型用「provider-y · model-y」",
+        "只动了模型：一句话只说模型"
+    );
+
+    h.svc.start_task(&task.id).await.unwrap();
+    h.tick().await;
+    h.settle().await;
+    let sends = h.executor_sends();
+    assert_eq!(sends.len(), 1);
+    assert_eq!(
+        sends[0].provider.as_deref(),
+        Some("provider-y"),
+        "发起用步骤自己记的"
+    );
+    assert_eq!(sends[0].model.as_deref(), Some("model-y"));
+
+    let detail = h.svc.get_task(&task.id).unwrap();
+    assert_eq!(
+        detail.steps[0].executor_model,
+        Some(ModelRef {
+            provider: "provider-y".to_string(),
+            model: "model-y".to_string()
+        }),
+        "详情里「这一步实际用的模型」：会话没锁定时显示它自己记的"
+    );
+}
+
+/// 主智能体重出方案时人选的模型不丢（02 第 8 条第 5 点）：改了的步骤原地更新（模型列不碰），
+/// 没改的行根本不动。
+#[tokio::test]
+async fn a_replan_keeps_the_model_you_picked_for_a_step() {
+    let h = Harness::new();
+    let task = gated_per_step(&h).await;
+    let s1 = h.step(&task.id, "干活");
+    h.svc
+        .set_step_agent(
+            &s1.id,
+            None,
+            Some(&ModelRef {
+                provider: "provider-y".to_string(),
+                model: "model-y".to_string(),
+            }),
+        )
+        .await
+        .unwrap();
+
+    // 重出方案：s1 的标题改了（这一行要原地更新），s2 没动。
+    let replan = spawn_replan(&h, &task.id, "把第 1 步的标题改一下");
+    h.dispatcher_reply(
+        2,
+        &plan_with(&[
+            ("s1", "干活改", PROJECT_A, &[], ""),
+            ("s2", "写测试", PROJECT_A, &["s1"], ""),
+        ]),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+    h.settle().await;
+    let s1 = h.step(&task.id, "干活改");
+    assert_eq!(
+        s1.provider.as_deref(),
+        Some("provider-y"),
+        "改写是原地更新：人选的模型不丢"
+    );
+    assert_eq!(s1.model.as_deref(), Some("model-y"));
+}
+
 // ── T4 / S9：重新出方案不冲掉手工指定 ───────────────────────────────────
 
 /// B01-CU-10：新方案没写 agent、而这一步之前已经指定了执行者 → 沿用；写了别的 → 以新方案为准，
@@ -406,7 +586,10 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
     }));
     let task = gated_per_step(&h).await;
     let s2 = h.step(&task.id, "写测试");
-    h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(CODEX), None)
+        .await
+        .unwrap();
     assert_eq!(
         events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).len(),
         1
@@ -469,7 +652,7 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
     assert_eq!(h.step(&task.id, "写测试").agent_id.as_deref(), Some(OTHER));
     let events = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT);
     assert_eq!(events.len(), 2);
-    // 序号按这一步此刻的写（改写过的步骤在方案里重新排到后面，这是合并方案的既有规矩）。
+    // 序号按这一步此刻的写（v0.10.2 需求15：改写是原地更新，编号不动）。
     assert_eq!(
         events[1].text,
         format!(
@@ -510,10 +693,12 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::PerStep,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(per_step.contains("这个任务按步骤指定执行者"));
@@ -534,10 +719,12 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::PerStep,
             known_agents: &alone_agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(alone.contains("除默认的之外，目前没有别的可用执行智能体"));
@@ -553,10 +740,12 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::Unified,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(unified.contains("这个任务是统一执行者"));
@@ -574,10 +763,12 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::PerStep,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(batch.contains("这个任务按步骤指定执行者"));
@@ -599,10 +790,12 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::PerStep,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     assert!(
@@ -626,10 +819,12 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             history: &[],
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::Unified,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     // 统一执行者的「当前方案」不写每一步的执行者（只有【执行智能体】那一节说它是统一执行者）。
@@ -665,7 +860,13 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
     assigned.agent_id = Some(CODEX.to_string());
     let plain = sample_step("t2-s1", "t2", StepStatus::Running);
     let steps = vec![plain, assigned];
-    let block = talk_context_block_with(&per_step, &steps, LeadHandoff::Tool, &Default::default());
+    let block = talk_context_block_with(
+        &per_step,
+        &steps,
+        LeadHandoff::Tool,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(
         block.contains("【执行者方式】这个任务按步骤指定执行者：每一步用哪个执行智能体由用户决定，默认是 executor-agent。"),
         "{block}"
@@ -680,7 +881,13 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
         "没写的 = 默认，不另写"
     );
     // 两种措辞（工具 / 动作块）都带这一节。
-    let text = talk_context_block_with(&per_step, &steps, LeadHandoff::Text, &Default::default());
+    let text = talk_context_block_with(
+        &per_step,
+        &steps,
+        LeadHandoff::Text,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(text.contains("【执行者方式】这个任务按步骤指定执行者"));
 }
 
@@ -699,13 +906,19 @@ async fn an_executor_changed_while_the_lead_was_replanning_survives_the_landing(
     }));
     let task = gated_per_step(&h).await;
     let s2 = h.step(&task.id, "写测试");
-    h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(CODEX), None)
+        .await
+        .unwrap();
 
     // 主智能体在想新方案：引擎手里是它出方案之前读的那份步骤（「写测试」= codex）……
     let replan = spawn_replan(&h, &task.id, "第 1 步的标题改一下");
     h.await_dispatcher(2).await;
     // ……这期间人把「写测试」改成 Claude Code。
-    h.svc.set_step_agent(&s2.id, Some(OTHER)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(OTHER), None)
+        .await
+        .unwrap();
     // 新方案里 s2 没写执行者：沿用——沿用的是人最后改的那个，不是快照里的 codex。
     h.dispatcher_reply(
         2,
@@ -737,7 +950,10 @@ async fn an_executor_changed_while_the_lead_was_replanning_survives_the_landing(
     let replan = spawn_replan(&h, &task.id, "第 2 步换成 codex");
     h.await_dispatcher(3).await;
     let s2 = h.step(&task.id, "写测试");
-    h.svc.set_step_agent(&s2.id, Some(EXECUTOR)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(EXECUTOR), None)
+        .await
+        .unwrap();
     h.dispatcher_reply(
         3,
         &plan_with(&[
@@ -848,7 +1064,10 @@ async fn the_side_panel_data_carries_the_executor_mode() {
     let h = Harness::new();
     let task = gated_per_step(&h).await;
     let s2 = h.step(&task.id, "写测试");
-    h.svc.set_step_agent(&s2.id, Some(CODEX)).await.unwrap();
+    h.svc
+        .set_step_agent(&s2.id, Some(CODEX), None)
+        .await
+        .unwrap();
     h.svc.start_task(&task.id).await.unwrap();
     h.tick().await;
     let s1 = h.step(&task.id, "干活");
@@ -2012,7 +2231,14 @@ fn upgrading_the_archive_from_v6_keeps_tasks_and_reads_old_ones_as_unified() {
             "ALTER TABLE tasks DROP COLUMN plan_confirmed;
              DROP TABLE session_marks;
              ALTER TABLE tasks DROP COLUMN archived;
-             ALTER TABLE tasks DROP COLUMN executor_mode; PRAGMA user_version = 6;",
+             ALTER TABLE tasks DROP COLUMN executor_mode;
+DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
+             PRAGMA user_version = 6;",
         )
         .unwrap();
 

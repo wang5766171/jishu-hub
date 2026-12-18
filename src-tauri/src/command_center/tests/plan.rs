@@ -48,6 +48,7 @@ fn outcome(end: TurnEnd, text: &str, had_output: bool) -> TurnOutcome {
         had_output,
         errors: Vec::new(),
         abort_requested: false,
+        external_abort: None,
         step_result: None,
     }
 }

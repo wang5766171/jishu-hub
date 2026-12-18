@@ -52,6 +52,8 @@ const STEP_STATUS_VARIANT: Record<StepStatus, BadgeVariant> = {
   blocked: "outline",
   skipped: "outline",
   cancelled: "outline",
+  // 已暂缓：安静的等待态（v0.10.2 需求15），配色同排队中。
+  paused: "outline",
 };
 
 const STEP_STATUS_CLASS: Record<StepStatus, string> = {
@@ -64,6 +66,7 @@ const STEP_STATUS_CLASS: Record<StepStatus, string> = {
   blocked: "border-destructive/40 text-(--state-err-ink)",
   skipped: "text-muted-foreground",
   cancelled: "text-muted-foreground",
+  paused: "text-muted-foreground",
 };
 
 export function StepStatusBadge({ status, className }: { status: StepStatus; className?: string }) {

@@ -7,7 +7,10 @@
 //! 装包后反馈）加主智能体会话的标记表；v7（v0.10.1 需求4 按步骤指定执行智能体）给任务表原地加
 //! 「执行者方式」一列，存量任务都是统一执行者；v8（v0.10.1 需求4 评审修复后的真机回归）给任务表
 //! 原地加「方案确认过没有」一列；v9（v0.10.1 需求11 会话列表优化）加有标记的会话表（现在只有「归档」
-//! 一种标记）、给任务表原地加「已归档」一列。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
+//! 一种标记）、给任务表原地加「已归档」一列；v10（v0.10.2 需求15 任务指挥台逻辑优化，批次01 与
+//! 批次02 的六样一次做完，见 [`MIGRATE_V9_TO_V10`]）加方案修订表、停下的说明表，给任务表加
+//! 「当前修订号」「主会话上次看过」，给步骤表加「服务商 / 模型」，并把存量的方案记录与步骤编号
+//! 一次性整理进去。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
 //! 不 DROP、不重建（任务档案是不可再生的长期数据，重建等于清空用户档案）。每一级迁移是一个事务
 //! （语句和版本号同生同灭），做到一半失败不留半截。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
@@ -21,7 +24,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -157,6 +160,95 @@ CREATE TABLE IF NOT EXISTS session_marks (
 ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
 ";
 
+/// v9 → v10（v0.10.2 需求15 任务指挥台逻辑优化；02 第 2 节 = 批次01 的三样 + 第 18 节 = 批次02 的
+/// 三样，**一次迁移做完**——已经升过的库不会再跑同一条迁移，所以两批的迁移内容开工前一起定清楚）：
+///
+/// - **方案修订记录**（新表 `plan_revisions`）：每改一次方案记一行（谁、什么时候、为什么、一句话摘要、
+///   当时的完整方案）；点「开始执行」那一刻把任务上的设置整份存进当前一版的 `settings_json`。
+///   升级时把时间线上已有的 `plan_adopted`（`data` 是完整方案快照，`dispatch.rs` 的 record）按先后
+///   回填成修订行（第 1 版起）：`source` 按原记录推断（调整过的 = 主智能体调整；批次号大于 1 =
+///   安排下一批；其余 = 初次出方案），`actor` 记主智能体。快照的步骤位置：第 1 版按步骤行**重排前**
+///   的编号对（这就是「重排前的完整编号留在方案修订记录里」的落点，`<任务>-<方案 id>` 与撞名后缀
+///   `~n`、批次前缀 `<任务>-b<n>-<方案 id>` 都认，对不上的按方案自身次序 1 … N）；后续版本按方案
+///   自身的次序。字段名与 [`super::plan_revisions::PlanSnapshotStep`] 序列化后的形状一致（camelCase）。
+/// - **停下的说明**（新表 `step_stops`，批次02）：升级前不回填，从升级以后才开始记。
+/// - **任务上的两列**：`plan_revision` 当前是第几版（回填出最新一版，没有方案记录的为 0）、
+///   `lead_seen_at` 主会话上次看过的时间（批次02 用，先加列）。
+/// - **步骤上的两列**：`provider` / `model` 这一步指定的服务商与模型（空 = 照任务规则）。
+/// - **位置重排**：每个任务的步骤按现有先后（批次、原位置）改成连续的 1 … N。用一张临时表先冻结
+///   新编号再 UPDATE——边读边写同一张表会读到改了一半的旧值。
+const MIGRATE_V9_TO_V10: &str = "
+CREATE TABLE IF NOT EXISTS plan_revisions (
+    task_id TEXT NOT NULL, revision INTEGER NOT NULL, created_at INTEGER NOT NULL,
+    source TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT, summary TEXT NOT NULL,
+    plan_json TEXT NOT NULL, settings_json TEXT,
+    PRIMARY KEY (task_id, revision)
+);
+CREATE TABLE IF NOT EXISTS step_stops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, step_id TEXT NOT NULL,
+    at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, suggestion TEXT,
+    by TEXT NOT NULL, resolved_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_step_stops_step ON step_stops(step_id);
+ALTER TABLE tasks ADD COLUMN plan_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN lead_seen_at INTEGER;
+ALTER TABLE steps ADD COLUMN provider TEXT;
+ALTER TABLE steps ADD COLUMN model TEXT;
+INSERT INTO plan_revisions (task_id, revision, created_at, source, actor, reason, summary, plan_json, settings_json)
+SELECT e.task_id,
+       (SELECT COUNT(*) FROM events e0
+         WHERE e0.task_id = e.task_id AND e0.kind = 'plan_adopted' AND e0.seq <= e.seq),
+       e.at,
+       CASE
+         WHEN json_extract(e.data, '$.adjusted') IN (1, 'true') THEN 'lead_replan'
+         WHEN COALESCE(json_extract(e.data, '$.batch_no'), 1) > 1 THEN 'batch'
+         ELSE 'initial'
+       END,
+       'lead',
+       json_extract(e.data, '$.reason'),
+       '共 ' || COALESCE(json_array_length(e.data, '$.plan.steps'), 0) || ' 步',
+       json_object('steps', (
+           SELECT json_group_array(json_object(
+                      'id', json_extract(value, '$.id'),
+                      'position', CASE WHEN NOT EXISTS (
+                              SELECT 1 FROM events earlier
+                               WHERE earlier.task_id = e.task_id
+                                 AND earlier.kind = 'plan_adopted' AND earlier.seq < e.seq
+                          ) THEN COALESCE((
+                              SELECT s.position FROM steps s
+                               WHERE s.task_id = e.task_id
+                                 AND (s.id = e.task_id || '-' || json_extract(value, '$.id')
+                                   OR s.id GLOB e.task_id || '-' || json_extract(value, '$.id') || '~*'
+                                   OR s.id = e.task_id || '-b'
+                                      || COALESCE(json_extract(e.data, '$.batch_no'), 1)
+                                      || '-' || json_extract(value, '$.id')
+                                   OR s.id GLOB e.task_id || '-b'
+                                      || COALESCE(json_extract(e.data, '$.batch_no'), 1)
+                                      || '-' || json_extract(value, '$.id') || '~*')
+                               ORDER BY s.id LIMIT 1), json_each.key + 1)
+                          ELSE json_each.key + 1 END,
+                      'title', json_extract(value, '$.title'),
+                      'instruction', json_extract(value, '$.instruction'),
+                      'project', json_extract(value, '$.project'),
+                      'dependsOn', json_extract(value, '$.depends_on'),
+                      'agentId', json_extract(value, '$.agent'),
+                      'provider', NULL,
+                      'model', NULL
+                  ))
+             FROM json_each(e.data, '$.plan.steps')
+       )),
+       NULL
+  FROM events e
+ WHERE e.kind = 'plan_adopted' AND json_valid(e.data) AND json_type(e.data, '$.plan.steps') = 'array';
+UPDATE tasks SET plan_revision =
+    COALESCE((SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id), 0);
+CREATE TEMP TABLE renumber_map AS
+SELECT id AS step_id,
+       ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY batch_no, position, id) AS new_pos
+  FROM steps;
+UPDATE steps SET position = (SELECT new_pos FROM renumber_map WHERE step_id = steps.id);
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -195,7 +287,8 @@ impl Store {
 
     /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」，
     /// v5 给任务表加定格的执行模型，v6 加主智能体会话的标记表并从存量任务回填，v7 给任务表加「执行者方式」，
-    /// v8 给任务表加「方案确认过没有」并回填，v9 加有标记的会话表、给任务表加「已归档」。
+    /// v8 给任务表加「方案确认过没有」并回填，v9 加有标记的会话表、给任务表加「已归档」，v10 加方案修订
+    /// 表与停下的说明表、回填存量方案记录、重排步骤编号。
     /// 以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移即可——不 DROP、不重建
     /// （任务档案是不可再生的长期数据）。
     ///
@@ -224,7 +317,7 @@ impl Store {
 }
 
 /// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级一级走到最新。
-const MIGRATION_STEPS: [(i64, &str, &str); 9] = [
+const MIGRATION_STEPS: [(i64, &str, &str); 10] = [
     (1, CREATE_V1, "初始化任务档案库失败"),
     // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。
     (2, MIGRATE_V1_TO_V2, "升级任务档案库到 v2 失败"),
@@ -242,6 +335,9 @@ const MIGRATION_STEPS: [(i64, &str, &str); 9] = [
     (8, MIGRATE_V7_TO_V8, "升级任务档案库到 v8 失败"),
     // v9（v0.10.1 需求11 会话列表优化）：有标记的会话表（现在只有「归档」一种），任务表原地加「已归档」。
     (9, MIGRATE_V8_TO_V9, "升级任务档案库到 v9 失败"),
+    // v10（v0.10.2 需求15 任务指挥台逻辑优化）：方案修订表、停下的说明表、任务与步骤的新列，
+    // 存量方案记录回填成修订行、步骤编号一次性重排。
+    (10, MIGRATE_V9_TO_V10, "升级任务档案库到 v10 失败"),
 ];
 
 /// 档案库文件在 hub 数据目录里的位置（整个程序只有这一处拼这个路径）。

@@ -127,6 +127,9 @@ impl CommandCenterService {
             auto_run: req.auto_run && req.executor_mode == ExecutorMode::Unified,
             // 还没有方案，谈不上确认过；方案一落地就按落地结果写（`store::write_plan_rows`）。
             plan_confirmed: false,
+            // 还没有方案，谈不上第几版。
+            plan_revision: 0,
+            last_plan_issue: None,
             created_at: now,
             updated_at: now,
             finished_at: None,
@@ -160,11 +163,12 @@ impl CommandCenterService {
     /// 引擎照 `talk::finish_lead_reply` 读它的动作块。没能发出去：任务留着，时间线写明原因。
     pub(super) async fn open_lead_conversation(self: Arc<Self>, task_id: &str, message: &str) {
         let wanted = task_id.to_string();
-        let Ok((task, context)) = self
+        let Ok((task, context, steps)) = self
             .db(move |s| {
                 let task = s.get_task(&wanted)?;
                 let context = s.load_task_context(&wanted)?;
-                Ok((task, context))
+                let steps = s.list_steps(&wanted)?;
+                Ok((task, context, steps))
             })
             .await
         else {
@@ -175,9 +179,17 @@ impl CommandCenterService {
         // 以前这里写死了不带工具的措辞：在会话里发起的任务，主智能体明明带着工具，却被要求把动作块写在
         // 回复里——2026-12-11 集中测试里模型照着写了一段话、没带动作块，任务一直停在「定验收标准」。
         // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里带上考卷上的那几样。
-        let plan_materials = talk::PlanMaterials::of_task(&task, &context);
-        let block =
-            talk::talk_context_block_with(&task, &[], self.lead_handoff(&task), &plan_materials);
+        let used: Vec<String> = steps.iter().map(|s| s.project_path.clone()).collect();
+        let plan_materials = talk::PlanMaterials::of_task(&task, &context, &used);
+        let block = talk::talk_context_block_with(
+            &task,
+            &[],
+            self.lead_handoff(&task),
+            &plan_materials,
+            // 在会话里发起的第一句：任务才建，「自你上次看过以后」还没有内容；后面每轮由
+            // `lead_talk_block` 按时间线带上。
+            &super::lead_view::LeadExtras::default(),
+        );
         let key = engine::new_pending_key();
         self.begin_lead_turn_new_session(&task.id, &key).await;
         // 发起页选的思考档位（记成「这家智能体的下一个新会话」的一次性意图）：这次发起把它

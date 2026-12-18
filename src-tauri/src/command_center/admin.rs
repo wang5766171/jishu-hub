@@ -15,12 +15,21 @@ use super::service::CommandCenterService;
 use super::store::{db_err, Store};
 
 impl Store {
-    /// 删除一个任务及其全部附属数据（步骤、时间线、请求、分派者对话），在一个
-    /// 事务里。是不是该删由调用方先判断。
+    /// 删除一个任务及其全部附属数据（步骤、时间线、请求、分派者对话、方案修订记录、
+    /// 停下的说明），在一个事务里。是不是该删由调用方先判断。
     pub fn delete_task(&self, task_id: &str) -> Result<(), String> {
         let conn = self.connect()?;
         let tx = conn.unchecked_transaction().map_err(db_err)?;
-        for table in ["requests", "events", "steps", "dispatcher_turns", "batches"] {
+        for table in [
+            "requests",
+            "events",
+            "steps",
+            "dispatcher_turns",
+            "batches",
+            // v0.10.2 需求15：方案修订记录、停下的说明。
+            "plan_revisions",
+            "step_stops",
+        ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE task_id = ?1"),
                 params![task_id],

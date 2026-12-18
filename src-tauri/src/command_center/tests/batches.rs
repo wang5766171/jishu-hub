@@ -131,11 +131,17 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 9, "当前程序支持的是 v9");
+    assert_eq!(SCHEMA_VERSION, 10, "当前程序支持的是 v10");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -357,11 +363,12 @@ async fn adding_a_batch_to_a_done_task_briefs_the_dispatcher_with_everything_bef
     );
 }
 
-/// BU-5 的另一半：没勾「自动执行」的任务，第 2 批同样先停在「方案待确认」，点了开始执行才跑。
+/// BU-5 的另一半：第 2 批过确认门。v0.10.2 需求15（02 第 4 节的规则表）起看审批档：人工审核的任务
+/// 第 2 批照旧先停在「方案待确认」，点了开始执行才跑（全托管 / 智能审核的不再回，另有用例钉着）。
 #[tokio::test]
 async fn a_new_batch_passes_through_the_confirmation_gate_like_the_first() {
     let h = Harness::new();
-    let task = h.create_gated(Tier::FullAuto).await;
+    let task = h.create_gated(Tier::ManualReview).await;
     h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
         .await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
@@ -765,8 +772,9 @@ async fn replanning_only_touches_the_latest_batch() {
     assert_eq!(after.len(), 3, "检查被删、写文档新增");
     assert_eq!(after[0], first, "第 1 批的步骤一个字段都没变");
     let doc = after.iter().find(|s| s.title == "写文档").unwrap();
-    // 被改写的排队步骤（合并文件）与新增的（写文档）都接在原有最大序号之后——既有行为。
-    assert_eq!((doc.batch_no, doc.position), (2, 5), "序号接在全部步骤之后");
+    // 没改的步骤行不动（v0.10.2 需求15：按内容比，合并文件原样保留、编号不变）；被删的
+    // 「检查结果」空出一位，新增的（写文档）补上，全表连续 1 … N。
+    assert_eq!((doc.batch_no, doc.position), (2, 3), "编号连续");
     assert_eq!(doc.id, format!("{}-b2-s3", task.id));
     assert!(!h.has_event("新方案不再包含这些步骤"), "没有步骤被标跳过");
 }
@@ -860,6 +868,15 @@ async fn adding_a_batch_seals_a_step_that_is_waiting_for_the_user() {
         "failed",
         "作废的请求不会被转述那一轮复活"
     );
+    // v0.10.2 需求15（02 第 4 节的规则表）：人工审核的任务新一批照旧回「方案待确认」，
+    // 人点了「开始执行」新一批才开始。
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+    assert_eq!(
+        h.steps(&task.id)[1].status,
+        StepStatus::Queued,
+        "确认之前不跑"
+    );
+    h.svc.start_task(&task.id).await.unwrap();
     finish_running(&h, &task.id).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
 }
@@ -914,10 +931,12 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             history: &history,
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::PerStep,
             known_agents: &agents,
             corrective: None,
+            since_seen: "",
         },
     );
     for needle in [
@@ -960,10 +979,12 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             history: &history,
             projects: &projects,
             projects_locked: false,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: ExecutorMode::Unified,
             known_agents: &alone,
             corrective: Some("步骤「s9」的项目不在可用项目清单里"),
+            since_seen: "",
         },
     );
     assert!(corrected.contains("上一次的输出有问题：步骤「s9」的项目不在可用项目清单里"));
@@ -1094,6 +1115,12 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -1145,6 +1172,12 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 4;",
         )
         .unwrap();
@@ -1197,4 +1230,38 @@ async fn a_new_batch_of_an_auto_run_task_starts_without_confirmation() {
         statuses(&h, &task.id),
         vec![TaskStatus::Done, TaskStatus::Done]
     );
+}
+
+/// v0.10.2 需求15（02 第 4 节的规则表，D1）：第一次出方案看「自动执行」开关；**之后**的调整看审批档。
+/// 全托管、智能审核的任务安排下一批，落地就接着跑（上面那条勾着自动执行的已经是它）；人工审核的
+/// 照旧回「方案待确认」——哪怕勾着「自动执行」。
+#[tokio::test]
+async fn a_new_batch_of_a_manual_review_task_goes_back_to_awaiting() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::ManualReview).await; // `request()` 勾着「自动执行」
+    let n = finish_turn(&h, &key, "建好了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+
+    let adding = spawn_add_batch(&h, &task.id, "合并文件");
+    h.await_dispatcher(3).await;
+    h.dispatcher_reply(3, &plan(&[("s1", "合并文件", PROJECT_A, &[])]))
+        .await;
+    adding.await.unwrap().unwrap();
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "人工审核：新一批的方案要再点一次「开始执行」"
+    );
+    assert!(!h.task(&task.id).plan_confirmed, "等确认：清掉确认标记");
+    assert!(h.has_event("第 2 批方案已出，共 1 步，确认后才会开始执行"));
+    // 人点了「开始执行」，新一批才开始。
+    assert_eq!(
+        h.steps(&task.id)[1].status,
+        StepStatus::Queued,
+        "确认之前不跑"
+    );
+    h.svc.start_task(&task.id).await.unwrap();
+    finish_running(&h, &task.id).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
 }

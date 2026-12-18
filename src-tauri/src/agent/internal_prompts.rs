@@ -215,18 +215,21 @@ pub const PROMPT_MEMORY_GUIDE_EMPTY_NOTE: VersionedPrompt = VersionedPrompt {
 // `command_center::talk::talk_context_block_with`：任务目标、任务现状、步骤清单是代码按档案算的，
 // 这里只管措辞。动作怎么交有两种措辞（调 jishu_action 工具 / 回复最后写动作块），由接入层的判定选。
 
-/// 说明块的第一句（告诉分派者它现在的身份：只分派、不执行）。无占位符。
+/// 说明块的第一句（告诉分派者它现在的身份：只分派、不执行）+【自你上次看过以后】那一段的读法
+/// （v0.10.2 需求15 批次02，02 的 14.1）。无占位符。
 pub const PROMPT_TASK_TALK_OPENING: VersionedPrompt = VersionedPrompt {
     id: "task-talk-opening",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-opening.md"),
 };
 
 /// 【怎么回答】——动作怎么交有两种措辞，住在同一份里：裁剪片段 `{{#tool}}`（调用 jishu_action 工具）
-/// / `{{#text}}`（回复最后写动作块），由接入层的判定二选一。
+/// / `{{#text}}`（回复最后写动作块），由接入层的判定二选一。v0.10.2 需求15 批次02（02 的 15.1 ~ 15.3）
+/// 加了九个调度动作的写法和「什么情况用哪个」：小调度当场做、大调整照旧 replan、先看再动手；
+/// `look` 只有带工具的主会话能用，那一行包在 `{{#tool}}` 里。
 pub const PROMPT_TASK_TALK_HOW_TO_ANSWER: VersionedPrompt = VersionedPrompt {
     id: "task-talk-how-to-answer",
-    version: 2,
+    version: 4,
     body: include_str!("../../resources/prompts/task-talk-how-to-answer.md"),
 };
 
@@ -287,7 +290,7 @@ pub const PROMPT_TASK_DISPATCH: VersionedPrompt = VersionedPrompt {
 /// `{{#corrective}}`、`{{#no_steps}}`（还没有任何步骤）。
 pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     id: "task-replan",
-    version: 1,
+    version: 3,
     body: include_str!("../../resources/prompts/task-replan.md"),
 };
 
@@ -296,7 +299,7 @@ pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
 /// 裁剪片段 `{{#corrective}}`。
 pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
     id: "task-batch",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-batch.md"),
 };
 
@@ -305,7 +308,7 @@ pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
 /// （执行者这一轮没有任何文字回复时的兜底句）。
 pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
     id: "task-review",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-review.md"),
 };
 
@@ -319,7 +322,7 @@ pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
 /// `{{#rules_stuck}}` / `{{#rules_other}}`（判定规则三选一）。
 pub const PROMPT_TASK_HANDLE: VersionedPrompt = VersionedPrompt {
     id: "task-handle",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-handle.md"),
 };
 
@@ -415,7 +418,7 @@ pub const PROMPT_TASK_GOAL: VersionedPrompt = VersionedPrompt {
 /// `{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}`（未限定范围才说的自动登记句）。
 pub const PROMPT_TASK_PROJECTS: VersionedPrompt = VersionedPrompt {
     id: "task-projects",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-projects.md"),
 };
 
@@ -495,6 +498,24 @@ pub const PROMPT_TASK_RECEIPT_INSTRUCT: VersionedPrompt = VersionedPrompt {
     id: "task-receipt-instruct",
     version: 2,
     body: include_str!("../../resources/prompts/task-receipt-instruct.md"),
+};
+
+/// 【自你上次看过以后】那一段的抬头（v0.10.2 需求15 批次02，02 的 14.1）：给主会话的每张考卷
+/// 和人在主会话里说话时附的现状块都带；占位符 `{{lines}}` 是代码按时间线挑好的「- 」行。
+/// 段落整体（含前后的换行）由代码拼，这一份只管抬头句。
+pub const PROMPT_TASK_SINCE_SEEN: VersionedPrompt = VersionedPrompt {
+    id: "task-since-seen",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-since-seen.md"),
+};
+
+/// 九个调度动作的回执（v0.10.2 需求15 批次02，02 的 15.3）：做成 / 没做成两种结果住同一份、
+/// 留一个裁剪片段：`{{#ok}}`（`{{result}}`：执行体按动作拼的结果句）、`{{#failed}}`（`{{reason}}`）。
+/// `look` 的回执就是它的内容，不走这一份。
+pub const PROMPT_TASK_RECEIPT_SCHEDULE: VersionedPrompt = VersionedPrompt {
+    id: "task-receipt-schedule",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-receipt-schedule.md"),
 };
 
 // ---- 任务指挥台「引擎请模型做事」话术的公共段（第二步去重）：几份整卷模板里逐字相同的段落只住在这里，
@@ -604,6 +625,8 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_PLAN_BRIEF,
         &PROMPT_TASK_NOTES,
         &PROMPT_TASK_RECEIPT_INSTRUCT,
+        &PROMPT_TASK_RECEIPT_SCHEDULE,
+        &PROMPT_TASK_SINCE_SEEN,
         &PROMPT_TASK_CHOICE_VALUES,
         &PROMPT_TASK_REASONS,
         &PROMPT_TASK_RULE_INTERRUPT,
@@ -1017,6 +1040,8 @@ mod tests {
                     "{{#no_steps}}",
                     "{{#corrective}}",
                     "\"redo\": false",
+                    // v0.10.2 需求15（02 第 7 节）：没改的步骤只写 id。
+                    "{\"id\": \"s1\"}",
                 ],
             ),
             (
@@ -1103,6 +1128,9 @@ mod tests {
                     "{{#unlocked}}",
                     "{{#auto_register}}",
                     "{{project_lines}}",
+                    // v0.10.2 需求15（02 第 7 节）：没列出来的个数那句。
+                    "{{#capped}}",
+                    "{{omitted_count}}",
                 ],
             ),
             (
@@ -1167,6 +1195,11 @@ mod tests {
                 ],
             ),
             (
+                &PROMPT_TASK_RECEIPT_SCHEDULE,
+                vec!["{{#ok}}", "{{#failed}}", "{{result}}", "{{reason}}"],
+            ),
+            (&PROMPT_TASK_SINCE_SEEN, vec!["{{lines}}"]),
+            (
                 &PROMPT_TASK_CHOICE_VALUES,
                 vec!["\"approve\"", "\"text:<你的回答>\""],
             ),
@@ -1182,7 +1215,14 @@ mod tests {
             // 说明块里按情形二选一的几份：两种措辞住在同一份里，靠片段标记裁。
             (
                 &PROMPT_TASK_TALK_HOW_TO_ANSWER,
-                vec!["{{#tool}}", "{{#text}}"],
+                vec![
+                    "{{#tool}}",
+                    "{{#text}}",
+                    // v0.10.2 需求15 批次02：九个调度动作的写法（look 那行只在带工具的措辞里）。
+                    "\"type\": \"look\"",
+                    "\"type\": \"edit_step\"",
+                    "照旧走 replan",
+                ],
             ),
             (&PROMPT_TASK_TALK_PLAN_STEP, vec!["{{#tool}}", "{{#text}}"]),
             (&PROMPT_TASK_TALK_ASKED, vec!["{{#tool}}", "{{#text}}"]),

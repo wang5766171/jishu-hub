@@ -158,6 +158,10 @@ pub(super) struct Runtime {
     /// 读一次配置，同一个问题、文件没再动过就只在第一次出现时记；问题解决了清空，下次再出现会重新记
     /// （判定见 `settings::note_problem`）。
     pub settings_problem: Option<super::settings::NotedProblem>,
+    /// 引擎问着的那一轮活着时，人在主会话里「引导插话」排队的话，按任务记（v0.10.2 需求15 批次02，
+    /// 02 的 17.4 / E48）：那一轮收场时按「用户在主会话里说话」的正常路径送出去
+    /// （[`CommandCenterService::flush_lead_pending`]）；任务取消时丢弃并记时间线。
+    pub lead_pending_messages: HashMap<String, Vec<String>>,
 }
 
 /// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
@@ -183,6 +187,25 @@ pub(super) struct LeadTurn {
     #[allow(dead_code)]
     permit: tokio::sync::OwnedMutexGuard<()>,
 }
+
+/// 读一个会话的消息（接入层建服务之后交给引擎，[`CommandCenterService::set_session_reader`]）：
+/// （智能体号，按步骤项目路径换算的编码名，会话号）→ 这条会话的消息。`look`（看一步）用它读
+/// 执行者的会话——和界面上打开步骤会话同一条读法（`commands::command_center` 的产物查询是
+/// 现成范例）。引擎不自己碰智能体的会话文件。
+pub type SessionReader = std::sync::Arc<
+    dyn Fn(&str, &str, &str) -> Result<Vec<crate::session::Message>, String> + Send + Sync,
+>;
+
+/// 「怎么把一句排队的话按用户的正常路径送进主会话」（接入层建服务之后交给引擎，
+/// [`CommandCenterService::set_lead_message_sender`]）：收任务号和那句话，自己拿发言权、附任务
+/// 现状块、走会话发送（v0.10.2 需求15 批次02，02 的 17.4 / E48）。事件门在引擎问着的那一轮
+/// 收场时调它——必须立刻返回（IO 自己起任务做），事件通路上不做 IO。没告诉过 = 排队的话
+/// 送不出去（记日志）。
+pub type LeadMessageSender = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// 「引导插话」被排队时给前端的回执前缀（[`CommandCenterService::queue_lead_steer`]）：前端认出
+/// 它就知道这句话没丢、已排队等那一轮结束（照仓库里 `[worktree_dirty]` 这类前缀的做法）。
+pub const LEAD_ENGINE_TURN_PREFIX: &str = "[lead_engine_turn]";
 
 /// 人在分派者会话里开始说话：发送入口要的两样东西。
 #[derive(Debug, Clone)]
@@ -214,6 +237,7 @@ impl Default for Runtime {
             continuations: HashMap::new(),
             last_tick_error: None,
             settings_problem: None,
+            lead_pending_messages: HashMap::new(),
         }
     }
 }
@@ -458,6 +482,13 @@ pub struct CommandCenterService {
     /// 「这家智能体叫什么」——接入层建服务之后告诉引擎（[`Self::set_agent_label_probe`]，见 `step_agent.rs`）：
     /// 时间线里写到执行者时用显示名，不露内部代号；没告诉过 = 都叫不出名字。
     pub(super) agent_labels: Mutex<AgentLabelProbe>,
+    /// 「怎么读一个会话的消息」——接入层建服务之后告诉引擎（[`Self::set_session_reader`]）。
+    /// `look`（看一步）用它读执行者的会话；没告诉过 = 读不到，回执里说明原因。
+    session_reader: Mutex<Option<SessionReader>>,
+    /// 「怎么把一句排队的话按用户的正常路径送进主会话」——接入层建服务之后告诉引擎
+    /// （[`Self::set_lead_message_sender`]）。引擎问着的那一轮收场时用它把待发队列冲出去
+    /// （02 的 17.4 / E48）。
+    lead_message_sender: Mutex<Option<LeadMessageSender>>,
     /// 事件门有新东西时叫醒巡检循环。
     wake: Notify,
     /// 分派者会话上一轮收场了：等上一轮收场的提问（`launcher.rs` 的 `await_dispatcher_idle`）靠它立刻继续。
@@ -529,6 +560,8 @@ impl CommandCenterService {
             lead_action_tool: Mutex::new(Arc::new(|_| false)),
             step_result_tool: Mutex::new(Arc::new(|_| false)),
             agent_labels: Mutex::new(Arc::new(|_| None)),
+            session_reader: Mutex::new(None),
+            lead_message_sender: Mutex::new(None),
             wake: Notify::new(),
             turn_settled: Notify::new(),
             jobs: Arc::new(AtomicUsize::new(0)),
@@ -579,6 +612,106 @@ impl CommandCenterService {
 
     /// 告诉引擎「哪家智能体当执行者时会带 `jishu_step_result` 工具」（接入层在服务建好之后调用）：
     /// `probe` 收智能体号、答带不带。引擎据此选跟执行者说的收尾方式（[`Self::step_report`]），
+    /// 把「怎么读一个会话的消息」交给引擎（见 [`SessionReader`]）。
+    pub fn set_session_reader(&self, reader: SessionReader) {
+        *self
+            .session_reader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(reader);
+    }
+
+    /// 现在装着的会话读取器（没装过 → `None`）。
+    pub(super) fn session_reader(&self) -> Option<SessionReader> {
+        self.session_reader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 告诉引擎「怎么把一句排队的话按用户的正常路径送进主会话」（接入层建服务之后调用，
+    /// v0.10.2 需求15 批次02，02 的 17.4 / E48）：那一轮收场时待发队列靠它冲出去。发送办法
+    /// 必须立刻返回——IO 自己起任务做（事件门在收场的路上调它，不做 IO）。
+    pub fn set_lead_message_sender(&self, sender: LeadMessageSender) {
+        *self
+            .lead_message_sender
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(sender);
+    }
+
+    /// 把待发的话交给接入层交来的发送办法（[`Self::set_lead_message_sender`]）。没交 = 送不出去，
+    /// 记日志（引擎内部的事，不丢给界面）。
+    fn send_lead_messages(&self, task_id: &str, messages: Vec<String>) {
+        if messages.is_empty() {
+            return;
+        }
+        let sender = self
+            .lead_message_sender
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match sender {
+            Some(sender) => {
+                for message in messages {
+                    sender(task_id, &message);
+                }
+            }
+            None => log::warn!(
+                "[command-center] 任务 {task_id} 有 {} 句在主会话里排队的话要送，但接入层没有交发送的办法",
+                messages.len()
+            ),
+        }
+    }
+
+    /// 引擎问分派者的那一轮收场了：把这个任务排队的话按「用户在主会话里说话」的正常路径送出去
+    /// （02 的 17.4 / E48）。只动内存（取队列）+ 调接入层的发送办法（它自己起任务做 IO）。
+    pub(super) fn flush_lead_pending(&self, task_id: &str) {
+        let drained = self
+            .lock_rt()
+            .lead_pending_messages
+            .remove(task_id)
+            .unwrap_or_default();
+        self.send_lead_messages(task_id, drained);
+    }
+
+    /// 人在主会话里点了「引导」（`chat.rs` 的 `steer_chat`）先问这里（v0.10.2 需求15 批次02，
+    /// 02 的 17.4 / E48）：这个会话若是某个任务的分派者会话、而且引擎问着的那一轮还活着，这句话
+    /// 不能转发给运行时——一转出去那一轮的收场就被搅了（运行时收不到收场，引擎等的结果一直
+    /// 扣着直到超时）。排进这个任务的待发队列，那一轮收场时送出去（[`Self::flush_lead_pending`]）；
+    /// 任务取消时丢弃并记时间线（`step_ops.rs` 的 `cancel_task`）。返回给前端的回执带
+    /// [`LEAD_ENGINE_TURN_PREFIX`] 前缀，意思是「已排队，等主会话出完方案再送」。别的情况
+    /// （不是分派者会话、引擎没在问）返回 `None`，照旧转发。
+    pub fn queue_lead_steer(&self, session_key: &str, message: &str) -> Option<String> {
+        let mut rt = self.lock_rt();
+        let task_id = rt
+            .canonical_key(session_key)
+            .and_then(|key| rt.sessions.get(&key))
+            .filter(|tracked| tracked.role == Role::Dispatcher)
+            .filter(|tracked| rt.pending_dispatch.contains_key(&tracked.task_id))
+            .map(|tracked| tracked.task_id.clone())?;
+        rt.lead_pending_messages
+            .entry(task_id)
+            .or_default()
+            .push(message.to_string());
+        Some(format!(
+            "{LEAD_ENGINE_TURN_PREFIX} 分派者正被引擎调用（出方案 / 复核 / 处置），\
+             这句话已经排队，等那一轮结束就发出去。"
+        ))
+    }
+
+    /// 主会话此刻忙不忙（只读内存；`commands::command_center` 的 `command_center_lead_busy`
+    /// 用它给前端显示「正在出方案 / 调整方案，你的话已排队」）：引擎问着的那一轮活着吗、
+    /// 是哪一种、排队等送的话有几句。
+    pub fn lead_busy(&self, task_id: &str) -> LeadBusy {
+        let rt = self.lock_rt();
+        let pending = rt.pending_dispatch.get(task_id);
+        LeadBusy {
+            busy: pending.is_some(),
+            kind: pending.map(|p| p.kind.clone()),
+            timed_out: pending.is_some_and(|p| p.timed_out),
+            queued_messages: rt.lead_pending_messages.get(task_id).map_or(0, Vec::len),
+        }
+    }
+
     /// 自己不按身份认任何一家智能体。
     pub fn set_step_result_tool_probe(&self, probe: StepResultToolProbe) {
         *self
@@ -779,6 +912,21 @@ impl CommandCenterService {
             .map(|(k, _)| k.clone())
     }
 
+    /// 这个步骤在册的回合是不是还活着（已经出过声、又没收场）。重派撞车的守卫用（`engine.rs` 的
+    /// `launch_turn`）：活着就不往同一个会话发新一轮——发了，运行时会中止旧的那一轮，它的收场会被
+    /// 记到新一轮头上。还没出过声的不算活着：那一轮没攒下任何东西，运行时会按既有规矩作废它、把
+    /// 新的话缓冲重发（幽灵收场由追踪吞掉），照发不误——不然「打断后马上重试」会被永远挡住。
+    pub(super) fn step_turn_alive(&self, step_id: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.sessions.values().any(|t| {
+            t.role == Role::Executor
+                && t.step_id.as_deref() == Some(step_id)
+                && t.turn.active
+                && t.turn.end.is_none()
+                && t.turn_has_started()
+        })
+    }
+
     /// 标记「是引擎要中止的」，这样随后到来的中止不会被当成意外。
     pub(super) fn mark_abort_requested(&self, key: &str) {
         let mut rt = self.lock_rt();
@@ -786,6 +934,83 @@ impl CommandCenterService {
             if let Some(tracked) = rt.sessions.get_mut(&canonical) {
                 tracked.turn.abort_requested = true;
             }
+        }
+    }
+
+    /// 人在某个**步骤会话**里点了停止（`chat.rs` 的 `abort_chat`）：对在册的步骤回合先打「人停的」标记
+    /// 再发取消——不然这一轮以中止收场时引擎分不清是谁停的，会把人停的当成被外人中止
+    /// （v0.10.2 需求15 批次02，02 的 16.2 第 3 点）。别的会话（主会话、普通会话）没有步骤回合，什么都不做。
+    pub fn note_user_abort(&self, session_key: &str) {
+        let mut rt = self.lock_rt();
+        let Some(canonical) = rt.canonical_key(session_key) else {
+            return;
+        };
+        if let Some(tracked) = rt.sessions.get_mut(&canonical) {
+            if tracked.role == Role::Executor && tracked.step_id.is_some() {
+                tracked.turn.external_abort = Some(super::launcher::ExternalAbort {
+                    by: super::launcher::AbortSource::User,
+                    reason: "你在会话里点了停止".to_string(),
+                    resent: false,
+                });
+            }
+        }
+    }
+
+    /// 运行时自己中止了滞留的一轮（`pi_rpc_runtime` 的两处自愈：Prompting 态收到新提示词、
+    /// 「already processing」状态失同步），事件门看到标记事件时调用（只改内存）。在册的步骤回合
+    /// 记下「这是系统做的」，收场时引擎按系统中止处理；`resent` 为真时这份收场多半是旧一轮的
+    /// 幽灵（刚发的那句话缓冲着重发），由 [`super::launcher::Tracked::absorb_turn`] 吞掉。
+    pub fn note_runtime_abort(&self, session_key: &str, reason: &str, resent: bool) {
+        let mut rt = self.lock_rt();
+        let Some(canonical) = rt.canonical_key(session_key) else {
+            return;
+        };
+        if let Some(tracked) = rt.sessions.get_mut(&canonical) {
+            tracked.turn.external_abort = Some(super::launcher::ExternalAbort {
+                by: super::launcher::AbortSource::System,
+                reason: reason.to_string(),
+                resent,
+            });
+        }
+    }
+
+    /// 写一行「停下的说明」（v0.10.2 需求15 批次02，02 的 17.1）：步骤停下来等人时，为什么、
+    /// 建议怎么办、是谁停的。同一步骤之前没解决的行由档案库顺手标掉（新的说明取代旧的）。
+    /// 写不进去只记一笔引擎错误——说明挂得住的前提是任务还在，任务关上了就不该再挂。
+    pub(super) async fn write_stop(
+        &self,
+        step: &Step,
+        kind: StopKind,
+        text: String,
+        suggestion: Option<String>,
+        by: StopBy,
+    ) {
+        let now = self.now();
+        let stop = NewStop {
+            task_id: step.task_id.clone(),
+            step_id: step.id.clone(),
+            kind,
+            text,
+            suggestion,
+            by,
+            at: now,
+        };
+        if let Err(e) = self
+            .db(move |s| {
+                s.add_step_stop(
+                    &stop.task_id,
+                    &stop.step_id,
+                    stop.kind,
+                    &stop.text,
+                    stop.suggestion.as_deref(),
+                    stop.by,
+                    stop.at,
+                    None,
+                )
+            })
+            .await
+        {
+            self.record_error(format!("写「停下的说明」失败：{e}"));
         }
     }
 
@@ -972,6 +1197,7 @@ impl CommandCenterService {
                     had_output: turn.had_output,
                     errors: turn.error_flags.clone(),
                     abort_requested: turn.abort_requested,
+                    external_abort: turn.external_abort.clone(),
                     step_result: tracked.step_result_tool.clone(),
                 }),
                 _ => None,
@@ -1011,7 +1237,7 @@ impl CommandCenterService {
     pub fn on_events(&self, session_key: &str, events: Vec<TapEvent>) -> Vec<TapEvent> {
         let mut out = Vec::with_capacity(events.len());
         let mut wake = false;
-        let mut settled = false;
+        let mut settled_task: Option<String> = None;
         {
             let mut rt = self.lock_rt();
             let Some(canonical) = rt.canonical_key(session_key) else {
@@ -1022,14 +1248,18 @@ impl CommandCenterService {
             for ev in events {
                 let absorbed = rt.absorb(&canonical, session_key, ev, now);
                 wake |= absorbed.wake;
-                settled |= absorbed.settled;
+                if absorbed.settled {
+                    settled_task = rt.sessions.get(&canonical).map(|t| t.task_id.clone());
+                }
                 out.extend(absorbed.ev);
             }
         }
         if wake {
             self.wake.notify_one();
         }
-        if settled {
+        if let Some(task_id) = settled_task {
+            // 那一轮收场了：把人在主会话里排队的话送出去（只动内存 + 接入层自己起任务的发送办法）。
+            self.flush_lead_pending(&task_id);
             self.turn_settled.notify_waiters();
         }
         out
@@ -1078,15 +1308,31 @@ impl CommandCenterService {
     /// - 停在「分派中」的任务：已有步骤的按步骤重算状态，没有步骤的转「需要处理」，等人重新分派；
     /// - 停在「方案待确认」的任务不动它的任务状态：它的步骤照上面处理，重新排队的要等人确认方案之后
     ///   才会执行（巡检不推进这种任务的步骤，R1）。
-    pub async fn recover(&self) -> Result<(), String> {
+    pub async fn recover(self: &std::sync::Arc<Self>) -> Result<(), String> {
         let now = self.now();
         let auto_retry = self.settings().auto_retry_after_restart;
-        let requeued = self
+        let (requeued, interrupted) = self
             .db(move |s| recover_in_store(s, now, auto_retry))
             .await?;
         {
             let mut rt = self.lock_rt();
             rt.restart_retries.extend(requeued);
+        }
+        // 应用重启后没有自动重试的「已打断」按「被系统中止」处理（v0.10.2 需求15 批次02，02 的 16.1）：
+        // 全托管、智能审核请主会话看一次；人工审核停给人（恢复时已标注意，任务在「需要你处理」里）。
+        for step_id in interrupted {
+            let wanted = step_id.clone();
+            let Ok((_step, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
+                continue;
+            };
+            if task.tier != Tier::ManualReview {
+                self.spawn_handle(
+                    &step_id,
+                    super::handle::HandleTrigger::Interrupted {
+                        reason: "应用重启时步骤被中断，没有自动重试".to_string(),
+                    },
+                );
+            }
         }
         Ok(())
     }
@@ -1162,7 +1408,9 @@ impl CommandCenterService {
         let plan = engine::plan_tick(&all, &settings, &infos, &open, &held, self.now());
         // 6. 先落盘，再起副作用：落盘失败就什么都不做，下一轮重来。
         let events = self
-            .db(move |s| s.apply_step_batch(&plan.updates, &plan.progress, &plan.events))
+            .db(move |s| {
+                s.apply_step_batch(&plan.updates, &plan.progress, &plan.events, &plan.stops)
+            })
             .await?;
         for ev in &events {
             self.emit_event(ev);
@@ -1373,6 +1621,24 @@ impl CommandCenterService {
                 super::talk::LeadToolReceipt::HandedInstruct {
                     task_id,
                     action: parsed,
+                }
+            });
+        }
+        // 九个调度动作（v0.10.2 需求15 批次02）同样当场就做（`land_handed_scheduling_tool`），
+        // 不进 `tool_actions`；同一轮里同一个动作交了两遍只做一次（同「补一句话」）。
+        if let super::talk::TalkAction::Scheduling(action) = &parsed {
+            let again = tracked.tool_schedulings.contains(action);
+            if !again {
+                tracked.tool_schedulings.push(action.clone());
+            }
+            return Ok(if again {
+                super::talk::LeadToolReceipt::Done(
+                    crate::command_center::talk::describe_lead_action(&parsed),
+                )
+            } else {
+                super::talk::LeadToolReceipt::HandedScheduling {
+                    task_id,
+                    action: action.clone(),
                 }
             });
         }
@@ -1644,9 +1910,12 @@ impl CommandCenterService {
     }
 
     /// 人往分派者会话里发话：要附在消息后面的说明块（不是分派者会话 → `None`）。
+    /// v0.10.2 需求15 批次02 起，块里带【自你上次看过以后】（02 的 14.1）：拼之前取截点
+    /// （`lead_seen_at` 推到现在），同一轮里后面的拼装不会再把这段带上。
     pub async fn lead_talk_block(&self, session_id: &str) -> Option<(String, String)> {
         let wanted = session_id.to_string();
         let has_tool = self.lead_action_tool_probe();
+        let now = self.now();
         self.db(move |s| -> Result<Option<(String, String)>, String> {
             let Some(task) = s.task_by_lead_session(&wanted)? else {
                 return Ok(None);
@@ -1657,8 +1926,23 @@ impl CommandCenterService {
             });
             // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里要带上考卷上的那几样。
             let context = s.load_task_context(&task.id)?;
+            let used: Vec<String> = steps.iter().map(|s| s.project_path.clone()).collect();
             let plan_materials =
-                crate::command_center::talk::PlanMaterials::of_task(&task, &context);
+                crate::command_center::talk::PlanMaterials::of_task(&task, &context, &used);
+            // 附加段：那一段 + 第三方主会话每步的两行动态（同一套时间线）。读不成（档案库这一刻
+            // 写不了）就当没有——说明块本身照常给，人说话不该被这段挡住。
+            let extras = (|| -> Result<super::lead_view::LeadExtras, String> {
+                let since = s.take_lead_seen_at(&task.id, now)?;
+                let events = s.list_events(&task.id, None)?;
+                Ok(super::lead_view::lead_extras_of(
+                    &steps,
+                    &events,
+                    since,
+                    now,
+                    handoff == crate::command_center::talk::LeadHandoff::Text,
+                ))
+            })()
+            .unwrap_or_default();
             Ok(Some((
                 task.id.clone(),
                 crate::command_center::talk::talk_context_block_with(
@@ -1666,12 +1950,30 @@ impl CommandCenterService {
                     &steps,
                     handoff,
                     &plan_materials,
+                    &extras,
                 ),
             )))
         })
         .await
         .ok()
         .flatten()
+    }
+
+    /// 考卷要带的【自你上次看过以后】（02 的 14.1）：取截点（`lead_seen_at` 推到现在）、
+    /// 按时间线挑、拼成段。调用方一轮（含考卷重试）只取一次——同一次轮次里的后续拼装不要
+    /// 把自己刚写的当成「上次」。
+    pub(super) async fn since_seen_of(&self, task_id: &str) -> String {
+        let now = self.now();
+        let wanted = task_id.to_string();
+        let picked = self
+            .db(move |s| {
+                let since = s.take_lead_seen_at(&wanted, now)?;
+                let events = s.list_events(&wanted, None)?;
+                Ok(super::lead_view::since_seen_lines(&events, since, now))
+            })
+            .await
+            .unwrap_or_default();
+        super::lead_view::since_seen_segment(&picked)
     }
 
     /// 分派者会话在哪儿（右栏「会话」页签打开它用）。顺带把这条会话登记进追踪：重启后追踪是空的，

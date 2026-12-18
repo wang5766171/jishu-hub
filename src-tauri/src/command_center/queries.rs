@@ -5,6 +5,9 @@
 
 use super::launcher::Role;
 use super::model::*;
+use super::plan_revisions::{
+    ExecutionSettings, ExecutionSettingsView, PlanRevisionSummary, PlanSnapshotStep,
+};
 use super::service::CommandCenterService;
 
 impl CommandCenterService {
@@ -39,8 +42,9 @@ impl CommandCenterService {
             step.recent_progress = progress.get(&step.id).cloned().unwrap_or_default();
         }
         // 每一步实际用的模型（v0.10.0 公司实测反馈轮第 7 条）：会话里锁定的优先（人在这个会话里
-        // 手动切过），否则是任务上定格的；都没有（旧任务）→ 空。换了执行者的步骤不带任务定格的
-        // 模型（v0.10.1 需求4 S8）：它只有会话里锁定的才算数，其余是它自己的，这里不知道。
+        // 手动切过），其次这一步自己记的（v0.10.2 需求15 第 8 条，发起也用它），最后任务上定格的
+        // ——任务定格的只归没换执行者的步骤（v0.10.1 需求4 S8：换了的那一组对另一个执行智能体
+        // 不适用）。都没有（旧任务）→ 空。
         let frozen = detail.task.executor_model_ref();
         let ids: Vec<&str> = detail
             .steps
@@ -59,10 +63,34 @@ impl CommandCenterService {
                 .as_deref()
                 .and_then(|id| locked.get(id))
                 .cloned()
+                .or_else(|| step.own_model_ref().map(|m| (m.provider, m.model)))
                 .or(task_model.map(|m| (m.provider, m.model)))
                 .map(|(provider, model)| ModelRef { provider, model });
         }
         Ok(detail)
+    }
+
+    /// 任务行（只读）。命令层在追加 / 插入带模型时先看任务默认的执行者是谁——模型的守卫
+    /// （v0.10.2 需求15 第 8 条）认「这一步换完执行者是谁」，不给执行者就是任务默认那一个。
+    pub fn task_of(&self, task_id: &str) -> Result<Task, String> {
+        self.store.get_task(task_id)
+    }
+
+    /// 一步和它所属的任务（只读）。命令层在给这一步换执行者 / 选模型之前，看它现在由谁执行。
+    pub fn step_with_task(&self, step_id: &str) -> Result<(Step, Task), String> {
+        self.store.get_step_with_task(step_id)
+    }
+
+    /// 只读的「执行设置」（v0.10.2 需求15，02 第 9 条；`command_center_execution_settings`
+    /// 背后的服务方法）：`started` 是点「开始执行」那一刻存进当前一版修订的快照，`current`
+    /// 是任务行上的现值。任务不在了报「没有找到这个任务」。
+    pub fn execution_settings(&self, task_id: &str) -> Result<ExecutionSettingsView, String> {
+        let task = self.store.get_task(task_id)?;
+        let started = self.store.started_execution_settings(task_id)?;
+        Ok(ExecutionSettingsView {
+            started,
+            current: ExecutionSettings::of_task(&task),
+        })
     }
 
     /// 分派者被请过哪几轮。界面上已经不单独读这份记录（人在常规会话页里直接看分派者的会话），
@@ -71,6 +99,28 @@ impl CommandCenterService {
     pub fn dispatcher_transcript(&self, id: &str) -> Result<Vec<DispatcherTurn>, String> {
         self.store.get_task(id)?;
         self.store.list_dispatcher_turns(id)
+    }
+
+    /// 一个任务的历次方案修订（摘要，旧前新后；v0.10.2 需求15，02 第 7 条）。任务不在了报
+    /// 「没有找到这个任务」。
+    pub fn plan_revisions(&self, task_id: &str) -> Result<Vec<PlanRevisionSummary>, String> {
+        self.store.get_task(task_id)?;
+        self.store.list_plan_revisions(task_id)
+    }
+
+    /// 某一版的完整方案（只读）。任务不在了、还没有方案（第 0 版）、或没有这一版 → 一句给人看的原因。
+    pub fn plan_revision_plan(
+        &self,
+        task_id: &str,
+        revision: u32,
+    ) -> Result<Vec<PlanSnapshotStep>, String> {
+        self.store.get_task(task_id)?;
+        if revision == 0 {
+            return Err("这个任务还没有方案".to_string());
+        }
+        self.store
+            .plan_revision_plan(task_id, revision)?
+            .ok_or_else(|| format!("这个任务没有第 {revision} 版方案"))
     }
 
     /// 「需要你处理」的条数。不算归档了的（v0.10.1 需求11，D35 甲）：归档的任务不催人，这个数

@@ -1,9 +1,14 @@
 //! 方案确认门（v0.10.0 评审修复轮 R1 甲；v0.10.0 公司实测反馈轮第 1 条起按任务记）。
 //!
-//! 任务没勾「自动执行」（默认）时，方案落地不等于开始执行：任务停在
-//! [`TaskStatus::Confirming`]（方案待确认），步骤全是排队中，巡检不推进它们；人点
-//! 「开始执行」（[`CommandCenterService::start_task`]）任务才回到按步骤推导的状态。
-//! 关掉 = 出方案后立刻执行（原来的行为）。
+//! 第一次出方案要不要等人点「开始执行」看「自动执行」开关（[`status_after_plan`]）：
+//! 没勾（默认）时方案落地不等于开始执行，任务停在 [`TaskStatus::Confirming`]（方案待确认），
+//! 步骤全是排队中，巡检不推进它们；人点「开始执行」（[`CommandCenterService::start_task`）
+//! 任务才回到按步骤推导的状态。关掉 = 出方案后立刻执行（原来的行为）。
+//!
+//! **之后**的方案变化（主智能体重出方案、安排下一批、人在界面上直接追加 / 改 / 挪 / 删）看审批档
+//! （v0.10.2 需求15，02 第 4 节的规则表，用户定的 D1）：全托管、智能审核的落地就接着跑，不再确认；
+//! 人工审核的照旧回「方案待确认」——见 [`confirm_after_adjustment`]。第一次的确认还欠着的
+//! （方案从没被人确认过）不论审批档都照旧等人确认。
 //!
 //! 状态的源头在两处：方案落地的地方（`apply_initial_plan` / `apply_replan`）把任务
 //! 写成 `Confirming`，这里把它解开。其余环节都顺着这个状态走——档案库写步骤时不
@@ -55,6 +60,25 @@ pub(super) fn status_after_plan(confirm_plan: bool, steps: &[Step], adjusted: bo
     derive_task_status(steps, true, false)
 }
 
+/// **之后**的方案变化（主智能体重出方案、安排下一批、人在界面上直接追加 / 改 / 挪 / 删）落地后
+/// 要不要回「方案待确认」（v0.10.2 需求15，02 第 4 节的规则表，用户定的 D1：第一次看「自动执行」
+/// 开关，之后看审批档）。要确认的几种：
+/// - 还没有过方案的任务（`plan_revision` 为 0——出方案没成过的「救援式重新分派」也在这里）：
+///   这次落地就是它的第一次，照旧看「自动执行」开关；
+/// - 分步指定执行者的任务——人在确认时逐步选执行者，调整出的新步骤也要选（决策清单 E30）；
+/// - 方案还没被人确认过的（第一次的确认还欠着）——不论审批档都照旧等：没确认的方案一步都不能跑，
+///   这是巡检按 `Task::plan_confirmed` 按住的那条老规矩；
+/// - 人工审核的任务——照旧回，人点「开始执行」才接着跑。
+/// 全托管、智能审核的任务确认过一次之后：调整落地就接着跑，也不清「方案确认过没有」。
+pub(super) fn confirm_after_adjustment(task: &Task) -> bool {
+    if task.plan_revision == 0 {
+        return !super::executor_mode::runs_automatically(task);
+    }
+    task.executor_mode == ExecutorMode::PerStep
+        || !task.plan_confirmed
+        || task.tier == Tier::ManualReview
+}
+
 /// 出方案没成、方案没有改动时，任务该是什么状态。方案还没被人确认过（没勾自动执行、人还没点「开始执行」）：
 /// 还在等人确认——不能按步骤推成「进行中」，那等于没确认的方案被巡检开跑。其余按步骤推（原方案照旧）。
 pub(super) fn status_when_plan_unchanged(task: &Task, steps: &[Step]) -> TaskStatus {
@@ -92,7 +116,10 @@ fn confirm_in_store(
         format!("已确认方案，开始执行（{queued} 步待开始）")
     };
     let event = NewEvent::new(task_id, None, PLAN_CONFIRMED, confirmed, None, now);
-    store.confirm_plan(&task, Some(&event))
+    // 点「开始执行」那一刻的任务设置整份（v0.10.2 需求15，02 第 9 条第 3 点）：存进当前这一版
+    // 方案修订，只读的「执行设置」面板以后读这一份（升级前就开始的任务没有修订记录，那一格不写）。
+    let settings = super::plan_revisions::start_settings_json(&task);
+    store.confirm_plan(&task, Some(&event), Some(settings.as_str()))
 }
 
 impl CommandCenterService {

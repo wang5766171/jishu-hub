@@ -1,5 +1,5 @@
 //! 会话侧要问指挥台的几样：主智能体（分派者）的会话在哪儿、这条会话属于哪个任务 / 哪一步、出方案轮次那条分隔线的标题。
-//! 发言权那几样（`begin_lead_turn` 等）是应用状态上的事，留在 `command_center.rs`。
+//! 发言权那几样（`begin_lead_turn` 等）是应用状态上的事，在 `lead_talk.rs`。
 //!
 //! v0.10.1 需求4 L5：从 `commands/command_center.rs` 拆出，只搬位置、不改逻辑。命令名、入参、返回都不变；
 //! `lib.rs` 里的注册路径（`commands::command_center::<命令名>`）照旧——门面原样再导出。
@@ -7,7 +7,19 @@
 use tauri::{AppHandle, Manager};
 
 use super::{blocking, service, CommandCenterState};
-use crate::command_center::{LeadInfo, StepInfo};
+use crate::command_center::{LeadBusy, LeadInfo, StepInfo};
+
+/// 这个任务的主会话忙不忙（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的那一轮还活着时，
+/// 人在主会话里发的话会排队——前端用这个只读状态显示「正在出方案 / 调整方案，你的话已排队」。
+/// 只读内存，不碰档案库。指挥台没起来 → 一律答不忙。
+#[tauri::command]
+pub(crate) async fn command_center_lead_busy(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<LeadBusy, String> {
+    let service = service(&cc)?;
+    Ok(service.lead_busy(&task_id))
+}
 
 /// 界面接上一个跑到一半的分派者会话时问：这一轮是给人看的出方案轮次吗；是就回那条「正在出方案」分隔线的
 /// 标题，不是回空。事件门只在头一批事件过门时发一次分隔线，页面晚一步挂上来就错过了——所以接流时自己问一次补上。

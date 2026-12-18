@@ -39,6 +39,8 @@ fn get_task_never_reads_a_torn_plan_landing() {
                         &[],
                         &[],
                         &[],
+                        &[],
+                        None,
                         &[TaskStatus::Dispatching],
                     )
                 } else {
@@ -48,6 +50,8 @@ fn get_task_never_reads_a_torn_plan_landing() {
                         &[step.id.clone()],
                         &[],
                         &[],
+                        &[],
+                        None,
                         &[TaskStatus::Confirming],
                     )
                 }

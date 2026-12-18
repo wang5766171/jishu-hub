@@ -29,6 +29,7 @@ import { useIsSessionStreaming, useSessionStream } from "@/hooks/use-stream-stor
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Message, Project } from "@/types";
 import { getLeadSession, lastLeadWorkspaceValue } from "../api";
+import { leadPlanTurnActiveOf } from "../executor-mode";
 import { CommandCenterContext } from "../use-command-center";
 import {
   clearPendingLeadFirstMessage,
@@ -38,8 +39,10 @@ import {
 import type { LeadSessionInfo } from "../types";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
-import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
+import { CurrentPlanCard, LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
 import { LeadFirstMessageEcho, LeadLaunchLeading } from "./lead-first-message-echo";
+import { LeadTaskNotices } from "./lead-task-notices";
+import { TaskSettingsChip } from "./task-settings-chip";
 import {
   deleteCachedSessionMessages,
   getCachedSessionMessages,
@@ -363,8 +366,39 @@ export function LeadConversation({
   // 会话页标题栏写任务名（这条会话的默认标题取自引擎的第一句提示词「你是任务分派者」，不好看）。
   const sessionNames = useMemo<Record<string, string>>(() => (session_id ? { [session_id]: taskTitle } : {}), [session_id, taskTitle]);
   const providerValue = scoped as ContextType<typeof AgentContext>;
-  // 方案卡片要知道自己属于哪个任务、任务现在什么状态（plan-card.tsx）。
-  const leadContext = useMemo<LeadTaskContextValue>(() => ({ taskId, taskStatus }), [taskId, taskStatus]);
+  // 方案卡片要知道自己属于哪个任务、任务现在什么状态（plan-card.tsx）。`detailReady`：任务详情取得到时
+  // 主会话末尾固定画着当前方案卡（v0.10.2 需求15 第 7 条），消息里 `jishu-plan` 代码块渲染的那张不再重复出现。
+  const detailReady = cc?.detail?.task.id === taskId;
+  const leadContext = useMemo<LeadTaskContextValue>(() => ({ taskId, taskStatus, detailReady }), [taskId, taskStatus, detailReady]);
+  // 消息列最后面固定画的当前方案卡：数据取任务当前的步骤（详情取不到它自己不画，由代码块那张兜底）。
+  // 它上面另有两条小条（v0.10.2 需求15 批次02 17.2 / 17.3）：任务停下来等你、上次的调整没成功。
+  const listTrailing = useMemo(
+    () => (
+      <>
+        <LeadTaskNotices taskId={taskId} />
+        <CurrentPlanCard taskId={taskId} />
+      </>
+    ),
+    [taskId],
+  );
+  // 输入框那一排的只读「执行设置」胶囊（v0.10.2 需求15 第 9 条）：任务建好以后一直在；详情还没到
+  // （或任务已删）那一拍先不画。
+  const composerAfterChip = useMemo(
+    () => (detailReady && cc?.detail ? <TaskSettingsChip task={cc.detail.task} /> : undefined),
+    [detailReady, cc?.detail],
+  );
+  // 引擎正让主智能体出方案 / 调整方案的那一轮（v0.10.2 需求15 批次02 17.4，E48）：人在主会话里发的
+  // 话排在后面——输入框上方一句提示，发送进待发送区、标「已排队」，那一轮结束由 Route 2 自动送出。
+  // 判定和方案卡「正在调整方案」同一个来源（`leadPlanTurnActiveOf`），再剔掉「主智能体在等用户接话」
+  // 的那一种（那时人说话不受阻）。
+  const planTurnQueuing = detailReady && leadPlanTurnActiveOf(cc?.detail);
+  const queueBehindPlanTurn = useMemo(
+    () =>
+      planTurnQueuing
+        ? { hint: t("commandCenter.lead.planQueueHint"), note: t("commandCenter.lead.planQueuedNote") }
+        : null,
+    [planTurnQueuing, t],
+  );
 
   // 还没有会话页可挂的几种情形（读取中 / 读不到 / 没有会话）：在这一栏正中给一句说明。
   const centered = "flex flex-1 min-h-0 items-center justify-center p-6";
@@ -401,6 +435,7 @@ export function LeadConversation({
                 navigateToSession={null}
                 launchPending={{ title: taskTitle }}
                 listLeading={<LeadLaunchLeading text={echo ?? ""} agentName={scoped.chatAgent?.display_name ?? null} />}
+                composerAfterChip={composerAfterChip}
                 onRefresh={NO_REFRESH}
                 sessionNames={null}
                 refetchNames={NO_NAMES}
@@ -445,6 +480,12 @@ export function LeadConversation({
               onSwitchProject={NO_SWITCH}
               // 先画的那份画在消息列表第一行的位置，读到的那一拍原位替换（不叠在会话头上面：那样交接时这句话会跳）。
               listLeading={echo !== null ? <LeadFirstMessageEcho text={echo} inList /> : undefined}
+              // 消息列最后面固定画的当前方案卡（v0.10.2 需求15 第 7 条）：状态是活的，任务每变它就跟着变。
+              listTrailing={listTrailing}
+              // 输入框那一排的只读「执行设置」胶囊（v0.10.2 需求15 第 9 条）。
+              composerAfterChip={composerAfterChip}
+              // 主会话出方案那一轮：人的话进待发送区（v0.10.2 需求15 批次02 17.4）。
+              queueBehindPlanTurn={queueBehindPlanTurn}
             />
           </div>
         </AgentContext.Provider>

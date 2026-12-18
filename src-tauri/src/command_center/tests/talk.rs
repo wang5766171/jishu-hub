@@ -3128,6 +3128,7 @@ async fn the_lead_workspace_is_the_directory_the_lead_session_info_reports() {
 /// 一份带两个项目的材料（和 `request()` 建任务时同一份清单）。
 fn plan_materials_with_projects() -> crate::command_center::talk::PlanMaterials {
     crate::command_center::talk::PlanMaterials {
+        projects_omitted: 0,
         projects: vec![
             KnownProject {
                 path: PROJECT_A.to_string(),
@@ -3156,7 +3157,7 @@ fn the_pending_talk_block_carries_the_plan_materials() {
     let task = sample_task("t-start", TaskStatus::Pending);
     let materials = plan_materials_with_projects();
     for handoff in [LeadHandoff::Tool, LeadHandoff::Text] {
-        let block = talk_context_block_with(&task, &[], handoff, &materials);
+        let block = talk_context_block_with(&task, &[], handoff, &materials, &Default::default());
         // 材料和要求拼在起手规则后面；两种措辞都带。
         // 话术第 2 条会按名字引用【出方案的要求】，认整段要连着【可用项目】的标题行。
         let brief_at = block
@@ -3203,7 +3204,8 @@ fn the_pending_talk_block_carries_the_plan_materials() {
     let mut per_step = sample_task("t-per-step", TaskStatus::Pending);
     per_step.executor_mode = ExecutorMode::PerStep;
     for handoff in [LeadHandoff::Tool, LeadHandoff::Text] {
-        let block = talk_context_block_with(&per_step, &[], handoff, &materials);
+        let block =
+            talk_context_block_with(&per_step, &[], handoff, &materials, &Default::default());
         assert!(
             block.contains("原样写这些 id 之一：codex、opencode。"),
             "分步指定的任务列出默认之外的执行智能体 id：{block}"
@@ -3214,7 +3216,13 @@ fn the_pending_talk_block_carries_the_plan_materials() {
         known_agents: vec![EXECUTOR.to_string()],
         ..materials.clone()
     };
-    let block = talk_context_block_with(&per_step, &[], LeadHandoff::Tool, &no_others);
+    let block = talk_context_block_with(
+        &per_step,
+        &[],
+        LeadHandoff::Tool,
+        &no_others,
+        &Default::default(),
+    );
     assert!(
         block.contains("除默认的之外，目前没有别的可用执行智能体"),
         "{block}"
@@ -3229,8 +3237,15 @@ fn the_pending_talk_block_carries_the_plan_materials() {
             known_projects: materials.projects.clone(),
             known_agents: vec![],
         },
+        &[],
     );
-    let block = talk_context_block_with(&scoped, &[], LeadHandoff::Tool, &scoped_materials);
+    let block = talk_context_block_with(
+        &scoped,
+        &[],
+        LeadHandoff::Tool,
+        &scoped_materials,
+        &Default::default(),
+    );
     assert!(
         block.contains("【可用项目】（这个任务限定了项目范围：每个步骤只能选下面其中一个，project 原样填写路径）"),
         "{block}"
@@ -3242,7 +3257,13 @@ fn the_pending_talk_block_carries_the_plan_materials() {
         "限定了范围：不说自动登记"
     );
     // 抽出来的那份和考卷提示词共用：plan_brief_block 与 talk 块里拼的那段一字不差。
-    let block = talk_context_block_with(&task, &[], LeadHandoff::Tool, &materials);
+    let block = talk_context_block_with(
+        &task,
+        &[],
+        LeadHandoff::Tool,
+        &materials,
+        &Default::default(),
+    );
     assert!(block.contains(&plan_brief_block(&materials, &task)));
 }
 
@@ -3270,7 +3291,7 @@ fn the_talk_prompts_are_registered_and_each_variant_pair_shares_one_file() {
         (
             &PROMPT_TASK_TALK_HOW_TO_ANSWER,
             "task-talk-how-to-answer",
-            2,
+            4,
         ),
         (&PROMPT_TASK_TALK_EXECUTORS, "task-talk-executors", 1),
     ] {
@@ -3433,7 +3454,13 @@ async fn both_talk_block_callers_carry_the_plan_materials() {
 fn the_talk_block_tells_the_builtin_lead_to_hand_actions_in_through_the_tool() {
     use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
     let task = sample_task("t-tool", TaskStatus::Pending);
-    let block = talk_context_block_with(&task, &[], LeadHandoff::Tool, &Default::default());
+    let block = talk_context_block_with(
+        &task,
+        &[],
+        LeadHandoff::Tool,
+        &Default::default(),
+        &Default::default(),
+    );
     let how = block.find("【怎么回答】").unwrap();
     let how = &block[how..block.find("【现在要做的事】").unwrap()];
     assert!(how.contains("调用 jishu_action 工具交给他"), "{how}");
@@ -3498,7 +3525,13 @@ fn the_handoff_follows_what_the_host_says_not_who_the_agent_is() {
         lead_handoff, talk_context_block, talk_context_block_with, LeadHandoff,
     };
     let mut task = sample_task("t-text", TaskStatus::Pending);
-    let block = talk_context_block_with(&task, &[], LeadHandoff::Text, &Default::default());
+    let block = talk_context_block_with(
+        &task,
+        &[],
+        LeadHandoff::Text,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(
         !block.contains("jishu_action"),
         "没有这个工具的智能体不该被告知去调它：{block}"
@@ -3670,6 +3703,16 @@ fn a_tool_action_is_the_same_object_as_in_the_block_and_an_unreadable_one_gets_a
         text: "补一句".into()
     })
     .contains("第 2 步"));
+    // 调整方案 / 安排下一批要不要点「开始执行」看审批档（v0.10.2 需求15 第一笔的规则，
+    // 全托管 / 智能审核的落地就接着跑）。
+    assert!(describe_lead_action(&TalkAction::Replan {
+        instruction: "改一步".into()
+    })
+    .contains("看审批档"));
+    assert!(describe_lead_action(&TalkAction::AddBatch {
+        instruction: "加一批".into()
+    })
+    .contains("看审批档"));
 }
 
 fn handed_call(id: &str, input: serde_json::Value) -> ContentBlock {
@@ -4524,6 +4567,7 @@ fn talk_block_cases() -> Vec<(
                 name: "beta".to_string(),
             },
         ],
+        projects_omitted: 0,
         projects_locked: false,
         known_agents: Vec::new(),
     };
@@ -4590,10 +4634,28 @@ fn the_task_talk_block_reads_exactly_as_it_did_before_the_wording_moved_into_fil
             .find(|(name, _, _, _)| *name == state)
             .expect("对照的任务状态");
         assert_eq!(
-            talk_context_block_with(task, steps, handoff, materials),
+            talk_context_block_with(task, steps, handoff, materials, &Default::default()),
             expected,
             "{state} · {handoff:?}"
         );
+    }
+}
+
+/// 改了说明块的话术以后重出对照样本（照 task-prompts 的 `rewrite_snapshot_fixtures` 的做法）：
+/// `cargo test --manifest-path src-tauri/Cargo.toml --lib rewrite_task_talk_fixtures -- --ignored`
+#[test]
+#[ignore]
+fn rewrite_task_talk_fixtures() {
+    use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/command_center/tests/fixtures/task-talk");
+    for (state, task, steps, materials) in talk_block_cases() {
+        for (handoff, suffix) in [(LeadHandoff::Text, "text"), (LeadHandoff::Tool, "tool")] {
+            let text =
+                talk_context_block_with(&task, &steps, handoff, &materials, &Default::default());
+            std::fs::write(dir.join(format!("{state}-{suffix}.txt")), text)
+                .unwrap_or_else(|e| panic!("写夹具 {state}-{suffix}.txt 失败：{e}"));
+        }
     }
 }
 
@@ -4603,8 +4665,20 @@ fn the_task_talk_block_reads_exactly_as_it_did_before_the_wording_moved_into_fil
 fn the_two_wordings_differ_only_where_the_handoff_is_explained() {
     use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
     for (state, task, steps, materials) in talk_block_cases() {
-        let text = talk_context_block_with(&task, &steps, LeadHandoff::Text, &materials);
-        let tool = talk_context_block_with(&task, &steps, LeadHandoff::Tool, &materials);
+        let text = talk_context_block_with(
+            &task,
+            &steps,
+            LeadHandoff::Text,
+            &materials,
+            &Default::default(),
+        );
+        let tool = talk_context_block_with(
+            &task,
+            &steps,
+            LeadHandoff::Tool,
+            &materials,
+            &Default::default(),
+        );
         let head = |block: &str| block[..block.find("\n【怎么回答】").unwrap()].to_string();
         assert_eq!(
             head(&text),

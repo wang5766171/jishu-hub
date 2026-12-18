@@ -143,7 +143,7 @@ impl CommandCenterService {
             real.insert(p.id.clone(), id);
         }
         let first_position = existing.iter().map(|s| s.position).max().unwrap_or(0) + 1;
-        let steps = steps_from_plan(
+        let mut steps = steps_from_plan(
             &task.id,
             plan,
             &|plan_id: &str| real.get(plan_id).cloned().unwrap_or_default(),
@@ -151,10 +151,26 @@ impl CommandCenterService {
             batch_no,
             now,
         );
+        // 落库前把**整个任务**的步骤排成连续的 1 … N（02 第 5 条）：前面的批次本来就连续，
+        // 这一过是立规矩；万一存量有跳号，也在这里一并压齐（只动编号那一列，不整行覆盖）。
+        let mut combined: Vec<Step> = existing.to_vec();
+        combined.extend(steps.iter().cloned());
+        let moved = super::plan_build::renumber(&mut combined);
+        let position_of: HashMap<&str, u32> = combined
+            .iter()
+            .map(|s| (s.id.as_str(), s.position))
+            .collect();
+        for step in &mut steps {
+            if let Some(position) = position_of.get(step.id.as_str()) {
+                step.position = *position;
+            }
+        }
         let mut next = task;
         next.plan_summary = Some(plan_summary(&steps));
-        // 分步指定的任务一律先过确认门（`runs_automatically`）：新一批的步骤也要逐步选执行者（决策清单 E30）。
-        let confirm_plan = !super::executor_mode::runs_automatically(&next);
+        // 新一批的方案要不要过确认门看审批档（v0.10.2 需求15，02 第 4 节的规则表，D1）：全托管、
+        // 智能审核的落地就接着跑；人工审核的、分步指定的（新一批的步骤也要逐步选执行者，决策清单
+        // E30）、还有第一次的确认欠着的照旧回「方案待确认」。
+        let confirm_plan = confirm::confirm_after_adjustment(&next);
         let awaiting = confirm_plan;
         next.status = confirm::status_after_plan(confirm_plan, &steps, false);
         next.updated_at = now;
@@ -179,6 +195,19 @@ impl CommandCenterService {
         };
         let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
         events.extend(super::talk::plan_record_event(&next.id, record, now));
+        // 记一版方案修订（v0.10.2 需求15，02 第 7 条）：reason 是人对这一批的要求；快照是整个任务
+        // 当时的完整方案（前面的批次 + 这一批，编号重排后）。
+        let revision = super::plan_revisions::NewPlanRevision {
+            source: super::plan_revisions::SOURCE_BATCH,
+            actor: super::plan_revisions::ACTOR_LEAD,
+            reason: record
+                .and_then(|value| value.get("reason"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            summary: format!("第 {batch_no} 批，共 {} 步", steps.len()),
+            plan_json: super::plan_revisions::plan_snapshot_json(&combined),
+            settings_json: None,
+        };
         let stored = next.clone();
         let written = self
             .db(move |s| {
@@ -188,6 +217,8 @@ impl CommandCenterService {
                     &[],
                     &[],
                     &events,
+                    &moved,
+                    Some(&revision),
                     &[TaskStatus::Dispatching],
                 )
             })

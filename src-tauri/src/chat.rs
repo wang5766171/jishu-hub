@@ -820,6 +820,12 @@ pub struct AbortChatOutcome {
 
 #[tauri::command]
 pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatOutcome, String> {
+    // 这条会话要是某个任务步骤的会话，先告诉指挥台「这是人停的」（v0.10.2 需求15 批次02）：
+    // 不打这个标记，这一轮以中止收场时引擎分不清是谁停的，会把人停的记成「被外人中止」。
+    // 只改内存、立刻返回；不是步骤会话（普通会话、主智能体会话）就是无事发生。
+    if let Some(cc) = crate::commands::command_center::service_of(&app) {
+        cc.note_user_abort(&session_id);
+    }
     let chat_state = app.state::<Mutex<ChatState>>();
     let process = {
         let s = chat_state
@@ -948,6 +954,15 @@ pub async fn abort_chat(app: AppHandle, session_id: String) -> Result<AbortChatO
 
 #[tauri::command]
 pub async fn steer_chat(app: AppHandle, session_id: String, message: String) -> Result<(), String> {
+    // v0.10.2 需求15 批次02（02 的 17.4 / E48）：目标是主会话、而引擎问着的那一轮还活着 → 不转发
+    // 给运行时——一转出去那一轮的收场就被搅了（运行时收不到收场，引擎等的结果一直扣着直到超时）。
+    // 排进那个任务的待发队列，那一轮收场时按「用户在主会话里说话」的正常路径送出去；回执带
+    // `[lead_engine_turn]` 前缀，前端据此提示「已排队」。别的情况照旧转发。
+    if let Some(err) =
+        crate::commands::command_center::queue_lead_steer(&app, &session_id, &message)
+    {
+        return Err(err);
+    }
     let chat_state = app.state::<Mutex<ChatState>>();
     let acp = {
         let state = chat_state

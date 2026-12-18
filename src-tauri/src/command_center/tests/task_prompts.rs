@@ -101,6 +101,29 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
         ),
     ));
+    // v0.10.2 需求15（02 第 7 节）：没限定范围且清单有上限——【可用项目】末尾说一句
+    // 「另有 M 个项目没有列出」。走 `prompts::dispatcher_exam` 直拼：`exam` 那个包装不带个数。
+    out.push((
+        "dispatch-unified-capped-projects",
+        prompts::dispatcher_exam(
+            ExamKind::Initial,
+            &ExamArgs {
+                goal: GOAL,
+                acceptance: Some(ACCEPTANCE),
+                instruction: "",
+                current: &[],
+                history: &[],
+                projects: &projects_all,
+                projects_locked: false,
+                projects_omitted: 40,
+                default_executor: EXECUTOR,
+                mode: ExecutorMode::Unified,
+                known_agents: &agents_two,
+                corrective: None,
+                since_seen: "",
+            },
+        ),
+    ));
     out.push((
         "dispatch-unified-no-acceptance",
         exam(
@@ -274,16 +297,16 @@ fn cases() -> Vec<(&'static str, String)> {
     // ── 分派者·复核：有回复 / 空回复 / 超长回复（截断） ──
     out.push((
         "review-text",
-        prompts::review_prompt(&step, &task, "我写好了接口，测试通过"),
+        prompts::review_prompt(&step, &task, "我写好了接口，测试通过", ""),
     ));
     out.push((
         "review-empty",
-        prompts::review_prompt(&step, &task, "   \n  "),
+        prompts::review_prompt(&step, &task, "   \n  ", ""),
     ));
     let long_output = "长".repeat(10_000);
     out.push((
         "review-long",
-        prompts::review_prompt(&step, &task, &long_output),
+        prompts::review_prompt(&step, &task, &long_output, ""),
     ));
 
     // ── 分派者·处置：四种 trigger × 最后一次 × 空回复 × 纠正 ──
@@ -311,6 +334,8 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             false,
             1_000_000,
+            &[],
+            "",
         ),
     ));
     out.push((
@@ -325,6 +350,8 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             true,
             1_000_000,
+            &[],
+            "",
         ),
     ));
     out.push((
@@ -342,6 +369,8 @@ fn cases() -> Vec<(&'static str, String)> {
             Some("上一次回复不是要求的 JSON 对象"),
             false,
             1_000_000,
+            &[],
+            "",
         ),
     ));
     out.push((
@@ -359,6 +388,8 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             false,
             1_000_000,
+            &[],
+            "",
         ),
     ));
     out.push((
@@ -376,6 +407,8 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             false,
             1_000_000,
+            &[],
+            "",
         ),
     ));
     out.push((
@@ -393,6 +426,59 @@ fn cases() -> Vec<(&'static str, String)> {
             None,
             false,
             1_000_000,
+            &[],
+            "",
+        ),
+    ));
+
+    // ── 分派者·处置（v0.10.2 需求15 批次02 的两种新触发）：被系统中止 / 连续没跑起来，
+    // 考卷带「这一步最近的动态」与下游步骤 ──
+    let mut retried = sample_step();
+    retried.attempt = 3;
+    let history = vec![
+        "步骤 1「建配置」开始执行（项目：alpha）".to_string(),
+        "步骤 1「建配置」这次没有跑起来（进程崩溃），10 秒后自动重试（第 1/2 次）".to_string(),
+        "步骤 1「建配置」这次没有跑起来（进程又崩溃），30 秒后自动重试（第 2/2 次）".to_string(),
+    ]
+    .into_iter()
+    .chain(std::iter::once(
+        "步骤 1「建配置」已标记为失败：连续 3 次都没有跑起来：进程还是崩溃".to_string(),
+    ))
+    .collect::<Vec<_>>();
+    out.push((
+        "handle-interrupted",
+        handle_prompt(
+            &task,
+            &retried,
+            &HandleTrigger::Interrupted {
+                reason: "智能体仍在执行上一任务，系统把滞留的那一轮停掉了".into(),
+            },
+            &[],
+            600,
+            &["验收".to_string()],
+            None,
+            false,
+            1_000_000,
+            &history,
+            "",
+        ),
+    ));
+    out.push((
+        "handle-not-started",
+        handle_prompt(
+            &task,
+            &retried,
+            &HandleTrigger::NotStarted {
+                reason: "连续 3 次都没有跑起来：进程还是崩溃".into(),
+            },
+            &[],
+            600,
+            &[],
+            None,
+            false,
+            1_000_000,
+            &history,
+            "",
         ),
     ));
 
@@ -616,6 +702,7 @@ fn dispatcher_exam(
             history,
             projects,
             projects_locked,
+            projects_omitted: 0,
             default_executor: EXECUTOR,
             mode: if per_step {
                 ExecutorMode::PerStep
@@ -624,6 +711,7 @@ fn dispatcher_exam(
             },
             known_agents,
             corrective,
+            since_seen: "",
         },
     )
 }
@@ -662,6 +750,8 @@ fn sample_task(tier: Tier) -> Task {
         plan_summary: None,
         auto_run: false,
         plan_confirmed: true,
+        plan_revision: 0,
+        last_plan_issue: None,
         created_at: 1,
         updated_at: 1,
         finished_at: None,

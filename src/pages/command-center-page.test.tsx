@@ -50,6 +50,7 @@ const STEP_STATUS_ZH: Record<StepStatus, string> = {
   blocked: "受阻",
   skipped: "已跳过",
   cancelled: "已取消",
+  paused: "已暂缓",
 };
 
 const TASK_STATUS_ZH: Record<TaskStatus, string> = {
@@ -528,7 +529,13 @@ describe("CommandCenterPage", () => {
   });
 
   it("步骤出状况后分派者看过：处理卡上多一行「分派者的判断」（公司实测反馈轮第 9 条后半、第 14 条）", async () => {
-    const blocked = makeStep({ status: "blocked", attention: "blocked" });
+    // v0.10.2 需求15 批次02 起，「分派者的判断」读步骤上的「停下的说明」（stop_note，主会话请你定的时候
+    // by === "lead"），不再翻时间线里最新一条处置事件——事件照旧写，卡上那行取的是说明那一句。
+    const blocked = makeStep({
+      status: "blocked",
+      attention: "blocked",
+      stop_note: { kind: "lead_escalated", text: "步骤 1「写验证码组件」主会话看过，认为要你来定：口令只有用户有", suggestion: null, by: "lead", at: 2 },
+    });
     const task = makeTask({ status: "attention", attention_steps: 1 });
     installBackend(invokeMock, {
       tasks: [task],
@@ -552,9 +559,9 @@ describe("CommandCenterPage", () => {
     });
     const { container } = renderPage();
     await boardOf("task-1");
-    // 时间线里也有这句话，所以按处理卡上的那一行找。
+    // 时间线里也有处置那句话，所以按处理卡上的那一行找。
     await waitFor(() =>
-      expect(container.querySelector("[data-dispatcher-note]")).toHaveTextContent("受阻后分派者看过，认为需要你来决定"),
+      expect(container.querySelector("[data-dispatcher-note]")).toHaveTextContent("主会话看过，认为要你来定"),
     );
     const note = container.querySelector("[data-dispatcher-note]") as HTMLElement;
     expect(note).toHaveAttribute("data-dispatcher-note", blocked.id);

@@ -100,6 +100,8 @@ pub(crate) struct TurnOutcome {
     pub errors: Vec<String>,
     /// 是引擎自己要求中止的（人打断 / 跳过 / 取消，或新方案不再保留这一步）。
     pub abort_requested: bool,
+    /// 引擎没有要求、回合却以中止收场时的来路标记（人停的 / 系统停的，见 [`super::launcher::AbortSource`]）。
+    pub external_abort: Option<super::launcher::ExternalAbort>,
     /// 本轮里执行者经 `jishu_step_result` 工具上报的结果（[`StepToolResult`]）；没有（其它智能体、
     /// 或工具没调成）就是 `None`，收场按回复文字里的明文标记（兜底解析一直保留）。
     pub step_result: Option<StepToolResult>,
@@ -134,6 +136,8 @@ pub(crate) struct TickPlan {
     /// 领取了租约、要去拉起执行者的步骤：(步骤 id, 租约)。
     pub leases: Vec<(String, String)>,
     pub turn_ends: Vec<TurnEndJob>,
+    /// 要写的「停下的说明」（看护标疑似卡住、排队步骤依赖被挡；v0.10.2 需求15 批次02，02 的 17.1）。
+    pub stops: Vec<NewStop>,
     /// 出了状况、要请分派者处置的步骤：(步骤 id, 为什么)。方案还没被人确认的任务不进这里
     /// （v0.10.0 公司实测反馈轮第 9 条后半、第 14 条，见 `handle.rs`）。
     pub handles: Vec<(String, HandleTrigger)>,
@@ -334,6 +338,19 @@ fn schedule_task(
                             .unwrap_or_default(),
                         now,
                     ));
+                    plan.stops.push(NewStop {
+                        task_id: step.task_id.clone(),
+                        step_id: step.id.clone(),
+                        kind: StopKind::Stuck,
+                        text: format!(
+                            "{}已经有 {} 分钟没有新进展，被标为疑似卡住",
+                            step.label(),
+                            idle_secs / 1000 / 60
+                        ),
+                        suggestion: None,
+                        by: StopBy::System,
+                        at: now,
+                    });
                     let mut next = step.clone();
                     next.suspected_stuck = true;
                     next.stuck_since = Some(now);
@@ -446,6 +463,15 @@ fn schedule_task(
                     ),
                     now,
                 ));
+                plan.stops.push(NewStop {
+                    task_id: step.task_id.clone(),
+                    step_id: step.id.clone(),
+                    kind: StopKind::DepsBlocked,
+                    text: format!("{}在等「{}」，它{}", step.label(), dep.0, dep.1),
+                    suggestion: Some(format!("等「{}」重新执行，或跳过{}", dep.0, step.label())),
+                    by: StopBy::System,
+                    at: now,
+                });
                 let mut next = step.clone();
                 next.attention = Attention::Blocked;
                 next.updated_at = now;
@@ -578,6 +604,23 @@ impl CommandCenterService {
         agent_id: &str,
         message: String,
     ) -> Result<(), String> {
+        // 重派撞车（02 的 16.2 第 3 点）：这个步骤会话在册的上一轮还活着（重排 / 重试来得太快，它的收场
+        // 还没到）就不重发、也不中止它——照现状等它收场；这一次派发跳过，时间线上写明。不然新话一进去，
+        // 运行时会中止旧的那一轮，那个收场会被记到新一轮头上（12-18 11:27 那一次就是这么挂了八个半小时）。
+        if self.step_turn_alive(&step.id) {
+            let now = self.now();
+            let skipped = step_event(
+                step,
+                "step_dispatch_skipped",
+                format!(
+                    "{}的新一轮先没有发：上一轮还没停下来。等它收场后再推进或重试",
+                    step.label()
+                ),
+                now,
+            );
+            let _ = self.push_event(skipped).await;
+            return Ok(());
+        }
         let known = resumable_session(step).map(str::to_string);
         // 新会话的键：换执行者重做的那一步沿用交接时预先分配的那个（v0.10.1 需求6，`handoff.rs`）——
         // 发送入口认的是它，才会在这一轮的指令后面附上前一位执行者的记录；其余照旧现生成。
@@ -595,17 +638,16 @@ impl CommandCenterService {
         if let Some(key) = &fresh {
             self.track(key, &step.task_id, Some(&step.id), Role::Executor, false);
         }
-        // 执行者用任务上定格的模型（v0.10.0 公司实测反馈轮第 3 / 4 条）；旧任务没定格 → 不带，
-        // 照旧跟随全局激活模型。换了执行者的步骤不带任务定格的模型，用它自己的（v0.10.1 需求4 S8，
-        // 决策清单 E28：定格的那一组是给默认执行者选的，对另一个执行智能体不适用）。
-        let step_agent = step.agent_id.clone();
+        // 模型（v0.10.2 需求15 第 8 条）：步骤自己记的优先；没记的照旧——换了执行者的不带任务
+        // 定格的模型，用它自己的（v0.10.1 需求4 S8、决策清单 E28）；没换的带任务定格的
+        // （v0.10.0 公司实测反馈轮第 3 / 4 条）；旧任务没定格 → 不带，照旧跟随全局激活模型。
+        let step_for_model = step.clone();
         let frozen = self
             .db({
                 let task_id = step.task_id.clone();
                 move |s| {
-                    s.get_task(&task_id).map(|task| {
-                        super::executor_mode::task_model_applies(step_agent.as_deref(), &task)
-                    })
+                    s.get_task(&task_id)
+                        .map(|task| super::executor_mode::launch_model(&step_for_model, &task))
                 }
             })
             .await
@@ -718,7 +760,7 @@ impl CommandCenterService {
         if step.attempt < MAX_ATTEMPTS {
             self.schedule_auto_retry(step, err).await;
         } else {
-            self.fail_step(
+            self.fail_step_not_started(
                 step,
                 format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
             )
@@ -733,7 +775,7 @@ impl CommandCenterService {
             .get(retry_no.saturating_sub(1) as usize)
             .copied()
         else {
-            self.fail_step(
+            self.fail_step_not_started(
                 step,
                 format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
             )
@@ -799,8 +841,22 @@ impl CommandCenterService {
         step: &Step,
         reason: String,
         executor_text: &str,
+        stop_kind: StopKind,
     ) {
         self.fail_step(step, reason.clone()).await;
+        // 「停下的说明」照这回来的原因记（返工超限是分派者判的 / 执行中出错是运行时的事）。
+        let by = match stop_kind {
+            StopKind::ReviewReworkExhausted => StopBy::Lead,
+            _ => StopBy::System,
+        };
+        self.write_stop(
+            step,
+            stop_kind,
+            format!("{}失败了：{}。可重试、跳过或推进", step.label(), reason),
+            None,
+            by,
+        )
+        .await;
         let executor_text = truncate_chars(executor_text.trim(), 6000);
         self.spawn_handle(
             &step.id,
@@ -809,6 +865,32 @@ impl CommandCenterService {
                 executor_text,
             },
         );
+    }
+
+    /// 连续没跑起来的收场（v0.10.2 需求15 批次02，02 的 16.1）：照旧标失败；全托管、智能审核的
+    /// 先问一次主会话（新触发 [`HandleTrigger::NotStarted`]`），人工审核照旧直接留给人。
+    async fn fail_step_not_started(self: &Arc<Self>, step: &Step, reason: String) {
+        self.fail_step(step, reason.clone()).await;
+        self.write_stop(
+            step,
+            StopKind::NotStarted,
+            format!("{}{}", step.label(), reason),
+            Some("重试".to_string()),
+            StopBy::System,
+        )
+        .await;
+        let wanted = step.id.clone();
+        let Ok((_again, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
+            return;
+        };
+        if task.tier != Tier::ManualReview {
+            self.spawn_handle(
+                &step.id,
+                HandleTrigger::NotStarted {
+                    reason: truncate_chars(&reason, 800),
+                },
+            );
+        }
     }
 
     /// 标记失败（转人工：重试 / 跳过 / 推进）。连续没跑起来那种走这里：是运行时 / 传输的问题，
@@ -884,17 +966,96 @@ impl CommandCenterService {
                 let now = self.now();
                 // 引擎自己要的中止（人打断 / 跳过 / 取消，或新方案不再保留这一步）
                 // 由发起方写时间线，这里不重复。
-                let event = (!outcome.abort_requested).then(|| {
-                    step_event(
-                        &step,
-                        "step_interrupted",
-                        format!("{}被中止，已有产出保留，可推进或重试", step.label()),
-                        now,
-                    )
-                });
-                let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
-                if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), event).await {
-                    self.untrack_step(&step.id);
+                if outcome.abort_requested {
+                    let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                    if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), None).await {
+                        self.untrack_step(&step.id);
+                    }
+                    return;
+                }
+                // 引擎没有要求、回合却以中止收场：分清是谁停的（02 的 16.2 第 3 点）。没打到标记的
+                // （标记丢了、或又冒出一条新的来路）按系统停的对待——按人停的对待会让它悄悄挂着没人管。
+                let abort = outcome
+                    .external_abort
+                    .unwrap_or(super::launcher::ExternalAbort {
+                        by: super::launcher::AbortSource::System,
+                        reason: "原因没有报上来".to_string(),
+                        resent: false,
+                    });
+                match abort.by {
+                    super::launcher::AbortSource::User => {
+                        // 人停的：写明是人在会话里点了停止，停给人，不请主会话。
+                        let event = step_event(
+                            &step,
+                            "step_interrupted",
+                            format!(
+                                "已打断{}（你在会话里点了停止），已有产出保留，可推进或重试",
+                                step.label()
+                            ),
+                            now,
+                        );
+                        let next =
+                            settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                        if let Ok((true, _)) =
+                            self.commit_step(&next, lease.as_deref(), Some(event)).await
+                        {
+                            self.untrack_step(&step.id);
+                            self.write_stop(
+                                &step,
+                                StopKind::UserStop,
+                                format!(
+                                    "{}停下来了：你在这一步的会话里点了停止。已经做到的部分都还在",
+                                    step.label()
+                                ),
+                                Some("要继续，点「推进」或「重试」".to_string()),
+                                StopBy::User,
+                            )
+                            .await;
+                        }
+                    }
+                    super::launcher::AbortSource::System => {
+                        // 系统停的（运行时自愈 / 重派撞车 / 应用重启不自动重试）：全托管、智能审核
+                        // 请主会话处置（02 的 16.1）；人工审核停给人（带注意标记，任务进「需要你处理」）。
+                        let event = step_event(
+                            &step,
+                            "step_interrupted",
+                            format!(
+                                "{}被系统中止：{}，已有产出保留，可推进或重试",
+                                step.label(),
+                                abort.reason
+                            ),
+                            now,
+                        );
+                        let next =
+                            settled_step(&step, StepStatus::Interrupted, Attention::Blocked, now);
+                        let step_id = step.id.clone();
+                        let asked = task.tier != Tier::ManualReview;
+                        if let Ok((true, _)) =
+                            self.commit_step(&next, lease.as_deref(), Some(event)).await
+                        {
+                            self.untrack_step(&step.id);
+                            self.write_stop(
+                                &step,
+                                StopKind::SystemAbort,
+                                format!(
+                                    "{}被系统中止：{}（不是你操作的）。已经做到的部分都还在",
+                                    step.label(),
+                                    abort.reason
+                                ),
+                                Some("让它接着做".to_string()),
+                                StopBy::System,
+                            )
+                            .await;
+                            if asked {
+                                self.spawn_handle(
+                                    &step_id,
+                                    HandleTrigger::Interrupted {
+                                        reason: truncate_chars(&abort.reason, 800),
+                                    },
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1015,9 +1176,11 @@ impl CommandCenterService {
         // 写完才发得出去，看到的才是这一步定了之后的状态。
         let permit = self.dispatcher_permit(&task.id).await;
         let mut declined = false;
+        // 【自你上次看过以后】一轮只取一次（02 的 14.1）：追问的那几张考卷不带新截点。
+        let since_seen = self.since_seen_of(&task.id).await;
         // 最多三轮：答复不对 → 追问 → 再不对就按复核不了处理。「不复核」却没法采信只追问一次。
         for _ in 0..3u32 {
-            let mut prompt = prompts::review_prompt(step, task, &output);
+            let mut prompt = prompts::review_prompt(step, task, &output, &since_seen);
             if let Some(note) = &corrective {
                 prompt.push_str(&format!("\n\n（{note}）"));
             }
@@ -1126,7 +1289,13 @@ impl CommandCenterService {
                         "返工 {MAX_REWORK} 轮后分派者仍认为没有完成：{}",
                         verdict.note
                     );
-                    self.fail_step_handled(step, reason, &outcome.text).await;
+                    self.fail_step_handled(
+                        step,
+                        reason,
+                        &outcome.text,
+                        StopKind::ReviewReworkExhausted,
+                    )
+                    .await;
                     return;
                 }
                 let round = step.rework_rounds + 1;
@@ -1198,6 +1367,14 @@ impl CommandCenterService {
                 let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
                 let step_id = next.id.clone();
                 self.settle(next, lease, event).await;
+                self.write_stop(
+                    step,
+                    StopKind::ExecutorBlocked,
+                    format!("{}受阻，需要你决定：{question}", step.label()),
+                    None,
+                    StopBy::Lead,
+                )
+                .await;
                 // 受阻：写完之后再请分派者看一眼能不能替人决定（人工审核档只记建议）。
                 // 顺序不能反：处置的后台任务一起来就去看步骤状态，要先让它看到的是「受阻」。
                 self.spawn_handle(
@@ -1242,6 +1419,17 @@ impl CommandCenterService {
         );
         let next = settled_step(step, StepStatus::Blocked, Attention::ManualReview, now);
         self.settle(next, lease, event).await;
+        self.write_stop(
+            step,
+            StopKind::ExecutorBlocked,
+            format!(
+                "{}：分派者复核没有结论，执行者也没有说明是否完成，需要你判断",
+                step.label()
+            ),
+            None,
+            StopBy::System,
+        )
+        .await;
     }
 
     /// 按执行者自己给的结果收场：`STEP_RESULT: done` → 已完成；`STEP_RESULT: blocked` →
@@ -1299,6 +1487,20 @@ impl CommandCenterService {
         let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
         let step_id = next.id.clone();
         self.settle(next, lease, event).await;
+        // 是谁停的：分派者明示不复核（或复核给了受阻结论）→ 它把这一步留给了人；复核这一环
+        // 没能给出结论 → 系统兜底转的人。
+        self.write_stop(
+            step,
+            StopKind::ExecutorBlocked,
+            format!("{}受阻，需要你决定：{reason}", step.label()),
+            None,
+            if then_handle {
+                StopBy::Lead
+            } else {
+                StopBy::System
+            },
+        )
+        .await;
         if then_handle {
             // 受阻：写完之后再请分派者看一眼能不能替人决定（人工审核档只记建议）。
             // 顺序不能反：处置的后台任务一起来就去看步骤状态，要先让它看到的是「受阻」。
@@ -1337,16 +1539,21 @@ impl CommandCenterService {
             self.schedule_auto_retry(step, err).await;
         } else {
             if no_output {
-                // 连续没跑起来：运行时 / 传输的问题，处置不了，留给人。
-                self.fail_step(
+                // 连续没跑起来：运行时 / 传输的问题；全托管、智能审核先问一次主会话（02 的 16.1）。
+                self.fail_step_not_started(
                     step,
                     format!("连续 {} 次都没有跑起来：{}", step.attempt, err),
                 )
                 .await;
             } else {
                 // 已经有产出后出错：请分派者看一眼（v0.10.0 公司实测反馈轮第 14 条）。
-                self.fail_step_handled(step, format!("执行中途出错：{err}"), &outcome.text)
-                    .await;
+                self.fail_step_handled(
+                    step,
+                    format!("执行中途出错：{err}"),
+                    &outcome.text,
+                    StopKind::TurnError,
+                )
+                .await;
             }
         }
     }

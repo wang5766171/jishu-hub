@@ -200,6 +200,17 @@ pub enum NormalizedEvent {
         reason: TurnEndReason,
         usage: Option<UsageStats>,
     },
+    /// v0.10.2 需求15 批次02：运行时**自己**中止了滞留的一轮（Prompting 态收到新提示词、或
+    /// 「already processing」状态失同步自愈）。不是用户点的停止，也不是引擎要求的中止——指挥台
+    /// 靠它把这一轮的收场记成「被系统中止」（`command_center` 的 `AbortSource::System`）。
+    /// `resent`：刚发的那句话被运行时缓冲、旧一轮收场之后会重发（Prompting 态撞车）——这一份
+    /// 「中止」属于没人再追踪的旧一轮，是个幽灵收场，指挥台要把它吞掉，不能当成新一轮的结局；
+    /// 为假 = 那句话被引擎拒收、没有发出去（状态失同步），新一轮真的没了。
+    /// 只给事件门上的消费者看，门会把它摘下，不发往界面。
+    RuntimeTurnAbort {
+        reason: String,
+        resent: bool,
+    },
     Error {
         message: String,
         recoverable: bool,
@@ -282,6 +293,7 @@ impl NormalizedEvent {
             NormalizedEvent::SteerInjected { .. } => "steer_injected",
             NormalizedEvent::UserMessage { .. } => "user_message",
             NormalizedEvent::TurnComplete { .. } => "turn_complete",
+            NormalizedEvent::RuntimeTurnAbort { .. } => "runtime_turn_abort",
             NormalizedEvent::Error { .. } => "error",
             NormalizedEvent::SubAgentDispatch { .. } => "sub_agent_dispatch",
             NormalizedEvent::Raw { .. } => "raw",

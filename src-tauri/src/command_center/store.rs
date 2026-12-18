@@ -45,12 +45,12 @@ pub(super) const TASK_COLS: &str = "id, title, goal, acceptance, project_scope, 
      dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
      executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
      known_projects, known_agents, auto_run, \
-     executor_provider, executor_model, executor_mode, plan_confirmed";
+     executor_provider, executor_model, executor_mode, plan_confirmed, plan_revision";
 pub(super) const STEP_COLS: &str =
     "id, task_id, position, title, instruction, project_path, depends_on, \
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
      suspected_stuck, stuck_since, lease_token, lease_at, last_progress_at, started_at, \
-     finished_at, created_at, updated_at, batch_no";
+     finished_at, created_at, updated_at, provider, model, batch_no";
 pub(super) const REQUEST_COLS: &str =
     "id, task_id, step_id, session_key, kind, request_key, payload, \
      state, tier, dispatcher_summary, dispatcher_suggestion, final_answer, created_at, \
@@ -64,7 +64,8 @@ const UPDATE_STEP_SQL: &str = "UPDATE steps SET task_id = ?2, position = ?3, tit
      attempt = ?10, rework_rounds = ?11, session_id = ?12, result_summary = ?13, \
      error = ?14, attention = ?15, suspected_stuck = ?16, stuck_since = ?17, \
      lease_token = ?18, lease_at = ?19, last_progress_at = ?20, started_at = ?21, \
-     finished_at = ?22, created_at = ?23, updated_at = ?24 WHERE id = ?1";
+     finished_at = ?22, created_at = ?23, updated_at = ?24, provider = ?25, model = ?26 \
+     WHERE id = ?1";
 
 pub(super) const OPEN_REQUEST_STATES: &str = "('held', 'auto', 'decided', 'escalated', 'answered')";
 
@@ -148,7 +149,7 @@ impl Store {
             params![id],
             row_task,
         )?;
-        let steps = query_all(
+        let mut steps = query_all(
             &tx,
             &format!("SELECT {STEP_COLS} FROM steps WHERE task_id = ?1 ORDER BY position, id"),
             params![id],
@@ -172,13 +173,42 @@ impl Store {
             params![id],
             row_batch,
         )?;
+        // 列的次序按 row_stop_note 的读法排（kind 在前），步骤号另占一列。
+        let stops = query_all(
+            &tx,
+            "SELECT kind, text, suggestion, by, at, step_id FROM step_stops              WHERE task_id = ?1 AND resolved_at IS NULL ORDER BY id",
+            params![id],
+            |row| Ok((row.get::<_, String>(5)?, row_stop_note(row)?)),
+        )?;
+        // 「上次的调整没有成功」还挂不挂着：最后一条 plan_issue 之后没有 plan_adopted 才算
+        //（02 的 17.3：之后有方案成功落地时清空）。
+        let mut task = task;
+        if let Some(task) = task.as_mut() {
+            task.last_plan_issue = events
+                .iter()
+                .rposition(|e| e.kind == "plan_issue")
+                .filter(|idx| !events[*idx + 1..].iter().any(|e| e.kind == "plan_adopted"))
+                .map(|idx| PlanIssue {
+                    text: events[idx].text.clone(),
+                    at: events[idx].at,
+                });
+        }
         tx.commit().map_err(db_err)?;
-        Ok(task.map(|task| TaskDetail {
-            task,
-            steps,
-            events,
-            open_requests,
-            batches,
+        Ok(task.map(|task| {
+            for step in steps.iter_mut() {
+                step.stop_note = stops
+                    .iter()
+                    .rev()
+                    .find(|(step_id, _)| step_id == &step.id)
+                    .map(|(_, note)| note.clone());
+            }
+            TaskDetail {
+                task,
+                steps,
+                events,
+                open_requests,
+                batches,
+            }
         }))
     }
 
@@ -374,13 +404,14 @@ impl Store {
             .next())
     }
 
-    /// tick 的一次性落盘：若干步骤整行覆盖 + 刷新最近进展时刻 + 追加时间线，
+    /// tick 的一次性落盘：若干步骤整行覆盖 + 刷新最近进展时刻 + 追加时间线 + 写「停下的说明」，
     /// 在同一个事务里完成。返回带序号的事件。
     pub fn apply_step_batch(
         &self,
         steps: &[Step],
         progress: &[(String, i64)],
         events: &[NewEvent],
+        stops: &[NewStop],
     ) -> Result<Vec<TaskEvent>, String> {
         let conn = self.connect()?;
         let tx = conn.unchecked_transaction().map_err(db_err)?;
@@ -407,6 +438,23 @@ impl Store {
             written.push(insert_event_row(&tx, ev)?);
             touched.push(ev.task_id.clone());
         }
+        for stop in stops {
+            // 先标掉旧行再插新行（和 add_step_stop 一个次序），上面的步骤覆盖先落：
+            // 回到执行中的步骤顺带解决了旧说明，随后插的这一行是新一轮的。
+            resolve_open_step_stops(&tx, &stop.step_id, None, stop.at)?;
+            insert_stop_row(
+                &tx,
+                &stop.task_id,
+                &stop.step_id,
+                stop.kind,
+                &stop.text,
+                stop.suggestion.as_deref(),
+                stop.by,
+                stop.at,
+                None,
+            )?;
+            touched.push(stop.task_id.clone());
+        }
         let now = steps
             .iter()
             .map(|s| s.updated_at)
@@ -424,8 +472,8 @@ impl Store {
     }
 
     /// 方案落地的一次性落盘（新任务与重新分派共用）：删掉被替换 / 移除的、写入
-    /// 新的、覆盖要改的旧行（例如标为跳过）、写任务行（状态由调用方算好）、
-    /// 追加时间线。
+    /// 新的、覆盖要改的旧行（例如标为跳过）、只改编号的行（v0.10.2 需求15 的重排）、
+    /// 写任务行（状态由调用方算好）、追加时间线。
     ///
     /// 「比较后再写」（D1）：只有任务**此刻**还在 `from` 列出的状态里才落地——
     /// 状态检查与写入在同一个事务里，不能先改状态再落地。引擎问出来的方案落地时
@@ -440,6 +488,8 @@ impl Store {
         delete: &[String],
         update: &[Step],
         events: &[NewEvent],
+        reposition: &[(String, u32)],
+        revision: Option<&super::plan_revisions::NewPlanRevision>,
         from: &[TaskStatus],
     ) -> Result<Option<Vec<TaskEvent>>, String> {
         let conn = self.connect()?;
@@ -447,7 +497,9 @@ impl Store {
         if !task_in_state(&tx, &task.id, from)? {
             return Ok(None);
         }
-        let written = write_plan_rows(&tx, task, insert, delete, update, events)?;
+        let written = write_plan_rows(
+            &tx, task, insert, delete, update, events, reposition, revision,
+        )?;
         tx.commit().map_err(db_err)?;
         Ok(Some(written))
     }
@@ -482,6 +534,163 @@ impl Store {
             ),
             params![task_id, after_seq],
             row_event,
+        )
+    }
+
+    /// 一个步骤最近 `limit` 条时间线的文字，旧的在前（处置考卷带「这一步最近的动态」用，
+    /// v0.10.2 需求15 批次02）。重启以后也还在（读的是档案库，不是内存）。
+    pub fn recent_step_event_texts(
+        &self,
+        task_id: &str,
+        step_id: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        self.recent_event_texts(task_id, Some(step_id), limit)
+    }
+
+    /// 最近 `limit` 条时间线的文字，旧的在前（「看一步」用；`step_id` 给了只看那一步的，
+    /// 没给看整个任务的）。
+    pub fn recent_event_texts(
+        &self,
+        task_id: &str,
+        step_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT text FROM events WHERE task_id = ?1 AND (?2 IS NULL OR step_id = ?2)                  ORDER BY seq DESC LIMIT ?3",
+            )
+            .map_err(db_err)?;
+        let mut texts: Vec<String> = stmt
+            .query_map(params![task_id, step_id, (limit as i64).max(0)], |row| {
+                row.get(0)
+            })
+            .map_err(db_err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db_err)?;
+        texts.reverse();
+        Ok(texts)
+    }
+
+    // ── 主会话上次看过（v0.10.2 需求15 批次02，02 的 14.1；列 `tasks.lead_seen_at` 档案库 v10 已建） ──
+
+    /// 「主会话上次看过」的时刻，并把这一列推到现在：返回**旧值**（还没有过 → `None`）。
+    /// 拼考卷 / 现状块前取截点用（「先取这个时间之前定好的那一段，再更新它」）。只往前走。
+    pub fn take_lead_seen_at(&self, task_id: &str, now: i64) -> Result<Option<i64>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let seen = Self::lead_seen_at_in(&tx, task_id)?;
+        if seen.is_none_or(|at| at < now) {
+            tx.execute(
+                "UPDATE tasks SET lead_seen_at = ?2 WHERE id = ?1",
+                params![task_id, now],
+            )
+            .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(seen)
+    }
+
+    /// 轮次结束时写「主会话此刻看过」（只往前走；任务不在了就算了）。
+    pub fn touch_lead_seen(&self, task_id: &str, now: i64) -> Result<(), String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let seen = Self::lead_seen_at_in(&tx, task_id)?;
+        if seen.is_none_or(|at| at < now) {
+            tx.execute(
+                "UPDATE tasks SET lead_seen_at = ?2 WHERE id = ?1",
+                params![task_id, now],
+            )
+            .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 事务里读这一列（任务不在了 → `None`）。
+    fn lead_seen_at_in(conn: &Connection, task_id: &str) -> Result<Option<i64>, String> {
+        query_one(
+            conn,
+            "SELECT lead_seen_at FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .map(|value| value.flatten())
+    }
+
+    // ── 停下的说明（v0.10.2 需求15 批次02，02 的 17.1；表 `step_stops` 档案库 v10 已建） ──────
+
+    /// 写一行「停下的说明」：这一步停下来等人了，为什么、建议怎么办、是谁停的。同一步骤
+    /// 之前没解决的行一并标成已解决（新的说明取代旧的；旧行留在表里，能看「上次为什么停」）。
+    /// `resolved_at`：写下来就已经解决的（人跳过那种终态动作）给它一个时刻，不挂在面板上。
+    pub fn add_step_stop(
+        &self,
+        task_id: &str,
+        step_id: &str,
+        kind: StopKind,
+        text: &str,
+        suggestion: Option<&str>,
+        by: StopBy,
+        at: i64,
+        resolved_at: Option<i64>,
+    ) -> Result<(), String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        // 先把旧的没解决的行标掉、再插新行：反过来会把刚插的这行也标掉。
+        resolve_open_step_stops(&tx, step_id, None, at)?;
+        insert_stop_row(
+            &tx,
+            task_id,
+            step_id,
+            kind,
+            text,
+            suggestion,
+            by,
+            at,
+            resolved_at,
+        )?;
+        tx.commit().map_err(db_err)
+    }
+
+    /// 一个步骤当前没解决的那一行（没有 → `None`）。同一步骤同时只有一行没解决
+    /// （写新的会解决旧的），这里取最新的一行兜底。
+    pub fn open_stop_of(&self, step_id: &str) -> Result<Option<StopNote>, String> {
+        let conn = self.connect()?;
+        query_one(
+            &conn,
+            "SELECT kind, text, suggestion, by, at FROM step_stops              WHERE step_id = ?1 AND resolved_at IS NULL ORDER BY id DESC LIMIT 1",
+            params![step_id],
+            row_stop_note,
+        )
+    }
+
+    /// 把一个步骤没解决的行标成已解决（步骤回到执行中 / 完成 / 跳过 / 取消，或等答复的请求答完了）。
+    /// `kind` 给了就只解决那一类（答复落地时只收「等你答复」那行，不碰这一步别的原因）。
+    pub fn resolve_step_stops(
+        &self,
+        step_id: &str,
+        kind: Option<StopKind>,
+        at: i64,
+    ) -> Result<(), String> {
+        let conn = self.connect()?;
+        resolve_open_step_stops(&conn, step_id, kind, at)?;
+        Ok(())
+    }
+
+    /// 一个步骤的全部「停下的说明」（旧的新的、解决没解决），按写入先后。只给测试对账用：
+    /// 界面只看当前没解决的那行。
+    #[cfg(test)]
+    pub fn all_step_stops(&self, step_id: &str) -> Result<Vec<(StopNote, Option<i64>)>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT kind, text, suggestion, by, at, resolved_at FROM step_stops              WHERE step_id = ?1 ORDER BY id",
+            params![step_id],
+            |row| {
+                let note = row_stop_note(row)?;
+                Ok((note, row.get(5)?))
+            },
         )
     }
 
@@ -775,6 +984,9 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         executor_mode: ExecutorMode::parse_or_default(&row.get::<_, String>(21)?),
         // 怪值（既不是 0 也不是 1）按「没确认」读：多按住一步最多是等人点一下，放跑一步是没确认就开干。
         plan_confirmed: row.get::<_, i64>(22)? == 1,
+        plan_revision: row.get::<_, i64>(23)?.max(0) as u32,
+        // 「上次的调整没有成功」不落库：查询时从时间线算（get_task_detail）。
+        last_plan_issue: None,
     })
 }
 
@@ -793,7 +1005,9 @@ pub(super) fn set_plan_confirmed(
 }
 
 /// 方案落地的事务里真正写库的那一段（[`Store::apply_plan`] 和改写方案的 [`Store::apply_replan`] 共用）：
-/// 删掉被替换 / 移除的、写入新的、覆盖要改的旧行、写任务行、追加时间线。返回写下的时间线。
+/// 删掉被替换 / 移除的、写入新的、覆盖要改的旧行、只改编号的行（v0.10.2 需求15 的重排——只是编号
+/// 变了的行不整行覆盖，别的列不碰）、写任务行、记一版方案修订（v0.10.2 需求15，和 `plan_adopted`
+/// 事件在同一个事务里）、追加时间线。返回写下的时间线。
 ///
 /// 「方案确认过没有」跟着落地结果一起写：落地后任务停在「方案待确认」，这个方案就还没人确认——人之前确认过
 /// 旧方案不算数；落到别的状态（勾了自动执行直接开跑，或者调整后的方案里没有还没开始的步骤）就不用再确认。
@@ -804,6 +1018,8 @@ pub(super) fn write_plan_rows(
     delete: &[String],
     update: &[Step],
     events: &[NewEvent],
+    reposition: &[(String, u32)],
+    revision: Option<&super::plan_revisions::NewPlanRevision>,
 ) -> Result<Vec<TaskEvent>, String> {
     for id in delete {
         conn.execute("DELETE FROM steps WHERE id = ?1", params![id])
@@ -815,8 +1031,18 @@ pub(super) fn write_plan_rows(
     for step in update {
         update_step_row(conn, step, None)?;
     }
+    for (id, position) in reposition {
+        conn.execute(
+            "UPDATE steps SET position = ?2 WHERE id = ?1",
+            params![id, i64::from(*position)],
+        )
+        .map_err(db_err)?;
+    }
     update_task_row(conn, task)?;
     set_plan_confirmed(conn, &task.id, task.status != TaskStatus::Confirming)?;
+    if let Some(revision) = revision {
+        super::plan_revisions::insert_plan_revision(conn, &task.id, revision, task.updated_at)?;
+    }
     let mut written = Vec::with_capacity(events.len());
     for ev in events {
         written.push(insert_event_row(conn, ev)?);
@@ -824,12 +1050,12 @@ pub(super) fn write_plan_rows(
     Ok(written)
 }
 
-fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
+pub(super) fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
     // `batch_no` 只在 INSERT 里写（步骤属于哪个批次一经写入不再变），所以 UPDATE 的 SQL
-    // 不含它，绑定值也比 UPDATE 多一个。
+    // 不含它，绑定值也比 UPDATE 多一个（再加 v10 起的服务商 / 模型两列）。
     let sql = format!(
         "INSERT INTO steps ({STEP_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
-         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
     );
     let mut owned = step_params(step);
     owned.push(Box::new(i64::from(step.batch_no)));
@@ -839,6 +1065,9 @@ fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
 }
 
 /// `expect_lease` 为 `Some` 时只有租约仍相符才写（`None` 要求租约为空）。
+///
+/// 步骤回到执行中 / 完成 / 跳过 / 取消时，顺手把它没解决的「停下的说明」标成已解决
+/// （v0.10.2 需求15 批次02，02 的 17.1）：所有让步骤动起来的路都过这里，解决跟着落。
 pub(super) fn update_step_row(
     conn: &Connection,
     step: &Step,
@@ -853,13 +1082,24 @@ pub(super) fn update_step_row(
             )
             .map_err(db_err)?,
         Some(lease) => {
-            let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?25");
+            let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?27");
             let values: Vec<&dyn rusqlite::ToSql> = bindings(&owned)
                 .chain(std::iter::once(&lease as &dyn rusqlite::ToSql))
                 .collect();
             conn.execute(&sql, values.as_slice()).map_err(db_err)?
         }
     };
+    if applied > 0
+        && matches!(
+            step.status,
+            StepStatus::Running
+                | StepStatus::Completed
+                | StepStatus::Skipped
+                | StepStatus::Cancelled
+        )
+    {
+        resolve_open_step_stops(conn, &step.id, None, step.updated_at)?;
+    }
     Ok(applied > 0)
 }
 
@@ -896,6 +1136,8 @@ fn step_params(step: &Step) -> Vec<Box<dyn rusqlite::ToSql>> {
         Box::new(step.finished_at),
         Box::new(step.created_at),
         Box::new(step.updated_at),
+        Box::new(step.provider.clone()),
+        Box::new(step.model.clone()),
     ]
 }
 
@@ -936,7 +1178,11 @@ pub(super) fn row_step(row: &Row<'_>) -> rusqlite::Result<Step> {
         recent_progress: Vec::new(),
         // 这一步实际用的模型是查询时算出来的，档案里没有这一列。
         executor_model: None,
-        batch_no: row.get::<_, i64>(24)?.max(1) as u32,
+        provider: row.get(24)?,
+        model: row.get(25)?,
+        batch_no: row.get::<_, i64>(26)?.max(1) as u32,
+        // 「停下的说明」查询时另读 step_stops 补上，不在步骤行里。
+        stop_note: None,
     })
 }
 
@@ -962,6 +1208,64 @@ pub(super) fn insert_event_row(conn: &Connection, ev: &NewEvent) -> Result<TaskE
         kind: ev.kind.clone(),
         text: ev.text.clone(),
         data: ev.data.clone(),
+    })
+}
+
+/// 事务里写一行「停下的说明」。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn insert_stop_row(
+    conn: &Connection,
+    task_id: &str,
+    step_id: &str,
+    kind: StopKind,
+    text: &str,
+    suggestion: Option<&str>,
+    by: StopBy,
+    at: i64,
+    resolved_at: Option<i64>,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO step_stops (task_id, step_id, at, kind, text, suggestion, by, resolved_at)          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE EXISTS (SELECT 1 FROM steps WHERE id = ?2)",
+        params![task_id, step_id, at, kind.as_str(), text, suggestion, by.as_str(), resolved_at],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// 事务里把一个步骤没解决的「停下的说明」标成已解决。`kind` 给了就只解决那一类。
+pub(super) fn resolve_open_step_stops(
+    conn: &Connection,
+    step_id: &str,
+    kind: Option<StopKind>,
+    at: i64,
+) -> Result<(), String> {
+    let changed = match kind {
+        None => conn
+            .execute(
+                "UPDATE step_stops SET resolved_at = ?2 WHERE step_id = ?1 AND resolved_at IS NULL",
+                params![step_id, at],
+            )
+            .map_err(db_err)?,
+        Some(kind) => conn
+            .execute(
+                "UPDATE step_stops SET resolved_at = ?3 WHERE step_id = ?1 AND resolved_at IS NULL AND kind = ?2",
+                params![step_id, kind.as_str(), at],
+            )
+            .map_err(db_err)?,
+    };
+    let _ = changed;
+    Ok(())
+}
+
+fn row_stop_note(row: &Row<'_>) -> rusqlite::Result<StopNote> {
+    let kind: String = row.get(0)?;
+    let by: String = row.get(3)?;
+    Ok(StopNote {
+        kind: StopKind::parse(&kind).ok_or_else(|| bad("kind", "未知停下的说明类别"))?,
+        text: row.get(1)?,
+        suggestion: row.get(2)?,
+        by: StopBy::parse(&by).ok_or_else(|| bad("by", "未知停下的说明来路"))?,
+        at: row.get(4)?,
     })
 }
 

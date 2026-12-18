@@ -15,7 +15,7 @@
 //! | --- | --- |
 //! | `candidates` | 候选数据：可用项目与全部智能体（能不能用、为什么不能用） |
 //! | `tasks` | 建任务（表单 / 一句话发起）、列表与详情、重新分派、没拿到方案之后重试、取消、开始执行、删除、需要你处理 |
-//! | `steps` | 换某一步的执行者、打断、推进、重试、跳过、答执行者的请求、任务的产物 |
+//! | `steps` | 换某一步的执行者、打断、推进、重试、跳过、答执行者的请求、任务的产物；人在界面上直接调整方案（v0.10.2 需求15：追加 / 插入 / 编辑 / 挪动 / 删除 / 暂缓 / 取消暂缓） |
 //! | `batches` | 安排下一批 |
 //! | `settings` | 改审批档 |
 //! | `sessions` | 会话侧的查询：主智能体的会话在哪儿、会话属于哪个任务 / 哪一步、出方案轮次分隔线的标题 |
@@ -30,12 +30,14 @@ use crate::AppState;
 
 mod batches;
 mod candidates;
+mod lead_talk;
 mod sessions;
 mod settings;
 mod steps;
 mod tasks;
 pub(crate) use batches::*;
 pub(crate) use candidates::*;
+pub(crate) use lead_talk::*;
 pub(crate) use sessions::*;
 pub(crate) use settings::*;
 pub(crate) use steps::*;
@@ -263,6 +265,40 @@ pub(crate) fn setup(app: &AppHandle) {
             service.set_step_result_tool_probe(Arc::new(step_result_tool_probe(app.clone())));
             // 时间线里写到执行者时用显示名（v0.10.1 需求4 分步执行）：引擎不认识任何一家智能体，由这里告诉它。
             service.set_agent_label_probe(Arc::new(agent_label_probe(app.clone())));
+            // 「看一步」读执行者的会话（v0.10.2 需求15 批次02）：和界面上打开步骤会话同一条读法
+            // （产物查询那一条），引擎不自己碰智能体的会话文件。
+            {
+                let app_for_reader = app.clone();
+                service.set_session_reader(Arc::new(
+                    move |agent_id: &str, encoded: &str, session_id: &str| {
+                        let registry = registry_of(&app_for_reader)?;
+                        registry
+                            .require_agent(agent_id)?
+                            .get_session_messages(session_id, encoded)
+                    },
+                ));
+            }
+            // 主会话里排队的话怎么送（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的那一轮
+            // 收场后，把队列里的话按「用户在主会话里说话」的正常路径发出去——拿发言权、附任务
+            // 现状块，和人在会话页里发话同一条链。IO 在起出来的任务里做（事件门只负责叫它）。
+            {
+                let app_for_sender = app.clone();
+                service.set_lead_message_sender(Arc::new(
+                    move |task_id: &str, message: &str| {
+                        let app = app_for_sender.clone();
+                        let (task_id, message) = (task_id.to_string(), message.to_string());
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) =
+                                deliver_queued_lead_message(&app, &task_id, &message).await
+                            {
+                                log::warn!(
+                                    "[command-center] 任务 {task_id} 在主会话里排队的话没送出去：{error}"
+                                );
+                            }
+                        });
+                    },
+                ));
+            }
             backfill_lead_marks_once(&service);
             crate::acp_runtime::set_event_gate(Some(command_center_gate(
                 service.clone(),
@@ -299,29 +335,6 @@ pub(crate) fn setup(app: &AppHandle) {
             });
         }
     }
-}
-
-/// 人往分派者的会话里发话（只有 `send_message` 命令调用——人在会话页里说话；引擎自己发起的
-/// 回合走 `chat::send_message_as`，不经这里，v0.10.0 公司实测反馈轮装包后第二轮反馈）：
-/// 这条会话若属于某个任务，返回要附在消息后面的说明块，并由引擎替这一轮拿着那个任务的发言权、
-/// 直到分派者答完——引擎正问着分派者时人的话排在它那一轮后面；分派者答人的时候引擎也排在后面。
-/// 不是分派者的会话 → `None`。
-pub(crate) async fn begin_lead_turn(
-    app: &AppHandle,
-    session_id: Option<&str>,
-) -> Option<crate::command_center::LeadTurnStarted> {
-    let cc = app.try_state::<CommandCenterState>()?;
-    let service = service(&cc).ok()?;
-    let session_id = session_id?;
-    service.begin_lead_turn(session_id).await
-}
-
-/// 人的那一轮没发出去：把发言权还回去。
-pub(crate) fn release_lead_turn(app: &AppHandle, task_id: &str) {
-    let Some(cc) = app.try_state::<CommandCenterState>() else {
-        return;
-    };
-    let _ = service(&cc).map(|s| s.release_lead_turn(task_id));
 }
 
 /// 某条会话是不是某个任务的分派者会话（`get_session_messages` 据此把引擎问它的轮次藏起来）。

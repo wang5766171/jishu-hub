@@ -212,6 +212,37 @@ pub(crate) fn agent_entry(
     }
 }
 
+/// 只对执行者是内置智能体的步骤能选模型（v0.10.2 需求15 第 8 条第 3 点：模型覆盖只有内置
+/// 智能体消费，别家设了也不生效，界面不给选；这里再拦一道）。`executor` 是这一步换完执行者
+/// 之后的那个智能体号（不给执行者 = 任务默认）。纯函数：候选由调用方按此刻取好传进来。
+pub(crate) fn ensure_builtin_executor(
+    agents: &[CommandCenterAgent],
+    executor: &str,
+) -> Result<(), String> {
+    match agents.iter().find(|agent| agent.id == executor) {
+        Some(agent) if agent.builtin => Ok(()),
+        Some(_) => Err(format!(
+            "「{executor}」不是内置智能体，步骤选不了模型（选了也不生效）"
+        )),
+        None => Err(format!("「{executor}」不在候选里，步骤选不了模型")),
+    }
+}
+
+/// 选的模型必须在那家执行者的候选里（v0.10.2 需求15 第 8 条第 3 点）。候选就是发起页模型
+/// 下拉那一套（`picker_options`，value 是「服务商/模型」）。纯函数。
+pub(crate) fn ensure_step_model_in_candidates(
+    options: &[crate::agent::model_picker::ModelPickerOption],
+    provider: &str,
+    model: &str,
+) -> Result<(), String> {
+    let wanted = format!("{provider}/{model}");
+    if options.iter().any(|option| option.value == wanted) {
+        Ok(())
+    } else {
+        Err("选的模型不在这家执行者的候选里，换一个再试".to_string())
+    }
+}
+
 /// 候选的顺序（S6）：能用的排前面；组内内置的排前面，其余按显示名——下拉列表
 /// 每次打开顺序一致。
 pub(crate) fn order_agents(mut agents: Vec<(bool, CommandCenterAgent)>) -> Vec<CommandCenterAgent> {
@@ -479,6 +510,42 @@ mod tests {
         assert_eq!(
             ensure_task_agent(&agents, "ghost").unwrap_err(),
             "这个智能体现在不能用于任务（不在可用列表里）"
+        );
+    }
+
+    /// 步骤模型的守卫（v0.10.2 需求15 第 8 条第 3 点）：只对内置智能体的步骤能选；
+    /// 模型必须在那家的候选里（候选的 value 是「服务商/模型」）。
+    #[test]
+    fn step_model_gate_takes_only_builtin_executors_and_listed_models() {
+        use crate::agent::model_picker::ModelPickerOption;
+        use crate::agent::TransportSurface::*;
+        let agents = vec![
+            agent_entry("jishu-self", "Jishu Agent", true, &PiRpc, true),
+            agent_entry("codex", "Codex", true, &CodexAppServer, false),
+        ];
+        // 内置智能体：能选。
+        assert!(ensure_builtin_executor(&agents, "jishu-self").is_ok());
+        // 别家：不生效，直接拦下。
+        assert_eq!(
+            ensure_builtin_executor(&agents, "codex").unwrap_err(),
+            "「codex」不是内置智能体，步骤选不了模型（选了也不生效）"
+        );
+        // 不在候选里：拦下。
+        assert_eq!(
+            ensure_builtin_executor(&agents, "ghost").unwrap_err(),
+            "「ghost」不在候选里，步骤选不了模型"
+        );
+        // 模型在候选里：过；不在：说人话。
+        let options = vec![ModelPickerOption {
+            value: "zhipu/glm-5.3".into(),
+            label: "智谱 · glm-5.3".into(),
+            thinking_levels: Vec::new(),
+            reasoning: false,
+        }];
+        assert!(ensure_step_model_in_candidates(&options, "zhipu", "glm-5.3").is_ok());
+        assert_eq!(
+            ensure_step_model_in_candidates(&options, "zhipu", "glm-4").unwrap_err(),
+            "选的模型不在这家执行者的候选里，换一个再试"
         );
     }
 }

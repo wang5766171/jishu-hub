@@ -494,7 +494,9 @@
       "addBatch": "主智能体的决定：安排下一批——{{instruction}}",
       "plan": "主智能体的决定：验收标准——{{acceptance}}",
       "planBlank": "主智能体的决定：不填验收标准，直接出方案",
-      "unknown": "主智能体附带了一个决定"
+      "unknown": "主智能体附带了一个决定",
+      "expand": "展开",
+      "collapse": "收起"
     },
     "equipSuggestByInput": "因为你输入了“{{term}}”",
     "equipSuggestByProject": "适合这个项目：{{tags}}",
@@ -2730,7 +2732,12 @@
         "failed": "失败",
         "manualReview": "需你答复"
       },
-      "stuckMinutes": "{{minutes}} 分钟没有新进展"
+      "stuckMinutes": "{{minutes}} 分钟没有新进展",
+      "whyStopped": "为什么停",
+      "suggestion": "建议",
+      "byUserNote": "（你操作的）",
+      "byLeadPrefix": "主会话看过，",
+      "activity": "这一步的动态"
     },
     "attention": {
       "title": "需要你处理",
@@ -2831,7 +2838,8 @@
         "interrupted": "已打断",
         "blocked": "受阻",
         "skipped": "已跳过",
-        "cancelled": "已取消"
+        "cancelled": "已取消",
+        "paused": "已暂缓"
       }
     },
     "requestKind": {
@@ -2861,14 +2869,35 @@
       "cancelled": "已取消",
       "startHint": "想调整就直接在下面说",
       "broken": "这张方案卡片的内容读不出来",
-      "raw": "查看原文"
+      "raw": "查看原文",
+      "revision": {
+        "line": "第 {{revision}} 版 · {{time}} · {{who}}",
+        "onlyLine": "第 {{revision}} 版",
+        "revisions": "调整记录",
+        "actorLead": "主智能体",
+        "actorUser": "你",
+        "actorSystem": "系统",
+        "who": {
+          "initial": "{{actor}}出的方案",
+          "leadReplan": "{{actor}}调整的",
+          "batch": "{{actor}}安排下一批的",
+          "append": "{{actor}}追加的",
+          "insert": "{{actor}}插入的",
+          "edit": "{{actor}}改的",
+          "move": "{{actor}}挪动的",
+          "remove": "{{actor}}删除的",
+          "upgrade": "{{actor}}重排的",
+          "skip": "{{actor}}跳过的"
+        },
+        "planEmpty": "这一版没有读到步骤"
+      }
     },
     "stepExecutors": {
       "executor": "执行：{{agent}}",
       "default": "默认（{{name}}）",
+      "followTaskModel": "跟任务（{{model}}）",
+      "followTask": "跟任务",
       "more": "更多操作",
-      "switch": "换执行者",
-      "close": "收起",
       "planHint": "每一步默认用默认执行者，可以逐步切换；开始执行后，还没开始的步骤也能换",
       "resetAll": "全部恢复默认",
       "planFailedTitle": "没有拿到方案",
@@ -2883,6 +2912,46 @@
       "autoRunOffForPerStep": "分步指定的任务要先为每一步选执行者，方案出来后不会直接开始执行",
       "actionPending": "正在读取主智能体的决定…",
       "actionUnfinished": "主智能体的决定没有写完。"
+    },
+    "taskSettings": {
+      "hint": "开启任务时定的执行设置",
+      "defaultExecutor": "默认执行者",
+      "autoRun": "自动执行",
+      "autoRunOn": "已开启",
+      "autoRunOff": "未开启",
+      "dispatcher": "分派者和模型",
+      "readOnly": "要改审批方式还在看板改；没开跑步骤的执行者或模型，在步骤上改",
+      "startedNow": "开启时 {{from}} · 现在 {{to}}",
+      "startedNote": "「开启时」是点「开始执行」那一刻的设置；后来改过的项两个都写"
+    },
+    "stepAdjust": {
+      "append": "＋ 追加步骤",
+      "appendHint": "直接加一步，不经过主智能体；新步骤依赖满足就自动开跑",
+      "edit": "编辑",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "insertAfter": "在后面插入",
+      "remove": "删除",
+      "removeHint": "删掉这一步；后面依赖它的步骤改成依赖它自己的依赖",
+      "hold": "暂缓",
+      "release": "取消暂缓",
+      "moveFirst": "已经在最前面",
+      "moveLast": "已经在最后面",
+      "blockedDispatching": "等主智能体出完方案",
+      "blockedConfirming": "方案待确认，确认以后再改步骤",
+      "blockedEnded": "任务已结束，不能改步骤",
+      "titleLabel": "标题",
+      "titlePlaceholder": "这一步做什么（一句话）",
+      "titleRequired": "请写标题",
+      "instructionLabel": "本步内容",
+      "instructionPlaceholder": "给执行者的话：怎么做、做到什么程度",
+      "instructionRequired": "请写这一步的内容",
+      "placement": "接在哪一步后面",
+      "placementTail": "接在最后",
+      "placementAfter": "接在某一步后面",
+      "save": "保存",
+      "insert": "插入",
+      "submitAppend": "追加"
     },
     "actionNote": {
       "name": "主智能体的决定",
@@ -2907,6 +2976,7 @@
       "currentStep": "本步骤",
       "allSteps": "全部步骤",
       "openBoard": "进入任务看板",
+      "openLead": "进入主会话",
       "openCommandCenter": "打开指挥台",
       "emptyTitle": "这个会话不是任务的步骤",
       "emptyHint": "在指挥台里点某个步骤的「进入会话」，这里会显示那个任务和这一步的进展。",
@@ -2942,7 +3012,13 @@
     "lead": {
       "noSession": "方案还没出来，主智能体还没有自己的会话。",
       "projectName": "任务指挥台",
-      "sessionMissing": "找不到这个任务主智能体的会话（可能是升级前建的任务）；新任务不受影响。"
+      "sessionMissing": "找不到这个任务主智能体的会话（可能是升级前建的任务）；新任务不受影响。",
+      "taskStopped": "任务停下来了：{{text}}",
+      "taskStoppedSuggestion": "。我的建议：{{suggestion}}",
+      "planIssueLine": "上次的调整没有成功：{{text}}",
+      "planIssueRetry": "重试",
+      "planQueueHint": "主智能体正在调整方案，你说的话会在它出完以后送达",
+      "planQueuedNote": "已排队，等主智能体出完方案再送"
     }
   },
   "gitBranch": {

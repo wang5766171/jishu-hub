@@ -4,6 +4,8 @@
  * - 步骤疑似卡住 → 最近在做什么 + 查看会话 + 打断 / 推进（评审 R3；只呈报，处置由人决定）；
  * - 步骤受阻 / 失败 → 原因 + 重试 / 跳过 / 推进；卡上带一条「分派者的判断」——出状况后引擎请分派者
  *   看过一眼，它推进了 / 认为要你来决定 / 只给了建议（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）；
+ *   v0.10.2 需求15 批次02 起读步骤上的「停下的说明」（`stop_note`）：为什么停、建议、是谁停的；
+ *   另有可展开的「这一步的动态」（`step-stop.tsx`）；
  * - 执行者询问（人工审核，经分派者转述）→ 转述 + 分派者的建议与理由 + 执行者原话
  *   + 同意 / 不同意 / 选项 / 自由答复（评审 R2）；
  * - 高风险操作（全托管下不会自动放行，不经分派者）→ 执行者的原话 + 同意 / 不同意（评审 R5）。
@@ -25,11 +27,12 @@ import {
 import { useActionState } from "../use-action-state";
 import { useCommandCenter } from "../use-command-center";
 import { useNow } from "../use-now";
-import type { AnswerValue, RequestRecord } from "../types";
+import type { AnswerValue, RequestRecord, TaskEvent } from "../types";
 import { InlineNotice } from "./inline-notice";
 import { PlanFailedCard } from "./plan-failed-card";
 import { RecentProgress } from "./recent-progress";
 import { StepActions, type OpenSessionFn } from "./step-actions";
+import { StepActivityDetails, StepStopNote } from "./step-stop";
 
 const STEP_TITLE_KEY = {
   stuck: "commandCenter.attention.stepStuck",
@@ -47,15 +50,20 @@ function AttentionStepCard({
   item,
   executorAgentId,
   onOpenSession,
+  events,
 }: {
   item: AttentionStepItem;
   executorAgentId: string | null;
   onOpenSession?: OpenSessionFn;
+  /** 任务的全部时间线（v0.10.2 需求15 批次02）：「这一步的动态」按步骤过滤。 */
+  events?: readonly TaskEvent[];
 }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const { step, minutesStuck, relaying, dispatcherNote } = item;
-  const reason = step.error ?? step.result_summary;
+  const stopNote = step.stop_note;
+  // 停下的说明优先（v0.10.2 需求15 批次02）：那两行已写明为什么停，原来的错误 / 摘要不再重复出。
+  const reason = stopNote === null ? (step.error ?? step.result_summary) : null;
   const stuck = step.attention === "stuck";
 
   return (
@@ -80,6 +88,24 @@ function AttentionStepCard({
           {relaying ? t("commandCenter.attention.relaying") : t("commandCenter.attention.requestFailedHint")}
         </p>
       )}
+      {/* 卡片顶部读「停下的说明」（v0.10.2 需求15 批次02 17.2）：主会话请你定的那一句写进「分派者的判断」
+          （带它的建议）；你停的 / 系统停的写「为什么停 / 建议」那两行——同一句不写两遍。 */}
+      {dispatcherNote !== null ? (
+        <div className="mt-2 rounded-md bg-fill px-2 py-1.5 text-xs leading-snug text-foreground/90" data-dispatcher-note={step.id}>
+          <p>
+            <span className="font-medium text-muted-foreground">{t("commandCenter.attention.dispatcherNote")}：</span>
+            {t("commandCenter.step.byLeadPrefix")}
+            {dispatcherNote}
+          </p>
+          {stopNote?.suggestion != null && (
+            <p className="mt-0.5">
+              {t("commandCenter.attention.suggestionLine", { suggestion: stopNote.suggestion })}
+            </p>
+          )}
+        </div>
+      ) : (
+        stopNote !== null && <StepStopNote note={stopNote} />
+      )}
       {reason !== null && (
         <p
           className={cn("mt-1 line-clamp-3 text-xs leading-snug", step.error ? "text-(--state-err-ink)" : "text-muted-foreground")}
@@ -88,12 +114,7 @@ function AttentionStepCard({
           {reason}
         </p>
       )}
-      {dispatcherNote !== null && (
-        <p className="mt-2 rounded-md bg-fill px-2 py-1.5 text-xs leading-snug text-foreground/90" data-dispatcher-note={step.id}>
-          <span className="font-medium text-muted-foreground">{t("commandCenter.attention.dispatcherNote")}：</span>
-          {dispatcherNote}
-        </p>
-      )}
+      {events !== undefined && <StepActivityDetails events={events} stepId={step.id} />}
       {stuck && (
         <RecentProgress className="mt-2" items={step.recent_progress} emptyText={t("commandCenter.step.noRecentProgress")} />
       )}
@@ -342,6 +363,7 @@ export function AttentionPanel({ onOpenSession }: { onOpenSession?: OpenSessionF
               item={item}
               executorAgentId={detail.task.executor_agent_id}
               onOpenSession={onOpenSession}
+              events={detail.events}
             />
           ) : item.type === "plan" ? (
             // 出方案没拿到（超时 / 连续几次都没拿到 / 你点了停止）：重试 / 调整方案 / 取消任务。

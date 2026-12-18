@@ -404,6 +404,22 @@ pub(crate) async fn answer_lead_action_with_service<W>(
                     .await;
                 });
             }
+            crate::command_center::talk::LeadToolReceipt::HandedScheduling { task_id, action } => {
+                // 九个调度动作（v0.10.2 需求15 批次02）同样当场做：要读写档案库、可能起一轮，
+                // 连接循环里不等（同 plan / instruct 的死锁理由）。
+                let stdin = stdin.clone();
+                let request_id = request_id.to_string();
+                let service = std::sync::Arc::clone(service);
+                tokio::spawn(async move {
+                    let outcome = service.land_handed_scheduling_tool(&task_id, action).await;
+                    write_invoke_response(
+                        &stdin,
+                        &request_id,
+                        outcome.map(|message| serde_json::json!({ "message": message })),
+                    )
+                    .await;
+                });
+            }
             crate::command_center::talk::LeadToolReceipt::HandedInstruct { task_id, action } => {
                 // 「给某一步补一句话」当场做、回执照做成的结果说（2026-12-14 公司体验反馈第 7 条）。
                 // 同样起独立任务：做要读写档案库、起一轮，连接循环里不等。

@@ -487,6 +487,12 @@ fn upgrading_from_v8_adds_the_table_and_the_column_without_touching_existing_row
             .execute_batch(
                 "ALTER TABLE tasks DROP COLUMN archived;
                  DROP TABLE session_marks;
+                 DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
                  PRAGMA user_version = 8;",
             )
             .unwrap();
@@ -569,6 +575,12 @@ fn a_failed_v9_upgrade_leaves_nothing_behind_and_the_next_open_succeeds() {
             "DROP TABLE session_marks;
              ALTER TABLE tasks DROP COLUMN archived;
              ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 7;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 8;",
         )
         .unwrap();

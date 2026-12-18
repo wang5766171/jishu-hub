@@ -12,7 +12,10 @@
 【出了什么事】
 这一步还没开始，也没法开始：它依赖的「装依赖」被跳过了。要让它能继续，只能调整方案（改掉或去掉这个依赖、换一种做法），或者交给人。
 
+
 【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）
+{"action": "skip", "instruction": "", "reason": "为什么这一步不用做了"}
+{"action": "hold", "instruction": "", "reason": "为什么先放一放"}
 {"action": "replan", "instruction": "怎么调整方案：改哪些步骤、依赖怎么改", "reason": "为什么原方案走不通"}
 {"action": "escalate", "instruction": "", "reason": "为什么必须由用户决定"}
 

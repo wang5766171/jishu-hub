@@ -808,6 +808,8 @@ pub fn run() {
             commands::command_center::command_center_lead_workspace,
             // v0.10.0 需求2 装包后第七轮反馈第 2 条：界面接上跑到一半的出方案轮次时补那条「正在出方案」分隔线。
             commands::command_center::command_center_plan_turn_title,
+            // v0.10.2 需求15 批次02（17.4 / E48）：主会话忙不忙——引擎问着的那一轮活着时，人在主会话里的话排队。
+            commands::command_center::command_center_lead_busy,
             commands::command_center::command_center_artifacts,
             commands::command_center::command_center_retry_step,
             commands::command_center::command_center_skip_step,
@@ -818,6 +820,19 @@ pub fn run() {
             // v0.10.1 需求4：按步骤指定执行智能体（改某一步的执行者）、「没拿到方案」之后重试。
             commands::command_center::command_center_set_step_agent,
             commands::command_center::command_center_retry_plan,
+            // v0.10.2 需求15：方案修订记录（历次摘要 + 某一版的完整方案，只读）。
+            commands::command_center::command_center_plan_revisions,
+            commands::command_center::command_center_plan_revision_plan,
+            // v0.10.2 需求15（02 第 2 / 4 / 5 条）：人在界面上直接调整方案 + 暂缓 / 取消暂缓。
+            commands::command_center::command_center_append_step,
+            commands::command_center::command_center_insert_step,
+            commands::command_center::command_center_update_step,
+            commands::command_center::command_center_move_step,
+            commands::command_center::command_center_remove_step,
+            commands::command_center::command_center_hold_step,
+            commands::command_center::command_center_release_step,
+            // v0.10.2 需求15（02 第 9 条）：只读的「执行设置」面板。
+            commands::command_center::command_center_execution_settings,
             // v0.10.1 需求6：跨智能体会话共享（聚合会话、切换智能体、某一步换执行者重做）。
             commands::session_handoff::session_handoff_lookup,
             commands::session_handoff::session_handoff_get,

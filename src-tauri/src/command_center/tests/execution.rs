@@ -677,11 +677,20 @@ async fn error_without_output_retries_twice_then_fails() {
     yield_a_few().await;
     assert_eq!(h.executor_sends().len(), 3, "重试用尽后不再自动发起");
     h.settle().await;
-    // 连续没跑起来是运行时 / 传输的问题：不请分派者处置（v0.10.0 公司实测反馈轮第 14 条）。
+    // 连续没跑起来：全托管、智能审核先问一次主会话（v0.10.2 需求15 批次02 改的规矩；测试里它
+    // 默认回「交给人」）。考卷写明连续几次没跑起来、带这一步最近的动态。
+    until(|| h.handle_sends().len() == 1).await;
+    let exam = h.handle_sends()[0].message.clone();
+    let exam = crate::command_center::tests::support::strip_lead_marker(&exam);
+    assert!(exam.contains("连续没有跑起来"), "{exam}");
     assert!(
-        h.handle_sends().is_empty(),
-        "连续没跑起来的失败不请分派者处置"
+        exam.contains("连续 3 次都没有跑起来：进程还是崩溃"),
+        "{exam}"
     );
+    assert!(exam.contains("【这一步最近的动态】"), "{exam}");
+    assert!(exam.contains("10 秒后自动重试（第 1/2 次）"), "{exam}");
+    h.settle().await;
+    assert!(h.has_event("连续没跑起来后分派者看过，认为需要你来决定"));
 }
 
 #[tokio::test]
@@ -771,6 +780,8 @@ async fn interrupt_still_lands_when_the_runtime_cannot_be_notified() {
 async fn abort_from_outside_marks_the_step_interrupted() {
     let h = Harness::new();
     let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 人在步骤的会话页里点了停止：`abort_chat` 会先打「人停的」标记再发取消（v0.10.2 需求15 批次02）。
+    h.svc.note_user_abort(&key);
     h.push(
         &key,
         vec![
@@ -783,8 +794,10 @@ async fn abort_from_outside_marks_the_step_interrupted() {
     h.tick().await;
     let step = h.step(&task.id, "干活");
     assert_eq!(step.status, StepStatus::Interrupted);
-    assert!(h.has_event("步骤 1「干活」被中止，已有产出保留，可推进或重试"));
+    assert_eq!(step.attention, Attention::None, "人停的不标注意");
+    assert!(h.has_event("已打断步骤 1「干活」（你在会话里点了停止），已有产出保留，可推进或重试"));
     assert!(h.launcher.aborts().is_empty(), "引擎自己没有发起中止");
+    assert!(h.handle_sends().is_empty(), "人停的不请主会话处置");
 }
 
 #[tokio::test]

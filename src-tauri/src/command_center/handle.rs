@@ -30,12 +30,16 @@ use super::prompts;
 use super::service::CommandCenterService;
 use crate::agent::internal_prompts;
 
-/// 算进次数上限的事件（继续等 / 推进 / 打断并继续 / 调整方案）。
-const COUNTED_EVENT_KINDS: [&str; 4] = [
+/// 算进次数上限的事件（继续等 / 推进 / 打断并继续 / 调整方案，以及 v0.10.2 需求15 批次02 的
+/// 接着做 / 跳过 / 暂缓——两种新触发的处置也计入同一个上限，02 的 16.2 第 5 点）。
+const COUNTED_EVENT_KINDS: [&str; 7] = [
     "step_auto_wait",
     "step_auto_instruct",
     "step_auto_interrupt",
     "step_auto_replan",
+    "step_auto_continue",
+    "step_auto_skip",
+    "step_auto_hold",
 ];
 
 /// 为什么要请分派者看这一步（带着当时的现场）。
@@ -60,6 +64,14 @@ pub(crate) enum HandleTrigger {
         dep_title: String,
         happened: &'static str,
     },
+    /// 回合被系统中止（v0.10.2 需求15 批次02，02 的 16.1：运行时自愈 / 重派撞车 / 应用重启不自动重试）。
+    /// 不是人停的——人停的不请分派者，直接停给人。上游被系统中止时问的就是上游本身，提示词里
+    /// 会写明还等着它的下游步骤。
+    Interrupted { reason: String },
+    /// 连续没跑起来（v0.10.2 需求15 批次02，02 的 16.1）：发送失败 / 无任何产出就出错，自动重试用尽。
+    /// 原来直接留给人（运行时 / 传输的问题处置不了）；现在全托管、智能审核先问主会话一次，人工审核
+    /// 照旧停给人。
+    NotStarted { reason: String },
 }
 
 impl HandleTrigger {
@@ -83,6 +95,8 @@ impl HandleTrigger {
             HandleTrigger::DepsBlocked { .. } => {
                 step.status == StepStatus::Queued && step.attention == Attention::Blocked
             }
+            HandleTrigger::Interrupted { .. } => step.status == StepStatus::Interrupted,
+            HandleTrigger::NotStarted { .. } => step.status == StepStatus::Failed,
         }
     }
 
@@ -93,6 +107,8 @@ impl HandleTrigger {
             HandleTrigger::Blocked { .. } => "受阻后",
             HandleTrigger::Failed { .. } => "失败后",
             HandleTrigger::DepsBlocked { .. } => "无法开始后",
+            HandleTrigger::Interrupted { .. } => "被系统中止后",
+            HandleTrigger::NotStarted { .. } => "连续没跑起来后",
         }
     }
 
@@ -111,12 +127,21 @@ impl HandleTrigger {
                 HandleAction::Interrupt,
                 HandleAction::Escalate,
             ],
-            HandleTrigger::Blocked { .. } | HandleTrigger::Failed { .. } => &[
-                HandleAction::Instruct,
+            HandleTrigger::Blocked { .. }
+            | HandleTrigger::Failed { .. }
+            | HandleTrigger::Interrupted { .. }
+            | HandleTrigger::NotStarted { .. } => &[
+                HandleAction::Continue,
+                HandleAction::Skip,
                 HandleAction::Replan,
                 HandleAction::Escalate,
             ],
-            HandleTrigger::DepsBlocked { .. } => &[HandleAction::Replan, HandleAction::Escalate],
+            HandleTrigger::DepsBlocked { .. } => &[
+                HandleAction::Skip,
+                HandleAction::Hold,
+                HandleAction::Replan,
+                HandleAction::Escalate,
+            ],
         }
     }
 }
@@ -126,8 +151,16 @@ impl HandleTrigger {
 pub(crate) enum HandleAction {
     /// 撤销「疑似卡住」标记，重新计时继续等。
     Wait,
-    /// 给执行者一句话，引擎替它发（等于人点了「推进」）。
+    /// 给执行者一句话，引擎替它发（等于人点了「推进」）。只有疑似卡住能选（它还收得到话）。
     Instruct,
+    /// 让停着的这一步接着跑，可以带一句话（等于人点了「推进」；v0.10.2 需求15 批次02，02 的 16.2
+    /// 第 4 点）。对停着的步骤，「补一句话」和「接着跑」是一件事，所以停着的那几种触发的菜单用它、
+    /// 不再列 instruct；分派者照旧答 instruct 时按同一个动作对待（[`HandleDecision::normalized_for`]）。
+    Continue,
+    /// 跳过这一步；依赖它的步骤依赖上提。
+    Skip,
+    /// 先放一放：这一步暂缓，轮到它也不开跑（只有还没开始的步骤能选）。
+    Hold,
     /// 打断并继续：引擎中止卡住的那一轮，紧接着把这句话作为新一轮发到同一会话
     /// （等于人点了「打断」再点「推进」）。只有疑似卡住能选。
     Interrupt,
@@ -142,6 +175,9 @@ impl HandleAction {
         match self {
             HandleAction::Wait => "wait",
             HandleAction::Instruct => "instruct",
+            HandleAction::Continue => "continue",
+            HandleAction::Skip => "skip",
+            HandleAction::Hold => "hold",
             HandleAction::Interrupt => "interrupt",
             HandleAction::Replan => "replan",
             HandleAction::Escalate => "escalate",
@@ -168,6 +204,18 @@ impl HandleDecision {
                 "给执行者补一句「{}」",
                 truncate_chars(&self.instruction, 300)
             ),
+            HandleAction::Continue => {
+                if self.instruction.trim().is_empty() {
+                    format!("让这一步接着做：{}", self.reason)
+                } else {
+                    format!(
+                        "让这一步接着做，并交代「{}」",
+                        truncate_chars(&self.instruction, 300)
+                    )
+                }
+            }
+            HandleAction::Skip => format!("跳过这一步：{}", self.reason),
+            HandleAction::Hold => format!("先放一放这一步：{}", self.reason),
             HandleAction::Interrupt => format!(
                 "打断这一轮并让它继续：「{}」",
                 truncate_chars(&self.instruction, 300)
@@ -175,6 +223,18 @@ impl HandleDecision {
             HandleAction::Replan => format!("调整方案：{}", truncate_chars(&self.instruction, 300)),
             HandleAction::Escalate => format!("需要你来决定：{}", self.reason),
         }
+    }
+
+    /// 这一步的菜单认不认这个动作：菜单上没有 instruct、却有 continue 时（停着的那几种触发），
+    /// 老习惯答的 instruct 按同一个动作对待——对停着的步骤两者本来就是一件事。
+    pub(crate) fn normalized_for(mut self, allowed: &[HandleAction]) -> HandleDecision {
+        if self.action == HandleAction::Instruct
+            && allowed.contains(&HandleAction::Continue)
+            && !allowed.contains(&HandleAction::Instruct)
+        {
+            self.action = HandleAction::Continue;
+        }
+        self
     }
 }
 
@@ -189,11 +249,16 @@ struct HandleDoc {
 }
 
 /// 从分派者的回复里解析出处置。认不出的 action、`instruct` / `interrupt` / `replan` 没带指令 → `None`。
+/// `continue` 是「让停着的这一步接着跑」（v0.10.2 需求15 批次02 起的新动作，可以不带指令），不再是
+/// 「继续等」的别名。
 pub(crate) fn parse_handle(text: &str) -> Option<HandleDecision> {
     let doc: HandleDoc = prompts::parse_json(text)?;
     let action = match doc.action.trim().to_lowercase().as_str() {
-        "wait" | "keep_waiting" | "continue" => HandleAction::Wait,
+        "wait" | "keep_waiting" => HandleAction::Wait,
         "instruct" | "advance" | "follow_up" | "steer" => HandleAction::Instruct,
+        "continue" | "resume" | "proceed" => HandleAction::Continue,
+        "skip" | "skip_step" => HandleAction::Skip,
+        "hold" | "pause" => HandleAction::Hold,
         "interrupt" | "interrupt_and_continue" | "restart" => HandleAction::Interrupt,
         "replan" | "adjust_plan" | "modify_plan" => HandleAction::Replan,
         "escalate" | "needs_user" | "ask_user" => HandleAction::Escalate,
@@ -231,6 +296,8 @@ pub(crate) fn handle_prompt(
     corrective: Option<&str>,
     last_chance: bool,
     now: i64,
+    history: &[String],
+    since_seen: &str,
 ) -> String {
     use crate::command_center::prompt_render::render;
     let json_only = prompts::json_only_seg();
@@ -277,6 +344,9 @@ pub(crate) fn handle_prompt(
                 ),
             }
         }
+        HandleTrigger::Interrupted { reason } | HandleTrigger::NotStarted { reason } => {
+            (String::new(), truncate_chars(reason, 800), String::new())
+        }
         _ => (String::new(), String::new(), String::new()),
     };
     let (dep_title, happened) = match trigger {
@@ -295,6 +365,28 @@ pub(crate) fn handle_prompt(
         .map(|t| format!("「{}」", truncate_chars(t, 80)))
         .collect::<Vec<_>>()
         .join("、");
+    // 被系统中止 / 连续没跑起来的考卷带「这一步最近的动态」（02 的 16.2 第 1 点）：这一步最近
+    // 10 条时间线（被重派过几次、每次的原因都在里面），加上已经发起过几轮。
+    // 处置考卷带上这一步最近 10 条时间线（02 的 14.3）：重启以后也还在（读的是档案库），
+    // 不只靠内存里的 3 条进展——v0.10.2 需求15 批次02 起对每一种触发都带。
+    let wants_history = true;
+    let history_lines = wants_history
+        .then(|| {
+            history
+                .iter()
+                .map(|line| {
+                    format!(
+                        "- {}
+",
+                        truncate_chars(line, 200)
+                    )
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    let attempt = wants_history
+        .then(|| step.attempt.to_string())
+        .unwrap_or_default();
     let allowed = trigger.allowed(last_chance);
     let has = |action: &HandleAction| allowed.contains(action);
     let is_stuck = matches!(trigger, HandleTrigger::Stuck { .. });
@@ -313,9 +405,15 @@ pub(crate) fn handle_prompt(
         ],
         &[("executor_reply", executor_reply.as_str())],
     );
+    // 判定规则里「补一句话」那一句有两副面孔（v0.10.2 需求15 批次02）：这一步停着时菜单列的是
+    // continue（让停着的这一步接着跑），照它的措辞说；还在跑（疑似卡住）时照旧是 instruct。
     let rule_instruct = render(
         &internal_prompts::PROMPT_TASK_RULE_INSTRUCT,
-        &[("can_hear", is_stuck)],
+        &[
+            ("can_hear", is_stuck),
+            ("as_continue", has(&HandleAction::Continue)),
+            ("as_instruct", !has(&HandleAction::Continue)),
+        ],
         &[],
     );
     let rule_interrupt =
@@ -338,6 +436,15 @@ pub(crate) fn handle_prompt(
                 "deps_blocked",
                 matches!(trigger, HandleTrigger::DepsBlocked { .. }),
             ),
+            (
+                "interrupted",
+                matches!(trigger, HandleTrigger::Interrupted { .. }),
+            ),
+            (
+                "not_started",
+                matches!(trigger, HandleTrigger::NotStarted { .. }),
+            ),
+            ("has_history", wants_history && !history.is_empty()),
             ("no_progress", is_stuck && recent_progress.is_empty()),
             ("has_progress", is_stuck && !recent_progress.is_empty()),
             (
@@ -346,6 +453,9 @@ pub(crate) fn handle_prompt(
             ),
             ("can_wait", has(&HandleAction::Wait)),
             ("can_instruct", has(&HandleAction::Instruct)),
+            ("can_continue", has(&HandleAction::Continue)),
+            ("can_skip", has(&HandleAction::Skip)),
+            ("can_hold", has(&HandleAction::Hold)),
             ("can_interrupt", has(&HandleAction::Interrupt)),
             ("can_replan", has(&HandleAction::Replan)),
             ("can_escalate", has(&HandleAction::Escalate)),
@@ -372,6 +482,9 @@ pub(crate) fn handle_prompt(
             ("rule_instruct", rule_instruct.as_str()),
             ("rule_escalate", rule_escalate.as_str()),
             ("corrective_tail", corrective_tail.as_str()),
+            ("history_lines", history_lines.as_str()),
+            ("attempt", attempt.as_str()),
+            ("since_seen", since_seen),
         ],
     )
 }
@@ -439,11 +552,27 @@ impl CommandCenterService {
                         now,
                     ))
                     .await;
+                self.write_stop(
+                    &step,
+                    StopKind::AutoGaveUp,
+                    format!("{}{}", step.label(), why),
+                    None,
+                    StopBy::System,
+                )
+                .await;
             }
             return;
         }
 
         let progress = self.recent_progress().remove(&step.id).unwrap_or_default();
+        // 被系统中止 / 连续没跑起来的考卷要带「这一步最近的动态」（最近 10 条时间线）。
+        let history = self
+            .db({
+                let (task_id, step_id) = (task.id.clone(), step.id.clone());
+                move |s| s.recent_step_event_texts(&task_id, &step_id, 10)
+            })
+            .await
+            .unwrap_or_default();
         // 还等着这一步的下游步骤：写进提示词，让分派者调整方案时一并考虑。
         let dependents = self
             .db({
@@ -458,6 +587,9 @@ impl CommandCenterService {
             })
             .await
             .unwrap_or_default();
+        // 【自你上次看过以后】一轮只取一次（含纠正重问）：同一次轮次里的后续拼装不要把
+        // 自己刚写的当成「上次」。
+        let since_seen = self.since_seen_of(&task.id).await;
         let mut decision = None;
         let mut failure = String::new();
         let mut corrective: Option<String> = None;
@@ -475,12 +607,33 @@ impl CommandCenterService {
                 corrective.as_deref(),
                 last_chance,
                 now,
+                &history,
+                &since_seen,
             );
             match self
                 .ask_dispatcher(&task, DispatcherTurn::HANDLE, Some(&step.id), prompt)
                 .await
             {
                 Ok(text) => match parse_handle(&text) {
+                    Some(parsed) if parsed.action == HandleAction::Instruct => {
+                        // 老习惯答 instruct：这一步的菜单要是列的是 continue（停着的那几种触发），
+                        // 按同一个动作对待。别的菜单不认 instruct 就是真不认，走纠正那一支。
+                        let allowed = trigger.allowed(last_chance);
+                        let normalized = parsed.normalized_for(allowed);
+                        if allowed.contains(&normalized.action) {
+                            decision = Some(normalized);
+                            break;
+                        }
+                        failure = "分派者选了这一步不能选的处置".to_string();
+                        corrective = Some(format!(
+                            "上一次回复里的 action 不是这一步能选的（只能是 {}），请重新输出一个 JSON 对象。",
+                            allowed
+                                .iter()
+                                .map(|a| a.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        ));
+                    }
                     Some(parsed) if trigger.allowed(last_chance).contains(&parsed.action) => {
                         decision = Some(parsed);
                         break;
@@ -500,7 +653,7 @@ impl CommandCenterService {
                     None => {
                         failure = "分派者的处置意见无法识别".to_string();
                         corrective = Some(
-                            "上一次回复不是要求的 JSON 对象（action 只能是 wait / instruct / interrupt / replan / escalate；instruct、interrupt 与 replan 必须带 instruction），请只输出一个 JSON 对象。"
+                            "上一次回复不是要求的 JSON 对象（action 只能是 wait / instruct / continue / skip / hold / interrupt / replan / escalate 之一，这一步能选的几种都在上面的菜单里；instruct、interrupt 与 replan 必须带 instruction），请只输出一个 JSON 对象。"
                                 .to_string(),
                         );
                     }
@@ -526,6 +679,19 @@ impl CommandCenterService {
                     now,
                 ))
                 .await;
+            self.write_stop(
+                &step,
+                StopKind::AutoGaveUp,
+                format!(
+                    "{}{}分派者没能给出意见（{}），这一步留给你处理",
+                    step.label(),
+                    trigger.noun(),
+                    truncate_chars(failure.trim(), 300)
+                ),
+                None,
+                StopBy::System,
+            )
+            .await;
             return;
         };
 
@@ -550,7 +716,8 @@ impl CommandCenterService {
             ev.data = Some(data.clone());
             ev
         };
-        // 人工审核档：只记建议，步骤不动。
+        // 人工审核档：只记建议，步骤不动。「停下的说明」换成主会话看过的那一行：
+        // 建议用它写的，来路记主会话（02 的 17.1）。
         if task.tier == Tier::ManualReview {
             let _ = self
                 .push_event(event(
@@ -562,6 +729,9 @@ impl CommandCenterService {
                         decision.advice()
                     ),
                 ))
+                .await;
+            let (kind, text) = trigger_stop_note(&trigger, &now_step);
+            self.write_stop(&now_step, kind, text, Some(decision.advice()), StopBy::Lead)
                 .await;
             return;
         }
@@ -610,6 +780,139 @@ impl CommandCenterService {
                                 "step_auto_failed",
                                 format!(
                                     "{}{}分派者想推进这一步，但没能发出去：{}",
+                                    now_step.label(),
+                                    trigger.noun(),
+                                    truncate_chars(e.trim(), 300)
+                                ),
+                                now,
+                            ))
+                            .await;
+                    }
+                }
+            }
+            HandleAction::Continue => {
+                // 人亲手停的步骤主会话不能替人继续（E43，02 的 15.2）：回它一句写明原因，
+                // 这一步停给人，不再问第二遍。
+                let wanted = now_step.id.clone();
+                let user_stopped = self
+                    .db(move |s| s.open_stop_of(&wanted))
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|note| note.by == StopBy::User);
+                if user_stopped {
+                    let _ = self
+                        .push_event(step_event(
+                            &now_step,
+                            "step_auto_failed",
+                            format!(
+                                "{}{}分派者想让这一步接着做，但这一步是人停的，要继续请人点推进或重试",
+                                now_step.label(),
+                                trigger.noun()
+                            ),
+                            now,
+                        ))
+                        .await;
+                    return;
+                }
+                // 让停着的这一步接着跑：等于人点了「推进」，可以不带话（不带就补一句照步骤指令接着做）。
+                let instruction = if decision.instruction.trim().is_empty() {
+                    "请继续完成这一步。".to_string()
+                } else {
+                    decision.instruction.clone()
+                };
+                match self.advance_step(&now_step.id, &instruction).await {
+                    Ok(_) => {
+                        let _ = self
+                            .push_event(event(
+                                "step_auto_continue",
+                                format!(
+                                    "{}{}分派者让这一步接着做（第 {round}/{max_handles} 次自动处置）：{}",
+                                    now_step.label(),
+                                    trigger.noun(),
+                                    truncate_chars(&decision.reason, 300)
+                                ),
+                            ))
+                            .await;
+                    }
+                    Err(e) => {
+                        let _ = self
+                            .push_event(step_event(
+                                &now_step,
+                                "step_auto_failed",
+                                format!(
+                                    "{}{}分派者想让这一步接着做，但没能发出去：{}",
+                                    now_step.label(),
+                                    trigger.noun(),
+                                    truncate_chars(e.trim(), 300)
+                                ),
+                                now,
+                            ))
+                            .await;
+                    }
+                }
+            }
+            HandleAction::Skip => match self.skip_step(&now_step.id).await {
+                Ok(_) => {
+                    let _ = self
+                        .push_event(event(
+                            "step_auto_skip",
+                            format!(
+                                "{}{}分派者跳过了这一步（第 {round}/{max_handles} 次自动处置）：{}",
+                                now_step.label(),
+                                trigger.noun(),
+                                truncate_chars(&decision.reason, 300)
+                            ),
+                        ))
+                        .await;
+                }
+                Err(e) => {
+                    let _ = self
+                        .push_event(step_event(
+                            &now_step,
+                            "step_auto_failed",
+                            format!(
+                                "{}{}分派者想跳过这一步，但没有跳成：{}",
+                                now_step.label(),
+                                trigger.noun(),
+                                truncate_chars(e.trim(), 300)
+                            ),
+                            now,
+                        ))
+                        .await;
+                }
+            },
+            HandleAction::Hold => {
+                // 暂缓走档案库那一层，不随后就巡检：巡检的收场路径正等着这个处置的未来可跨线程
+                // （`spawn_job` 要 Send），转一圈 `tick` 会和自己成环。
+                let hold_at = self.now();
+                let wanted = now_step.id.clone();
+                let landed = self
+                    .db(move |s| s.hold_step(&wanted, hold_at, StopBy::Lead))
+                    .await;
+                match landed {
+                    Ok(Some(landed)) => {
+                        self.emit_all(&landed.events);
+                        let _ = self
+                            .push_event(event(
+                                "step_auto_hold",
+                                format!(
+                                    "{}{}分派者暂缓了这一步（第 {round}/{max_handles} 次自动处置）：{}",
+                                    now_step.label(),
+                                    trigger.noun(),
+                                    truncate_chars(&decision.reason, 300)
+                                ),
+                            ))
+                            .await;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        let _ = self
+                            .push_event(step_event(
+                                &now_step,
+                                "step_auto_failed",
+                                format!(
+                                    "{}{}分派者想暂缓这一步，但没有暂缓成：{}",
                                     now_step.label(),
                                     trigger.noun(),
                                     truncate_chars(e.trim(), 300)
@@ -685,6 +988,19 @@ impl CommandCenterService {
                         ),
                     ))
                     .await;
+                // 上报时写的那句 reason 就是停给用户的说明（02 的 16.2 第 4 点）。
+                self.write_stop(
+                    &now_step,
+                    StopKind::LeadEscalated,
+                    format!(
+                        "{}主会话看过，认为要你来定：{}",
+                        now_step.label(),
+                        truncate_chars(&decision.reason, 400)
+                    ),
+                    None,
+                    StopBy::Lead,
+                )
+                .await;
             }
         }
     }
@@ -694,6 +1010,46 @@ impl CommandCenterService {
 /// 取消 / 已完成的不打扰分派者。
 fn auto_allowed(task: &Task) -> bool {
     matches!(task.status, TaskStatus::Active | TaskStatus::Attention)
+}
+
+/// 这一种出状况对应「停下的说明」的哪一类、那句话怎么说（人工审核档的建议行用它：
+/// 情况是引擎记下的那一句，建议换成主会话写的）。
+fn trigger_stop_note(trigger: &HandleTrigger, step: &Step) -> (StopKind, String) {
+    match trigger {
+        HandleTrigger::Stuck { idle_secs } => (
+            StopKind::Stuck,
+            format!(
+                "{}已经有 {} 分钟没有新进展，被标为疑似卡住",
+                step.label(),
+                idle_secs / 60
+            ),
+        ),
+        HandleTrigger::Blocked { question, .. } => (
+            StopKind::ExecutorBlocked,
+            format!("{}受阻，需要你决定：{question}", step.label()),
+        ),
+        HandleTrigger::Failed { reason, .. } => (
+            StopKind::TurnError,
+            format!("{}失败了：{reason}。可重试、跳过或推进", step.label()),
+        ),
+        HandleTrigger::DepsBlocked {
+            dep_title,
+            happened,
+        } => (
+            StopKind::DepsBlocked,
+            format!("{}在等「{dep_title}」，它{happened}", step.label()),
+        ),
+        HandleTrigger::Interrupted { reason } => (
+            StopKind::SystemAbort,
+            format!(
+                "{}被系统中止：{reason}（不是你操作的）。已经做到的部分都还在",
+                step.label()
+            ),
+        ),
+        HandleTrigger::NotStarted { reason } => {
+            (StopKind::NotStarted, format!("{}{reason}", step.label()))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -727,6 +1083,43 @@ mod tests {
         assert!(parsed
             .advice()
             .starts_with("打断这一轮并让它继续：「跳过那步检查"));
+        // v0.10.2 需求15 批次02 的三项：continue 可以不带 instruction（不带话也接着跑），
+        // skip / hold 只要 reason。continue 不再是 wait 的别名。
+        let cont = r#"{"action": "continue", "reason": "中止不是它的错"}"#;
+        let parsed = parse_handle(cont).unwrap();
+        assert_eq!(parsed.action, HandleAction::Continue);
+        assert_eq!(parsed.instruction, "");
+        assert_eq!(parsed.advice(), "让这一步接着做：中止不是它的错");
+        let skip = r#"{"action": "skip", "reason": "这一步不必做了"}"#;
+        assert_eq!(parse_handle(skip).unwrap().action, HandleAction::Skip);
+        let hold = r#"{"action": "hold", "reason": "先放一放"}"#;
+        assert_eq!(parse_handle(hold).unwrap().action, HandleAction::Hold);
+    }
+
+    #[test]
+    fn an_instruct_answer_is_treated_as_continue_where_the_menu_says_continue() {
+        let stopped = [
+            HandleAction::Continue,
+            HandleAction::Skip,
+            HandleAction::Replan,
+        ];
+        let parsed =
+            parse_handle(r#"{"action": "instruct", "instruction": "用示例配置", "reason": "r"}"#)
+                .unwrap()
+                .normalized_for(&stopped);
+        assert_eq!(parsed.action, HandleAction::Continue);
+        assert_eq!(parsed.instruction, "用示例配置");
+        // 疑似卡住的菜单还认 instruct：照旧原样。
+        let stuck = [
+            HandleAction::Wait,
+            HandleAction::Instruct,
+            HandleAction::Escalate,
+        ];
+        let parsed =
+            parse_handle(r#"{"action": "instruct", "instruction": "用示例配置", "reason": "r"}"#)
+                .unwrap()
+                .normalized_for(&stuck);
+        assert_eq!(parsed.action, HandleAction::Instruct);
     }
 
     #[test]
@@ -829,6 +1222,8 @@ mod tests {
             plan_summary: None,
             auto_run: true,
             plan_confirmed: true,
+            plan_revision: 0,
+            last_plan_issue: None,
             created_at: 0,
             updated_at: 0,
             finished_at: None,
@@ -858,6 +1253,8 @@ mod tests {
             None,
             false,
             0,
+            &[],
+            "",
         );
         assert!(stuck.contains("\"action\": \"wait\""));
         assert!(stuck.contains("\"action\": \"instruct\""));
@@ -883,6 +1280,8 @@ mod tests {
             None,
             true,
             0,
+            &[],
+            "",
         );
         assert!(
             !last.contains("\"action\": \"wait\""),
@@ -908,6 +1307,8 @@ mod tests {
             None,
             false,
             0,
+            &[],
+            "",
         );
         assert!(deps.contains("\"action\": \"replan\""));
         assert!(
@@ -928,6 +1329,8 @@ mod tests {
             Some("上一次回复不是 JSON"),
             false,
             0,
+            &[],
+            "",
         );
         assert!(blocked.contains("用哪个口令") && blocked.contains("STEP_RESULT: blocked"));
         assert!(blocked.contains("（上一次回复不是 JSON）"));

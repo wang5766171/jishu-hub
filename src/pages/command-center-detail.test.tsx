@@ -65,7 +65,6 @@ vi.mock("@/agents/AgentLogo", () => ({
   AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
 }));
 
-
 const CONFIRM = "再点一次确认";
 
 // 用例末尾让点击触发的动作（异步）在 act 作用域里落定，避免状态更新落在 act 之外。
@@ -284,6 +283,43 @@ describe("任务详情：步骤动作", () => {
     }
     expect(within(card("s-completed")).getByRole("button", { name: "进入会话" })).toBeInTheDocument();
     expect(within(card("s-completed")).getByText("已完成")).toBeInTheDocument();
+  });
+
+  it("步骤区底部「＋ 追加步骤」：进行中点开表单、保存走 command_center_append_step；分派中置灰写明原因（v0.10.2 需求15 第 2 条）", async () => {
+    const steps = [
+      makeStep({ id: "task-1-s1", status: "queued", session_id: null }),
+      makeStep({ id: "task-1-s2", position: 2, status: "running", session_id: "sess-2" }),
+    ];
+    const view = await openDetail(steps);
+    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    const editor = view.container.querySelector('[data-step-editor="append"]') as HTMLElement;
+    expect(editor).not.toBeNull();
+    fireEvent.change(editor.querySelector("[data-step-editor-title]")!, { target: { value: "补一份说明文档" } });
+    fireEvent.change(editor.querySelector("[data-step-editor-instruction]")!, { target: { value: "把这次的改动写成文档" } });
+    fireEvent.click(editor.querySelector("[data-step-editor-submit]") as HTMLElement);
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_append_step")).toHaveLength(1));
+    expect(argsOf(invokeMock, "command_center_append_step")[0]).toMatchObject({
+      taskId: "task-1",
+      title: "补一份说明文档",
+      instruction: "把这次的改动写成文档",
+      // 任务限定了项目范围：默认主项目。
+      project: "D:\\work\\jishu-hub",
+    });
+    cleanup();
+
+    // 分派中：按钮置灰、写明原因，点不开。
+    installBackend(invokeMock, {
+      tasks: [makeTask({ status: "dispatching" })],
+      details: { "task-1": detailWith(steps, { status: "dispatching" }) },
+    });
+    const second = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
+    await waitFor(() => expect(second.container.querySelector("li[data-step-id]")).not.toBeNull());
+    const blocked = screen.getByRole("button", { name: "＋ 追加步骤" });
+    expect(blocked).toBeDisabled();
+    expect(screen.getByText("等主智能体出完方案")).toBeInTheDocument();
+    fireEvent.click(blocked);
+    expect(second.container.querySelector('[data-step-editor="append"]')).toBeNull();
   });
 });
 

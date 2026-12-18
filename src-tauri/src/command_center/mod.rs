@@ -23,6 +23,7 @@
 //! | `risk` | 执行者请求的风险分级（全托管下高风险操作转人工） |
 //! | `confirm` | 方案确认门（方案先确认再执行） |
 //! | `plan_build` | 方案落地的纯计算：方案变步骤行、改写方案怎么并、作废请求 |
+//! | `plan_revisions` | 方案修订记录（v0.10.2 需求15）：每改一次方案记一行、点开始执行存设置快照、历次方案的读取 |
 //! | `batches` | 任务批次（任务批次）：批次的数据类型、任务状态取哪些步骤来推、批次行读写、安排下一批的事务 |
 //! | `batch` | 安排下一批在服务侧的流程：请分派者出方案、方案落地、走不通时收场 |
 //! | `batch_prompts` | 批次之间共享上下文的两段提示词：给分派者的「前面的批次」、给执行者的「前情」 |
@@ -64,11 +65,19 @@ mod executor_mode;
 // v0.10.1 需求6：某一步换执行者重做（在步骤会话上切段）；接入层要把几样东西交给引擎，对 crate 内开放。
 mod handle;
 pub(crate) mod handoff;
+// v0.10.2 需求15 批次02：主会话的九个调度动作（看一步、接着做、放一放、调顺序、加改跳重跑）。
+mod lead_actions;
+// v0.10.2 需求15 批次02：【自你上次看过以后】（02 的 14.1）——给主会话的考卷与现状块带的那一段。
+mod lead_view;
+// v0.10.2 需求15 批次02：「看一步」的内容（02 的 14.2）。
 pub mod launcher;
+mod look;
 // v0.10.1 需求4 L5：建任务、从会话发起、重新分派的入口。
 mod lifecycle;
 pub mod model;
 mod plan_build;
+// v0.10.2 需求15：方案修订记录（档案库 v10 的 `plan_revisions` 表）。
+mod plan_revisions;
 mod plan_turn;
 // 「引擎请模型做事」话术的统一渲染（模板 + 裁剪片段 + 占位符只在这一处实现）；
 // `session_handoff::prompt` 的裁剪片段也是同一份 `clip_section`，从这边引用。
@@ -85,6 +94,9 @@ pub(crate) mod schema;
 mod service;
 pub(crate) mod settings;
 mod step_agent;
+// v0.10.2 需求15（02 第 2 / 4 条）：人在界面上直接调整方案（追加 / 插入 / 编辑 / 挪动 / 删除、
+// 暂缓 / 取消暂缓）。
+mod step_edits;
 // v0.10.1 需求4 L5：任务级操作与人的介入（取消、打断、推进、重试、跳过）。
 mod step_ops;
 pub mod store;
@@ -97,8 +109,11 @@ mod tests;
 pub use artifacts::StepToolCalls;
 pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
 pub use model::*;
+pub use plan_revisions::{ExecutionSettingsView, PlanRevisionSummary, PlanSnapshotStep};
 pub use service::{CommandCenterService, EngineTurnView, LeadTurnStarted};
 pub use store::Store;
+// v0.10.2 需求15（02 第 2 条）：人在界面上直接调整——命令层转手参数要用的类型。
+pub(crate) use step_edits::{MoveDirection, NewStepContent, StepEditPatch};
 
 // v0.10.1 需求4 L5：下面几样原先写在本文件里，拆到 `projects` 之后对外的路径不变（接入层和用例按
 // `crate::command_center::…` 引用）；`known_project` 给 `task_state` 用。两个登记目录的函数只有用例经这个路径调。

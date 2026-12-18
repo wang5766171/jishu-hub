@@ -10,6 +10,8 @@
 //!   （v0.10.0 公司实测反馈轮第 3 / 4 / 7 条：执行模型定格在任务上）。
 
 mod approval;
+// v0.10.2 需求15 批次02：分清是谁中止的（人停的 / 系统停的 / 旧一轮的幽灵收场）。
+mod abort_source;
 // v0.10.1 需求11：归档标记、进入「需要你处理」时自动去掉归档（D35 甲）、档案库升到 v9。
 mod archive;
 mod auto_handle;
@@ -21,19 +23,34 @@ mod guards;
 mod guards_store;
 // v0.10.1 需求6（三段）：任务里换人重做——在步骤会话上切段（`handoff.rs`）。
 mod handoff;
+// v0.10.2 需求15 批次02：主会话的九个调度动作（look / continue / hold / release / skip / retry /
+// move / add_step / edit_step）。
+mod lead_actions;
 mod lifecycle;
 mod model;
 // v0.10.1 需求4：按步骤指定执行智能体、出方案那一轮被人停止 / 超时之后的去向。
 mod artifacts;
 mod per_step;
 mod plan;
+// v0.10.2 需求15：方案修订记录（档案库 v10 的 `plan_revisions` 表）。
+mod plan_revisions;
+// v0.10.2 需求15 批次02：调整方案没成功要让人看见（plan_issue 事件 + last_plan_issue）。
+mod plan_issue;
 mod prompts;
+// v0.10.2 需求15（02 第 2 / 4 条）：人在界面上直接调整方案（追加 / 插入 / 编辑 / 挪动 / 删除）。
+mod step_edits;
 // 读一致性：任务详情不能读到「方案落地」撕开的两半（并发复现用例）。
 mod queries;
 mod review_round;
 mod risk;
 mod store;
+// v0.10.2 需求15 批次02：「停下的说明」（step_stops）——每种停下来等人的路径一行。
+mod stops;
 mod support;
 mod talk;
 // 「引擎请模型做事」的话术搬进模板前后的逐字节对照（夹具在 fixtures/task-prompts/）。
 mod task_prompts;
+// v0.10.2 需求15 批次02：【自你上次看过以后】的那一段（02 的 14.1）。
+mod lead_view;
+// v0.10.2 需求15 批次02：引擎问着的那一轮活着时，人在主会话里的话排队（02 的 17.4 / E48）。
+mod steer_queue;

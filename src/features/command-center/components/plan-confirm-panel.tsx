@@ -21,6 +21,7 @@ import { useActionState } from "../use-action-state";
 import { useCommandCenter } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { InlineNotice } from "./inline-notice";
+import { PlanRevisionsArea } from "./plan-revisions";
 import { StepCard } from "./step-card";
 import { StepExecutorPicker } from "./step-executor";
 import { TwoStepButton } from "./two-step-button";
@@ -69,6 +70,8 @@ export function PlanConfirmPanel({
             : t("commandCenter.detail.noSteps")}
         </span>
       </div>
+      {/* 版本行 + 折叠的「调整记录」（v0.10.2 需求15 第 7 条第 3 点，E5）：和会话里那张方案卡同一个件。 */}
+      <PlanRevisionsArea taskId={task.id} revision={task.plan_revision} />
 
       {perStep && steps.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -82,7 +85,8 @@ export function PlanConfirmPanel({
               onClick={() =>
                 void action.run("reset-executors", async () => {
                   for (const step of changedSteps) {
-                    await cc.setStepAgent(step.id, null);
+                    // 全部恢复默认：执行者回默认、模型也回「跟任务」。
+                    await cc.setStepAgent(step.id, null, { provider: null, model: null });
                   }
                 })
               }
@@ -104,12 +108,7 @@ export function PlanConfirmPanel({
               locked
               executorPicker={
                 perStep ? (
-                  <StepExecutorPicker
-                    step={step}
-                    defaultExecutorId={task.executor_agent_id}
-                    picker="plan-agent"
-                    className="w-44"
-                  />
+                  <StepExecutorPicker step={step} task={task} picker="plan-agent" className="w-44" />
                 ) : undefined
               }
             />

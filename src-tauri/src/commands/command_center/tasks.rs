@@ -10,8 +10,8 @@ use tauri::AppHandle;
 use super::candidates::{candidates, UNUSABLE_NOT_INSTALLED};
 use super::{blocking, service, CommandCenterState};
 use crate::command_center::{
-    AnswerValue, CreateTaskRequest, ExecutorMode, KnownProject, Task, TaskDetail, TaskListItem,
-    Tier,
+    AnswerValue, CreateTaskRequest, ExecutionSettingsView, ExecutorMode, KnownProject,
+    PlanRevisionSummary, PlanSnapshotStep, Task, TaskDetail, TaskListItem, Tier,
 };
 
 /// 用户在处理面板里对「执行者询问」的答复（命令入参形状，见前端 `AnswerValue`）。
@@ -340,6 +340,41 @@ pub(crate) async fn command_center_attention_count(
     blocking(move || service.attention_count()).await
 }
 
+/// 一个任务的历次方案修订（摘要，旧前新后；v0.10.2 需求15，02 第 7 条）：卡片上的
+/// 「调整记录」折叠区用。任务不在了报一句给人看的原因。
+#[tauri::command]
+pub(crate) async fn command_center_plan_revisions(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<Vec<PlanRevisionSummary>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.plan_revisions(&task_id)).await
+}
+
+/// 某一版的完整方案（只读）：`PlanSnapshotStep[]`（camelCase，前后端约定见 contract.md）。
+/// 没有这一版（或还没有方案）报一句给人看的原因。
+#[tauri::command]
+pub(crate) async fn command_center_plan_revision_plan(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+    revision: u32,
+) -> Result<Vec<PlanSnapshotStep>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.plan_revision_plan(&task_id, revision)).await
+}
+
+/// 只读的「执行设置」面板（v0.10.2 需求15，02 第 9 条；contract.md 的「补充」）：
+/// `started` 是点「开始执行」那一刻的快照（升级前就开始的任务、或还没点过 → null），
+/// `current` 是任务行上的现值。要改审批档还在看板改（现状）。
+#[tauri::command]
+pub(crate) async fn command_center_execution_settings(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<ExecutionSettingsView, String> {
+    let service = service(&cc)?;
+    blocking(move || service.execution_settings(&task_id)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +428,8 @@ mod tests {
                 plan_summary: None,
                 auto_run: false,
                 plan_confirmed: true,
+                plan_revision: 0,
+                last_plan_issue: None,
                 created_at: 1,
                 updated_at: 2,
                 finished_at: None,
@@ -416,9 +453,10 @@ mod tests {
             Some(1)
         );
         assert!(flat.get("task").is_none() && flat.get("counters").is_none());
-        // 任务的 20 个字段（v0.10.1 需求4 起多一个「执行者方式」）+ 4 个计数 + 项目路径 + 批次数（任务批次）
-        // + 归档了没有（v0.10.1 需求11）。
-        assert_eq!(flat.len(), 27);
+        // 任务的 22 个字段（v0.10.1 需求4 起「执行者方式」、v0.10.2 需求15 起「当前是第几版方案」、
+        // 批次02 起「上次的调整没有成功」）
+        // + 4 个计数 + 项目路径 + 批次数（任务批次）+ 归档了没有（v0.10.1 需求11）。
+        assert_eq!(flat.len(), 29);
         assert_eq!(flat.get("archived").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(flat.get("auto_run").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(

@@ -89,13 +89,24 @@ pub fn task_model_applies(step_agent: Option<&str>, task: &Task) -> Option<Model
     }
 }
 
+/// 这一步发起回合时该下发的模型（v0.10.2 需求15 第 8 条）：**步骤自己记的优先**
+/// （人在追加 / 编辑 / 换执行者时选的，`Step::own_model_ref`），没记的照旧走
+/// [`task_model_applies`]（换了执行者的用它自己的激活模型，没换的带任务定格的）。
+pub fn launch_model(step: &Step, task: &Task) -> Option<ModelRef> {
+    step.own_model_ref()
+        .or_else(|| task_model_applies(step.agent_id.as_deref(), task))
+}
+
 /// 这一步现在能不能换执行者（决策清单 E26）：只有还没开始的能换；进行中、已完成的只显示。
-/// 「还没开始」= 排队中 / 就绪。已打断 / 失败 / 受阻的步骤虽然能重试，但已经跑过一轮，
+/// 「还没开始」= 排队中 / 就绪 / 已暂缓（v0.10.2 需求15，contract.md 第 3 节：已暂缓的照旧能
+/// 编辑，执行者与模型并进「编辑」）。已打断 / 失败 / 受阻的步骤虽然能重试，但已经跑过一轮，
 /// 那一轮的会话是原来的执行者的，不在这里换。
 pub fn can_switch_executor(step: &Step) -> bool {
     matches!(
         step.status,
-        super::model::StepStatus::Queued | super::model::StepStatus::Ready
+        super::model::StepStatus::Queued
+            | super::model::StepStatus::Ready
+            | super::model::StepStatus::Paused
     )
 }
 

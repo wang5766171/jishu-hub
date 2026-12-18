@@ -49,10 +49,12 @@ const HEIGHT_LITERS_OK: Array<{ file: string; has: string; why: string }> = [
   { file: "components/picker-menu.tsx", has: '"flex h-9 w-full min-w-0 items-center', why: "选择器的触发钮照抄共用输入框的高度" },
   { file: "components/right-sidebar.tsx", has: "relative flex h-8 w-8 items-center justify-center rounded-lg", why: "能力中心的小钮，和会话页那一枚同款；它和详情第一行的按钮对齐是按这个尺寸调过的" },
 ];
-/** 照抄输入框样式、带着 Tailwind 默认投影的两处（共用输入框自己也是这样写的）。 */
+/** 照抄输入框样式、带着 Tailwind 默认投影的三处（共用输入框自己也是这样写的）。 */
 const DEFAULT_SHADOW_OK: Array<{ file: string; has: string }> = [
   { file: "components/picker-menu.tsx", has: '"flex h-9 w-full min-w-0 items-center' },
   { file: "components/create-task-form.tsx", has: '"min-h-20 w-full resize-y rounded-md border border-input' },
+  // v0.10.2 需求15：追加 / 编辑步骤的表单，多行输入照抄新建表单的那一个。
+  { file: "components/step-editor.tsx", has: '"min-h-20 w-full resize-y rounded-md border border-input' },
 ];
 
 describe("指挥台按令牌重刷的纪律（v0.10.1 需求1 B1-5）", () => {

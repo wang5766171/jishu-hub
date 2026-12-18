@@ -6,7 +6,7 @@
 【本步骤指令】
 {{step_instruction}}
 【执行者最后的回复】
-{{#empty_output}}（执行者这一轮没有任何文字回复）{{/empty_output}}{{executor_output}}
+{{#empty_output}}（执行者这一轮没有任何文字回复）{{/empty_output}}{{executor_output}}{{since_seen}}
 
 【怎么答】（只输出其中一个对象；verdict 只能是 skip、done、rework、blocked 之一）
 不复核，直接采信执行者自己给的结果（它用结果工具上报了 done / blocked，或回复以 STEP_RESULT: done / STEP_RESULT: blocked 结尾——两种都算它说清了）：

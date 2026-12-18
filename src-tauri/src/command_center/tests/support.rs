@@ -573,6 +573,8 @@ pub fn sample_task(id: &str, status: TaskStatus) -> Task {
         auto_run: false,
         // 停在「方案待确认」的样例是没确认的方案，其余状态照「确认过」算（和这一列出现之前的用法一致）。
         plan_confirmed: status != TaskStatus::Confirming,
+        plan_revision: 0,
+        last_plan_issue: None,
         created_at: BASE_MS,
         updated_at: BASE_MS,
         finished_at: None,

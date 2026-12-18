@@ -12,6 +12,10 @@
  * 只给主智能体工作目录里的会话带）。别的进程里本文件什么都不做——它部署在智能体扩展目录里，所有会话
  * 都会加载，包括还开着的旧版本应用的新会话；旧版的 hub 没有 lead_action 这个命令，不能让它的主智能体
  * 看到一个调不通的工具。是不是这个任务的主智能体会话、动作认不认得，由 hub 按会话号查，这里不判。
+ *
+ * v0.10.2 需求15 批次02：九个调度动作（look / continue / hold / release / skip / retry / move /
+ * add_step / edit_step）按 `JISHU_LEAD_ACTIONS=2` 出两版说明和参数（见 [`LEAD_ACTIONS_ENV`]）——
+ * 只在支持新动作的 hub 拉起的进程里出现，旧 hub 看到的和旧版一字不差。
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -22,8 +26,17 @@ export const LEAD_ACTION_TOOL = "jishu_action";
 /** hub 给主智能体工作目录里的会话打的标记（`rust:agent_runtime::hub_context_envs`）。 */
 export const LEAD_ACTION_TOOL_ENV = "JISHU_LEAD_ACTION_TOOL";
 
+/**
+ * hub 给主智能体进程的「九个调度动作」版本开关（v0.10.2 需求15 批次02，`rust:agent_runtime::hub_context_envs`
+ * 只在支持新动作的 hub 拉起的主智能体工作目录进程里设成 2）。九种动作只在 =2 时写进说明和参数：
+ * 还开着的旧版本应用的主智能体进程不带它，看到的说明、能交的参数和旧版完全一样——旧引擎解析不了这九种，
+ * 给了它只会照着交、交了报错。不设 = 只认 plan / instruct / replan / add_batch。
+ */
+export const LEAD_ACTIONS_ENV = "JISHU_LEAD_ACTIONS";
+
 export default function leadActionExtension(pi: ExtensionAPI): void {
   if (process.env[LEAD_ACTION_TOOL_ENV] !== "1") return;
+  const scheduling = process.env[LEAD_ACTIONS_ENV] === "2";
   pi.registerTool({
     name: LEAD_ACTION_TOOL,
     label: "交给引擎的动作",
@@ -33,28 +46,87 @@ export default function leadActionExtension(pi: ExtensionAPI): void {
       "plan（任务还没有方案时：验收标准 + 完整方案一次交齐，带 acceptance、title、steps；" +
       "用户选了「不填」时 acceptance 给空字符串）、" +
       "instruct（给某一步补一句话，step 写步骤序号或方案里的步骤 id）、" +
-      "replan（调整还没开始的步骤、增删步骤、改依赖）、add_batch（给当前任务安排下一批）。",
+      "replan（调整还没开始的步骤、增删步骤、改依赖）、add_batch（给当前任务安排下一批）" +
+      (scheduling
+        ? "、" +
+          "look（看一步或整个任务的现状：状态、最近在干什么、执行者最近说的话；先看再动手）" +
+          "、continue（让停着的这一步接着跑，可以带一句话）" +
+          "、hold（先放一放：暂缓这一步，轮到它也不开跑）" +
+          "、release（放出来：回到排队中）" +
+          "、skip（不做这一步：跳过）" +
+          "、retry（重跑这一步：清掉重来，接着原来的会话）" +
+          "、move（调顺序：挪到某一步的前面 / 后面）" +
+          "、add_step（加一步：不带 after_step 接在最后）" +
+          "、edit_step（改一步：只改给的字段）。" +
+          "小的调度用这些当场做、当场回执；改任务方向、大批重排照旧走 replan。"
+        : "。"),
     parameters: Type.Object({
       // type 不设必填：只带 acceptance 就是 plan、只带 step 和 text 就是 instruct、只带 title 和 steps
       // 也是 plan，hub 那边会补上类型（`rust:command_center/talk.rs` 的 normalize_lead_tool_action）。
       // 12-05 实机 12 次里 1 次它漏了 type，必填时参数校验直接把它挡回去、它得再交一遍。
-      type: Type.Optional(Type.String({ description: "动作类型：plan / instruct / replan / add_batch 之一（只带 acceptance、只带 step 和 text、或只带 title 和 steps 时可以不写；replan 和 add_batch 要写明）" })),
+      type: Type.Optional(
+        Type.String({
+          description: scheduling
+            ? "动作类型：plan / instruct / replan / add_batch / look / continue / hold / release / skip / retry / move / add_step / edit_step 之一（只带 acceptance、只带 step 和 text、或只带 title 和 steps 时可以不写；replan、add_batch 和九个调度动作要写明）"
+            : "动作类型：plan / instruct / replan / add_batch 之一（只带 acceptance、只带 step 和 text、或只带 title 和 steps 时可以不写；replan 和 add_batch 要写明）",
+        }),
+      ),
       acceptance: Type.Optional(Type.String({ description: "plan：你定的验收标准（用户选了「不填」就给空字符串）" })),
       title: Type.Optional(Type.String({ description: "plan：这份方案的标题（任务的标题会换成它）" })),
       steps: Type.Optional(Type.Array(
         Type.Object({
           id: Type.Optional(Type.String({ description: "步骤 id（这份方案里唯一；不填按顺序补 s1、s2…）" })),
           title: Type.Optional(Type.String({ description: "这一步的标题" })),
-          instruction: Type.String({ description: "这一步要执行者做什么（必填，写清楚做到什么程度）" }),
+          instruction: Type.String({ description: "这一步要执行者做什么（必填，写清楚做到什么程度）" })),
           project: Type.Optional(Type.String({ description: "在哪一个项目里做（可用项目清单里的，或本机存在的目录的完整路径）" })),
           depends_on: Type.Optional(Type.Array(Type.String(), { description: "依赖的步骤 id（这一步要等它们做完）" })),
           agent: Type.Optional(Type.String({ description: "这一步用哪个智能体（可用智能体清单里的；不填用默认）" })),
         }),
         { description: "plan：方案的步骤（带了它引擎就当场校验落地，不再请你出方案；每一步必须带 instruction）" },
       )),
-      step: Type.Optional(Type.String({ description: "instruct：步骤序号，或方案里的步骤 id" })),
-      text: Type.Optional(Type.String({ description: "instruct：给这一步执行者补的一句话" })),
-      instruction: Type.Optional(Type.String({ description: "replan / add_batch：怎么调整还没开始的步骤 / 这一批要做什么" })),
+      step: Type.Optional(
+        Type.String({
+          description: scheduling
+            ? "instruct / continue / hold / release / skip / retry / move / edit_step：步骤序号，或方案里的步骤 id"
+            : "instruct：步骤序号，或方案里的步骤 id",
+        }),
+      ),
+      text: Type.Optional(
+        Type.String({
+          description: scheduling
+            ? "instruct / continue：给这一步执行者补的一句话 / 让停着的这一步接着跑时捎的话"
+            : "instruct：给这一步执行者补的一句话",
+        }),
+      ),
+      instruction: Type.Optional(
+        Type.String({
+          description: scheduling
+            ? "replan / add_batch / add_step / edit_step：怎么调整还没开始的步骤 / 这一批要做什么 / 新步骤要执行者做什么 / 这一步改成做什么"
+            : "replan / add_batch：怎么调整还没开始的步骤 / 这一批要做什么",
+        }),
+      ),
+      // 下面这些字段只有开了九个调度动作的 hub（JISHU_LEAD_ACTIONS=2）才给——旧 hub 的引擎解析不了它们，
+      // 参数里出现只会让它照着交、交了报错。不设开关时参数表和旧版一字不差。
+      ...(scheduling
+        ? {
+            direction: Type.Optional(
+              Type.String({ description: "move：up（往前挪一位）/ down（往后挪一位）/ to（挪到 target_step 那一步的后面）" }),
+            ),
+            target_step: Type.Optional(Type.String({ description: "move（direction=to）：目标步骤的序号或 id" })),
+            after_step: Type.Optional(Type.String({ description: "add_step：新的一步插在这一步后面；不给就接在最后" })),
+            project: Type.Optional(
+              Type.String({ description: "add_step / edit_step：这一步在哪个项目里做（可用项目清单里的，或本机存在的目录的完整路径）" }),
+            ),
+            agent: Type.Optional(
+              Type.String({ description: "add_step / edit_step：这一步用哪个智能体；edit_step 写 null = 改回默认执行者" }),
+            ),
+            provider: Type.Optional(Type.String({ description: "add_step / edit_step：这一步用哪个服务商；edit_step 写 null = 清掉（跟着项目 / 默认走）" })),
+            model: Type.Optional(Type.String({ description: "add_step / edit_step：这一步用哪个模型；edit_step 写 null = 清掉（跟着服务商默认走）" })),
+            depends_on: Type.Optional(
+              Type.Array(Type.String(), { description: "edit_step：这一步改成依赖哪些步骤（步骤序号或 id）；不填 = 不改" }),
+            ),
+          }
+        : {}),
     }),
     // 执行签名同 plugin-invoke（第 5 个参数是扩展上下文，带 ui 与 sessionManager）。
     // toolCallId 随 params 一起交给 hub（plan_adopted 记录里的 handed 靠它认卡片画在哪条

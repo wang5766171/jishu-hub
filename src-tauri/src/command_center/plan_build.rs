@@ -6,14 +6,20 @@
 //! 为了让 `mod.rs` 不越过千行。改写方案那一条（[`replan_landing`]）连「并方案」本身也放在落地的
 //! 那个事务里做：按步骤**此刻**的行算，不按出方案之前的快照。
 //!
+//! 编号就是次序（v0.10.2 需求15，02 第 5 条）：所有写方案的地方落库前都过 [`renumber`]，
+//! 把这个任务的步骤排成连续的 1 … N；没改动的步骤号不动。改写方案按内容比（02 第 4 条第 6 点）：
+//! 没变的步骤行不动，变了的原地更新——你点过的执行者、选过的模型都不会丢；`~n` 后缀
+//! 只在真撞名时才出现（以前整步删掉重插，每次重写都白白换一个 `~n` id）。
+//!
 //! 批次（v0.10.0 任务批次（原「需求3」））：新步骤只会落进正在安排的那一批（`steps_from_plan` 显式接收
 //! 批次号）；第 2 批起步骤 id 带批次前缀；序号跨批次连续。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::engine::settled_step;
 use super::model::*;
 use super::prompts::PlannedStep;
+use super::reply_parse;
 use super::store::Store;
 
 /// 步骤 id 里方案用的那一段：`<任务 id>-s3` → `s3`，`<任务 id>-s3~1` → `s3`。
@@ -30,6 +36,56 @@ fn plan_id_of<'a>(step: &'a Step, task_id: &str) -> Option<&'a str> {
         rest
     };
     Some(rest.split('~').next().unwrap_or(rest))
+}
+
+/// 重出方案的简写展开（v0.10.2 需求15，02 第 7 节）：没改的步骤在输出里可以只写 `{"id": "d5"}`，
+/// 解析时按当前方案把它展开成完整的一步——标题、内容、项目、执行者都取当前那一行；依赖是真实
+/// 步骤号，换回方案 id（考卷上【当前方案】写的就是方案 id）。改了的、新增的写全，不动；不在当前
+/// 方案里的简写不展开（后面的校验会以「要给这一步写个标题」拦下）；标了 `redo` 的不算简写
+/// （那是显式的重做动作，字段得自己写全）。原地展开，返回展开了几步。
+pub(super) fn expand_kept_steps(
+    doc: &mut reply_parse::PlanDoc,
+    current: &[Step],
+    task_id: &str,
+) -> usize {
+    let plan_id_of_dep = |real: &str| -> Option<String> {
+        current
+            .iter()
+            .find(|step| step.id == real)
+            .and_then(|step| plan_id_of(step, task_id))
+            .map(str::to_string)
+    };
+    let mut expanded = 0;
+    for step in &mut doc.steps {
+        // 简写：只有 id，别的都没给、也不是重做。
+        let shorthand = !step.id.trim().is_empty()
+            && step.title.trim().is_empty()
+            && step.instruction.trim().is_empty()
+            && step.project.trim().is_empty()
+            && step.depends_on.is_empty()
+            && step.agent.is_none()
+            && !step.redo;
+        if !shorthand {
+            continue;
+        }
+        let Some(kept) = current
+            .iter()
+            .find(|existing| plan_id_of(existing, task_id) == Some(step.id.as_str()))
+        else {
+            continue;
+        };
+        step.title = kept.title.clone();
+        step.instruction = kept.instruction.clone();
+        step.project = kept.project_path.clone();
+        step.agent = kept.agent_id.clone();
+        step.depends_on = kept
+            .depends_on
+            .iter()
+            .filter_map(|real| plan_id_of_dep(real))
+            .collect();
+        expanded += 1;
+    }
+    expanded
 }
 
 /// 给新插入的步骤分配不重复的 id：首次用 `<任务 id>-<方案 id>`，重名时加 `~n`。
@@ -95,23 +151,63 @@ pub(super) fn plan_summary(steps: &[Step]) -> String {
         .join("；")
 }
 
+/// 把一份步骤按现有先后（批次、原位置）重排成连续的 1 … N（02 第 5 条）。所有写方案的地方
+/// （初次出方案、主智能体调整、安排下一批）落库前都过它；存量的编号在迁移
+/// `MIGRATE_V9_TO_V10` 里做过同样的一次。就地改 `position`；没动的步骤号不动
+/// （02 第 5 条第 2 点），动了的以 (id, 新编号) 返回，由调用方在同一个事务里补写
+/// （整行要写的行随行走；只是编号变了的行只改 `position` 这一列，别整行覆盖）。
+pub(super) fn renumber(steps: &mut [Step]) -> Vec<(String, u32)> {
+    let old: HashMap<String, u32> = steps.iter().map(|s| (s.id.clone(), s.position)).collect();
+    steps.sort_by(|a, b| (a.batch_no, a.position, &a.id).cmp(&(b.batch_no, b.position, &b.id)));
+    let mut moved = Vec::new();
+    for (i, step) in steps.iter_mut().enumerate() {
+        let next = i as u32 + 1;
+        if old.get(&step.id).is_some_and(|p| *p != next) {
+            moved.push((step.id.clone(), next));
+        }
+        step.position = next;
+    }
+    moved
+}
+
+/// 按传入顺序把编号排成连续的 1 … N（人直接调整用，v0.10.2 需求15）：顺序就是调用方算好的
+/// 新次序，不再按批次重排——「挪到某一步后面」可以跨批次。就地改 `position`；返回编号变了的
+/// (id, 新编号)，由调用方在同一个事务里只补写 `position` 那一列。
+pub(super) fn renumber_as_listed(steps: &mut [Step]) -> Vec<(String, u32)> {
+    let old: HashMap<String, u32> = steps.iter().map(|s| (s.id.clone(), s.position)).collect();
+    let mut moved = Vec::new();
+    for (i, step) in steps.iter_mut().enumerate() {
+        let next = i as u32 + 1;
+        if old.get(&step.id).is_some_and(|p| *p != next) {
+            moved.push((step.id.clone(), next));
+        }
+        step.position = next;
+    }
+    moved
+}
+
 /// 改写方案的合并结果。
 pub(super) struct ReplanMerge {
-    /// 新插入的步骤（新增 + 改写）。
+    /// 新插入的步骤（新增）。
     pub(super) insert: Vec<Step>,
-    /// 删除的旧行：被改写的、以及新方案里不再出现的未开始步骤。
+    /// 删除的旧行：新方案里不再出现的未开始步骤。
     pub(super) delete: Vec<String>,
+    /// 原地更新的行（02 第 4 条第 6 点）：内容变了，但行还是这一行——id、编号、执行者、
+    /// 模型都在，只换标题、内容、项目、依赖、执行者。
+    pub(super) update: Vec<Step>,
     /// 要覆盖的旧行：新方案不再包含、于是被标为跳过的步骤。
     pub(super) skipped: Vec<Step>,
     /// 被标跳过时仍在执行的步骤（要先中止）。
     pub(super) skipped_running: Vec<String>,
     pub(super) events: Vec<NewEvent>,
     /// 这次调整改掉了哪一步的执行者（v0.10.1 需求4 S9：主智能体按用户的要求改的也记一条时间线）：
-    /// (改写后的步骤, 改之前的执行者；空 = 原先是默认)。新方案没写执行者的沿用原指定（T4），不在里面。
+    /// (更新后的步骤, 改之前的执行者；空 = 原先是默认)。新方案没写执行者的沿用原指定（T4），不在里面。
     pub(super) executor_changes: Vec<(Step, Option<String>)>,
     /// 换执行者重做的步骤（v0.10.1 需求6 H14）：已完成的步骤在方案里标了 `redo`。
     /// (落库前的旧行, 重做后的新行——行还是这一行，回到排队中)。
     pub(super) redone: Vec<(Step, Step)>,
+    /// 合并结果的那句摘要（`replan_applied` 事件的原文；修订记录的 `summary` 也用它）。
+    pub(super) summary: String,
 }
 
 /// 把新方案并进现有步骤（规则见 `CommandCenterService::apply_replan`）。
@@ -119,6 +215,10 @@ pub(super) struct ReplanMerge {
 /// `existing` 是**最新批次**的步骤（重新分派只动最新批次）；`all_ids` 是这个任务全部
 /// 步骤的 id——新步骤的 id 不能和任何批次的撞；`next_position` 接在任务里最大的序号后面
 /// （批次之后序号跨批次连续）。
+///
+/// 按内容比（02 第 4 条第 6 点）：还没开始、方案里又有的步骤，内容和执行者都没变 → 原行不动；
+/// 变了 → 原地更新这一行（不再是删掉重插——你点过的执行者、选过的模型都在行上，重插就丢了；
+/// `~n` 后缀也只在真撞名时才出现）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn merge_replan(
     task_id: &str,
@@ -132,10 +232,9 @@ pub(super) fn merge_replan(
     let mut used: Vec<String> = all_ids.to_vec();
     let batch_no = existing.iter().map(|s| s.batch_no).max().unwrap_or(1);
     let mut fresh: Vec<PlannedStep> = Vec::new();
-    let mut rewritten = 0usize;
+    // 还没开始、方案里又有的：等新步骤的 id 定下来（依赖要按它换算）再比内容。
+    let mut matched: Vec<(&Step, &PlannedStep)> = Vec::new();
     let mut delete: Vec<String> = Vec::new();
-    // (改写后在 `insert` 里的位置, 改之前的执行者；空 = 原先是默认)。
-    let mut executor_before: Vec<(usize, Option<String>)> = Vec::new();
     // 已完成的步骤标了 redo（v0.10.1 需求6 H14）：换执行者重做。依赖里的 id 要等新步骤的 id 定下来才换算，
     // 所以先记下，循环之后再拼新行。
     let mut redo_wanted: Vec<(&Step, &PlannedStep)> = Vec::new();
@@ -143,19 +242,9 @@ pub(super) fn merge_replan(
         match find_existing(&p.id) {
             // 新增。
             None => fresh.push(p.clone()),
-            // 还没开始：整步按新方案改写（旧行删除，新行沿用同一个方案 id）。
+            // 还没开始：按内容比，没变的原行不动，变了的原地更新。
             Some(e) if matches!(e.status, StepStatus::Queued | StepStatus::Ready) => {
-                rewritten += 1;
-                delete.push(e.id.clone());
-                let mut next = p.clone();
-                // 你手工改过的不丢（v0.10.1 需求4 T4）：新方案没写执行者、而这一步之前已经指定了的，
-                // 沿用原来的指定；新方案写了别的，以新方案为准。
-                if next.agent_id.is_none() {
-                    next.agent_id = e.agent_id.clone();
-                } else if next.agent_id != e.agent_id {
-                    executor_before.push((fresh.len(), e.agent_id.clone()));
-                }
-                fresh.push(next);
+                matched.push((e, p))
             }
             // 已完成 + 标了 redo：换执行者重做（v0.10.1 需求6 H14），不再「原样保留」。
             // 标了 redo 但还没做完的、或没标 redo 的已完成步骤：照下面原样保留。
@@ -164,7 +253,7 @@ pub(super) fn merge_replan(
             Some(_) => {}
         }
     }
-    // 新步骤排在留下的旧步骤后面；id 首次用 `<任务 id>-<方案 id>`，重名加 `~n`。
+    // 新步骤的 id 先定下来；新步骤接在任务里最大的序号后面（批次之后序号跨批次连续）。
     let mut fresh_ids: HashMap<String, String> = HashMap::new();
     for p in &fresh {
         let id = allocate_step_id(task_id, &p.id, &mut used, batch_no);
@@ -177,6 +266,36 @@ pub(super) fn merge_replan(
             .or_else(|| find_existing(plan_id).map(|e| e.id.clone()))
             .unwrap_or_default()
     };
+    // 按内容比（02 第 4 条第 6 点）。你手工改过的不丢（v0.10.1 需求4 T4）：新方案没写执行者、
+    // 而这一步之前已经指定了的，沿用原来的指定；新方案写了别的，以新方案为准。
+    let mut update: Vec<Step> = Vec::new();
+    let mut rewritten = 0usize;
+    // (在 `update` 里的位置, 改之前的执行者；空 = 原先是默认)。
+    let mut executor_before: Vec<(usize, Option<String>)> = Vec::new();
+    for (e, p) in matched {
+        let deps: Vec<String> = p.depends_on.iter().map(|d| real_id_of(d)).collect();
+        let agent = p.agent_id.clone().or_else(|| e.agent_id.clone());
+        let unchanged = e.title == p.title
+            && e.instruction == p.instruction
+            && e.project_path == p.project_path
+            && e.depends_on == deps
+            && agent == e.agent_id;
+        if unchanged {
+            continue;
+        }
+        rewritten += 1;
+        let mut next = e.clone();
+        next.title = p.title.clone();
+        next.instruction = p.instruction.clone();
+        next.project_path = p.project_path.clone();
+        next.depends_on = deps;
+        if next.agent_id != agent {
+            executor_before.push((update.len(), e.agent_id.clone()));
+        }
+        next.agent_id = agent;
+        next.updated_at = now;
+        update.push(next);
+    }
     let insert = steps_from_plan(task_id, &fresh, &real_id_of, next_position, batch_no, now);
     // 换执行者重做（v0.10.1 需求6 H14）：行还是这一行——标题、指令、项目、依赖按新方案；执行者取新方案
     // 写的（没写沿用原来的，同 T4），和原来不是同一个才换；回到排队中，上一轮的痕迹清掉。
@@ -203,9 +322,6 @@ pub(super) fn merge_replan(
     let mut skipped_titles: Vec<String> = Vec::new();
     let mut dropped = 0usize;
     for e in existing {
-        if delete.contains(&e.id) {
-            continue;
-        }
         let kept = plan
             .iter()
             .any(|p| Some(p.id.as_str()) == plan_id_of(e, task_id));
@@ -245,10 +361,7 @@ pub(super) fn merge_replan(
             now,
         ));
     }
-    let mut summary = format!(
-        "方案已调整：新增 {} 步，改写 {rewritten} 步",
-        fresh.len().saturating_sub(rewritten)
-    );
+    let mut summary = format!("方案已调整：新增 {} 步，改写 {rewritten} 步", fresh.len());
     if dropped > 0 {
         summary.push_str(&format!("，移除 {dropped} 个尚未开始的旧步骤"));
     }
@@ -262,7 +375,7 @@ pub(super) fn merge_replan(
         task_id,
         None,
         "replan_applied",
-        summary,
+        summary.clone(),
         None,
         now,
     ));
@@ -270,34 +383,41 @@ pub(super) fn merge_replan(
         redone,
         executor_changes: executor_before
             .into_iter()
-            .filter_map(|(index, before)| insert.get(index).cloned().map(|step| (step, before)))
+            .filter_map(|(index, before)| update.get(index).cloned().map(|step| (step, before)))
             .collect(),
         insert,
         delete,
+        update,
         skipped,
         skipped_running,
         events,
+        summary,
     }
 }
 
 /// 改写方案落地的全部结果（[`replan_landing`]）：事务里要写的几份，和落库之后要做副作用的那几份。
 pub(super) struct ReplanLanding {
     /// 落库后的任务行。
-    pub stored: Task,
-    /// 新插入的步骤（新增 + 改写）。
-    pub insert: Vec<Step>,
+    pub(super) stored: Task,
+    /// 新插入的步骤（新增）。
+    pub(super) insert: Vec<Step>,
     /// 删除的旧行。
-    pub delete: Vec<String>,
-    /// 整行覆盖的旧行：标为跳过的、换执行者重做后的。
-    pub overwritten: Vec<Step>,
+    pub(super) delete: Vec<String>,
+    /// 整行覆盖的旧行：原地更新的、标为跳过的、换执行者重做后的。
+    pub(super) overwritten: Vec<Step>,
+    /// 只改编号的行（02 第 5 条：删掉一位后面的补上空位；行本身没别的变化，不整行覆盖）。
+    pub(super) reposition: Vec<(String, u32)>,
     /// 和方案在同一个事务里落地的全部时间线。
-    pub events: Vec<NewEvent>,
+    pub(super) events: Vec<NewEvent>,
+    /// 记一版方案修订（v0.10.2 需求15，02 第 7 条）：reason 是这次的调整要求，摘要用合并结果的
+    /// 那一句，快照是整个任务重排后的完整方案。
+    pub(super) revision: Option<super::plan_revisions::NewPlanRevision>,
     /// 换执行者重做的步骤：(落库前的旧行, 重做后的新行)。
-    pub redone: Vec<(Step, Step)>,
+    pub(super) redone: Vec<(Step, Step)>,
     /// 被标跳过时仍在执行的步骤（落库之后要先中止）。
-    pub skipped_running: Vec<String>,
+    pub(super) skipped_running: Vec<String>,
     /// 被标为跳过的步骤 id。
-    pub skipped_ids: Vec<String>,
+    pub(super) skipped_ids: Vec<String>,
 }
 
 /// 改写方案落地（v0.10.1 需求4 评审修复，D-P2-15）：按步骤**此刻**的样子并方案，算出任务状态、要写的行
@@ -324,39 +444,100 @@ pub(super) fn replan_landing(
     let ReplanMerge {
         insert,
         delete,
+        update,
         skipped,
         skipped_running,
         events,
         executor_changes,
         redone,
+        summary,
     } = merge_replan(&task.id, &existing, plan, &all_ids, next_position, now);
-    let mut final_steps: Vec<Step> = existing
+    // 全任务的最终清单（修订记录的快照、编号重排都按它）：最新批次换成并方案后的样子——
+    // 原地更新的用新行、跳过的带着新状态、删掉的不在；别的批次原样；新步骤接在后面。
+    let landed_row = |e: &Step| -> Step {
+        if let Some(next) = update.iter().find(|next| next.id == e.id) {
+            return next.clone();
+        }
+        if let Some((_, after)) = redone.iter().find(|(before, _)| before.id == e.id) {
+            return after.clone();
+        }
+        if let Some(settled) = skipped.iter().find(|s| s.id == e.id) {
+            return settled.clone();
+        }
+        e.clone()
+    };
+    let mut final_steps: Vec<Step> = steps
         .iter()
-        .filter(|e| !delete.contains(&e.id) && !skipped.iter().any(|s| s.id == e.id))
-        // 换执行者重做的步骤（v0.10.1 需求6 H14）：行还是这一行，按重做后的样子算。
+        .filter(|e| !delete.contains(&e.id))
         .map(|e| {
-            redone
-                .iter()
-                .find(|(before, _)| before.id == e.id)
-                .map(|(_, after)| after.clone())
-                .unwrap_or_else(|| e.clone())
+            if e.batch_no == latest_no {
+                landed_row(e)
+            } else {
+                e.clone()
+            }
         })
         .collect();
-    final_steps.extend(skipped.iter().cloned());
     final_steps.extend(insert.iter().cloned());
-    final_steps.sort_by_key(|s| s.position);
+    // 编号重排成连续的 1 … N（02 第 5 条）：没改的步骤号不动，删掉一位后面的补上。
+    let moved = renumber(&mut final_steps);
+    let position_of: HashMap<&str, u32> = final_steps
+        .iter()
+        .map(|s| (s.id.as_str(), s.position))
+        .collect();
+    let mut insert = insert;
+    for step in &mut insert {
+        if let Some(position) = position_of.get(step.id.as_str()) {
+            step.position = *position;
+        }
+    }
+    let mut update = update;
+    for step in &mut update {
+        if let Some(position) = position_of.get(step.id.as_str()) {
+            step.position = *position;
+        }
+    }
+    let mut skipped = skipped;
+    for step in &mut skipped {
+        if let Some(position) = position_of.get(step.id.as_str()) {
+            step.position = *position;
+        }
+    }
+    let mut redone = redone;
+    for (_, after) in &mut redone {
+        if let Some(position) = position_of.get(after.id.as_str()) {
+            after.position = *position;
+        }
+    }
+    // 整行要写的行动过编号的随行走；其余（包括前面批次里只是编号变了的）只改 position 这一列。
+    let landed_ids: HashSet<&str> = insert
+        .iter()
+        .chain(update.iter())
+        .chain(skipped.iter())
+        .chain(redone.iter().map(|(_, after)| after))
+        .map(|s| s.id.as_str())
+        .collect();
+    let reposition: Vec<(String, u32)> = moved
+        .into_iter()
+        .filter(|(id, _)| !landed_ids.contains(id.as_str()))
+        .collect();
+    // 摘要 / 状态仍只看最新批次的步骤（重新分派只动最新批次）。
+    let latest_steps: Vec<Step> = final_steps
+        .iter()
+        .filter(|s| s.batch_no == latest_no)
+        .cloned()
+        .collect();
     let mut next = task.clone();
-    next.plan_summary = Some(plan_summary(&final_steps));
-    // R1：新方案里还有没开始的步骤，就再过一次确认门（任务勾了「自动执行」的不再确认）；
-    // 已经在跑的照常跑。
-    let queued = final_steps
+    next.plan_summary = Some(plan_summary(&latest_steps));
+    // 调整后的方案要不要回「方案待确认」看审批档（v0.10.2 需求15，02 第 4 节的规则表，D1）：
+    // 全托管、智能审核的落地就接着跑（新方案里还有没开始的步骤时也一样）；人工审核的、分步指定的、
+    // 还有第一次的确认欠着的照旧回。已经在跑的照常跑。
+    let queued = latest_steps
         .iter()
         .filter(|s| s.status == StepStatus::Queued)
         .count();
-    // R1 里的「勾了自动执行」：分步指定的任务不算勾（一律先确认，逐步选执行者）。
     next.status = super::confirm::status_after_plan(
-        !super::executor_mode::runs_automatically(&next),
-        &final_steps,
+        super::confirm::confirm_after_adjustment(&next),
+        &latest_steps,
         true,
     );
     next.updated_at = now;
@@ -428,19 +609,35 @@ pub(super) fn replan_landing(
             now,
         ));
     }
-    // 重做的旧行整行覆盖成重做后的样子（和标为跳过的旧行走同一个入口）。
-    let overwritten: Vec<Step> = skipped
+    // 整行覆盖：原地更新的、标为跳过的、重做后的（编号都换成了重排后的）。
+    let overwritten: Vec<Step> = update
         .iter()
         .cloned()
+        .chain(skipped.iter().cloned())
         .chain(redone.iter().map(|(_, after)| after.clone()))
         .collect();
     let skipped_ids: Vec<String> = skipped.iter().map(|s| s.id.clone()).collect();
+    // 记一版方案修订（v0.10.2 需求15，02 第 7 条）：reason 是这次的调整要求，快照是整个任务
+    // 重排后的完整方案（前面的批次也在里面）。
+    let revision = super::plan_revisions::NewPlanRevision {
+        source: super::plan_revisions::SOURCE_LEAD_REPLAN,
+        actor: super::plan_revisions::ACTOR_LEAD,
+        reason: record
+            .and_then(|value| value.get("reason"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        summary,
+        plan_json: super::plan_revisions::plan_snapshot_json(&final_steps),
+        settings_json: None,
+    };
     ReplanLanding {
         stored: next,
         insert,
         delete,
         overwritten,
+        reposition,
         events: all_events,
+        revision: Some(revision),
         redone,
         skipped_running,
         skipped_ids,

@@ -64,6 +64,31 @@ pub(super) fn instruct_receipt(kind: InstructReceipt, fills: &[(&str, &str)]) ->
     .to_string()
 }
 
+/// 九个调度动作（v0.10.2 需求15 批次02）的回执有做成 / 没做成两种结果，住同一份话术
+/// （`task-receipt-schedule`）、留一个裁剪片段。做成那句的 `{{result}}` 是执行体按动作拼的
+/// （哪一步、现在怎么样）；没做成那句的 `{{reason}}` 是守卫说的人话原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScheduleReceipt {
+    /// 做成了（`{{result}}`）。
+    Ok,
+    /// 没做成（`{{reason}}`）。
+    Failed,
+}
+
+/// 主智能体交来九个调度动作之一时回给它的那一句：照实际结果说，渲染后去掉尾随空白。
+pub(super) fn schedule_receipt(kind: ScheduleReceipt, fills: &[(&str, &str)]) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_RECEIPT_SCHEDULE,
+        &[
+            ("ok", kind == ScheduleReceipt::Ok),
+            ("failed", kind == ScheduleReceipt::Failed),
+        ],
+        fills,
+    )
+    .trim_end()
+    .to_string()
+}
+
 /// 执行者步骤指令的附注有六种情形，住同一份话术（`task-notes`）、留一个裁剪片段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteKind {
@@ -141,11 +166,40 @@ pub fn projects_in_scope<'a>(
         .collect()
 }
 
+/// 没限定范围时考卷里最多再列几个「最近用过的」项目（v0.10.2 需求15，02 第 7 节）。
+pub const EXAM_PROJECTS_CAP: usize = 30;
+
+/// 没限定范围时考卷里列哪些项目（02 第 7 节）：这个任务**已经用到的**优先，加上 `known` 里
+/// 排前面的最多 [`EXAM_PROJECTS_CAP`] 个——`known` 建任务那一刻就按最近活跃排（登记簿扫描
+/// 的顺序），「排前面」就是「最近用过的」。其余不列。返回（要列的， 没列出来的个数）。
+pub fn capped_projects(
+    known: &[KnownProject],
+    used: &[String],
+    cap: usize,
+) -> (Vec<KnownProject>, usize) {
+    let mut picked: Vec<KnownProject> = Vec::new();
+    let mut recent: Vec<KnownProject> = Vec::new();
+    for project in known {
+        if used
+            .iter()
+            .any(|u| normalize_path(u) == normalize_path(&project.path))
+        {
+            picked.push(project.clone());
+        } else {
+            recent.push(project.clone());
+        }
+    }
+    let omitted = recent.len().saturating_sub(cap);
+    picked.extend(recent.into_iter().take(cap));
+    (picked, omitted)
+}
+
 /// 「可用项目」清单。没限定范围时末尾说明：清单外的目录写完整路径也行，本机真实存在的目录会自动登记
 /// 成项目（v0.10.0 装包后第七轮反馈第 3 条，用户裁决：「自动登记」）。限定了范围（`locked`）的任务不登记，
-/// 也就不说这句。
-pub(super) fn projects_seg(projects: &[KnownProject], locked: bool) -> String {
-    // 空清单那一行不是成段话术，仍在这里拼（模板只管两种标题句与自动登记句）。
+/// 也就不说这句。`omitted` 是没限定范围时清单里**没有**列出来的项目数（02 第 7 节的上限），大于 0
+/// 时末尾再说一句「另有 M 个项目没有列出」。
+pub(super) fn projects_seg(projects: &[KnownProject], omitted: usize, locked: bool) -> String {
+    // 空清单那一行不是成段话术，仍在这里拼（模板只管两种标题句、自动登记句与「另有」句）。
     let lines = if projects.is_empty() {
         "（没有可用的项目）".to_string()
     } else {
@@ -160,8 +214,12 @@ pub(super) fn projects_seg(projects: &[KnownProject], locked: bool) -> String {
             ("locked", locked),
             ("unlocked", !locked),
             ("auto_register", !locked && !projects.is_empty()),
+            ("capped", !locked && omitted > 0),
         ],
-        &[("project_lines", lines.as_str())],
+        &[
+            ("project_lines", lines.as_str()),
+            ("omitted_count", &omitted.to_string()),
+        ],
     )
 }
 
@@ -248,10 +306,16 @@ pub struct ExamArgs<'a> {
     pub history: &'a [BatchRecord<'a>],
     pub projects: &'a [KnownProject],
     pub projects_locked: bool,
+    /// 没限定范围时清单里没有列出来的项目数（02 第 7 节的上限）：大于 0 时【可用项目】末尾
+    /// 说一句「另有 M 个项目没有列出」。
+    pub projects_omitted: usize,
     pub default_executor: &'a str,
     pub mode: ExecutorMode,
     pub known_agents: &'a [String],
     pub corrective: Option<&'a str>,
+    /// 【自你上次看过以后】渲染好的整段（v0.10.2 需求15 批次02，02 的 14.1）：调整方案 /
+    /// 安排下一批的考卷带；空 = 不带（首次出方案还没有「上次」）。
+    pub since_seen: &'a str,
 }
 
 /// 请分派者出考卷的提示词：按 [`ExamKind`] 选整卷模板（`task-dispatch` / `task-replan` /
@@ -260,7 +324,7 @@ pub struct ExamArgs<'a> {
 pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
     let json_only = json_only_seg();
     let goal = goal_seg(args.goal, args.acceptance);
-    let projects = projects_seg(args.projects, args.projects_locked);
+    let projects = projects_seg(args.projects, args.projects_omitted, args.projects_locked);
     let agents = agents_seg(args.default_executor, args.known_agents, args.mode);
     let split_rules = plain_seg(&internal_prompts::PROMPT_TASK_SPLIT_RULES);
     let plan_format = plain_seg(&internal_prompts::PROMPT_TASK_PLAN_FORMAT);
@@ -284,10 +348,12 @@ pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
             clips.push(("no_steps", args.current.is_empty()));
             fills.push(("instruction", instruction));
             fills.push(("current_plan", current_plan.as_str()));
+            fills.push(("since_seen", args.since_seen));
         }
         ExamKind::Batch => {
             fills.push(("instruction", instruction));
             fills.push(("history", history.as_str()));
+            fills.push(("since_seen", args.since_seen));
         }
     }
     if args.corrective.is_some() {
@@ -337,7 +403,7 @@ fn current_plan_lines(current: &[Step], mode: ExecutorMode, default_executor: &s
 /// 执行者报结果有两种方式（2026-12-10 反馈第 5 条：内置 jishu agent 用 jishu_step_result 工具，
 /// 其它智能体在回复最后一行写 STEP_RESULT 行），分派者可能是任何一家，措辞两种都认。这里只约定
 /// 答法的形状（引擎要解析），不规定它该复核哪一步。
-pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String {
+pub fn review_prompt(step: &Step, task: &Task, executor_output: &str, since_seen: &str) -> String {
     let json_only = json_only_seg();
     let goal = goal_seg(&task.goal, task.acceptance.as_deref());
     let instruction = truncate_chars(step.instruction.trim(), INSTRUCTION_CHARS);
@@ -356,6 +422,7 @@ pub fn review_prompt(step: &Step, task: &Task, executor_output: &str) -> String 
             ("step_title", step.title.as_str()),
             ("step_instruction", instruction.as_str()),
             ("executor_output", shown.as_str()),
+            ("since_seen", since_seen),
         ],
     )
 }

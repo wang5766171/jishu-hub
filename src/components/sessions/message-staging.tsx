@@ -56,6 +56,12 @@ interface MessageStagingProps {
   /** 工具插件 id→显示名映射（pill 中文名渲染，评审 P2-6——修前传空映射
    *  回退显示英文 id，与其它三个展示面不一致）。 */
   toolNames?: Record<string, string>;
+  /**
+   * v0.10.2 需求15 批次02（E48）：给了它，这些条目在等主智能体出完方案（不是等这一轮回合）——
+   * 「发送 / 引导」按钮收起（这时候引导会搅了正在出的方案），条目标上这句。那一轮结束由
+   * Route 2 自动送出；不给（undefined）照旧。
+   */
+  heldNote?: string;
 }
 
 export function MessageStaging({
@@ -67,6 +73,7 @@ export function MessageStaging({
   sendLabel,
   sendLoadingId,
   toolNames,
+  heldNote,
 }: MessageStagingProps) {
   const { t } = useTranslation();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -153,6 +160,8 @@ export function MessageStaging({
                       tool_ids 快照在引导发送时才产生（见 chat-input composeOutgoing）。 */}
                   <UserTextWithPills text={msg.content} toolIds={[]} toolNames={toolNames ?? {}} />
                 </FoldableUserContent>
+                {/* v0.10.2 需求15 批次02（E48）：等主智能体出完方案的条目——标一句，不出去由按钮出去。 */}
+                {heldNote !== undefined && <p className="text-2xs text-muted-foreground">{heldNote}</p>}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <button
@@ -173,8 +182,10 @@ export function MessageStaging({
                 </button>
                 {/* 排队的压缩条目没有「发送 / 引导」：它只按顺序轮到时执行（用户裁决 4
                     「不立即执行」）。输出过程中手动触发会中止正在跑的输出、把排在后面的
-                    消息发进正在压缩的引擎。条目仍可编辑、删除、拖动。 */}
-                {msg.kind !== "compaction" && (
+                    消息发进正在压缩的引擎。条目仍可编辑、删除、拖动。
+                    v0.10.2 需求15 批次02：等主智能体出完方案的条目同样没有——这时候引导
+                    会搅了正在出的方案，那一轮结束 Route 2 自动送出。 */}
+                {msg.kind !== "compaction" && heldNote === undefined && (
                   <button
                     type="button"
                     onClick={() => onSend(msg.id, msg.content)}

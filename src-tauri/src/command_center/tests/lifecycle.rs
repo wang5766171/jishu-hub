@@ -249,10 +249,22 @@ async fn with_automatic_retry_switched_off_running_steps_stay_interrupted() {
         .any(|e| e
             .text
             .contains("应用重启时步骤被中断，已有产出保留，可推进或重试")));
+    // 重启标下的「已打断」按「被系统中止」处理（v0.10.2 需求15 批次02）：全托管下两个步骤各请
+    // 主会话看一次（测试里它默认回「交给人」），步骤不动、还是「已打断」。
+    until(|| second.handle_sends().len() == 2).await;
+    second.settle().await;
+    for title in ["干活", "另一件"] {
+        assert_eq!(
+            second.step(&task.id, title).status,
+            StepStatus::Interrupted,
+            "{title}"
+        );
+    }
+    assert!(second.has_event("被系统中止后分派者看过，认为需要你来决定"));
 
     // 不自动续跑；人推进之后才继续。
     second.tick().await;
-    assert!(second.launcher.calls().is_empty());
+    assert!(second.executor_sends().is_empty());
     assert_eq!(
         second.step(&task.id, "干活").status,
         StepStatus::Interrupted
@@ -488,11 +500,12 @@ async fn a_step_without_a_session_restarts_from_scratch() {
 
 /// 任务停在「方案待确认」时，它名下还在执行的步骤被重启打断：照常重新排队，但这种任务要等人
 /// 确认方案（巡检不推进），时间线上不能写「已自动重新执行」；确认之后才接着跑。
+/// v0.10.2 需求15 起这个场景用人工审核的任务（调整后的方案照旧回「方案待确认」，02 第 4 节的
+/// 规则表）；全托管 / 智能审核的不再回，另有用例钉着。
 #[tokio::test]
 async fn a_running_step_of_a_task_awaiting_confirmation_is_requeued_but_waits() {
-    // 不勾「自动执行」的任务：改方案后多出没开始的步骤时要再确认一次（勾了的不再确认）。
     let first = Harness::new();
-    let task = first.create_gated(Tier::FullAuto).await;
+    let task = first.create_gated(Tier::ManualReview).await;
     first
         .dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
         .await;
@@ -569,6 +582,133 @@ async fn a_running_step_of_a_task_awaiting_confirmation_is_requeued_but_waits() 
         "{}",
         sends[0].message
     );
+}
+
+/// v0.10.2 需求15（02 第 4 节的规则表，D1）：第一次出方案看「自动执行」开关（不变）；**之后**的调整看
+/// 审批档——全托管、智能审核的任务，主智能体重出方案落地后不回「方案待确认」，接着跑，也不清
+/// 「方案确认过没有」；新步骤依赖一满足就自动开跑。方案从没被人确认过的任务（第一次的确认还欠着）
+/// 不论审批档都照旧等人确认——上面 CQ-11 那一组钉着。
+#[tokio::test]
+async fn a_replan_of_a_confirmed_full_auto_or_smart_task_lands_and_keeps_running() {
+    for tier in [Tier::FullAuto, Tier::SmartReview] {
+        // 不勾「自动执行」（第一次的确认门关着），人点了「开始执行」之后方案才跑起来。
+        let h = Harness::new();
+        let task = h.create_gated(tier).await;
+        h.dispatch_plan(
+            &task.id,
+            &plan(&[
+                ("s1", "写接口", PROJECT_A, &[]),
+                ("s2", "写测试", PROJECT_A, &["s1"]),
+            ]),
+        )
+        .await;
+        h.svc.start_task(&task.id).await.unwrap();
+        h.settle().await;
+        assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+
+        // 在跑的时候调整方案：改写还没开始的「写测试」。落地不回「方案待确认」。
+        let awaiting_before = h
+            .kinds()
+            .into_iter()
+            .filter(|k| k == "plan_awaiting_confirmation")
+            .count();
+        let replan = spawn_replan(&h, &task.id, "测试换成只写接口测试");
+        h.await_dispatcher(2).await;
+        h.dispatcher_reply(
+            2,
+            &plan(&[
+                ("s1", "写接口", PROJECT_A, &[]),
+                ("s2", "接口测试", PROJECT_A, &["s1"]),
+            ]),
+        )
+        .await;
+        let landed = replan.await.unwrap().unwrap();
+        assert_eq!(
+            landed.status,
+            TaskStatus::Active,
+            "{tier:?}：调整后的方案落地就接着跑"
+        );
+        assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+        assert!(h.task(&task.id).plan_confirmed, "{tier:?}：确认标记不清");
+        assert_eq!(
+            h.kinds()
+                .into_iter()
+                .filter(|k| k == "plan_awaiting_confirmation")
+                .count(),
+            awaiting_before,
+            "{tier:?}：落地后不再写「等人确认」（第一次方案等确认的那条还在）"
+        );
+
+        // 写接口做完，改写后的测试不用人点「开始执行」就自己开跑。
+        let key = h.step_key(&h.step(&task.id, "写接口")).await;
+        h.push(
+            &key,
+            vec![text_event("STEP_RESULT: done"), complete_event()],
+        );
+        h.tick_now().await;
+        h.dispatcher_key(3).await;
+        h.dispatcher_reply(3, r#"{"verdict": "done"}"#).await;
+        h.tick().await;
+        assert_eq!(
+            h.step(&task.id, "接口测试").status,
+            StepStatus::Running,
+            "{tier:?}：依赖一满足就自动开跑"
+        );
+    }
+}
+
+/// 同上（02 第 4 节的规则表）：人工审核的任务照旧回「方案待确认」、清掉「方案确认过没有」，
+/// 人点了「开始执行」才接着跑——哪怕它勾着「自动执行」（调整后的规则看审批档，不看这个开关）。
+#[tokio::test]
+async fn a_replan_of_a_confirmed_manual_review_task_goes_back_to_awaiting() {
+    let h = Harness::new();
+    // 勾着「自动执行」的统一执行者任务：第一次出方案直接开跑（开关只管第一次）。
+    let task = h.create(Tier::ManualReview).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+
+    let replan = spawn_replan(&h, &task.id, "测试换成只写接口测试");
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(
+        2,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "接口测试", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    let landed = replan.await.unwrap().unwrap();
+    assert_eq!(
+        landed.status,
+        TaskStatus::Confirming,
+        "人工审核：调整后的方案要再点一次「开始执行」"
+    );
+    assert!(!h.task(&task.id).plan_confirmed, "等确认：清掉确认标记");
+    assert!(h.has_kind("plan_awaiting_confirmation"));
+    assert!(h.has_event("方案已调整，其中 1 步还没开始，确认后才会开始执行"));
+    // 在跑的照常跑；人点了「开始执行」，改写后的测试接着跑。
+    assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+    h.svc.start_task(&task.id).await.unwrap();
+    h.settle().await;
+    assert_eq!(h.step(&task.id, "接口测试").status, StepStatus::Queued);
+    let key = h.step_key(&h.step(&task.id, "写接口")).await;
+    h.push(
+        &key,
+        vec![text_event("STEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_key(3).await;
+    h.dispatcher_reply(3, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "接口测试").status, StepStatus::Running);
 }
 
 #[tokio::test]
@@ -655,13 +795,16 @@ async fn start_runs_recovery_before_ticking() {
     let loop_handle = second.svc.clone().start();
     until(|| second.step(&task.id, "干活").status == StepStatus::Interrupted).await;
     assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
+    // 恢复按「被系统中止」处理（v0.10.2 需求15 批次02）：全托管下先请主会话看一次（默认回「交给人」）。
+    until(|| second.handle_sends().len() == 1).await;
+    second.settle().await;
     // 巡检循环在跑：推进这一步后，它会在下一轮被领取。
     second
         .svc
         .advance_step(&second.step(&task.id, "干活").id, "接着做")
         .await
         .unwrap();
-    assert_eq!(second.launcher.calls().len(), 1, "推进本身立刻发出");
+    assert_eq!(second.executor_sends().len(), 1, "推进本身立刻发出");
     loop_handle.abort();
 }
 
@@ -880,10 +1023,11 @@ async fn replan_keeps_running_and_completed_replaces_queued_drops_omitted() {
     let review = get("代码评审");
     assert_eq!(review.status, StepStatus::Queued);
     assert_eq!(review.depends_on, vec![by_title("写文档").id]);
-    assert_eq!(review.position, 5, "新步骤排在留下的旧步骤后面");
+    // 部署被删、评审补上空位：编号连续（v0.10.2 需求15 的重排）。
+    assert_eq!(review.position, 4);
     assert_eq!(
         h.task(&task.id).plan_summary.as_deref(),
-        Some("1. 写接口；2. 写测试；3. 写文档；5. 代码评审")
+        Some("1. 写接口；2. 写测试；3. 写文档；4. 代码评审")
     );
     assert!(h.has_event("方案已调整：新增 1 步，改写 0 步，移除 1 个尚未开始的旧步骤"));
     assert!(h.launcher.aborts().is_empty(), "留下的步骤不受影响");
@@ -904,6 +1048,84 @@ async fn replan_keeps_running_and_completed_replaces_queued_drops_omitted() {
 
 fn kinds(turns: &[DispatcherTurn]) -> Vec<&str> {
     turns.iter().map(|t| t.kind.as_str()).collect()
+}
+
+/// v0.10.2 需求15（02 第 4 条第 6 点、第 5 条）：重出方案按内容比——没改的步骤行不动（id、编号、
+/// 执行者都在），改了的原地更新（还是这一行），不再有的删掉；编号重排成连续的 1 … N，删掉一位
+/// 后面的补上空位。分步指定的任务（能点执行者）验证点过的执行者不丢。
+#[tokio::test]
+async fn replan_keeps_unchanged_rows_in_place_and_renumbers_contiguously() {
+    let h = Harness::new();
+    // 分步指定 + 不勾自动执行：方案落地停在「方案待确认」，步骤都还是排队中。
+    let mut req = request(Tier::FullAuto);
+    req.executor_mode = ExecutorMode::PerStep;
+    req.auto_run = false;
+    let task = h.create_with(req).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &[]),
+            ("s4", "部署", PROJECT_B, &["s3"]),
+        ]),
+    )
+    .await;
+    // 你给第 3 步点过执行者：重出方案不能丢。
+    let s3 = h.step(&task.id, "写文档");
+    h.svc
+        .set_step_agent(&s3.id, Some("other-agent"), None)
+        .await
+        .unwrap();
+    let before = h.steps(&task.id);
+    let old = |title: &str| before.iter().find(|s| s.title == title).cloned().unwrap();
+
+    // 新方案：s1 原样；s2 改了内容；s3 原样（新方案没写执行者，沿用点过的）；s4 不要了；s5 新增。
+    let replan = spawn_replan(&h, &task.id, "测试只改内容，部署不要，加一步评审");
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(
+        2,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "接口测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &[]),
+            ("s5", "代码评审", PROJECT_A, &["s3"]),
+        ]),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+
+    let after = h.steps(&task.id);
+    assert_eq!(after.len(), 4, "部署被删、评审新增");
+    let get = |title: &str| after.iter().find(|s| s.title == title).cloned().unwrap();
+    // 没改的行一个字段都没动：id、编号、点过的执行者、更新时刻。
+    assert_eq!(get("写接口"), old("写接口"), "s1 原样：行不动");
+    let doc = get("写文档");
+    assert_eq!(doc.id, old("写文档").id, "s3 原样：行不动");
+    assert_eq!(doc.position, 3);
+    assert_eq!(
+        doc.agent_id.as_deref(),
+        Some("other-agent"),
+        "点过的执行者不丢"
+    );
+    assert_eq!(doc.updated_at, old("写文档").updated_at, "没改的行不重写");
+    // 改了内容的：还是原来那一行（id 不变），原地更新，编号不动。
+    let test = get("接口测试");
+    assert_eq!(test.id, old("写测试").id, "被改写的步骤还是原来那一行");
+    assert_eq!(test.title, "接口测试");
+    assert_eq!(test.position, 2);
+    // 删掉 s4 之后编号连续：新增的评审补在第 4 位。
+    let review = get("代码评审");
+    assert_eq!(review.position, 4);
+    assert_eq!(
+        after.iter().map(|s| s.position).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4],
+        "编号连续 1 … N"
+    );
+    assert_eq!(
+        h.task(&task.id).plan_summary.as_deref(),
+        Some("1. 写接口；2. 接口测试；3. 写文档；4. 代码评审")
+    );
 }
 
 #[tokio::test]
@@ -947,15 +1169,13 @@ async fn replan_rewrites_queued_steps_and_skips_omitted_running_ones() {
         .iter()
         .find(|s| s.title == "接口测试")
         .expect("改写后的步骤");
-    assert_ne!(rewritten.id, old("写测试").id, "被改写的步骤换了新行");
+    // v0.10.2 需求15（02 第 4 条第 6 点）：改了的原地更新——还是原来那一行（id、编号都在），
+    // 不再删掉重插。
+    assert_eq!(rewritten.id, old("写测试").id, "被改写的步骤还是原来那一行");
     assert_eq!(rewritten.status, StepStatus::Queued);
     assert_eq!(rewritten.project_path, PROJECT_B);
     assert_eq!(rewritten.depends_on, vec![kept.id.clone()]);
-    assert_eq!(rewritten.position, 4, "新步骤排在留下的旧步骤后面");
-    assert!(
-        after.iter().all(|s| s.id != old("写测试").id),
-        "旧的未开始步骤被替换"
-    );
+    assert_eq!(rewritten.position, 2, "编号不动");
     let skipped = after
         .iter()
         .find(|s| s.id == old("写文档").id)
@@ -964,7 +1184,7 @@ async fn replan_rewrites_queued_steps_and_skips_omitted_running_ones() {
     assert_eq!(skipped.attention, Attention::None);
     assert_eq!(
         h.task(&task.id).plan_summary.as_deref(),
-        Some("1. 写接口；3. 写文档；4. 接口测试")
+        Some("1. 写接口；2. 接口测试；3. 写文档")
     );
     assert!(h.has_event("方案已调整：新增 0 步，改写 1 步，不再保留 1 步"));
     assert!(h.has_event("新方案不再包含这些步骤，已标记为跳过：3. 写文档"));
@@ -1299,4 +1519,72 @@ async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again()
         "在跑的步骤自动接着跑"
     );
     assert_eq!(second.executor_sends().len(), 1);
+}
+
+/// v0.10.2 需求15（02 第 7 节）：重出方案的输出允许没改的步骤只写 `{"id": "s1"}`——解析时按
+/// 当前方案展开再去合并，落地后和写全了没差别：没改的行一个字段都不动（id、编号、点过的
+/// 执行者都在），改了的原地更新。
+#[tokio::test]
+async fn a_replan_can_leave_unchanged_steps_as_bare_ids() {
+    let h = Harness::new();
+    let mut req = request(Tier::FullAuto);
+    req.executor_mode = ExecutorMode::PerStep;
+    req.auto_run = false;
+    let task = h.create_with(req).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &[]),
+        ]),
+    )
+    .await;
+    // 你给第 2 步点过执行者：简写展开出来还得是它。
+    let s2 = h.step(&task.id, "写测试");
+    h.svc
+        .set_step_agent(&s2.id, Some("other-agent"), None)
+        .await
+        .unwrap();
+    let before = h.steps(&task.id);
+    let old = |title: &str| before.iter().find(|s| s.title == title).cloned().unwrap();
+
+    // 新方案：s1、s2 只写 id（原样保留），s3 改内容写全。
+    let replan = spawn_replan(&h, &task.id, "文档改成部署说明");
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(
+        2,
+        &format!(
+            r#"{{"title": "登录", "steps": [
+                {{"id": "s1"}},
+                {{"id": "s2"}},
+                {{"id": "s3", "title": "部署说明", "instruction": "照说明写", "project": "{PROJECT_B}", "depends_on": []}}
+            ]}}"#
+        ),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+
+    let after = h.steps(&task.id);
+    assert_eq!(after.len(), 3);
+    let get = |title: &str| after.iter().find(|s| s.title == title).cloned().unwrap();
+    // 简写展开成的完整一步和原来的行一模一样：不被重写。
+    assert_eq!(get("写接口"), old("写接口"), "s1 原样：行不动");
+    let kept = get("写测试");
+    assert_eq!(kept.id, old("写测试").id);
+    assert_eq!(
+        kept.agent_id.as_deref(),
+        Some("other-agent"),
+        "展开带着点过的执行者"
+    );
+    assert_eq!(
+        kept.depends_on,
+        old("写测试").depends_on,
+        "展开带着原来的依赖"
+    );
+    assert_eq!(kept.updated_at, old("写测试").updated_at, "没改的行不重写");
+    // 改了的照旧原地更新。
+    let doc = get("部署说明");
+    assert_eq!(doc.id, old("写文档").id, "改写的步骤还是原来那一行");
+    assert_eq!(doc.title, "部署说明");
 }
