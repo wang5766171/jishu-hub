@@ -125,7 +125,7 @@ beforeEach(() => {
   });
 });
 
-describe("直接调整的门（纯函数，与 contract §3 同口径）", () => {
+describe("直接调整的门（纯函数，和后端 command_center_*_step 命令的守卫同一口径）", () => {
   it("任务在分派中 / 方案待确认 / 已完成 / 已取消时直接调整不可用；进行中可用", () => {
     for (const status of ["dispatching", "confirming", "done", "cancelled"] as TaskStatus[]) {
       expect(directAdjustBlocked(unifiedTask({ status }))).toBe(true);

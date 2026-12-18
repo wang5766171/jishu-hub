@@ -36,7 +36,7 @@ export function canSwitchExecutor(step: Pick<CommandCenterStep, "status">): bool
 // ── 直接调整方案（v0.10.2 需求15 批次01 第 2、4 条）──────────────────────
 //
 // 小调整不经过主智能体：追加 / 插入 / 编辑 / 挪动 / 删除。能不能用按任务状态与步骤状态两道门，
-// 和后端 `command_center_*_step` 命令的守卫同一口径（contract §3）。
+// 和后端那几个 `command_center_*_step` 命令的守卫同一口径：这边放行的步骤状态，后端不会驳。
 
 /**
  * 任务的直接调整现在能不能用：主智能体正在出方案或调整方案（分派中）时不可用——避免和落地撞车；
