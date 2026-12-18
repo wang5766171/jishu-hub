@@ -2875,7 +2875,27 @@
       "cancelled": "Cancelled",
       "startHint": "To change anything, just say so below",
       "broken": "This plan card's content couldn't be read",
-      "raw": "Show original text"
+      "raw": "Show original text",
+      "revision": {
+        "line": "Revision {{revision}} · {{time}} · {{who}}",
+        "onlyLine": "Revision {{revision}}",
+        "revisions": "Revision history",
+        "actorLead": "the lead agent",
+        "actorUser": "you",
+        "actorSystem": "the system",
+        "who": {
+          "initial": "planned by {{actor}}",
+          "leadReplan": "revised by {{actor}}",
+          "batch": "next batch by {{actor}}",
+          "append": "appended by {{actor}}",
+          "insert": "inserted by {{actor}}",
+          "edit": "edited by {{actor}}",
+          "move": "moved by {{actor}}",
+          "remove": "removed by {{actor}}",
+          "upgrade": "renumbered by {{actor}}"
+        },
+        "planEmpty": "No steps were read for this revision"
+      }
     },
     "stepExecutors": {
       "executor": "Runs with: {{agent}}",

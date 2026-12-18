@@ -14,6 +14,7 @@ import { resolve } from "node:path";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import type { TaskStatus } from "../types";
 import { LeadConversation, focusLeadComposer, lastHandInSeq, lastPlanRecordSeq } from "./lead-conversation";
+import { makeStep } from "../__fixtures__/test-data";
 import {
   getPendingLeadFirstMessage,
   resetLeadFirstMessageForTests,
@@ -44,11 +45,13 @@ const { mounts, reloads, leadSession, leadWorkspace } = vi.hoisted(() => ({
 
 vi.mock("@/pages/chat-page", () => ({
   // 会话页只留记号：这里看的是「外面挂了什么」。真会话页里没有任何「外面塞进输入框」的入口。
-  // `listLeading`（画在消息列表第一行位置的东西）照画出来：「发起任务的第一句话」先画的那一份走这条路。
+  // `listLeading`（画在消息列表第一行位置的东西）和 `listTrailing`（画在最后面的东西，v0.10.2 需求15：
+  // 末尾固定的方案卡）照画出来。
   ChatPage: (props: {
     includeLeadSessions?: boolean;
     onRegisterReload?: (reload: (sessionId: string | null) => void) => void;
     listLeading?: import("react").ReactNode;
+    listTrailing?: import("react").ReactNode;
     navigateToSession?: string | null;
     launchPending?: { title: string };
   }) => {
@@ -68,6 +71,7 @@ vi.mock("@/pages/chat-page", () => ({
       >
         {props.launchPending && <span data-session-title="">{props.launchPending.title}</span>}
         {props.listLeading}
+        {props.listTrailing}
         <textarea aria-label="message" />
       </div>
     );
@@ -86,17 +90,17 @@ vi.mock("../api", () => ({
 
 type TimelineEvent = { seq: number; kind: string; text: string; data: unknown; step_id: string | null; at: number; task_id: string };
 
-function stateOf(taskId: string, status: TaskStatus, planSeqs: number[] = [], handIns: Array<{ seq: number; kind: string }> = []): CommandCenterState {
+function stateOf(taskId: string, status: TaskStatus, planSeqs: number[] = [], handIns: Array<{ seq: number; kind: string }> = [], steps: NonNullable<CommandCenterState["detail"]>["steps"] = []): CommandCenterState {
   const events: TimelineEvent[] = planSeqs.map((seq) => ({ seq, kind: "plan_adopted", text: "", data: {}, step_id: null, at: 0, task_id: taskId }));
   // 中间夹着别的种类，确认只认方案记录
   events.splice(Math.min(1, events.length), 0, { seq: 999, kind: "step_started", text: "", data: null, step_id: null, at: 0, task_id: taskId });
   events.push(...handIns.map((event) => ({ ...event, text: "", data: null, step_id: null, at: 0, task_id: taskId })));
-  return { detail: { task: { id: taskId, status }, steps: [], events, open_requests: [], batches: [] } } as unknown as CommandCenterState;
+  return { detail: { task: { id: taskId, status }, steps, events, open_requests: [], batches: [] } } as unknown as CommandCenterState;
 }
 
-function mount(taskId: string, status: TaskStatus, focusNonce = 0, planSeqs: number[] = [], handIns: Array<{ seq: number; kind: string }> = []) {
+function mount(taskId: string, status: TaskStatus, focusNonce = 0, planSeqs: number[] = [], handIns: Array<{ seq: number; kind: string }> = [], steps: NonNullable<CommandCenterState["detail"]>["steps"] = []) {
   const view = render(
-    <CommandCenterContext.Provider value={stateOf(taskId, status, planSeqs, handIns)}>
+    <CommandCenterContext.Provider value={stateOf(taskId, status, planSeqs, handIns, steps)}>
       <LeadConversation taskId={taskId} taskTitle="T" hasPlan focusNonce={focusNonce} />
     </CommandCenterContext.Provider>,
   );
@@ -104,7 +108,7 @@ function mount(taskId: string, status: TaskStatus, focusNonce = 0, planSeqs: num
     ...view,
     rerenderWith: (next: { status: TaskStatus; planSeqs?: number[]; handIns?: Array<{ seq: number; kind: string }> }) =>
       view.rerender(
-        <CommandCenterContext.Provider value={stateOf(taskId, next.status, next.planSeqs ?? planSeqs, next.handIns ?? handIns)}>
+        <CommandCenterContext.Provider value={stateOf(taskId, next.status, next.planSeqs ?? planSeqs, next.handIns ?? handIns, steps)}>
           <LeadConversation taskId={taskId} taskTitle="T" hasPlan focusNonce={focusNonce} />
         </CommandCenterContext.Provider>,
       ),
@@ -189,6 +193,21 @@ describe("会话页签", () => {
     mount("task-1", "active");
     await waitFor(() => expect(mounts.length).toBe(1));
     expect(mounts[0].includeLeadSessions).toBe(true);
+  });
+
+  it("主会话末尾固定画当前方案卡（v0.10.2 需求15 第 7 条）：会话页收到 listTrailing，画任务当前的步骤；还没有方案时这一张不出现", async () => {
+    // 详情里有步骤：末尾那张卡画出来（经替身会话页渲染）。
+    const steps = [makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed" })];
+    const withPlan = mount("task-1", "active", 0, [], [], steps);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    const card = withPlan.container.querySelector("[data-plan-card]") as HTMLElement | null;
+    expect(card).not.toBeNull();
+    expect(card).toHaveTextContent("步骤 1 · 写接口");
+    withPlan.unmount();
+    // 还没有方案：这一张不出现（别的什么都不多画）。
+    const noPlan = mount("task-1", "pending");
+    await waitFor(() => expect(mounts.length).toBe(1));
+    expect(noPlan.container.querySelector("[data-plan-card]")).toBeNull();
   });
 
   it("时间线里多了一笔方案记录（新方案落地）→ 会话页就地重读一次（卡片自然画出，不重挂；2026-12-10 反馈第 3 条）；只换状态、多别的事件不重读", async () => {

@@ -2864,7 +2864,27 @@
       "cancelled": "已取消",
       "startHint": "想调整就直接在下面说",
       "broken": "这张方案卡片的内容读不出来",
-      "raw": "查看原文"
+      "raw": "查看原文",
+      "revision": {
+        "line": "第 {{revision}} 版 · {{time}} · {{who}}",
+        "onlyLine": "第 {{revision}} 版",
+        "revisions": "调整记录",
+        "actorLead": "主智能体",
+        "actorUser": "你",
+        "actorSystem": "系统",
+        "who": {
+          "initial": "{{actor}}出的方案",
+          "leadReplan": "{{actor}}调整的",
+          "batch": "{{actor}}安排下一批的",
+          "append": "{{actor}}追加的",
+          "insert": "{{actor}}插入的",
+          "edit": "{{actor}}改的",
+          "move": "{{actor}}挪动的",
+          "remove": "{{actor}}删除的",
+          "upgrade": "{{actor}}重排的"
+        },
+        "planEmpty": "这一版没有读到步骤"
+      }
     },
     "stepExecutors": {
       "executor": "执行：{{agent}}",

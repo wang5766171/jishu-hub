@@ -192,6 +192,7 @@ export function ChatPage({
   includeLeadSessions = false,
   onRegisterReload,
   listLeading,
+  listTrailing,
   launchPending,
 }: {
   /** 一定有当前项目才画这一页（应用层保证：落在某个项目上之前画的是加载层，拿不到默认空间时画的是错误态）。
@@ -239,6 +240,9 @@ export function ChatPage({
   /** 画在这条会话消息列表最前面的东西（v0.10.1 需求4 反馈 #4：主智能体的会话页在页面从磁盘读到
    *  「发起任务的第一句话」之前，先把这句话画在第一行消息的位置上；不给 = 什么都不画）。 */
   listLeading?: ReactNode;
+  /** 画在这条会话消息列表最后面的东西（v0.10.2 需求15：主会话末尾固定的当前方案卡）。它永远排在
+   *  列表最末——消息、直播预览、排队中的引导之后；不给 = 什么都不画。 */
+  listTrailing?: ReactNode;
   /** 发起任务以后、主智能体的会话还没建出来的那一小会儿（v0.10.1 需求4 公司体验反馈第 6 条，用户：
    *  「就应该和普通会话一样，一发送直接就进入第三张图的效果」）：这一页按会话页的样子画——标题栏
    *  写 `title`、空消息列（那句话由外面的 `listLeading` 画在第一行）、输入框在底下——不先停在发起页、
@@ -2243,6 +2247,13 @@ export function ChatPage({
                   </div>
                 );
               })()}
+                {/* 消息列最后面固定画的东西（v0.10.2 需求15 第 7 条：主会话末尾的当前方案卡）——
+                    永远排在列表最末，和消息同一条宽度规则。只在看着一条真实会话时画。 */}
+                {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER && listTrailing ? (
+                  <div className="mx-auto w-full max-w-[var(--message-content-max-width)] px-4">
+                    {listTrailing}
+                  </div>
+                ) : null}
                 </div>
                 </SessionArtifactContext.Provider>
               </div>

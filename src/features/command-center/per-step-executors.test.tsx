@@ -109,6 +109,11 @@ beforeEach(() => {
         return [];
       case "command_center_attention_count":
         return 0;
+      // v0.10.2 需求15：方案卡上多了版本行 / 调整记录（plan-revisions.tsx），卡片用例挂上时会读。
+      case "command_center_plan_revisions":
+        return [];
+      case "command_center_plan_revision_plan":
+        return [];
       default:
         return null;
     }

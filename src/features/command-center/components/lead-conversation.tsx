@@ -38,7 +38,7 @@ import {
 import type { LeadSessionInfo } from "../types";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
-import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
+import { CurrentPlanCard, LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
 import { LeadFirstMessageEcho, LeadLaunchLeading } from "./lead-first-message-echo";
 import {
   deleteCachedSessionMessages,
@@ -363,8 +363,12 @@ export function LeadConversation({
   // 会话页标题栏写任务名（这条会话的默认标题取自引擎的第一句提示词「你是任务分派者」，不好看）。
   const sessionNames = useMemo<Record<string, string>>(() => (session_id ? { [session_id]: taskTitle } : {}), [session_id, taskTitle]);
   const providerValue = scoped as ContextType<typeof AgentContext>;
-  // 方案卡片要知道自己属于哪个任务、任务现在什么状态（plan-card.tsx）。
-  const leadContext = useMemo<LeadTaskContextValue>(() => ({ taskId, taskStatus }), [taskId, taskStatus]);
+  // 方案卡片要知道自己属于哪个任务、任务现在什么状态（plan-card.tsx）。`detailReady`：任务详情取得到时
+  // 主会话末尾固定画着当前方案卡（v0.10.2 需求15 第 7 条），消息里 `jishu-plan` 代码块渲染的那张不再重复出现。
+  const detailReady = cc?.detail?.task.id === taskId;
+  const leadContext = useMemo<LeadTaskContextValue>(() => ({ taskId, taskStatus, detailReady }), [taskId, taskStatus, detailReady]);
+  // 消息列最后面固定画的当前方案卡：数据取任务当前的步骤（详情取不到它自己不画，由代码块那张兜底）。
+  const listTrailing = useMemo(() => <CurrentPlanCard taskId={taskId} />, [taskId]);
 
   // 还没有会话页可挂的几种情形（读取中 / 读不到 / 没有会话）：在这一栏正中给一句说明。
   const centered = "flex flex-1 min-h-0 items-center justify-center p-6";
@@ -445,6 +449,8 @@ export function LeadConversation({
               onSwitchProject={NO_SWITCH}
               // 先画的那份画在消息列表第一行的位置，读到的那一拍原位替换（不叠在会话头上面：那样交接时这句话会跳）。
               listLeading={echo !== null ? <LeadFirstMessageEcho text={echo} inList /> : undefined}
+              // 消息列最后面固定画的当前方案卡（v0.10.2 需求15 第 7 条）：状态是活的，任务每变它就跟着变。
+              listTrailing={listTrailing}
             />
           </div>
         </AgentContext.Provider>
