@@ -28,20 +28,27 @@ const PROJECT_A = proj("jishu-hub", "enc-a");
 const PROJECT_B = proj("other-work", "enc-b");
 
 function makeTabs(over: Partial<ProjectTabsState> = {}): ProjectTabsState {
-  return {
+  const base: ProjectTabsState = {
     pins: [],
+    topped: [],
+    tabOrder: [],
     lights: {},
     lastSession: {}, leaveSession: {},
     noteLeaveSession: () => {},
     forgetLastSession: vi.fn(),
     pinProject: vi.fn(),
     unpinProject: vi.fn(),
+    topProject: vi.fn(),
+    untopProject: vi.fn(),
     reorderPins: vi.fn(),
     suppressPinOnce: vi.fn(),
     noteLeave: vi.fn(),
     clearLight: vi.fn(),
-    ...over,
   };
+  const merged = { ...base, ...over };
+  // 没显式给渲染序时按 pins 派生（无置顶时两者一致；置顶序的专测显式传 tabOrder）
+  if (over.tabOrder === undefined) merged.tabOrder = merged.pins;
+  return merged;
 }
 
 describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
@@ -213,7 +220,7 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
     const tabs = makeTabs({ pins: ["enc-b", "enc-gone"] });
     const PROJECT_C = proj("third", "enc-c");
     render(
-      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B, PROJECT_C]} tabs={{ ...tabs, pins: ["enc-b", "enc-c"] }} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B, PROJECT_C]} tabs={{ ...tabs, pins: ["enc-b", "enc-c"], tabOrder: ["enc-b", "enc-c"] }} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
     );
     const src = screen.getByText("other-work").closest("[draggable]");
     const dst = screen.getByText("third").closest("[draggable]");
@@ -540,5 +547,87 @@ describe("默认空间的标签名", () => {
     );
     expect(screen.getByText("Default workspace")).toBeTruthy();
     expect(screen.queryByText("默认空间")).toBeNull();
+  });
+});
+
+describe("需求11：右键菜单（关闭/关闭其他/关闭右侧/置顶标签）", () => {
+  const openMenuOn = (label: string) => {
+    fireEvent.contextMenu(screen.getByText(label), { button: 2, clientX: 10, clientY: 10 });
+  };
+  const menuItem = (probe: string) =>
+    document.querySelector(`[data-tab-menu-${probe}]`) as HTMLDivElement | null;
+
+  it("右键固定标签：菜单有四项；置顶点击触发 topProject；取消置顶触发 untopProject", () => {
+    const tabs = makeTabs({ pins: ["enc-b"], tabOrder: ["enc-b"], topped: [] });
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]} tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    openMenuOn("other-work");
+    expect(menuItem("close")).not.toBeNull();
+    expect(menuItem("close-others")).not.toBeNull();
+    expect(menuItem("close-right")).not.toBeNull();
+    expect(menuItem("top")).not.toBeNull();
+    expect(menuItem("top")!.textContent).toContain("置顶标签");
+    fireEvent.click(menuItem("top")!);
+    expect(tabs.topProject).toHaveBeenCalledWith("enc-b");
+
+    // 已置顶的：菜单项变「取消置顶」
+    cleanup();
+    const tabs2 = makeTabs({ pins: ["enc-b"], tabOrder: ["enc-b"], topped: ["enc-b"] });
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]} tabs={tabs2} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    openMenuOn("other-work");
+    expect(menuItem("top")!.textContent).toContain("取消置顶");
+    fireEvent.click(menuItem("top")!);
+    expect(tabs2.untopProject).toHaveBeenCalledWith("enc-b");
+  });
+
+  it("右键当前标签：菜单也在；关闭项关不了时置灰（除它以外没有打得开的标签）", () => {
+    const tabs = makeTabs({ pins: [], tabOrder: [] });
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A]} tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    openMenuOn("jishu-hub");
+    expect(menuItem("close")).not.toBeNull();
+    expect(menuItem("close")!.getAttribute("data-disabled")).toBe("");
+    expect(menuItem("close-others")!.getAttribute("data-disabled")).toBe("");
+    expect(menuItem("close-right")!.getAttribute("data-disabled")).toBe("");
+  });
+
+  it("菜单关闭非当前标签：走 onCloseTab（不切项目）；关闭其他/右侧项可用", () => {
+    const tabs = makeTabs({ pins: ["enc-b"], tabOrder: ["enc-b"] });
+    const onCloseTab = vi.fn();
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]} tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} onCloseTab={onCloseTab} onCloseOthers={vi.fn()} onCloseRight={vi.fn()} />,
+    );
+    openMenuOn("other-work");
+    expect(menuItem("close")!.getAttribute("data-disabled")).toBeNull();
+    expect(menuItem("close-others")!.getAttribute("data-disabled")).toBeNull();
+    // 当前标签在渲染序里补尾排在它右边：关闭右侧可用（右边有当前标签）
+    expect(menuItem("close-right")!.getAttribute("data-disabled")).toBeNull();
+    fireEvent.click(menuItem("close")!);
+    expect(onCloseTab).toHaveBeenCalledWith(PROJECT_B);
+  });
+
+  it("两个标签时右键第一个：关闭右侧可用、关闭其他可用", () => {
+    const tabs = makeTabs({ pins: ["enc-b"], tabOrder: ["enc-b"] });
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]} tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} onCloseOthers={vi.fn()} onCloseRight={vi.fn()} />,
+    );
+    openMenuOn("jishu-hub");
+    // 当前标签补尾排在最后：右边没有别的标签，关闭右侧置灰；关闭其他可用
+    expect(menuItem("close-right")!.getAttribute("data-disabled")).toBe("");
+    expect(menuItem("close-others")!.getAttribute("data-disabled")).toBeNull();
+  });
+
+  it("置顶的标签排在最前（组件按 tabOrder 渲染）", () => {
+    const tabs = makeTabs({ pins: ["enc-a", "enc-b", "enc-c"], tabOrder: ["enc-c", "enc-a", "enc-b"] });
+    render(
+      <ProjectTabs projectMetas={null} currentProject={null} projects={[PROJECT_A, PROJECT_B, proj("third", "enc-c")]} tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    const strip = document.querySelector("[data-tab-strip]")!;
+    const labels = [...strip.querySelectorAll("[data-project-tab] span.flex-1")].map((el) => el.textContent);
+    expect(labels).toEqual(["third", "jishu-hub", "other-work"]);
   });
 });

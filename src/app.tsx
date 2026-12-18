@@ -17,7 +17,7 @@ import { SkipToMainLink } from "@/components/skip-to-main";
 import { WindowLifecycleGuard } from "@/features/window-lifecycle/window-lifecycle-guard";
 import { LanguageSync } from "@/features/window-lifecycle/language-sync";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
-import { useProjectTabs, tabToLandOn } from "@/components/titlebar/use-project-tabs";
+import { useProjectTabs, tabToLandOn, landingAmongSurvivors } from "@/components/titlebar/use-project-tabs";
 import logoSvg from "@/assets/logo.svg";
 import logoLightSvg from "@/assets/logo-light.svg";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -512,7 +512,9 @@ function AppContent() {
   const handleCloseCurrentTab = useCallback(() => {
     const cur = currentProject;
     if (!cur) return;
-    const landEnc = tabToLandOn(projectTabs.pins, cur.encoded_name, (encoded) => projects?.some(p => p.encoded_name === encoded) ?? false);
+    // 需求11：落点按置顶感知的渲染序找（置顶的在前，普通固定跟随，位置和标签条上看到的一致）
+    const order = projectTabs.tabOrder;
+    const landEnc = tabToLandOn(order, cur.encoded_name, (encoded) => projects?.some(p => p.encoded_name === encoded) ?? false);
     const target = landEnc ? projects?.find(p => p.encoded_name === landEnc) : undefined;
     if (!target) return; // 除当前标签以外没有打得开的标签：关闭无效
     projectTabs.suppressPinOnce(cur.encoded_name);
@@ -523,6 +525,65 @@ function AppContent() {
     const last = landEnc ? projectTabs.lastSession[landEnc] : undefined;
     handleTabSwitchToProject(target, last?.sessionId ?? null, last?.agentId ?? null);
   }, [currentProject, projects, projectTabs, handleTabSwitchToProject]);
+
+  // 需求11（2026-12-17 用户原话）右键菜单三项。关闭=当前标签走完整关闭链、
+  // 非当前等价 hover-X（取消固定，不切项目）；关闭其他保留被右键的那个；
+  // 关闭右侧关掉渲染序里它右边的全部。当前标签被关掉时落到「左边那个标签」
+  //（确认36）：在幸存标签里找左邻，无左邻取右邻，再没有取幸存的唯一一个。
+  // 关闭引发切换时：suppressPinOnce（被关项目不能被离开自动固定回来）、
+  // 预连接 clear+focus 随切换重建、写「上次打开的项目」（人自己挑了项目，守卫口径同关当前标签）。
+  const openableOrder = useCallback(() => {
+    const isOpen = (encoded: string) => projects?.some(p => p.encoded_name === encoded) ?? false;
+    return projectTabs.tabOrder.filter(isOpen);
+  }, [projects, projectTabs.tabOrder]);
+
+  const landAfterBatchClose = useCallback((curEnc: string, survivors: string[]) => {
+    const order = openableOrder();
+    const landEnc = landingAmongSurvivors(order, curEnc, survivors.filter(enc => order.includes(enc)));
+    const target = landEnc ? projects?.find(p => p.encoded_name === landEnc) : undefined;
+    if (!target) return;
+    projectTabs.suppressPinOnce(curEnc);
+    invokeCommand("plugin_preconnect_clear").catch(() => undefined);
+    const last = projectTabs.lastSession[landEnc!];
+    handleTabSwitchToProject(target, last?.sessionId ?? null, last?.agentId ?? null);
+  }, [openableOrder, projects, projectTabs, handleTabSwitchToProject]);
+
+  const handleCloseTabFromMenu = useCallback((project: Project) => {
+    const cur = currentProject;
+    if (!cur) return;
+    if (project.encoded_name === cur.encoded_name) {
+      handleCloseCurrentTab();
+      return;
+    }
+    projectTabs.unpinProject(project.encoded_name);
+  }, [currentProject, projectTabs, handleCloseCurrentTab]);
+
+  const handleCloseOthers = useCallback((project: Project) => {
+    const cur = currentProject;
+    if (!cur) return;
+    const keep = project.encoded_name;
+    const order = openableOrder();
+    for (const enc of order) {
+      if (enc !== keep) projectTabs.unpinProject(enc);
+    }
+    // 当前标签在被关的一批里：切到确认36 定的落点；保留的就是当前标签则不切
+    if (cur.encoded_name !== keep) landAfterBatchClose(cur.encoded_name, [keep]);
+  }, [currentProject, openableOrder, projectTabs, landAfterBatchClose]);
+
+  const handleCloseRight = useCallback((project: Project) => {
+    const cur = currentProject;
+    if (!cur) return;
+    const enc = project.encoded_name;
+    const order = openableOrder();
+    const at = order.indexOf(enc);
+    if (at < 0) return;
+    const closed = order.slice(at + 1);
+    for (const target of closed) projectTabs.unpinProject(target);
+    if (closed.includes(cur.encoded_name)) {
+      const survivors = order.slice(0, at + 1);
+      landAfterBatchClose(cur.encoded_name, survivors);
+    }
+  }, [currentProject, openableOrder, projectTabs, landAfterBatchClose]);
 
   // Diagnostic: surface the REAL transport dispatch path in the F12 console so
   // the actual command route (ACP vs CLI) is inspectable at runtime — this is
@@ -590,6 +651,9 @@ function AppContent() {
                   tabs={projectTabs}
                   onSwitchToProject={handleTabSwitchToProject}
                   onCloseCurrentProject={handleCloseCurrentTab}
+                  onCloseTab={handleCloseTabFromMenu}
+                  onCloseOthers={handleCloseOthers}
+                  onCloseRight={handleCloseRight}
                   inactive={currentPage !== "chat"}
                 />
                 <NewTabButton

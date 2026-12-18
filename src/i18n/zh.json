@@ -34,7 +34,7 @@
     "reload": "重新加载界面",
     "fatalWhat": "界面碰到一个没预料到的错误，整个窗口被这一页替掉了。",
     "fatalWhy": "多半是这一版的缺陷。智能体在后台照常跑，重新加载通常就能接着用。",
-    "fatalHow": "重新加载后还停在这一页的话，展开下面的技术信息，发到项目的 issue（Gitee\u00a0/\u00a0GitHub）。",
+    "fatalHow": "重新加载后还停在这一页的话，展开下面的技术信息，发到项目的 issue（Gitee / GitHub）。",
     "fatalDetails": "技术信息（排查用）",
     "how": "点「重试」通常就能恢复；还不行就「重新加载界面」。重新加载后还停在这一页，展开技术信息发到项目的 issue。"
   },
@@ -66,8 +66,11 @@
     "restore": "还原",
     "pinWindow": "置顶窗口",
     "unpinWindow": "取消置顶",
-    "devWindow": "DEV 开发模式窗口"
-
+    "devWindow": "DEV 开发模式窗口",
+    "closeOthers": "关闭其他标签",
+    "closeRight": "关闭右侧标签",
+    "topTab": "置顶标签",
+    "untopTab": "取消置顶"
   },
   "manage": {
     "back": "返回工作区",
