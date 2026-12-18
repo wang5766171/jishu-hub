@@ -30,6 +30,8 @@ mod plan;
 // v0.10.2 需求15：方案修订记录（档案库 v10 的 `plan_revisions` 表）。
 mod plan_revisions;
 mod prompts;
+// v0.10.2 需求15（02 第 2 / 4 条）：人在界面上直接调整方案（追加 / 插入 / 编辑 / 挪动 / 删除）。
+mod step_edits;
 // 读一致性：任务详情不能读到「方案落地」撕开的两半（并发复现用例）。
 mod queries;
 mod review_round;

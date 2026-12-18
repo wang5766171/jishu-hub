@@ -11,12 +11,14 @@ use serde::{Deserialize, Serialize};
 use super::model::{Step, Task};
 
 /// 修订的来路（02 第 2 节）。跨端取值（contract.md）：initial / lead_replan / batch / append /
-/// insert / edit / move / remove / upgrade；这一步先落前三种，人直接调整的几种在第三步接上。
+/// insert / edit / move / remove / upgrade；人直接调整的几种（v0.10.2 需求15 第三步）在 `step_edits.rs`。
 pub(crate) const SOURCE_INITIAL: &str = "initial";
 pub(crate) const SOURCE_LEAD_REPLAN: &str = "lead_replan";
 pub(crate) const SOURCE_BATCH: &str = "batch";
 /// 谁改的：主智能体（这三种来路都是它出的方案）。
 pub(crate) const ACTOR_LEAD: &str = "lead";
+/// 谁改的：人在界面上直接调整的（`step_edits.rs`）。
+pub(crate) const ACTOR_USER: &str = "user";
 
 /// 方案修订记录里存的一步快照（`plan_json` 的 `steps[]`）：当时这一步在方案里的样子。
 /// `command_center_plan_revision_plan` 把它原样返回给界面（camelCase，前后端约定见 contract.md）。

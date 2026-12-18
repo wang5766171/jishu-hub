@@ -844,7 +844,7 @@ pub(super) fn write_plan_rows(
     Ok(written)
 }
 
-fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
+pub(super) fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
     // `batch_no` 只在 INSERT 里写（步骤属于哪个批次一经写入不再变），所以 UPDATE 的 SQL
     // 不含它，绑定值也比 UPDATE 多一个（再加 v10 起的服务商 / 模型两列）。
     let sql = format!(

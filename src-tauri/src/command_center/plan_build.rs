@@ -119,6 +119,22 @@ pub(super) fn renumber(steps: &mut [Step]) -> Vec<(String, u32)> {
     moved
 }
 
+/// 按传入顺序把编号排成连续的 1 … N（人直接调整用，v0.10.2 需求15）：顺序就是调用方算好的
+/// 新次序，不再按批次重排——「挪到某一步后面」可以跨批次。就地改 `position`；返回编号变了的
+/// (id, 新编号)，由调用方在同一个事务里只补写 `position` 那一列。
+pub(super) fn renumber_as_listed(steps: &mut [Step]) -> Vec<(String, u32)> {
+    let old: HashMap<String, u32> = steps.iter().map(|s| (s.id.clone(), s.position)).collect();
+    let mut moved = Vec::new();
+    for (i, step) in steps.iter_mut().enumerate() {
+        let next = i as u32 + 1;
+        if old.get(&step.id).is_some_and(|p| *p != next) {
+            moved.push((step.id.clone(), next));
+        }
+        step.position = next;
+    }
+    moved
+}
+
 /// 改写方案的合并结果。
 pub(super) struct ReplanMerge {
     /// 新插入的步骤（新增）。

@@ -88,6 +88,9 @@ pub(crate) mod schema;
 mod service;
 pub(crate) mod settings;
 mod step_agent;
+// v0.10.2 需求15（02 第 2 / 4 条）：人在界面上直接调整方案（追加 / 插入 / 编辑 / 挪动 / 删除、
+// 暂缓 / 取消暂缓）。
+mod step_edits;
 // v0.10.1 需求4 L5：任务级操作与人的介入（取消、打断、推进、重试、跳过）。
 mod step_ops;
 pub mod store;

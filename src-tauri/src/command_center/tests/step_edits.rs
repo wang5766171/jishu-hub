@@ -1,0 +1,689 @@
+//! v0.10.2 需求15（02 第 2 / 4 条）：人在界面上直接调整方案——追加 / 插入 / 编辑 / 挪动 / 删除。
+//!
+//! 每个操作都是 `Store` 上一个 `BEGIN IMMEDIATE` 事务（`step_edits.rs`）：读此刻的行 → 校验
+//! （任务能调、步骤没开跑、依赖存在且不成环、项目目录存在）→ 原地写（id 不变）→ 重排编号 →
+//! 记一版方案修订（actor 记 user）→ 写时间线；服务层成功后立刻巡检一次。要不要回「方案待确认」
+//! 看审批档（02 第 4 节的规则表，见 `confirm::confirm_after_adjustment`）。
+//!
+//! 暂缓 / 取消暂缓不在这份里（不动方案，不记修订）：`step_edits.rs` 的 hold / release。
+
+use rusqlite::Connection;
+
+use super::support::*;
+use crate::command_center::model::*;
+use crate::command_center::step_edits::{MoveDirection, NewStepContent, StepEditPatch};
+
+/// 一个任务此刻的修订行：(revision, source, actor, summary)，旧前新后。
+fn revisions_of(h: &Harness, task_id: &str) -> Vec<(i64, String, String, String)> {
+    let conn = Connection::open(h.store.db_path()).unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT revision, source, actor, summary FROM plan_revisions \
+             WHERE task_id = ?1 ORDER BY revision",
+        )
+        .unwrap();
+    stmt.query_map([task_id], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    })
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
+}
+
+fn content(title: &str, project: &str) -> NewStepContent {
+    NewStepContent {
+        title: title.to_string(),
+        instruction: format!("执行：{title}"),
+        project: project.to_string(),
+        agent_id: None,
+        provider: None,
+        model: None,
+    }
+}
+
+/// 建一个勾着「自动执行」的全托管任务、出两步方案但不巡检（步骤都还排队着），任务「进行中」。
+async fn queued_task(h: &Harness) -> Task {
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    task
+}
+
+/// 追加：默认接在最后——依赖当前所有「后面没有别的步骤依赖它」的步骤；编号 N+1；
+/// 记一版修订（actor 记 user），时间线写明追加了什么；全托管的任务不回「方案待确认」。
+#[tokio::test]
+async fn appending_steps_lands_them_last_depending_on_the_leaves() {
+    let h = Harness::new();
+    let task = queued_task(&h).await;
+    let before = h.steps(&task.id);
+    let revisions_before = revisions_of(&h, &task.id).len();
+
+    let landed = h
+        .svc
+        .append_step(&task.id, &content("收尾文档", PROJECT_A), None)
+        .await
+        .unwrap();
+    assert_eq!(landed.status, StepStatus::Queued);
+    assert_eq!(landed.position, 3, "接在最后");
+    assert_eq!(
+        landed.depends_on,
+        vec![before[1].id.clone()],
+        "s1 有 s2 依赖着（不是叶子）：只依赖 s2"
+    );
+    assert_eq!(landed.batch_no, 1);
+    let after = h.steps(&task.id);
+    assert_eq!(
+        after.iter().map(|s| s.position).collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "编号连续 1 … N"
+    );
+    // 追加完服务端立刻巡检，把没有依赖的 s1 开跑了（全托管）：那是引擎的事，不是这次
+    // 调整写的；只看没动过的内容字段。s2 还在等 s1，整行原样。
+    assert_eq!(after[0].id, before[0].id);
+    assert_eq!(after[0].title, before[0].title);
+    assert_eq!(after[0].instruction, before[0].instruction);
+    assert_eq!(after[0].status, StepStatus::Running, "巡检把 s1 开跑");
+    assert_eq!(after[1], before[1], "没动的行原样");
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Active,
+        "不回「待确认」"
+    );
+
+    // 修订：多一版，actor 是 user、来源 append；时间线写明。
+    let revisions = revisions_of(&h, &task.id);
+    assert_eq!(revisions.len(), revisions_before + 1, "追加记一版修订");
+    assert_eq!(
+        revisions.last().unwrap(),
+        &(
+            revisions_before as i64 + 1,
+            "append".into(),
+            "user".into(),
+            "追加 1 步「收尾文档」".into()
+        )
+    );
+    assert!(h.has_kind("plan_revision"));
+    assert!(h.has_event("追加了步骤 3「收尾文档」"));
+
+    // 指定接在某一步后面：只依赖那一步。
+    let anchored = h
+        .svc
+        .append_step(
+            &task.id,
+            &content("代码评审", PROJECT_A),
+            Some(vec![before[0].id.clone()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anchored.position, 4);
+    assert_eq!(anchored.depends_on, vec![before[0].id.clone()]);
+    assert_eq!(revisions_of(&h, &task.id).len(), revisions_before + 2);
+}
+
+/// 追加的步骤依赖一满足就自动开跑（全托管的任务调整后不回「方案待确认」，巡检照常推进）。
+#[tokio::test]
+async fn an_appended_step_starts_once_its_dependencies_finish() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+
+    let s1 = h.step(&task.id, "写接口");
+    h.svc
+        .append_step(
+            &task.id,
+            &content("写测试", PROJECT_A),
+            Some(vec![s1.id.clone()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Queued);
+
+    let key = h.step_key(&s1).await;
+    h.push(
+        &key,
+        vec![text_event("STEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Running,
+        "依赖一满足就自动开跑，不用再点「开始执行」"
+    );
+}
+
+/// 插入：接在某一步后面、和别的步骤并行（只依赖那一步）；后面的顺延一位，编号连续。
+#[tokio::test]
+async fn inserting_a_step_puts_it_right_after_the_anchor() {
+    let h = Harness::new();
+    let task = queued_task(&h).await;
+    let s1 = h.step(&task.id, "写接口");
+
+    let landed = h
+        .svc
+        .insert_step(&task.id, &s1.id, &content("代码评审", PROJECT_B))
+        .await
+        .unwrap();
+    assert_eq!(landed.position, 2, "插在 s1 后面");
+    assert_eq!(landed.depends_on, vec![s1.id.clone()]);
+    assert_eq!(landed.project_path, PROJECT_B);
+    let after = h.steps(&task.id);
+    assert_eq!(
+        after.iter().map(|s| s.position).collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "原来的 s2 顺延一位"
+    );
+    assert_eq!(after[2].title, "写测试");
+    assert_eq!(
+        after[2].depends_on,
+        vec![s1.id.clone()],
+        "别的步骤的依赖不动"
+    );
+    assert!(h.has_event("插入了步骤 2「代码评审」（接在第 1 步后面）"));
+    assert_eq!(
+        revisions_of(&h, &task.id).last().unwrap().1,
+        "insert",
+        "修订的来源是 insert"
+    );
+    // 接在哪一步后面的那一步不在了：说人话。
+    h.svc
+        .insert_step(&task.id, "no-such-step", &content("又一个", PROJECT_A))
+        .await
+        .unwrap_err();
+}
+
+/// 编辑：原地改这一行（id、编号都不变）；没给的字段不改，给 null 的改回默认 / 清掉。
+#[tokio::test]
+async fn updating_a_step_edits_the_row_in_place() {
+    let h = Harness::new();
+    let task = queued_task(&h).await;
+    let before = h.step(&task.id, "写测试");
+    let landed = h
+        .svc
+        .update_step(
+            &before.id,
+            StepEditPatch {
+                title: Some("接口测试".into()),
+                instruction: Some("只写接口的测试".into()),
+                project: Some(PROJECT_B.into()),
+                depends_on: Some(vec![h.step(&task.id, "写接口").id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(landed.id, before.id, "原地改：id 不变");
+    assert_eq!(landed.position, before.position, "编号不动");
+    assert_eq!(landed.title, "接口测试");
+    assert_eq!(landed.instruction, "只写接口的测试");
+    assert_eq!(landed.project_path, PROJECT_B);
+    assert_eq!(landed.status, before.status);
+    assert_eq!(
+        revisions_of(&h, &task.id).last().unwrap().1,
+        "edit",
+        "修订的来源是 edit"
+    );
+    assert!(h.has_event("改了步骤 2「接口测试」"));
+    // agent 给 null = 改回任务默认执行者；provider / model 给 null = 清掉。
+    // 先在行上指一个执行者 / 模型（直接用档案库的整行写，别拿改过的旧行覆盖回去）。
+    let mut pointed = h.step(&task.id, "接口测试");
+    pointed.agent_id = Some("other-agent".into());
+    pointed.provider = Some("provider-y".into());
+    pointed.model = Some("model-y".into());
+    h.store.update_step(&pointed).unwrap();
+    let cleared = h
+        .svc
+        .update_step(
+            &before.id,
+            StepEditPatch {
+                agent_id: Some(None),
+                provider: Some(None),
+                model: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.agent_id, None, "改回默认执行者");
+    assert_eq!(cleared.provider, None, "模型清掉");
+    assert_eq!(cleared.model, None);
+    // 没给的字段（标题）保持上一次改过的样子。
+    assert_eq!(cleared.title, "接口测试");
+}
+
+/// 挪动：上移 / 下移各挪一格，to 挪到某一步后面；每次之后编号连续 1 … N。
+///
+/// 方案是链式的（每步依赖前一步）：巡检只够得着链头的写接口，别的都还在排队，
+/// 挪动守卫（没开跑的才许挪）碰不到它们。
+#[tokio::test]
+async fn moving_steps_reorders_and_renumbers() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &["s2"]),
+            ("s4", "写手册", PROJECT_B, &["s3"]),
+        ]),
+    )
+    .await;
+    let titles = |h: &Harness| {
+        h.steps(&task.id)
+            .iter()
+            .map(|s| (s.position, s.title.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        titles(&h),
+        vec![
+            (1, "写接口".into()),
+            (2, "写测试".into()),
+            (3, "写文档".into()),
+            (4, "写手册".into()),
+        ]
+    );
+
+    // 下移一格。
+    let moved = h
+        .svc
+        .move_step(&h.step(&task.id, "写测试").id, MoveDirection::Down)
+        .await
+        .unwrap();
+    assert_eq!(moved.position, 3);
+    assert_eq!(
+        titles(&h),
+        vec![
+            (1, "写接口".into()),
+            (2, "写文档".into()),
+            (3, "写测试".into()),
+            (4, "写手册".into()),
+        ],
+        "编号连续，换位的补上"
+    );
+    assert_eq!(
+        revisions_of(&h, &task.id).last().unwrap().1,
+        "move",
+        "修订的来源是 move"
+    );
+    assert!(h.has_event("把步骤 2「写测试」挪到第 3 位"));
+
+    // 上移一格（回到原位）。
+    let moved = h.svc.move_step(&moved.id, MoveDirection::Up).await.unwrap();
+    assert_eq!(moved.position, 2);
+    assert_eq!(
+        titles(&h),
+        vec![
+            (1, "写接口".into()),
+            (2, "写测试".into()),
+            (3, "写文档".into()),
+            (4, "写手册".into()),
+        ]
+    );
+
+    // 挪到某一步后面（跨过两步）。链头的写接口已经开跑，动的是还在排队的写手册。
+    let anchor = h.step(&task.id, "写接口");
+    let moved = h
+        .svc
+        .move_step(
+            &h.step(&task.id, "写手册").id,
+            MoveDirection::To(anchor.id.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved.position, 2);
+    assert_eq!(
+        titles(&h),
+        vec![
+            (1, "写接口".into()),
+            (2, "写手册".into()),
+            (3, "写测试".into()),
+            (4, "写文档".into()),
+        ]
+    );
+    // 挪动不改依赖。
+    assert_eq!(
+        moved.depends_on,
+        vec![h.step(&task.id, "写文档").id],
+        "依赖还是原来那一步"
+    );
+    assert_eq!(
+        h.step(&task.id, "写测试").depends_on,
+        vec![anchor.id.clone()],
+        "依赖还是原来那一步（按 id 记，不随编号走）"
+    );
+    assert!(h
+        .svc
+        .move_step(&moved.id, MoveDirection::To(moved.id.clone()))
+        .await
+        .unwrap_err()
+        .contains("不能挪到它自己后面"));
+}
+
+/// 删除：原来依赖它的步骤改成依赖「它自己的依赖」，时间线写明；编号连续；修订的来源是 remove。
+#[tokio::test]
+async fn removing_a_step_lifts_its_dependents_to_its_own_dependencies() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+            ("s3", "写文档", PROJECT_B, &["s2"]),
+        ]),
+    )
+    .await;
+    let s1 = h.step(&task.id, "写接口");
+    let s2 = h.step(&task.id, "写测试");
+
+    let removed = h.svc.remove_step(&s2.id).await.unwrap();
+    assert_eq!(removed.id, s2.id);
+    assert_eq!(
+        h.steps(&task.id)
+            .iter()
+            .map(|s| (s.position, s.title.clone()))
+            .collect::<Vec<_>>(),
+        vec![(1, "写接口".into()), (2, "写文档".into())],
+        "删掉一位后面的补上空位，编号连续"
+    );
+    let doc = h.step(&task.id, "写文档");
+    assert_eq!(
+        doc.depends_on,
+        vec![s1.id.clone()],
+        "下游的依赖上提到被删步骤自己的依赖"
+    );
+    assert_eq!(
+        revisions_of(&h, &task.id).last().unwrap(),
+        &(
+            2,
+            "remove".into(),
+            "user".into(),
+            "移除 1 步「写测试」".into()
+        ),
+        "修订的来源是 remove（初次出方案是第 1 版，这次是第 2 版）"
+    );
+    assert!(h.has_event("移除了步骤 2「写测试」"));
+    assert!(
+        h.has_event("原来依赖它的步骤 3「写文档」改为依赖步骤 1「写接口」"),
+        "时间线写明依赖上提"
+    );
+    // 没有人依赖它时，时间线只有前半句。
+    h.svc.remove_step(&doc.id).await.unwrap();
+    assert!(h.has_event("移除了步骤 2「写文档」"));
+}
+
+/// 直接调整的守卫：任务已完成 / 已取消 / 在「分派中」/ 在「方案待确认」/ 还没有方案时都进不去。
+#[tokio::test]
+async fn edits_are_refused_when_the_task_is_not_adjustable() {
+    // 分派中：建好之后主智能体正在出方案（那一轮挂着没人答，任务一直「分派中」）。
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Dispatching);
+    let refusal = h
+        .svc
+        .append_step(&task.id, &content("插不进", PROJECT_A), None)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("主智能体正在"), "{refusal}");
+    // 没有方案（在会话里发起、还没交方案）也进不去。
+    let mut req = request(Tier::FullAuto);
+    req.goal = "另一个目标".into();
+    let orphan = h
+        .svc
+        .start_task_from_conversation(req, "帮我做点事")
+        .await
+        .unwrap();
+    let refusal = h
+        .svc
+        .append_step(&orphan.id, &content("插不进", PROJECT_A), None)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("还没有方案"), "{refusal}");
+
+    // 方案待确认。
+    let h = Harness::new();
+    let task = h.create_gated(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    let step = h.steps(&task.id)[0].clone();
+    for refusal in [
+        h.svc
+            .append_step(&task.id, &content("插不进", PROJECT_A), None)
+            .await
+            .unwrap_err(),
+        h.svc
+            .update_step(&step.id, StepEditPatch::default())
+            .await
+            .unwrap_err(),
+        h.svc
+            .move_step(&step.id, MoveDirection::Down)
+            .await
+            .unwrap_err(),
+        h.svc.remove_step(&step.id).await.unwrap_err(),
+    ] {
+        assert!(refusal.contains("等人确认"), "{refusal}");
+    }
+
+    // 已完成：那是「安排下一批」的事。
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![text_event("STEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+    let refusal = h.svc.remove_step(&step.id).await.unwrap_err();
+    assert!(refusal.contains("任务已完成"), "{refusal}");
+
+    // 已取消：另外建一个还在「进行中」的任务取消掉（已完成的本来就取消不了）。
+    let task = queued_task(&h).await;
+    h.svc.cancel_task(&task.id).await.unwrap();
+    let refusal = h
+        .svc
+        .remove_step(&h.steps(&task.id)[0].id)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("任务已取消"), "{refusal}");
+}
+
+/// 守卫：执行中、已完成这些已经开跑 / 结束的步骤不能编辑、挪动、删除。
+#[tokio::test]
+async fn steps_that_already_started_cannot_be_edited_moved_or_removed() {
+    let h = Harness::new();
+    let (_task, step, _key) = h.start_single(Tier::FullAuto).await;
+    assert_eq!(step.status, StepStatus::Running);
+    for refusal in [
+        h.svc
+            .update_step(
+                &step.id,
+                StepEditPatch {
+                    title: Some("改名".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err(),
+        h.svc
+            .move_step(&step.id, MoveDirection::Up)
+            .await
+            .unwrap_err(),
+        h.svc.remove_step(&step.id).await.unwrap_err(),
+    ] {
+        assert!(
+            refusal.contains("已经在做") || refusal.contains("执行中"),
+            "{refusal}"
+        );
+    }
+    // 已完成的同样不行。
+    let key = h.step_key(&step).await;
+    h.push(
+        &key,
+        vec![text_event("STEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    let refusal = h
+        .svc
+        .update_step(&step.id, StepEditPatch::default())
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("已完成"), "{refusal}");
+}
+
+/// 校验不通过时什么都不落库：依赖成环、依赖的步骤不存在、项目目录不存在。
+#[tokio::test]
+async fn invalid_edits_are_refused_and_nothing_lands() {
+    let h = Harness::new();
+    let task = queued_task(&h).await;
+    let s1 = h.step(&task.id, "写接口");
+    let s2 = h.step(&task.id, "写测试");
+    let revisions_before = revisions_of(&h, &task.id).len();
+    let before = h.steps(&task.id);
+
+    // 依赖成环：s1 → s2 → s1。
+    let refusal = h
+        .svc
+        .update_step(
+            &s1.id,
+            StepEditPatch {
+                depends_on: Some(vec![s2.id.clone()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("循环"), "{refusal}");
+    // 依赖的步骤不存在。
+    let refusal = h
+        .svc
+        .update_step(
+            &s1.id,
+            StepEditPatch {
+                depends_on: Some(vec!["ghost-step".into()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("不存在"), "{refusal}");
+    // 项目目录不存在。
+    let refusal = h
+        .svc
+        .append_step(&task.id, &content("没地方做", "D:/nope/nowhere"), None)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("不是本机存在的目录"), "{refusal}");
+    // 标题 / 指令空着不行。
+    let refusal = h
+        .svc
+        .append_step(&task.id, &content("  ", PROJECT_A), None)
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("标题"), "{refusal}");
+    // 都没落库：步骤、修订都还是原来的样子。
+    assert_eq!(h.steps(&task.id), before, "什么都没写");
+    assert_eq!(revisions_of(&h, &task.id).len(), revisions_before);
+    assert!(!h.has_kind("plan_revision"));
+}
+
+/// 人工审核的任务直接调整之后照旧回「方案待确认」、清掉「方案确认过没有」；人点了
+/// 「开始执行」新步骤才开始（02 第 4 节的规则表）。
+#[tokio::test]
+async fn manual_review_edits_go_back_to_awaiting_confirmation() {
+    let h = Harness::new();
+    let mut req = request(Tier::ManualReview);
+    req.auto_run = false;
+    let task = h.create_with(req).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    h.svc.start_task(&task.id).await.unwrap();
+    h.settle().await;
+    assert_eq!(h.step(&task.id, "写接口").status, StepStatus::Running);
+
+    let s1 = h.step(&task.id, "写接口");
+    let appended = h
+        .svc
+        .append_step(
+            &task.id,
+            &content("写测试", PROJECT_A),
+            Some(vec![s1.id.clone()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(appended.status, StepStatus::Queued);
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "人工审核：回「方案待确认」"
+    );
+    assert!(!h.task(&task.id).plan_confirmed, "等确认：清掉确认标记");
+    assert!(h.has_event("方案已调整，其中 1 步还没开始，确认后才会开始执行"));
+    // 巡检不推进它。
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Queued);
+    // 人点了「开始执行」，依赖满足后照常开跑。
+    h.svc.start_task(&task.id).await.unwrap();
+    h.settle().await;
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Queued,
+        "等 s1"
+    );
+    let key = h.step_key(&s1).await;
+    h.push(
+        &key,
+        vec![text_event("STEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Running);
+}
+
+/// 分步指定的任务直接调整之后也回「方案待确认」：新步骤要人在确认时逐步选执行者（E30）。
+#[tokio::test]
+async fn per_step_tasks_confirm_again_after_a_direct_edit() {
+    let h = Harness::new();
+    let mut req = request(Tier::FullAuto);
+    req.executor_mode = ExecutorMode::PerStep;
+    req.auto_run = false;
+    let task = h.create_with(req).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    h.svc.start_task(&task.id).await.unwrap();
+    h.settle().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
+    assert!(h.task(&task.id).plan_confirmed);
+
+    h.svc
+        .append_step(&task.id, &content("写测试", PROJECT_A), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "分步指定：新步骤等人确认时逐步选执行者"
+    );
+    assert!(!h.task(&task.id).plan_confirmed);
+}

@@ -353,8 +353,8 @@ pub struct PlannedStep {
 /// 校验一整份方案。任何一步不合格都整份退回，错误消息说明是哪一步、为什么。
 ///
 /// 校验项：至少一步；id 唯一（缺 id 时按顺序补 `s<n>`）；标题与指令非空；
-/// `project` 必须是清单里的路径；`depends_on` 只能引用方案内的 id、不能依赖
-/// 自己、不能成环。`agent` 不在可用清单里不算错，回落为默认执行智能体。
+/// `project` 必须是清单里的路径；`depends_on` 过 [`checked_deps`]（依赖存在、不依赖
+/// 自己、不成环；重复的去掉）。`agent` 不在可用清单里不算错，回落为默认执行智能体。
 pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<PlannedStep>, String> {
     if doc.steps.is_empty() {
         return Err("方案里没有任何步骤".to_string());
@@ -376,8 +376,15 @@ pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<Planned
         .map(|a| a.trim().to_string())
         .filter(|a| !a.is_empty())
         .collect();
+    let edges: Vec<(String, Vec<String>)> = doc
+        .steps
+        .iter()
+        .zip(&ids)
+        .map(|(step, id)| (id.clone(), step.depends_on.clone()))
+        .collect();
+    let deps = checked_deps(&edges)?;
     let mut out = Vec::with_capacity(doc.steps.len());
-    for (step, id) in doc.steps.iter().zip(&ids) {
+    for ((step, id), deps) in doc.steps.iter().zip(&ids).zip(deps) {
         let title = step.title.trim();
         if title.is_empty() {
             return Err(format!("步骤「{id}」缺少标题"));
@@ -396,19 +403,6 @@ pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<Planned
                 let name = step.project.trim();
                 super::prompts::reason_project_not_listed(id, name, ctx.projects_locked)
             })?;
-        let mut deps = Vec::new();
-        for dep in &step.depends_on {
-            let dep = dep.trim();
-            if !ids.iter().any(|i| i == dep) {
-                return Err(format!("步骤「{id}」依赖的步骤「{dep}」不存在"));
-            }
-            if dep == id {
-                return Err(format!("步骤「{id}」依赖了它自己"));
-            }
-            if !deps.iter().any(|d| d == dep) {
-                deps.push(dep.to_string());
-            }
-        }
         let agent_id = step
             .agent
             .as_deref()
@@ -425,43 +419,68 @@ pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<Planned
             redo: step.redo,
         });
     }
-    if let Some(cycle) = find_cycle(&out) {
+    Ok(out)
+}
+
+/// 依赖那一套的校验与整理（v0.10.2 需求15 抽出来共用，02 第 3 节：直接调整和整份方案同一套规则）：
+/// `edges` 是每一步的 (id, 依赖)。依赖必须指向 `edges` 里存在的另一条 id、不能依赖自己、不能成环；
+/// 重复的去掉。返回按输入顺序整理好的依赖；出错点名是哪一步、为什么。
+pub fn checked_deps(edges: &[(String, Vec<String>)]) -> Result<Vec<Vec<String>>, String> {
+    let known = |id: &str| edges.iter().any(|(known, _)| known == id);
+    let mut out = Vec::with_capacity(edges.len());
+    for (id, deps) in edges {
+        let mut cleaned: Vec<String> = Vec::with_capacity(deps.len());
+        for dep in deps {
+            let dep = dep.trim();
+            if !known(dep) {
+                return Err(format!("步骤「{id}」依赖的步骤「{dep}」不存在"));
+            }
+            if dep == id {
+                return Err(format!("步骤「{id}」依赖了它自己"));
+            }
+            if !cleaned.iter().any(|d| d == dep) {
+                cleaned.push(dep.to_string());
+            }
+        }
+        out.push(cleaned);
+    }
+    if let Some(cycle) = find_cycle(edges) {
         return Err(format!("步骤依赖形成了循环：{}", cycle.join(" → ")));
     }
     Ok(out)
 }
 
 /// 找依赖环；没有返回 `None`。返回的是环上的步骤 id。
-fn find_cycle(steps: &[PlannedStep]) -> Option<Vec<String>> {
-    let index: std::collections::HashMap<&str, usize> = steps
+fn find_cycle(edges: &[(String, Vec<String>)]) -> Option<Vec<String>> {
+    let index: std::collections::HashMap<&str, usize> = edges
         .iter()
         .enumerate()
-        .map(|(i, s)| (s.id.as_str(), i))
+        .map(|(i, (id, _))| (id.as_str(), i))
         .collect();
     // 0 = 未访问，1 = 在当前路径上，2 = 已确认无环
-    let mut state = vec![0u8; steps.len()];
+    let mut state = vec![0u8; edges.len()];
     fn visit(
         i: usize,
-        steps: &[PlannedStep],
+        edges: &[(String, Vec<String>)],
         index: &std::collections::HashMap<&str, usize>,
         state: &mut [u8],
         path: &mut Vec<String>,
     ) -> Option<Vec<String>> {
         match state[i] {
             1 => {
-                let start = path.iter().position(|p| p == &steps[i].id).unwrap_or(0);
+                let start = path.iter().position(|p| p == &edges[i].0).unwrap_or(0);
                 let mut cycle = path[start..].to_vec();
-                cycle.push(steps[i].id.clone());
+                cycle.push(edges[i].0.clone());
                 return Some(cycle);
             }
             2 => return None,
             _ => {}
         }
         state[i] = 1;
-        path.push(steps[i].id.clone());
-        for dep in &steps[i].depends_on {
+        path.push(edges[i].0.clone());
+        for dep in &edges[i].1 {
             if let Some(&j) = index.get(dep.as_str()) {
-                if let Some(cycle) = visit(j, steps, index, state, path) {
+                if let Some(cycle) = visit(j, edges, index, state, path) {
                     return Some(cycle);
                 }
             }
@@ -470,9 +489,9 @@ fn find_cycle(steps: &[PlannedStep]) -> Option<Vec<String>> {
         state[i] = 2;
         None
     }
-    for i in 0..steps.len() {
+    for i in 0..edges.len() {
         let mut path = Vec::new();
-        if let Some(cycle) = visit(i, steps, &index, &mut state, &mut path) {
+        if let Some(cycle) = visit(i, edges, &index, &mut state, &mut path) {
             return Some(cycle);
         }
     }
