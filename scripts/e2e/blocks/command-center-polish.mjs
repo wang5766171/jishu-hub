@@ -783,7 +783,7 @@ export const commandCenterPolishModelCases = [
       }
       await ctx.shot(`CQ5-执行中-${nonce()}`);
 
-      // 在「…」里改一步还没开始的执行者。v0.10.2 需求15 起「换执行者」并进了「编辑」：
+      // 在「…」里改一步还没开始的执行者。「换执行者」并进了「编辑」：
       // 「…」→ 编辑（data-step-more-item="edit"）→ 卡片底部出编辑表单（data-step-editor="edit"，
       // 带步骤号）→ 表单里「执行者」下拉（data-picker="step-editor-agent"）选别家 → 保存
       // （data-step-editor-submit）。直接调整会记一版方案（时间线上 plan_revision 那一笔）。
