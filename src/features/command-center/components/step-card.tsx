@@ -7,6 +7,9 @@
  * v0.10.2 需求15 第 4、5 条：「…」对排队中 / 就绪 / 已暂缓的步骤都有（统一执行者的任务也能改内容、
  * 顺序、删除），里面是编辑 / 上移 / 下移 / 在后面插入 / 删除 / 暂缓（或取消暂缓）；编辑和插入的表单
  * （`step-editor`）画在卡片底部。原来那项「换执行者」并进了「编辑」。
+ *
+ * v0.10.2 需求15 批次02：停下等人的步骤带着「停下的说明」（`stop_note`）——状态下面一行「为什么停 /
+ * 建议」，另有可展开的「这一步的动态」（`step-stop.tsx`，处理面板里的步骤卡共用）。
  */
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,10 +21,11 @@ import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
 import { useModelLabel } from "../use-model-label";
 import { useNow } from "../use-now";
-import type { CommandCenterStep, CommandCenterTask } from "../types";
+import type { CommandCenterStep, CommandCenterTask, TaskEvent } from "../types";
 import { RecentProgress } from "./recent-progress";
 import { StepAdjustMenu } from "./step-adjust";
 import { StepEditor } from "./step-editor";
+import { StepActivityDetails, StepStopNote } from "./step-stop";
 import { AttentionBadge, StepStatusBadge } from "./status-badge";
 import { StepActions, type OpenSessionFn } from "./step-actions";
 // v0.10.1 需求6：换过执行者的步骤有执行历史（第几次、谁做的、查看会话）。
@@ -44,6 +48,8 @@ export interface StepCardProps {
   locked?: boolean;
   /** 卡片右上角的执行者选择（分步指定的任务、方案待确认时由方案确认面板给；不给就没有）。 */
   executorPicker?: ReactNode;
+  /** 任务的全部时间线（v0.10.2 需求15 批次02）：给了才有「这一步的动态」那一块（按步骤过滤）。 */
+  events?: readonly TaskEvent[];
 }
 
 /** 「…」里开了哪一张小表单（编辑这一步 / 在它后面插入一步）；null = 没开。 */
@@ -57,6 +63,7 @@ export function StepCard({
   onOpenSession,
   locked = false,
   executorPicker,
+  events,
 }: StepCardProps) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
@@ -96,7 +103,9 @@ export function StepCard({
   const showExecutor = perStep || showModel;
   // 直接调整的「…」：排队中 / 就绪 / 已暂缓的步骤才有；方案待确认时卡片只读（执行者由面板给的下拉负责）。
   const adjustable = !locked && task !== null && canAdjustStep(step);
-  const note = step.error ?? step.result_summary;
+  // 停下的说明（v0.10.2 需求15 批次02）：有它时优先——那一行已经写明为什么停，原来的错误 / 摘要不再重复出。
+  const stopNote = step.stop_note;
+  const note = stopNote === null ? (step.error ?? step.result_summary) : null;
   const stuck = step.attention === "stuck";
   const stuckMinutes = stuck ? minutesSince(lastProgressOf(step), now) : null;
   const hasSideControls = executorPicker !== undefined || adjustable;
@@ -155,6 +164,8 @@ export function StepCard({
           {stuckMinutes !== null && t("commandCenter.step.stuckMinutes", { minutes: stuckMinutes })}
         </p>
       )}
+      {stopNote !== null && <StepStopNote note={stopNote} />}
+      {events !== undefined && <StepActivityDetails events={events} stepId={step.id} />}
       {/* 复核摘要最多两行（D27 甲）：摘要里常带着一长串项目路径，三步的任务因为
           它要滚屏。出错的说明照旧三行。全文在 title 里，悬浮看。 */}
       {note !== null && (

@@ -405,6 +405,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                         executorAgentId={task.executor_agent_id}
                         task={task}
                         allSteps={steps}
+                        events={events}
                         latest={group.no === latestShownBatchNo}
                         onOpenSession={onOpenSession}
                         open={!closedNos.has(group.no)}
