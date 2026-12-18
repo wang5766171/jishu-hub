@@ -14,6 +14,9 @@
  *   分步指定的任务要先为每一步选执行者，「直接开始执行」对它不成立——勾选框禁用、按没勾下发（和表单同一条规矩）；
  * - 项目范围：空 = 不限项目，否则是人选的那几个。
  *
+ * 这几项和看板的新建任务表单共用一份草稿（v0.10.2 需求2 第 2 件）：人动过的审批档 / 直接执行 / 执行者方式
+ * 挂上时从草稿带出、改动写回；项目范围没有「动过」标记，两边始终同一份清单。建成功照旧清草稿。
+ *
  * 候选还没到齐时 `ready` 为假——这时外面不让发（免得带着空值建任务）。智能体没有可选模型时模型两项为空，
  * 和表单一样下发 null（用智能体自己的默认模型），不影响发送。
  */
@@ -25,6 +28,7 @@ import {
 import { usePluginConfig } from "@/features/session-kernel/plugins/config-plane";
 import { isUsableAgent, pickDefaultAgent } from "./labels";
 import { readLastSelection, writeLastSelection } from "./last-selection";
+import { readCreateTaskDraft, writeCreateTaskDraft, type CreateTaskDraft } from "./create-task-draft";
 import type { CreateTaskInput, ExecutorMode, Tier } from "./types";
 import { useAgentModels } from "./use-agent-models";
 import { useCommandCenter } from "./use-command-center";
@@ -77,18 +81,72 @@ export function useTaskStartPicks(): {
   }, [usableAgents, last]);
   const dispatcherModels = useAgentModels(dispatcherAgentId, last?.dispatcher.modelValue ?? "");
   const executorModels = useAgentModels(executorAgentId, last?.executor.modelValue ?? "");
-  // 审批档：人没动之前跟着设置走（null = 还没动），动过以人为准。
-  const [tierPicked, setTier] = useState<Tier | null>(null);
+  // 看板表单的草稿（v0.10.2 需求2 第 2 件）：发起页和看板的新建任务表单是同一件「新建任务」的两个门，
+  // 默认值和记忆用同一套——表单把人动过的审批档 / 直接执行 / 执行者方式记在草稿里（没动过的是空值），
+  // 项目范围没有「动过」标记、两边始终同一份清单。发起页挂上时从草稿带出，人改了就写回去；
+  // 草稿里表单打的字（目标、验收标准）、展开状态和分派者 / 执行者 / 模型不碰，原样留着。
+  const [saved] = useState(() => readCreateTaskDraft());
+  // 审批档：人没动之前跟着设置走（null = 还没动，草稿里动过就带出来），动过以人为准。
+  const [tierPicked, setTierState] = useState<Tier | null>(saved?.tier ?? null);
   const tier = tierPicked ?? defaultTierOf(commandCenterConfig.defaultTier as string);
   // 执行者方式：人没动之前是「统一执行者」，动过以人为准。
-  const [executorModePicked, setExecutorMode] = useState<ExecutorMode | null>(null);
+  const [executorModePicked, setExecutorModeState] = useState<ExecutorMode | null>(saved?.executorMode ?? null);
   const executorMode: ExecutorMode = executorModePicked ?? "unified";
   const perStep = executorMode === "per_step";
   // 「方案出来后直接开始执行」：人没动之前跟着设置走；分步指定的任务要先为每一步选执行者，这一项对它不成立——
   // 禁用、按没勾下发；切回统一执行者时恢复人原来勾的样子（和新建任务表单同一条规矩）。
-  const [autoRunPicked, setAutoRun] = useState<boolean | null>(null);
+  const [autoRunPicked, setAutoRunState] = useState<boolean | null>(saved?.autoRun ?? null);
   const autoRun = !perStep && (autoRunPicked ?? commandCenterConfig.autoRunDefault === true);
-  const [scope, setScope] = useState<string[]>([]);
+  // 项目范围：没有「动过」标记，初值一律从草稿带、改动时整份写回。
+  const [scope, setScopeState] = useState<string[]>(saved?.scope ?? []);
+  // 写回草稿：只动发起页管的四项，其余字段（表单打的字等）以草稿里的现值为准。草稿还不存在时
+  // 补一份空草稿打底（目标 / 验收标准空、分派者 / 执行者 / 模型没记——按表单自己的默认规则带）。
+  const persistPicks = useCallback((patch: Partial<CreateTaskDraft>) => {
+    const current = readCreateTaskDraft();
+    writeCreateTaskDraft({
+      goal: "",
+      acceptance: "",
+      scope: [],
+      scopeExpanded: false,
+      tier: null,
+      dispatcherAgentId: null,
+      executorAgentId: null,
+      autoRun: null,
+      executorMode: null,
+      dispatcherModelValue: "",
+      executorModelValue: "",
+      ...(current ?? null),
+      ...patch,
+    });
+  }, []);
+  const setTier = useCallback(
+    (value: Tier) => {
+      setTierState(value);
+      persistPicks({ tier: value });
+    },
+    [persistPicks],
+  );
+  const setScope = useCallback(
+    (paths: string[]) => {
+      setScopeState(paths);
+      persistPicks({ scope: paths });
+    },
+    [persistPicks],
+  );
+  const setExecutorMode = useCallback(
+    (mode: ExecutorMode) => {
+      setExecutorModeState(mode);
+      persistPicks({ executorMode: mode });
+    },
+    [persistPicks],
+  );
+  const setAutoRun = useCallback(
+    (on: boolean) => {
+      setAutoRunState(on);
+      persistPicks({ autoRun: on });
+    },
+    [persistPicks],
+  );
 
   // 候选到齐就能发：模型那两项空着不算没到齐——智能体没有可选模型（或读不到候选）时值为空，照表单的规矩
   // 下发 null（用智能体自己的默认模型）。以前把「值为空」当成「没到齐」，这种智能体当默认值时发送钮永远是灰的。

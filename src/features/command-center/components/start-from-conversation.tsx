@@ -194,7 +194,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 /**
  * 「执行设置」胶囊（审批方式右边，v0.10.1 需求4 批次08）：执行者方式、执行者、「方案出来后直接开始执行」都收在这里。
- * 按钮上的字带出人改过的项（「执行设置 · 分步」「执行设置 · 直接执行」），一样没动过就写「执行设置」。
+ * 按钮恒显示「执行设置」，不带任何后缀或记号（v0.10.2 需求2 第 1 件，用户 2026-12-16 晚定：「执行设置不要有其他字，
+ * 恒显示执行设置」；需求1 第 3 条的例外——勾上带记号、关掉不带——跟着一起消失）。想看选了什么，点开弹层。
  * 长相和左边那枚审批方式胶囊是同一组类名；里面的控件沿用看板的新建任务表单。
  */
 export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
@@ -203,10 +204,7 @@ export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
   const agentLabelOf = useAgentLabel();
   const [open, setOpen] = useState(false);
   const perStep = picks.executorMode === "per_step";
-  const base = t("commandCenter.start.executionSettings");
-  const changed = [perStep && t("commandCenter.start.summaryPerStep"), picks.autoRunPicked === true && t("commandCenter.start.summaryAutoRun")]
-    .filter((item): item is string => Boolean(item));
-  const label = changed.length > 0 ? `${base} · ${changed.join(" · ")}` : base;
+  const label = t("commandCenter.start.executionSettings");
   const agentName = (id: string) => agentLabelOf(id) ?? t("commandCenter.unknown.agent");
   const agentOptionLabel = (agent: CommandCenterAgent) =>
     isUsableAgent(agent)
@@ -233,7 +231,6 @@ export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
             "flex items-center gap-1.5 rounded-md border border-l3 bg-background/80 px-2 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
             COMPOSER_CHIP_HEIGHT_CLASS,
             COMPOSER_CHIP_ICON_ONLY_CLASS,
-            changed.length > 0 && "text-foreground",
           )}
         >
           <Settings2 className="h-3.5 w-3.5 shrink-0 text-[var(--icon-config)]" />
