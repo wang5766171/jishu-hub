@@ -200,6 +200,66 @@ async fn start_task_stores_the_task_settings_into_the_current_revision() {
     assert_eq!(task_revision(&h, &task.id), 1, "存设置不算新的一版");
 }
 
+/// 读接口（`command_center_plan_revisions` / `command_center_plan_revision_plan` 背后的
+/// 服务方法）：摘要旧前新后、某一版的完整方案和当时落地的步骤对得上；没有的版本和任务报人话。
+#[tokio::test]
+async fn the_revision_read_api_lists_summaries_and_returns_a_whole_plan() {
+    let h = Harness::new();
+    let task = h.create_gated(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "写测试", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    let summaries = h.svc.plan_revisions(&task.id).unwrap();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].revision, 1);
+    assert_eq!(summaries[0].source, "initial");
+    assert_eq!(summaries[0].actor, "lead");
+    assert_eq!(summaries[0].reason, None);
+    assert_eq!(summaries[0].summary, "初次出方案，共 2 步");
+    // 摘要是 camelCase（前后端约定 contract.md）。
+    let wire = serde_json::to_value(&summaries).unwrap();
+    assert_eq!(
+        wire[0].get("createdAt").and_then(|v| v.as_i64()),
+        Some(summaries[0].created_at)
+    );
+    assert!(wire[0].get("created_at").is_none(), "不走 snake_case");
+
+    // 某一版的完整方案 = 当时落地的步骤（id、编号、依赖都是真实值）。
+    let snapshot = h.svc.plan_revision_plan(&task.id, 1).unwrap();
+    let landed = h.steps(&task.id);
+    assert_eq!(snapshot.len(), 2);
+    assert_eq!(snapshot[0].id, landed[0].id);
+    assert_eq!(snapshot[0].position, 1);
+    assert_eq!(snapshot[1].depends_on, vec![landed[0].id.clone()]);
+    assert_eq!(snapshot[1].agent_id, None);
+    assert_eq!(snapshot[1].provider, None);
+    let plan_wire = serde_json::to_value(&snapshot).unwrap();
+    assert!(plan_wire[1].get("dependsOn").is_some(), "camelCase");
+    // 可选字段（contract.md 的 agentId? / provider? / model?）：没有就不出现在线上。
+    assert!(plan_wire[1].get("agentId").is_none());
+    assert!(plan_wire[1].get("provider").is_none());
+    assert!(plan_wire[1].get("model").is_none());
+
+    // 没有的版本 / 还没有方案 / 任务不在了：一句给人看的原因。
+    assert!(h
+        .svc
+        .plan_revision_plan(&task.id, 2)
+        .unwrap_err()
+        .contains("没有第 2 版方案"));
+    assert!(h
+        .svc
+        .plan_revision_plan(&task.id, 0)
+        .unwrap_err()
+        .contains("还没有方案"));
+    assert!(h.svc.plan_revisions("no-such-task").is_err());
+    assert!(h.svc.plan_revision_plan("no-such-task", 1).is_err());
+}
+
 /// 删任务时连 `plan_revisions`、`step_stops` 一起删（`admin.rs` 的表清单）。
 #[tokio::test]
 async fn deleting_a_task_removes_plan_revisions_and_step_stops() {

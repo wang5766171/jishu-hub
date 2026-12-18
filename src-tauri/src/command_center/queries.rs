@@ -5,6 +5,7 @@
 
 use super::launcher::Role;
 use super::model::*;
+use super::plan_revisions::{PlanRevisionSummary, PlanSnapshotStep};
 use super::service::CommandCenterService;
 
 impl CommandCenterService {
@@ -71,6 +72,28 @@ impl CommandCenterService {
     pub fn dispatcher_transcript(&self, id: &str) -> Result<Vec<DispatcherTurn>, String> {
         self.store.get_task(id)?;
         self.store.list_dispatcher_turns(id)
+    }
+
+    /// 一个任务的历次方案修订（摘要，旧前新后；v0.10.2 需求15，02 第 7 条）。任务不在了报
+    /// 「没有找到这个任务」。
+    pub fn plan_revisions(&self, task_id: &str) -> Result<Vec<PlanRevisionSummary>, String> {
+        self.store.get_task(task_id)?;
+        self.store.list_plan_revisions(task_id)
+    }
+
+    /// 某一版的完整方案（只读）。任务不在了、还没有方案（第 0 版）、或没有这一版 → 一句给人看的原因。
+    pub fn plan_revision_plan(
+        &self,
+        task_id: &str,
+        revision: u32,
+    ) -> Result<Vec<PlanSnapshotStep>, String> {
+        self.store.get_task(task_id)?;
+        if revision == 0 {
+            return Err("这个任务还没有方案".to_string());
+        }
+        self.store
+            .plan_revision_plan(task_id, revision)?
+            .ok_or_else(|| format!("这个任务没有第 {revision} 版方案"))
     }
 
     /// 「需要你处理」的条数。不算归档了的（v0.10.1 需求11，D35 甲）：归档的任务不催人，这个数

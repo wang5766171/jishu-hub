@@ -788,16 +788,17 @@
   },
   "migrations": {
     "command_center/schema.rs": {
-      "version": 9,
-      "steps": 9
+      "version": 10,
+      "steps": 10
     },
     "session_handoff/store.rs": {
       "version": 1,
       "steps": 1
     },
     "migrations": {
-      "entries": 3,
+      "entries": 4,
       "ids": [
+        "v0.10.1-equipment-downloads",
         "v0.10.1-project-profiles",
         "v0.9.8-equipment-db",
         "v0.9.8-extensions-db"

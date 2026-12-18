@@ -149,3 +149,55 @@ pub(crate) fn insert_plan_revision(
     .map_err(super::store::db_err)?;
     Ok(next.max(1) as u32)
 }
+
+/// `plan_json` 的整体形状：`{"steps": […]}`。
+#[derive(serde::Deserialize)]
+struct SnapshotDoc {
+    #[serde(default)]
+    steps: Vec<PlanSnapshotStep>,
+}
+
+impl super::store::Store {
+    /// 一个任务的历次方案修订（摘要），旧前新后。
+    pub fn list_plan_revisions(&self, task_id: &str) -> Result<Vec<PlanRevisionSummary>, String> {
+        let conn = self.connect()?;
+        super::store::query_all(
+            &conn,
+            "SELECT revision, created_at, source, actor, reason, summary FROM plan_revisions \
+             WHERE task_id = ?1 ORDER BY revision",
+            rusqlite::params![task_id],
+            |row| {
+                Ok(PlanRevisionSummary {
+                    revision: row.get::<_, i64>(0)?.max(0) as u32,
+                    created_at: row.get(1)?,
+                    source: row.get(2)?,
+                    actor: row.get(3)?,
+                    reason: row.get(4)?,
+                    summary: row.get(5)?,
+                })
+            },
+        )
+    }
+
+    /// 某一版的完整方案；这个任务没有这一版 → `None`。
+    pub fn plan_revision_plan(
+        &self,
+        task_id: &str,
+        revision: u32,
+    ) -> Result<Option<Vec<PlanSnapshotStep>>, String> {
+        let conn = self.connect()?;
+        let found: Option<String> = super::store::query_one(
+            &conn,
+            "SELECT plan_json FROM plan_revisions WHERE task_id = ?1 AND revision = ?2",
+            rusqlite::params![task_id, i64::from(revision)],
+            |row| row.get(0),
+        )?;
+        found
+            .map(|json| {
+                serde_json::from_str::<SnapshotDoc>(&json)
+                    .map(|doc| doc.steps)
+                    .map_err(|e| format!("方案修订记录里有一版方案读不出来：{e}"))
+            })
+            .transpose()
+    }
+}

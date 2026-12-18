@@ -10,8 +10,8 @@ use tauri::AppHandle;
 use super::candidates::{candidates, UNUSABLE_NOT_INSTALLED};
 use super::{blocking, service, CommandCenterState};
 use crate::command_center::{
-    AnswerValue, CreateTaskRequest, ExecutorMode, KnownProject, Task, TaskDetail, TaskListItem,
-    Tier,
+    AnswerValue, CreateTaskRequest, ExecutorMode, KnownProject, PlanRevisionSummary,
+    PlanSnapshotStep, Task, TaskDetail, TaskListItem, Tier,
 };
 
 /// 用户在处理面板里对「执行者询问」的答复（命令入参形状，见前端 `AnswerValue`）。
@@ -338,6 +338,29 @@ pub(crate) async fn command_center_attention_count(
 ) -> Result<usize, String> {
     let service = service(&cc)?;
     blocking(move || service.attention_count()).await
+}
+
+/// 一个任务的历次方案修订（摘要，旧前新后；v0.10.2 需求15，02 第 7 条）：卡片上的
+/// 「调整记录」折叠区用。任务不在了报一句给人看的原因。
+#[tauri::command]
+pub(crate) async fn command_center_plan_revisions(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+) -> Result<Vec<PlanRevisionSummary>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.plan_revisions(&task_id)).await
+}
+
+/// 某一版的完整方案（只读）：`PlanSnapshotStep[]`（camelCase，前后端约定见 contract.md）。
+/// 没有这一版（或还没有方案）报一句给人看的原因。
+#[tauri::command]
+pub(crate) async fn command_center_plan_revision_plan(
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+    revision: u32,
+) -> Result<Vec<PlanSnapshotStep>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.plan_revision_plan(&task_id, revision)).await
 }
 
 #[cfg(test)]
