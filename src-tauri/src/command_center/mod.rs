@@ -23,6 +23,7 @@
 //! | `risk` | 执行者请求的风险分级（全托管下高风险操作转人工） |
 //! | `confirm` | 方案确认门（方案先确认再执行） |
 //! | `plan_build` | 方案落地的纯计算：方案变步骤行、改写方案怎么并、作废请求 |
+//! | `plan_revisions` | 方案修订记录（v0.10.2 需求15）：每改一次方案记一行、点开始执行存设置快照、历次方案的读取 |
 //! | `batches` | 任务批次（任务批次）：批次的数据类型、任务状态取哪些步骤来推、批次行读写、安排下一批的事务 |
 //! | `batch` | 安排下一批在服务侧的流程：请分派者出方案、方案落地、走不通时收场 |
 //! | `batch_prompts` | 批次之间共享上下文的两段提示词：给分派者的「前面的批次」、给执行者的「前情」 |
@@ -69,6 +70,8 @@ pub mod launcher;
 mod lifecycle;
 pub mod model;
 mod plan_build;
+// v0.10.2 需求15：方案修订记录（档案库 v10 的 `plan_revisions` 表）。
+mod plan_revisions;
 mod plan_turn;
 // 「引擎请模型做事」话术的统一渲染（模板 + 裁剪片段 + 占位符只在这一处实现）；
 // `session_handoff::prompt` 的裁剪片段也是同一份 `clip_section`，从这边引用。
@@ -97,6 +100,7 @@ mod tests;
 pub use artifacts::StepToolCalls;
 pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
 pub use model::*;
+pub use plan_revisions::{PlanRevisionSummary, PlanSnapshotStep};
 pub use service::{CommandCenterService, EngineTurnView, LeadTurnStarted};
 pub use store::Store;
 

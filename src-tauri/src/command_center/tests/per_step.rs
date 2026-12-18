@@ -2012,7 +2012,14 @@ fn upgrading_the_archive_from_v6_keeps_tasks_and_reads_old_ones_as_unified() {
             "ALTER TABLE tasks DROP COLUMN plan_confirmed;
              DROP TABLE session_marks;
              ALTER TABLE tasks DROP COLUMN archived;
-             ALTER TABLE tasks DROP COLUMN executor_mode; PRAGMA user_version = 6;",
+             ALTER TABLE tasks DROP COLUMN executor_mode;
+DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
+             PRAGMA user_version = 6;",
         )
         .unwrap();
 

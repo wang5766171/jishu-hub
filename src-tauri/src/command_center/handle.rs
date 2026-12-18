@@ -829,6 +829,7 @@ mod tests {
             plan_summary: None,
             auto_run: true,
             plan_confirmed: true,
+            plan_revision: 0,
             created_at: 0,
             updated_at: 0,
             finished_at: None,

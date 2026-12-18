@@ -45,12 +45,12 @@ pub(super) const TASK_COLS: &str = "id, title, goal, acceptance, project_scope, 
      dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
      executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
      known_projects, known_agents, auto_run, \
-     executor_provider, executor_model, executor_mode, plan_confirmed";
+     executor_provider, executor_model, executor_mode, plan_confirmed, plan_revision";
 pub(super) const STEP_COLS: &str =
     "id, task_id, position, title, instruction, project_path, depends_on, \
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
      suspected_stuck, stuck_since, lease_token, lease_at, last_progress_at, started_at, \
-     finished_at, created_at, updated_at, batch_no";
+     finished_at, created_at, updated_at, provider, model, batch_no";
 pub(super) const REQUEST_COLS: &str =
     "id, task_id, step_id, session_key, kind, request_key, payload, \
      state, tier, dispatcher_summary, dispatcher_suggestion, final_answer, created_at, \
@@ -64,7 +64,8 @@ const UPDATE_STEP_SQL: &str = "UPDATE steps SET task_id = ?2, position = ?3, tit
      attempt = ?10, rework_rounds = ?11, session_id = ?12, result_summary = ?13, \
      error = ?14, attention = ?15, suspected_stuck = ?16, stuck_since = ?17, \
      lease_token = ?18, lease_at = ?19, last_progress_at = ?20, started_at = ?21, \
-     finished_at = ?22, created_at = ?23, updated_at = ?24 WHERE id = ?1";
+     finished_at = ?22, created_at = ?23, updated_at = ?24, provider = ?25, model = ?26 \
+     WHERE id = ?1";
 
 pub(super) const OPEN_REQUEST_STATES: &str = "('held', 'auto', 'decided', 'escalated', 'answered')";
 
@@ -775,6 +776,7 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         executor_mode: ExecutorMode::parse_or_default(&row.get::<_, String>(21)?),
         // 怪值（既不是 0 也不是 1）按「没确认」读：多按住一步最多是等人点一下，放跑一步是没确认就开干。
         plan_confirmed: row.get::<_, i64>(22)? == 1,
+        plan_revision: row.get::<_, i64>(23)?.max(0) as u32,
     })
 }
 
@@ -826,10 +828,10 @@ pub(super) fn write_plan_rows(
 
 fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
     // `batch_no` 只在 INSERT 里写（步骤属于哪个批次一经写入不再变），所以 UPDATE 的 SQL
-    // 不含它，绑定值也比 UPDATE 多一个。
+    // 不含它，绑定值也比 UPDATE 多一个（再加 v10 起的服务商 / 模型两列）。
     let sql = format!(
         "INSERT INTO steps ({STEP_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
-         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
     );
     let mut owned = step_params(step);
     owned.push(Box::new(i64::from(step.batch_no)));
@@ -853,7 +855,7 @@ pub(super) fn update_step_row(
             )
             .map_err(db_err)?,
         Some(lease) => {
-            let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?25");
+            let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?27");
             let values: Vec<&dyn rusqlite::ToSql> = bindings(&owned)
                 .chain(std::iter::once(&lease as &dyn rusqlite::ToSql))
                 .collect();
@@ -896,6 +898,8 @@ fn step_params(step: &Step) -> Vec<Box<dyn rusqlite::ToSql>> {
         Box::new(step.finished_at),
         Box::new(step.created_at),
         Box::new(step.updated_at),
+        Box::new(step.provider.clone()),
+        Box::new(step.model.clone()),
     ]
 }
 
@@ -936,7 +940,9 @@ pub(super) fn row_step(row: &Row<'_>) -> rusqlite::Result<Step> {
         recent_progress: Vec::new(),
         // 这一步实际用的模型是查询时算出来的，档案里没有这一列。
         executor_model: None,
-        batch_no: row.get::<_, i64>(24)?.max(1) as u32,
+        provider: row.get(24)?,
+        model: row.get(25)?,
+        batch_no: row.get::<_, i64>(26)?.max(1) as u32,
     })
 }
 

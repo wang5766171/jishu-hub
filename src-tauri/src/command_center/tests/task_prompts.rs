@@ -662,6 +662,7 @@ fn sample_task(tier: Tier) -> Task {
         plan_summary: None,
         auto_run: false,
         plan_confirmed: true,
+        plan_revision: 0,
         created_at: 1,
         updated_at: 1,
         finished_at: None,

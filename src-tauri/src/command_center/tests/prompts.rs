@@ -324,6 +324,7 @@ fn sample_task(tier: Tier) -> Task {
         plan_summary: None,
         auto_run: false,
         plan_confirmed: true,
+        plan_revision: 0,
         created_at: 1,
         updated_at: 1,
         finished_at: None,
@@ -617,7 +618,10 @@ fn the_tool_variant_reports_by_tool_and_the_text_variant_keeps_the_marker() {
     // 2026-12-14 公司体验反馈第 3 条：收尾只讲两条路——默认调工具；工具报错重试一次，仍不成就写 STEP_RESULT 行。
     // 不写「不要在回复里写 STEP_RESULT 行」这类本来没提的事，也不写「老办法」这种开发过程的说法。
     assert!(tool.contains("工具报错时重试一次"), "{tool}");
-    assert!(!tool.contains("老办法") && !tool.contains("不要在回复里写"), "{tool}");
+    assert!(
+        !tool.contains("老办法") && !tool.contains("不要在回复里写"),
+        "{tool}"
+    );
     assert!(tool.contains("重试一次"));
     assert!(tool.contains("STEP_RESULT: done"), "兜底写法还留着");
     assert!(!tool.contains("回复的最后一行必须是下面两行之一"));

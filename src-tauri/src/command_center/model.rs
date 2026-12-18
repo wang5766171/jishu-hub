@@ -115,6 +115,7 @@ impl TaskStatus {
 
 /// 步骤状态。终态：Completed / Failed / Interrupted / Blocked / Skipped /
 /// Cancelled（其中 Failed / Interrupted / Blocked 可由人「重试」「推进」重新激活）。
+/// Paused（v0.10.2 需求15 批次02「已暂缓」）不是终态：取消暂缓后回到排队中。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepStatus {
@@ -132,11 +133,14 @@ pub enum StepStatus {
     Blocked,
     Skipped,
     Cancelled,
+    /// 已暂缓（v0.10.2 需求15 批次02）：轮到它也不开跑，依赖它的步骤照常等。
+    /// 这一步（批次01 的地基）只加枚举与中文名；巡检、批次完成怎么对待它在批次02 落地。
+    Paused,
 }
 
 impl StepStatus {
     /// (落库名, 取值, 中文名)
-    const FORMS: [(&'static str, StepStatus, &'static str); 9] = [
+    const FORMS: [(&'static str, StepStatus, &'static str); 10] = [
         ("queued", StepStatus::Queued, "排队中"),
         ("ready", StepStatus::Ready, "就绪"),
         ("running", StepStatus::Running, "执行中"),
@@ -146,6 +150,7 @@ impl StepStatus {
         ("blocked", StepStatus::Blocked, "受阻"),
         ("skipped", StepStatus::Skipped, "已跳过"),
         ("cancelled", StepStatus::Cancelled, "已取消"),
+        ("paused", StepStatus::Paused, "已暂缓"),
     ];
 
     /// 不会再自行变化的状态（除非人介入）。
@@ -271,6 +276,11 @@ pub struct Task {
     /// 没有方案的任务这一列没有意义。只给引擎自己看，不发给界面。
     #[serde(skip)]
     pub plan_confirmed: bool,
+    /// 当前是第几版方案（v0.10.2 需求15，02 第 7 条）；还没有方案时 0。和「方案确认过没有」一样
+    /// 只由定向写点改（方案落地时随修订行一起写，`plan_revisions.rs`），整行覆盖
+    /// （`update_task_row`）不碰它——这里的值可能比档案里的旧。
+    #[serde(default)]
+    pub plan_revision: u32,
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,
@@ -367,6 +377,13 @@ pub struct Step {
     /// 锁定的模型优先（人在这个会话里手动切过就是它），否则是任务上定格的；都没有 → 空。
     #[serde(default)]
     pub executor_model: Option<ModelRef>,
+    /// 这一步指定的服务商 / 模型（v0.10.2 需求15 第 8 条，档案库 v10 起落库）：空 = 照任务规则。
+    /// 与 `executor_model`（查询时算出来的「实际用的」）不是一回事。这一步只加列的读写，
+    /// 换执行者的命令带上这两个参数在第四步做。
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 fn default_batch_no() -> u32 {
@@ -414,6 +431,8 @@ impl Step {
             recent_progress: Vec::new(),
             batch_no: default_batch_no(),
             executor_model: None,
+            provider: None,
+            model: None,
         }
     }
 

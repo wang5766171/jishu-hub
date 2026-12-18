@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-use super::support::{now, sample_request, sample_step, sample_task, temp_db};
+use super::support::{now, sample_request, sample_step, sample_task, temp_db, PROJECT_A};
 use crate::command_center::model::*;
 use crate::command_center::schema::SCHEMA_VERSION;
 use crate::command_center::store::Store;
@@ -25,6 +25,9 @@ fn open_creates_schema_and_stamps_version() {
         "batches",
         "lead_sessions",
         "session_marks",
+        // v0.10.2 需求15：方案修订记录、停下的说明。
+        "plan_revisions",
+        "step_stops",
     ] {
         let n: i64 = conn
             .query_row(
@@ -128,6 +131,12 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
              ALTER TABLE tasks DROP COLUMN executor_mode;
              DROP TABLE session_marks;
              ALTER TABLE tasks DROP COLUMN archived;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 2;",
         )
         .unwrap();
@@ -781,6 +790,12 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -929,6 +944,12 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
             "ALTER TABLE tasks DROP COLUMN plan_confirmed;
              DROP TABLE session_marks;
              ALTER TABLE tasks DROP COLUMN archived;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 7;",
         )
         .unwrap();
@@ -966,6 +987,217 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
     drop(upgraded);
     let again = Store::open(&path).unwrap();
     assert!(!again.get_task("t-waiting").unwrap().plan_confirmed);
+}
+
+/// 档案库 v9 → v10（v0.10.2 需求15 任务指挥台逻辑优化，02 第 2、18 节）：加方案修订表（`plan_revisions`）、
+/// 停下的说明表（`step_stops`）、任务上的「当前修订号」与「主会话上次看过」、步骤的「服务商 / 模型」两列；
+/// 把时间线上已有的 `plan_adopted`（`data` 里是完整方案快照）按先后回填成修订行（第 1 版起，
+/// `source` 按原记录推断，`actor` 记主智能体）；同一个迁移里把每个任务的步骤按现有先后（批次、原位置）
+/// 重排成连续的 1 … N，重排前的完整编号存进第 1 版的快照。已有的任务、步骤、事件不变。
+#[test]
+fn upgrading_the_archive_from_v9_backfills_plan_revisions_and_renumbers_steps() {
+    let (store, path, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    // 三个步骤、两个批次、位置有跳号：1、3、7。
+    let mut s1 = sample_step("t1-s1", "t1", StepStatus::Completed);
+    s1.position = 1;
+    let mut s3 = sample_step("t1-s3", "t1", StepStatus::Queued);
+    s3.position = 3;
+    let mut b2 = sample_step("t1-b2-s1", "t1", StepStatus::Queued);
+    b2.position = 7;
+    b2.batch_no = 2;
+    for step in [&s1, &s3, &b2] {
+        store.insert_step(step).unwrap();
+    }
+    // 时间线上三条 plan_adopted（record 的形状见 `dispatch.rs` 的 run_dispatch / talk.rs 的 plan_record_event）：
+    // 初次（两步）、主智能体调整（一步）、安排第 2 批（一步）。
+    let adopted = |data: serde_json::Value| {
+        store
+            .add_event(&NewEvent::new(
+                "t1",
+                None,
+                "plan_adopted",
+                String::new(),
+                Some(data),
+                now(),
+            ))
+            .unwrap()
+            .expect("写进去了");
+    };
+    let step_json = |id: &str, title: &str| {
+        serde_json::json!({
+            "id": id, "title": title, "instruction": "做", "project": PROJECT_A,
+            "depends_on": [], "agent": null, "redo": false,
+        })
+    };
+    adopted(serde_json::json!({
+        "plan": {"title": "登录", "steps": [step_json("s1", "一步"), step_json("s3", "三步")]},
+        "batch_no": 1, "reason": null, "adjusted": false,
+    }));
+    adopted(serde_json::json!({
+        "plan": {"title": "登录", "steps": [step_json("s1", "一步")]},
+        "batch_no": 1, "reason": "只留一步", "adjusted": true,
+    }));
+    adopted(serde_json::json!({
+        "plan": {"title": "登录", "steps": [step_json("s1", "新一批")]},
+        "batch_no": 2, "reason": "再来一轮", "adjusted": false,
+    }));
+
+    // 退回 v9 的样子：v10 加的两张表、四个列去掉，版本号改回 9。
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
+             PRAGMA user_version = 9;",
+        )
+        .unwrap();
+
+    let upgraded = Store::open(&path).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    // 步骤按现有先后（批次、原位置）重排成连续号；其余列不动。
+    let positions: Vec<(String, i64)> = conn
+        .prepare("SELECT id, position FROM steps WHERE task_id = 't1' ORDER BY position")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        positions,
+        vec![
+            ("t1-s1".to_string(), 1),
+            ("t1-s3".to_string(), 2),
+            ("t1-b2-s1".to_string(), 3),
+        ],
+        "批次、原位置排序后连续 1 … N"
+    );
+    assert_eq!(
+        upgraded.get_step("t1-s1").unwrap().status,
+        StepStatus::Completed,
+        "状态等其余列不变"
+    );
+    // 任务上的当前修订号指向回填出的最新一版。
+    let task_revision: i64 = conn
+        .query_row("SELECT plan_revision FROM tasks WHERE id = 't1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(task_revision, 3);
+    // 回填的修订行：第 1 版起、来源按原记录推断、actor 记主智能体。
+    let rows: Vec<(i64, String, String, Option<String>, String)> = conn
+        .prepare(
+            "SELECT revision, source, actor, reason, summary FROM plan_revisions \
+             WHERE task_id = 't1' ORDER BY revision",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (1, "initial".into(), "lead".into(), None, "共 2 步".into()),
+            (
+                2,
+                "lead_replan".into(),
+                "lead".into(),
+                Some("只留一步".into()),
+                "共 1 步".into()
+            ),
+            (
+                3,
+                "batch".into(),
+                "lead".into(),
+                Some("再来一轮".into()),
+                "共 1 步".into()
+            ),
+        ]
+    );
+    // 第 1 版的快照：步骤 id、camelCase 字段；位置是重排前的完整编号（1、3）。
+    let first_plan: String = conn
+        .query_row(
+            "SELECT plan_json FROM plan_revisions WHERE task_id = 't1' AND revision = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&first_plan).unwrap();
+    let steps = parsed.get("steps").unwrap().as_array().unwrap();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].get("id").unwrap(), "s1");
+    assert_eq!(steps[0].get("position").unwrap(), 1);
+    assert_eq!(steps[1].get("id").unwrap(), "s3");
+    assert_eq!(steps[1].get("position").unwrap(), 3, "重排前的编号");
+    assert_eq!(steps[0].get("dependsOn").unwrap(), &serde_json::json!([]));
+    assert_eq!(steps[0].get("agentId").unwrap(), &serde_json::Value::Null);
+    // 第 2 版起按方案自身的次序编号（当时的方案顺序）。
+    let second_plan: String = conn
+        .query_row(
+            "SELECT plan_json FROM plan_revisions WHERE task_id = 't1' AND revision = 2",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let second: serde_json::Value = serde_json::from_str(&second_plan).unwrap();
+    assert_eq!(
+        second["steps"][0]["position"], 1,
+        "后续版本按方案次序 1 … N"
+    );
+    // 已有的任务、事件不变。
+    assert_eq!(upgraded.get_task("t1").unwrap().title, "任务 t1");
+    assert_eq!(
+        upgraded.list_events("t1", None).unwrap().len(),
+        3,
+        "时间线原样保留"
+    );
+    // 再开一次无事发生（回填不重复）。
+    drop(conn);
+    drop(upgraded);
+    let again = Store::open(&path).unwrap();
+    let n: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM plan_revisions WHERE task_id = 't1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 3);
+    assert_eq!(again.get_step("t1-b2-s1").unwrap().position, 3);
+}
+
+/// 高一级的库被旧程序拒绝打开（迁移保护，照 `newer_schema_is_rejected_without_touching_data` 的写法）。
+#[test]
+fn a_schema_one_version_ahead_is_rejected() {
+    let (_store, path, _dir) = temp_db();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(&format!("PRAGMA user_version = {};", SCHEMA_VERSION + 1))
+        .unwrap();
+    let err = Store::open(&path).unwrap_err();
+    assert!(err.contains("高于当前程序支持的版本"), "{err}");
+    let version: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION + 1, "版本号没动");
 }
 
 /// 删除任务：附属数据一并删，别的任务不动（S7）。是不是该删由服务层判断。
@@ -1117,7 +1349,14 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
                  ALTER TABLE tasks DROP COLUMN executor_mode;
                  DROP TABLE session_marks;
                  ALTER TABLE tasks DROP COLUMN archived;
-                 DROP TABLE lead_sessions; PRAGMA user_version = 5;",
+                 DROP TABLE lead_sessions;
+                 DROP TABLE plan_revisions;
+                 DROP TABLE step_stops;
+                 ALTER TABLE tasks DROP COLUMN plan_revision;
+                 ALTER TABLE tasks DROP COLUMN lead_seen_at;
+                 ALTER TABLE steps DROP COLUMN provider;
+                 ALTER TABLE steps DROP COLUMN model;
+                 PRAGMA user_version = 5;",
             )
             .unwrap();
     }

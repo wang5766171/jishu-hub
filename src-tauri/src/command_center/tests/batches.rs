@@ -131,11 +131,17 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 9, "当前程序支持的是 v9");
+    assert_eq!(SCHEMA_VERSION, 10, "当前程序支持的是 v10");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -1094,6 +1100,12 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -1145,6 +1157,12 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
              ALTER TABLE tasks DROP COLUMN executor_model;
              ALTER TABLE tasks DROP COLUMN executor_provider;
              ALTER TABLE tasks DROP COLUMN executor_mode;
+             DROP TABLE plan_revisions;
+             DROP TABLE step_stops;
+             ALTER TABLE tasks DROP COLUMN plan_revision;
+             ALTER TABLE tasks DROP COLUMN lead_seen_at;
+             ALTER TABLE steps DROP COLUMN provider;
+             ALTER TABLE steps DROP COLUMN model;
              PRAGMA user_version = 4;",
         )
         .unwrap();
