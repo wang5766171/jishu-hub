@@ -630,7 +630,9 @@ export const conversationCases = [
       await page.locator('[data-page="command-center"] [data-workspace-entry="sessions"]').first().click();
       await page.waitForFunction(() => !document.querySelector('[data-page="command-center"]'), null, { timeout: 15000 });
       await app.sleep(800);
-      await rows.first().click();
+      // 回来点的是自己那个会话的行（按会话号找，不点第一行）：清单按最近活跃排序，
+      // 别的会话（比如同项目里另一个正在干活的对话）随时会插到最前面。
+      await app.sidebar().locator(`button[data-session-id="${mine}"]`).first().click();
       await app.sleep(3000);
       if (mine) await expect.poll(async () => (await app.sessionHeader())?.id, { timeout: 10000 }).toBe(mine);
       const back = {
