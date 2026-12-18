@@ -75,6 +75,12 @@ function stateOf(overrides: Partial<CommandCenterState> = {}): CommandCenterStat
     detailError: null,
     setStepAgent: vi.fn(async () => {}),
     retryPlan: vi.fn(async () => {}),
+    // v0.10.2 需求15：直接调整的动作（步骤卡「…」与编辑表单用；各用例按需覆盖断言）。
+    updateStep: vi.fn(async () => {}),
+    moveStep: vi.fn(async () => {}),
+    removeStep: vi.fn(async () => {}),
+    holdStep: vi.fn(async () => {}),
+    releaseStep: vi.fn(async () => {}),
     ...overrides,
   } as unknown as CommandCenterState;
 }
@@ -235,55 +241,61 @@ describe("步骤卡：统一执行者的任务不多显示，分步指定的任�
     expect(invokeMock.mock.calls.filter((call) => call[0] === "get_active").map((call) => call[1]?.agentId)).toEqual(["claude_code"]);
   });
 
-  it("「…」里换执行者：选了就把下拉画出来，选中别家 = 改这一步的执行者；选「默认」= 改回默认", () => {
-    const setStepAgent = vi.fn(async () => {});
+  it("「…」里的「编辑」打开表单：换执行者在这里换（保存时把执行者随内容交给 updateStep）；选「默认」= 改回默认", () => {
+    const updateStep = vi.fn(async () => {});
     const task = perStepTask({ status: "active" });
+    const steps = [step({ id: "s-1" }), step({ id: "s-2", position: 2, agent_id: "claude_code" })];
     const { container } = render(
-      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
+      <CommandCenterContext.Provider value={stateOf({ updateStep })}>
         <ul>
-          <StepCard step={step({ id: "s-1" })} executorAgentId="jishu-self" task={task} />
-          <StepCard step={step({ id: "s-2", position: 2, agent_id: "claude_code" })} executorAgentId="jishu-self" task={task} />
+          {steps.map((item) => (
+            <StepCard key={item.id} step={item} steps={steps} executorAgentId="jishu-self" task={task} />
+          ))}
         </ul>
       </CommandCenterContext.Provider>,
     );
     fireEvent.click(container.querySelector('[data-step-id="s-1"] [data-step-more]') as HTMLElement);
-    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
-    const picker = container.querySelector('[data-step-id="s-1"] [data-picker="step-agent"]') as HTMLElement;
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    const editor = container.querySelector('[data-step-id="s-1"] [data-step-editor="edit"]') as HTMLElement;
+    const picker = editor.querySelector('[data-picker="step-editor-agent"]') as HTMLElement;
     expect(picker).toHaveAttribute("data-value", "");
-    expect(picker).toHaveAccessibleName("执行智能体");
     // 候选：默认 + 全部智能体（不能用的禁用并写原因）。
     fireEvent.click(picker);
     expect(screen.getByRole("option", { name: "默认（Jishu Agent）" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Codex（未安装）" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(option("claude_code") as HTMLElement);
-    expect(setStepAgent).toHaveBeenCalledTimes(1);
-    expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code");
+    expect(picker).toHaveAttribute("data-value", "claude_code");
+    fireEvent.click(editor.querySelector('[data-step-editor-submit]') as HTMLElement);
+    expect(updateStep).toHaveBeenCalledTimes(1);
+    expect(updateStep).toHaveBeenCalledWith("s-1", expect.objectContaining({ agentId: "claude_code" }));
 
-    // 已经换过的那一步：打开它的下拉，选中的就是那一家；选「默认」改回去。
+    // 已经换过的那一步：表单里选中的就是那一家；选「默认」改回去。
     fireEvent.click(container.querySelector('[data-step-id="s-2"] [data-step-more]') as HTMLElement);
-    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
-    const switched = container.querySelector('[data-step-id="s-2"] [data-picker="step-agent"]') as HTMLElement;
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    const switchedEditor = container.querySelector('[data-step-id="s-2"] [data-step-editor="edit"]') as HTMLElement;
+    const switched = switchedEditor.querySelector('[data-picker="step-editor-agent"]') as HTMLElement;
     expect(switched).toHaveAttribute("data-value", "claude_code");
     fireEvent.click(switched);
     fireEvent.click(option("") as HTMLElement);
-    expect(setStepAgent).toHaveBeenLastCalledWith("s-2", null);
+    fireEvent.click(switchedEditor.querySelector('[data-step-editor-submit]') as HTMLElement);
+    expect(updateStep).toHaveBeenLastCalledWith("s-2", expect.objectContaining({ agentId: null }));
   });
 
-  it("换不了的时候后端拒绝：原因写在卡片里", async () => {
-    const setStepAgent = vi.fn(async () => {
-      throw new Error("只有还没开始的步骤可以换执行者（步骤 2「写验证码组件」现在是「执行中」）");
+  it("改不了的时候后端拒绝：原因写在表单里", async () => {
+    const updateStep = vi.fn(async () => {
+      throw new Error("只有还没开始的步骤可以改（步骤 2「写验证码组件」现在是「执行中」）");
     });
     const task = perStepTask({ status: "active" });
+    const one = step({ id: "s-1", position: 2 });
     const { container } = render(
-      <CommandCenterContext.Provider value={stateOf({ setStepAgent })}>
-        <StepCard step={step({ id: "s-1", position: 2 })} executorAgentId="jishu-self" task={task} />
+      <CommandCenterContext.Provider value={stateOf({ updateStep })}>
+        <StepCard step={one} steps={[one]} executorAgentId="jishu-self" task={task} />
       </CommandCenterContext.Provider>,
     );
     fireEvent.click(container.querySelector("[data-step-more]") as HTMLElement);
-    fireEvent.click(screen.getByRole("menuitem", { name: "换执行者" }));
-    fireEvent.click(container.querySelector('[data-picker="step-agent"]') as HTMLElement);
-    fireEvent.click(option("claude_code") as HTMLElement);
-    expect(await screen.findByRole("alert")).toHaveTextContent("只有还没开始的步骤可以换执行者");
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    fireEvent.click(container.querySelector('[data-step-editor-submit]') as HTMLElement);
+    expect(await screen.findByRole("alert")).toHaveTextContent("只有还没开始的步骤可以改");
   });
 
   it("方案待确认的卡片只读：没有「…」（换执行者由方案确认面板给的下拉负责）", () => {

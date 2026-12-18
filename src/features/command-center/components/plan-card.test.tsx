@@ -325,6 +325,14 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
     });
     const state = {
       startTask: vi.fn(async () => {}),
+      // v0.10.2 需求15：卡片上的「…」和追加表单要的几样（编辑表单的项目清单、直接调整的动作）。
+      projects: [],
+      projectLabel: () => null,
+      updateStep: vi.fn(async () => {}),
+      moveStep: vi.fn(async () => {}),
+      removeStep: vi.fn(async () => {}),
+      holdStep: vi.fn(async () => {}),
+      releaseStep: vi.fn(async () => {}),
       agents: [],
       detail:
         steps !== null
@@ -404,6 +412,26 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
     // 详情取不到（任务已删、或不在指挥台里）：照旧按代码块画。
     const shown = mount(card(), { detailReady: false });
     expect(shown.container.querySelector("[data-plan-card]")).not.toBeNull();
+  });
+
+  it("卡片上的直接调整（v0.10.2 需求15 第 2、4 条）：可调步骤的格子右上角有「…」，编辑表单画在那一格下面；卡片底部有「＋ 追加步骤」", () => {
+    const steps = [
+      makeStep({ id: "task-1-q", position: 1, title: "排队中的一步", status: "queued", session_id: null }),
+      makeStep({ id: "task-1-r", position: 2, title: "正在跑的一步", status: "running", session_id: "sess-r" }),
+    ];
+    mountCurrent({ steps });
+    const section = screen.getByRole("region", { name: "调整后的方案" });
+    // 排队中的一步有「…」（画在格子右上角）；执行中的一步没有。
+    expect(section.querySelector('[data-step-adjust="task-1-q"] [data-step-more]')).not.toBeNull();
+    expect(section.querySelector('[data-step-adjust="task-1-r"] [data-step-more]')).toBeNull();
+    // 「…」里点编辑：表单出现在那一格的下面（占一整行）。
+    fireEvent.click(section.querySelector('[data-step-adjust="task-1-q"] [data-step-more]') as HTMLElement);
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    const editor = section.querySelector('[data-step-editor="edit"]');
+    expect(editor).not.toBeNull();
+    expect(editor?.textContent).toContain("接在哪一步后面");
+    // 卡片底部：「＋ 追加步骤」。
+    expect(screen.getByRole("button", { name: "＋ 追加步骤" })).toBeInTheDocument();
   });
 });
 

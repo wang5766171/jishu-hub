@@ -1,20 +1,17 @@
 /**
  * 步骤的执行者（v0.10.1 需求4「按步骤指定执行智能体」）：卡上那一行「执行：X」，和换执行者的下拉。
  *
- * 只有分步指定的任务用得到（统一执行者的任务各处不多显示执行者，决策清单 E27）。三处入口共用这一份
- * （决策清单 D2：改的是同一份数据）——看板的方案确认面板、看板任务详情里还没开始的步骤、会话里的
- * 方案卡片。下拉里第一项是「默认（任务的默认执行者）」，其后是全部智能体：能用的可选，不能用的照常
- * 列出、写明原因并禁用（和新建任务表单同一个规矩）。
+ * 只有分步指定的任务用得到（统一执行者的任务各处不多显示执行者，决策清单 E27）。方案确认面板与会话里
+ * 的方案卡片（待确认时）共用这一份（决策清单 D2：改的是同一份数据）。看板步骤卡的「…」里换执行者
+ * 并进了「编辑」（v0.10.2 需求15 第 4 条），那里走 `step-editor`。下拉里第一项是「默认（任务的默认
+ * 执行者）」，其后是全部智能体：能用的可选，不能用的照常列出、写明原因并禁用（和新建任务表单同一个规矩）。
  *
  * 下拉走 `picker-menu.tsx`（按钮 + 浮层，Esc 可关、按钮带名）；测试与场景包认触发件上的
  * `data-picker` / `data-value`、候选项上的 `role="option"` / `data-option`。
  */
-import { useMemo, useState } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentLogo } from "@/agents/AgentLogo";
-import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAgentLabel } from "../use-agent-label";
 import { useActionState } from "../use-action-state";
 import { useCommandCenter } from "../use-command-center";
@@ -97,49 +94,5 @@ export function StepExecutorPicker({
       />
       {action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
     </div>
-  );
-}
-
-/**
- * 步骤卡右上角的「…」：分步指定的任务里，还没开始的步骤才有（决策清单 E26）。点开是换执行者的入口；
- * 选了就把下拉画出来。
- */
-export function StepMoreMenu({ onPick }: { onPick: () => void }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-          title={t("commandCenter.stepExecutors.more")}
-          aria-label={t("commandCenter.stepExecutors.more")}
-          data-step-more=""
-          aria-haspopup="menu"
-          aria-expanded={open}
-        >
-          <MoreHorizontal className="size-4" aria-hidden />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-48 p-1.5">
-        <div role="menu" aria-label={t("commandCenter.stepExecutors.more")}>
-          <button
-            type="button"
-            role="menuitem"
-            data-step-more-item="switch-executor"
-            className="flex min-h-(--row-h) w-full items-center rounded-md px-2.5 text-left text-xs text-foreground transition-fast hover:bg-hover"
-            onClick={() => {
-              setOpen(false);
-              onPick();
-            }}
-          >
-            {t("commandCenter.stepExecutors.switch")}
-          </button>
-        </div>
-      </PopoverContent>
-    </Popover>
   );
 }

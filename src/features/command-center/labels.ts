@@ -157,9 +157,9 @@ export function isSettledTask(status: TaskStatus): boolean {
   return status === "done" || status === "attention" || status === "cancelled";
 }
 
-/** 还没到终态的步骤：排队中 / 就绪 / 执行中。 */
+/** 还没到终态的步骤：排队中 / 就绪 / 执行中 / 已暂缓（批次没结束它就不算完，v0.10.2 需求15）。 */
 export function isLiveStep(status: StepStatus): boolean {
-  return status === "queued" || status === "ready" || status === "running";
+  return status === "queued" || status === "ready" || status === "running" || status === "paused";
 }
 
 /** 步骤按批次归组后的一组。 */

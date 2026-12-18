@@ -48,6 +48,7 @@ import type { ModelRef } from "../types";
 import { groupStepsByBatches, isEndedTask, isLiveStep, isSettledTask } from "../labels";
 import type { TaskBatch, Tier } from "../types";
 import { AddBatch } from "./add-batch";
+import { AppendStepControl } from "./step-adjust";
 import { BatchGroupView } from "./batch-group";
 import { InlineNotice } from "./inline-notice";
 import { BOARD_HUB_CLEAR_CLASS } from "./right-sidebar";
@@ -403,12 +404,16 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                         steps={group.steps}
                         executorAgentId={task.executor_agent_id}
                         task={task}
+                        allSteps={steps}
                         latest={group.no === latestShownBatchNo}
                         onOpenSession={onOpenSession}
                         open={!closedNos.has(group.no)}
                         onToggle={() => toggleBatch(group.no)}
                       />
                     ))}
+                    {/* 最底下加一步要快（v0.10.2 需求15 第 2 条）：不经过主智能体，点下去就完成；
+                        分派中 / 方案待确认 / 已结束时置灰并写明原因。 */}
+                    <AppendStepControl task={task} steps={steps} />
                   </div>
                 )}
               </section>

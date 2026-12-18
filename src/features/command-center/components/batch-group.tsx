@@ -21,6 +21,8 @@ export interface BatchGroupViewProps {
   executorAgentId: string | null;
   /** 这一批所属的任务（给到步骤卡：任务设置里已有的信息，卡上不再重复写）。 */
   task?: CommandCenterTask | null;
+  /** 任务的全部步骤（v0.10.2 需求15：步骤卡「…」里的上移 / 下移和编辑表单按整个任务的次序算）。 */
+  allSteps?: readonly CommandCenterStep[];
   /**
    * 是不是最新的一批。最新一批的状态和任务状态是同一个写点写出来的、永远一样，所以不再画状态徽标——
    * 标题栏的任务条上已经写着任务状态（用户 2026-12-04：「很多重复信息显示…不要重复显示」）。
@@ -38,6 +40,7 @@ export function BatchGroupView({
   steps,
   executorAgentId,
   task = null,
+  allSteps,
   latest,
   onOpenSession,
   open,
@@ -99,6 +102,7 @@ export function BatchGroupView({
               step={step}
               executorAgentId={executorAgentId}
               task={task}
+              steps={allSteps}
               onOpenSession={onOpenSession}
             />
           ))}

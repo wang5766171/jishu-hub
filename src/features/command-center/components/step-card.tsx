@@ -3,14 +3,15 @@
  * 完整指令可展开看（评审 S2）；方案待确认时卡片只读（评审 R1）。
  * 标题下写明这一步实际用的「执行者 · 模型」（v0.10.0 公司实测反馈轮第 7 条）；旧任务没有 → 不出这一行。
  *
- * 分步指定执行者的任务（v0.10.1 需求4）：每一步都写「执行：X」；还没开始的步骤右上角有「…」，里面是
- * 换执行者。统一执行者的任务和以前完全一样，不多显示执行者。
+ * 分步指定执行者的任务（v0.10.1 需求4）：每一步都写「执行：X」。还没开始的步骤右上角有「…」。
+ * v0.10.2 需求15 第 4、5 条：「…」对排队中 / 就绪 / 已暂缓的步骤都有（统一执行者的任务也能改内容、
+ * 顺序、删除），里面是编辑 / 上移 / 下移 / 在后面插入 / 删除 / 暂缓（或取消暂缓）；编辑和插入的表单
+ * （`step-editor`）画在卡片底部。原来那项「换执行者」并进了「编辑」。
  */
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { canSwitchExecutor, isPerStep, switchedExecutor } from "../executor-mode";
+import { canAdjustStep, isPerStep, switchedExecutor } from "../executor-mode";
 import { isSamePath, lastProgressOf, minutesSince } from "../labels";
 import { useActiveModel } from "../use-active-model";
 import { useAgentLabel } from "../use-agent-label";
@@ -19,8 +20,9 @@ import { useModelLabel } from "../use-model-label";
 import { useNow } from "../use-now";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { RecentProgress } from "./recent-progress";
+import { StepAdjustMenu } from "./step-adjust";
+import { StepEditor } from "./step-editor";
 import { AttentionBadge, StepStatusBadge } from "./status-badge";
-import { StepExecutorPicker, StepMoreMenu } from "./step-executor";
 import { StepActions, type OpenSessionFn } from "./step-actions";
 // v0.10.1 需求6：换过执行者的步骤有执行历史（第几次、谁做的、查看会话）。
 import { StepExecutionHistory } from "@/features/session-handoff/components/step-handoff";
@@ -35,6 +37,8 @@ export interface StepCardProps {
    * 不给（别的任务的步骤凑在一起列，没有任务设置可比）照旧都写。
    */
   task?: CommandCenterTask | null;
+  /** 任务的全部步骤：「…」里上移 / 下移按当前次序算；编辑 / 插入的表单要用。 */
+  steps?: readonly CommandCenterStep[];
   onOpenSession?: OpenSessionFn;
   /** 方案待确认：步骤还没开始跑，卡片上不给任何动作。 */
   locked?: boolean;
@@ -42,10 +46,14 @@ export interface StepCardProps {
   executorPicker?: ReactNode;
 }
 
+/** 「…」里开了哪一张小表单（编辑这一步 / 在它后面插入一步）；null = 没开。 */
+type OpenEditor = { kind: "edit" } | { kind: "insert" } | null;
+
 export function StepCard({
   step,
   executorAgentId,
   task = null,
+  steps,
   onOpenSession,
   locked = false,
   executorPicker,
@@ -53,8 +61,8 @@ export function StepCard({
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const agentLabelOf = useAgentLabel();
-  // 「…」里点了「换执行者」：把下拉画出来（再点一下收起）。
-  const [picking, setPicking] = useState(false);
+  // 「…」里点了「编辑」或「在后面插入」：把表单画在卡片底部。
+  const [editor, setEditor] = useState<OpenEditor>(null);
   const now = useNow(60_000);
   const projectLabel = cc.projectLabel(step.project_path);
   // 这一步的执行者：步骤自己指定的，否则是任务的默认执行者；模型是后端算好的「实际用的那个」。
@@ -86,12 +94,12 @@ export function StepCard({
   // 统一执行者的任务只在和任务定格的那一套不同时才写「执行」行（原有规矩）。
   const showModel = modelRef !== null && !sameAsTaskExecutor;
   const showExecutor = perStep || showModel;
-  // 还没开始的步骤能换执行者（E26）；方案待确认时卡片只读，换执行者由方案确认面板给的下拉负责。
-  const canSwitch = perStep && !locked && canSwitchExecutor(step);
+  // 直接调整的「…」：排队中 / 就绪 / 已暂缓的步骤才有；方案待确认时卡片只读（执行者由面板给的下拉负责）。
+  const adjustable = !locked && task !== null && canAdjustStep(step);
   const note = step.error ?? step.result_summary;
   const stuck = step.attention === "stuck";
   const stuckMinutes = stuck ? minutesSince(lastProgressOf(step), now) : null;
-  const hasSideControls = executorPicker !== undefined || picking || canSwitch;
+  const hasSideControls = executorPicker !== undefined || adjustable;
 
   return (
     <li
@@ -129,28 +137,16 @@ export function StepCard({
         </div>
         <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
           <StepStatusBadge status={step.status} />
-          {picking ? (
-            <>
-              <StepExecutorPicker
-                step={step}
-                defaultExecutorId={task?.executor_agent_id ?? executorAgentId}
-                picker="step-agent"
-                className="w-44"
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-                onClick={() => setPicking(false)}
-              >
-                {t("commandCenter.stepExecutors.close")}
-              </Button>
-            </>
-          ) : (
-            executorPicker
+          {executorPicker}
+          {adjustable && task !== null && (
+            <StepAdjustMenu
+              step={step}
+              task={task}
+              steps={steps ?? [step]}
+              onEdit={() => setEditor((current) => (current?.kind === "edit" ? null : { kind: "edit" }))}
+              onInsertAfter={() => setEditor((current) => (current?.kind === "insert" ? null : { kind: "insert" }))}
+            />
           )}
-          {canSwitch && <StepMoreMenu onPick={() => setPicking(true)} />}
         </div>
       </div>
       {step.attention !== "none" && (
@@ -196,6 +192,16 @@ export function StepCard({
           locked={locked}
         />
       </div>
+      {/* 「…」里开的表单（v0.10.2 需求15）：编辑这一步，或在它后面插入一步。 */}
+      {editor !== null && task !== null && (
+        <div className="mt-3">
+          {editor.kind === "edit" ? (
+            <StepEditor mode="edit" task={task} steps={steps ?? [step]} step={step} onDone={() => setEditor(null)} />
+          ) : (
+            <StepEditor mode="insert" task={task} steps={steps ?? [step]} afterStepId={step.id} onDone={() => setEditor(null)} />
+          )}
+        </div>
+      )}
     </li>
   );
 }

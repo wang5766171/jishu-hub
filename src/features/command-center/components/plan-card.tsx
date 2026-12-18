@@ -21,18 +21,20 @@
  * 待确认方案时卡上有「开始执行」，在会话里就能确认。已经有会话的步骤点一下就进它的会话
  * （v0.10.0 需求2 装包后第九轮反馈，用户：「方案卡片，会话里的方案卡片，支持点击快速进入步骤会话」）。
  */
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageSquareMore } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { openStepSession } from "@/lib/command-center-nav";
 import { CommandCenterContext } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
-import { canSwitchExecutor, executorIdOf, isPerStep } from "../executor-mode";
+import { canAdjustStep, canSwitchExecutor, executorIdOf, isPerStep } from "../executor-mode";
 import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { useActionState } from "../use-action-state";
 import { AttentionBadge } from "./status-badge";
 import { PlanRevisionsArea } from "./plan-revisions";
+import { AppendStepControl, StepAdjustMenu } from "./step-adjust";
+import { StepEditor } from "./step-editor";
 import { StepExecutorPicker, StepExecutorText } from "./step-executor";
 // v0.10.1 需求6：这一步换过执行者时写着之前是谁（没换过的不画）。
 import { StepPreviousExecutor } from "@/features/session-handoff/components/step-handoff";
@@ -264,7 +266,9 @@ function PlanCardBody({ title }: { title: string }) {
   );
 }
 
-/** 卡片上的步骤格：任务当前的步骤（序号、状态、项目，分步指定的任务带执行者、待确认时带切换下拉）。 */
+/** 卡片上的步骤格：任务当前的步骤（序号、状态、项目，分步指定的任务带执行者、待确认时带切换下拉）。
+ *  可直接调整的步骤（排队中 / 就绪 / 已暂缓）右上角有「…」（v0.10.2 需求15 第 2、4 条），编辑和插入的
+ *  表单画在那一步的格子下面；卡片底部有「＋ 追加步骤」。 */
 function PlanCardStepGrid({
   steps,
   task,
@@ -277,96 +281,127 @@ function PlanCardStepGrid({
   switchable: boolean;
 }) {
   const { t } = useTranslation();
+  // 「…」里开了哪一张小表单（编辑哪一步 / 在哪一步后面插入）；null = 没开。
+  const [editor, setEditor] = useState<{ kind: "edit" | "insert"; stepId: string } | null>(null);
   if (steps === null) return null;
   // 和右上角「任务」面板同一个规矩：安排过多个批次时，批次之间有一行「第 N 批」。
   const multiBatch = new Set(steps.map((step) => step.batch_no)).size > 1;
   return (
-    <div className="grid grid-cols-1 gap-1.5 @3xl:grid-cols-2 @4xl:grid-cols-3" data-plan-card-steps="">
-      {steps.flatMap((step, index, all) => {
-        const startsBatch = index === 0 || all[index - 1].batch_no !== step.batch_no;
-        // 这一步在卡片上能不能换执行者：只有还没开始的能换（决策清单 E26）。
-        const pick = switchable && canSwitchExecutor(step);
-        const executorId = task !== null ? executorIdOf(step, task) : null;
-        const lines = (
-          <>
-            <p className="truncate text-sm text-foreground" title={step.title}>
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {t("commandCenter.step.position", { n: step.position })} ·
-              </span>{" "}
-              {step.title}
-            </p>
-            <p className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
-              <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[step.status] ?? "commandCenter.unknown.status")}</span>
-              {step.attention !== "none" && <AttentionBadge attention={step.attention} />}
-              <span className="truncate" title={step.project_path}>
-                {basename(step.project_path)}
-              </span>
-            </p>
-            {task !== null && isPerStep(task) && executorId !== null && (
-              <p className="mt-0.5 truncate text-2xs text-muted-foreground" data-plan-card-executor={step.id}>
-                <StepExecutorText executorId={executorId} />
+    <div className="flex w-full flex-col gap-2">
+      <div className="grid grid-cols-1 gap-1.5 @3xl:grid-cols-2 @4xl:grid-cols-3" data-plan-card-steps="">
+        {steps.flatMap((step, index, all) => {
+          const startsBatch = index === 0 || all[index - 1].batch_no !== step.batch_no;
+          // 这一步在卡片上能不能换执行者：只有还没开始的能换（决策清单 E26）。
+          const pick = switchable && canSwitchExecutor(step);
+          // 「…」菜单：待确认时这一格是切换执行者的地界（方案面板管确认），其余状态对可调步骤都给。
+          const adjustable = task !== null && !switchable && canAdjustStep(step);
+          const executorId = task !== null ? executorIdOf(step, task) : null;
+          const lines = (
+            <>
+              <p className="truncate text-sm text-foreground" title={step.title}>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {t("commandCenter.step.position", { n: step.position })} ·
+                </span>{" "}
+                {step.title}
               </p>
-            )}
-            {/* v0.10.1 需求6：这一步换过执行者时写着之前是谁（没换过的不画）。 */}
-            <StepPreviousExecutor stepId={step.id} version={`${step.status}:${step.updated_at ?? ""}`} />
-            {pick && task !== null && (
-              <div className="mt-1 max-w-56" data-plan-card-executor-picker={step.id}>
-                <StepExecutorPicker
-                  step={step}
-                  defaultExecutorId={task.executor_agent_id}
-                  picker="plan-card-agent"
-                  className="w-40"
-                />
-              </div>
-            )}
-          </>
-        );
-        return [
-          ...(multiBatch && startsBatch
-            ? [
-                <p
-                  key={`batch-${step.batch_no}`}
-                  className="col-span-full text-2xs font-medium text-muted-foreground"
-                  data-plan-card-batch={step.batch_no}
+              <p className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
+                <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[step.status] ?? "commandCenter.unknown.status")}</span>
+                {step.attention !== "none" && <AttentionBadge attention={step.attention} />}
+                <span className="truncate" title={step.project_path}>
+                  {basename(step.project_path)}
+                </span>
+              </p>
+              {task !== null && isPerStep(task) && executorId !== null && (
+                <p className="mt-0.5 truncate text-2xs text-muted-foreground" data-plan-card-executor={step.id}>
+                  <StepExecutorText executorId={executorId} />
+                </p>
+              )}
+              {/* v0.10.1 需求6：这一步换过执行者时写着之前是谁（没换过的不画）。 */}
+              <StepPreviousExecutor stepId={step.id} version={`${step.status}:${step.updated_at ?? ""}`} />
+              {pick && task !== null && (
+                <div className="mt-1 max-w-56" data-plan-card-executor-picker={step.id}>
+                  <StepExecutorPicker
+                    step={step}
+                    defaultExecutorId={task.executor_agent_id}
+                    picker="plan-card-agent"
+                    className="w-40"
+                  />
+                </div>
+              )}
+            </>
+          );
+          return [
+            ...(multiBatch && startsBatch
+              ? [
+                  <p
+                    key={`batch-${step.batch_no}`}
+                    className="col-span-full text-2xs font-medium text-muted-foreground"
+                    data-plan-card-batch={step.batch_no}
+                  >
+                    {t("commandCenter.batch.named", { no: step.batch_no })}
+                  </p>,
+                ]
+              : []),
+            <div key={step.id} className="relative min-w-0">
+              {/* 带执行者选择的那一格不能整个是按钮（按钮里不能再放按钮）：这时只列着，进会话走「任务」面板。 */}
+              {step.session_id && !pick ? (
+                // 这一步已经有会话了：点一下就进它的会话（v0.10.0 需求2 装包后第九轮反馈，用户：「方案卡片……支持
+                // 点击快速进入步骤会话」）。和会话页「任务」面板点一步同一条路：经导航事件交给 App，卡片自己不切项目。
+                <button
+                  type="button"
+                  className="min-w-0 w-full rounded-lg border border-l2 bg-background/60 px-2.5 py-1.5 text-left transition-fast hover:border-primary/50 hover:bg-hover"
+                  title={t("commandCenter.step.enterSession")}
+                  data-plan-card-step={step.id}
+                  data-plan-card-step-link=""
+                  data-step-status={step.status}
+                  onClick={() =>
+                    openStepSession({
+                      projectPath: step.project_path,
+                      sessionId: step.session_id ?? "",
+                      agentId: step.agent_id ?? executorAgentId,
+                    })
+                  }
                 >
-                  {t("commandCenter.batch.named", { no: step.batch_no })}
-                </p>,
-              ]
-            : []),
-          // 带执行者选择的那一格不能整个是按钮（按钮里不能再放按钮）：这时只列着，进会话走「任务」面板。
-          step.session_id && !pick ? (
-            // 这一步已经有会话了：点一下就进它的会话（v0.10.0 需求2 装包后第九轮反馈，用户：「方案卡片……支持
-            // 点击快速进入步骤会话」）。和会话页「任务」面板点一步同一条路：经导航事件交给 App，卡片自己不切项目。
-            <button
-              key={step.id}
-              type="button"
-              className="min-w-0 rounded-lg border border-l2 bg-background/60 px-2.5 py-1.5 text-left transition-fast hover:border-primary/50 hover:bg-hover"
-              title={t("commandCenter.step.enterSession")}
-              data-plan-card-step={step.id}
-              data-plan-card-step-link=""
-              data-step-status={step.status}
-              onClick={() =>
-                openStepSession({
-                  projectPath: step.project_path,
-                  sessionId: step.session_id ?? "",
-                  agentId: step.agent_id ?? executorAgentId,
-                })
-              }
-            >
-              {lines}
-            </button>
-          ) : (
-            <div
-              key={step.id}
-              className="min-w-0 rounded-lg border border-l2 bg-background/60 px-2.5 py-1.5"
-              data-plan-card-step={step.id}
-              data-step-status={step.status}
-            >
-              {lines}
-            </div>
-          ),
-        ];
-      })}
+                  {lines}
+                </button>
+              ) : (
+                <div
+                  className="min-w-0 rounded-lg border border-l2 bg-background/60 px-2.5 py-1.5"
+                  data-plan-card-step={step.id}
+                  data-step-status={step.status}
+                >
+                  {lines}
+                </div>
+              )}
+              {adjustable && task !== null && (
+                <div className="absolute right-1 top-1">
+                  <StepAdjustMenu
+                    step={step}
+                    task={task}
+                    steps={steps}
+                    onEdit={() => setEditor((current) => (current?.kind === "edit" && current.stepId === step.id ? null : { kind: "edit", stepId: step.id }))}
+                    onInsertAfter={() => setEditor((current) => (current?.kind === "insert" && current.stepId === step.id ? null : { kind: "insert", stepId: step.id }))}
+                  />
+                </div>
+              )}
+            </div>,
+            // 「…」里开的表单：单独占一整行（这一步的下面）。
+            ...(editor !== null && editor.stepId === step.id && task !== null
+              ? [
+                  <div key={`editor-${step.id}`} className="col-span-full">
+                    {editor.kind === "edit" ? (
+                      <StepEditor mode="edit" task={task} steps={steps} step={step} onDone={() => setEditor(null)} />
+                    ) : (
+                      <StepEditor mode="insert" task={task} steps={steps} afterStepId={step.id} onDone={() => setEditor(null)} />
+                    )}
+                  </div>,
+                ]
+              : []),
+          ];
+        })}
+      </div>
+      {/* 方案卡底部的「＋ 追加步骤」（v0.10.2 需求15 第 2 条）：和看板步骤区底部是同一个件。 */}
+      {task !== null && <AppendStepControl task={task} steps={steps} />}
     </div>
   );
 }

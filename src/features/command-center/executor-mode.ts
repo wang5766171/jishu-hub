@@ -33,6 +33,43 @@ export function canSwitchExecutor(step: Pick<CommandCenterStep, "status">): bool
   return step.status === "queued" || step.status === "ready";
 }
 
+// ── 直接调整方案（v0.10.2 需求15 批次01 第 2、4 条）──────────────────────
+//
+// 小调整不经过主智能体：追加 / 插入 / 编辑 / 挪动 / 删除。能不能用按任务状态与步骤状态两道门，
+// 和后端 `command_center_*_step` 命令的守卫同一口径（contract §3）。
+
+/**
+ * 任务的直接调整现在能不能用：主智能体正在出方案或调整方案（分派中）时不可用——避免和落地撞车；
+ * 已完成 / 已取消（那是「安排下一批」的事）、方案待确认（步骤卡只读）也不可用。
+ */
+export function directAdjustBlocked(task: Pick<CommandCenterTask, "status">): boolean {
+  return (
+    task.status === "dispatching" || task.status === "done" || task.status === "cancelled" || task.status === "confirming"
+  );
+}
+
+/** 直接调整不可用的那半句原因（`directAdjustBlocked` 为真才有意义）。 */
+export function directAdjustBlockedKey(task: Pick<CommandCenterTask, "status">): string {
+  switch (task.status) {
+    case "dispatching":
+      return "commandCenter.stepAdjust.blockedDispatching";
+    case "confirming":
+      return "commandCenter.stepAdjust.blockedConfirming";
+    default:
+      return "commandCenter.stepAdjust.blockedEnded";
+  }
+}
+
+/** 这一步现在能不能直接编辑 / 挪动 / 删除：排队中 / 就绪 / 已暂缓（已开跑的要先打断，已结束的不改）。 */
+export function canAdjustStep(step: Pick<CommandCenterStep, "status">): boolean {
+  return step.status === "queued" || step.status === "ready" || step.status === "paused";
+}
+
+/** 「取消暂缓」对哪些步骤可用：已暂缓（回到排队中）；「暂缓」对排队中 / 就绪（canAdjustStep 里必居其一）。 */
+export function canReleaseStep(step: Pick<CommandCenterStep, "status">): boolean {
+  return step.status === "paused";
+}
+
 /** 换执行者的下拉里第一项：改回任务的默认执行者。值为空串（= 不指定，用默认）。 */
 export const DEFAULT_EXECUTOR_OPTION = "";
 
