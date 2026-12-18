@@ -230,10 +230,10 @@ mod tests {
 
     /// 评审遗留第 1 条：发起按「这一次发起的临时键」登记档位——两个键并发登记互不
     /// 覆盖；一个发起失败只清自己的键，不影响另一个；起会话时按键取走，一次性。
+    /// 不清场（登记表全局共享，并行时清场会扫掉别的用例刚记的档位）：断言只认自己的键。
     #[test]
     fn spawn_keys_register_independently_and_a_failure_clears_only_its_own() {
         let _serial = serial();
-        clear_all_for_test();
         // 两个发起几乎同时、档位不同：各记各的键，后登记的覆盖不了先登记的。
         set_for_spawn_key("pending-a", "high");
         set_for_spawn_key("pending-b", "low");
@@ -257,10 +257,10 @@ mod tests {
 
     /// 起会话取档位的唯一入口：新会话先按发起临时键，没有再看智能体的下一个新会话；
     /// 续聊只认会话自己的。发起临时键优先于智能体槽位（评审遗留第 1 条）。
+    /// 不清场（同上）：键与智能体号都用自己的，别的用例不碰。
     #[test]
     fn session_start_prefers_the_spawn_key_over_the_agent_slot() {
         let _serial = serial();
-        clear_all_for_test();
         // 同一家智能体：一个发起临时键带着 high，另一个（对话页发的）记了 low。
         set_for_spawn_key("pending-a", "high");
         set_for_next_new_session("jishu", "low");

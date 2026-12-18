@@ -1508,6 +1508,9 @@ async fn starting_from_the_conversation_sends_the_users_words_to_a_fresh_lead_se
 const THINK_AGENT_HANDS: &str = "dispatcher-thinking-hands";
 const THINK_AGENT_NONE: &str = "dispatcher-thinking-none";
 const THINK_AGENT_FAIL: &str = "dispatcher-thinking-fail";
+/// 并发用例专属：两个发起同一家分派者。登记表是全局的，智能体号必须别家不用
+/// （连本文件其它用例也不用）——并行时同一个号会互相把对方的档位取走。
+const THINK_AGENT_PAIR: &str = "dispatcher-thinking-pair";
 
 /// 以 `agent` 为分派者、在会话里发起（不用 `start_from_conversation`：那个按
 /// [`DISPATCHER`] 数分派者的调用）。发起是后台任务，等到它发出去。
@@ -1586,13 +1589,13 @@ async fn a_failed_launch_takes_the_handed_thinking_level_back() {
 async fn concurrent_launches_hand_levels_under_their_own_keys_and_a_failure_clears_only_its_own() {
     let h = Harness::new();
     // 第一次发起：页面选了 high，照常发出去。
-    crate::thinking_scope::set_for_next_new_session(THINK_AGENT_HANDS, "high");
-    start_for_thinking(&h, THINK_AGENT_HANDS, false).await;
+    crate::thinking_scope::set_for_next_new_session(THINK_AGENT_PAIR, "high");
+    start_for_thinking(&h, THINK_AGENT_PAIR, false).await;
     // 第二次发起：同一个分派者、页面另选了 low；让它失败（并发场景里「后发的先退场」）。
-    crate::thinking_scope::set_for_next_new_session(THINK_AGENT_HANDS, "low");
+    crate::thinking_scope::set_for_next_new_session(THINK_AGENT_PAIR, "low");
     h.launcher.fail_send(2, "Agent not found: ghost");
     let mut req = gated_request(Tier::FullAuto);
-    req.dispatcher_agent_id = THINK_AGENT_HANDS.to_string();
+    req.dispatcher_agent_id = THINK_AGENT_PAIR.to_string();
     h.svc
         .start_task_from_conversation(req, FIRST_WORDS)
         .await
