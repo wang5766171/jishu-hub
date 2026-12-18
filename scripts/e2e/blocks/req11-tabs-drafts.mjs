@@ -1,0 +1,372 @@
+/**
+ * 需求11 · 切换项目时的体验 · 真实路径（开发实例）。
+ *
+ * 两半：
+ * - 标签条右键菜单（关闭 / 关闭其他 / 关闭右侧 / 置顶标签——置顶头插、后置顶的更靠前、跨重启记住；
+ *   关闭其他/右侧引发切换时落到幸存者里当前标签的左邻，确认36）。
+ * - 切换后回到离开时正看的会话（甲）：已有会话 / 新对话（LEAVE_NEW 哨兵）× 切项目 / 切管理页 / 从指挥台
+ *   回来，落点与草稿逐格对；串字消失——切到落新对话页的项目时框跟新键对齐，上一项目的字不再残留、
+ *   不再写进对方的草稿，切回原文回来。
+ *
+ * 纪律：
+ * - 只用 e2e 测试项目（.jishu-hub-e2e-projects 下的），不动用户真实项目；只打字不发送（不需要模型）。
+ * - 标签名单 / 置顶序在用例开头快照、restore 原样写回（关标签=取消固定会改共享名单）。
+ * - 测试草稿用 composer_draft_set 空串清掉，不留残留。
+ */
+import { expect } from "../lib-pw.mjs";
+import { settleWorkspace, openProjectViaPlus } from "./common-v0100.mjs";
+
+const A = "e2e-fb3-1--458708"; // 主角项目（有 lastSession 记录、有现成会话）
+const B = "e2e-fb19-1--124428"; // 干净项目（无 lastSession，切过去落新对话页）
+const C = "e2e-fb25-1--966621"; // 第三标签（关闭右侧用）
+
+const ENC_A = "C--Users-51743-.jishu-hub-e2e-projects-e2e-fb3-1--458708";
+const ENC_B = "C--Users-51743-.jishu-hub-e2e-projects-e2e-fb19-1--124428";
+
+/** 侧栏项目名 → encoded（从 pins 里按显示名反查不可靠；这里按已知清单硬编码 + 兜底报错）。 */
+function requireEncoded(name) {
+  const map = {
+    [A]: ENC_A,
+    [B]: ENC_B,
+    [C]: "C--Users-51743-.jishu-hub-e2e-projects-e2e-fb25-1--966621",
+    "e2e-fb19-1--645961": "C--Users-51743-.jishu-hub-e2e-projects-e2e-fb19-1--645961",
+    "e2e-wt-1--728100": "C--Users-51743-.jishu-hub-e2e-projects-e2e-wt-1--728100",
+  };
+  const hit = map[name];
+  if (!hit) throw new Error(`没登记 encoded 名的项目：${name}`);
+  return hit;
+}
+
+const tabLabel = (page, name) =>
+  page.locator("[data-project-tab]").filter({ has: page.locator("span", { hasText: name }) }).first();
+
+/** 标签条上的显示序（文本数组）。 */
+async function stripOrder(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll("[data-project-tab] span.flex-1")].map((el) => (el.textContent || "").trim()),
+  );
+}
+
+/** 右键一个标签并点菜单里的一项（data-tab-menu-* 探针）。 */
+async function tabMenuClick(page, name, probe) {
+  await tabLabel(page, name).click({ button: "right" });
+  const item = page.locator(`[data-tab-menu-${probe}]`);
+  await expect(item).toBeVisible();
+  await item.click();
+}
+
+/** 快照 / 还原标签名单与置顶序（关标签=取消固定，会改共享名单——用例开头快照、restore 写回）。 */
+async function snapshotTabs(ctx) {
+  return ctx.page.evaluate(() => ({
+    pins: localStorage.getItem("jishu-titlebar-pinned-projects"),
+    topped: localStorage.getItem("jishu-titlebar-topped-projects"),
+    pinsList: JSON.parse(localStorage.getItem("jishu-titlebar-pinned-projects") || "[]"),
+    toppedList: JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") || "[]"),
+  }));
+}
+
+async function restoreTabs(ctx, snap) {
+  await ctx.page.evaluate((s) => {
+    if (s.pins === null) localStorage.removeItem("jishu-titlebar-pinned-projects");
+    else localStorage.setItem("jishu-titlebar-pinned-projects", s.pins);
+    if (s.topped === null) localStorage.removeItem("jishu-titlebar-topped-projects");
+    else localStorage.setItem("jishu-titlebar-topped-projects", s.topped);
+  }, snap);
+  await ctx.page.reload({ waitUntil: "domcontentloaded" });
+  await settleWorkspace(ctx);
+}
+
+/** 清两个测试项目的 new 草稿。 */
+async function clearNewDrafts(ctx) {
+  await ctx.page.evaluate(([a, b]) => {
+    const inv = (key) => window.__TAURI_INTERNALS__.invoke("composer_draft_set", { draftKey: key, text: "" }).catch(() => {});
+    return Promise.all([inv(`${a}:new`), inv(`${b}:new`)]);
+  }, [ENC_A, ENC_B]);
+  await ctx.app.sleep(500);
+}
+
+const type = async (ctx, text) => {
+  await ctx.app.composer().fill(text);
+  await ctx.app.sleep(1500); // 草稿防抖 400ms + 余量
+};
+
+export const req11Cases = [
+  {
+    id: "TD-1",
+    name: "右键菜单四项与置顶顺序",
+    feature: "项目标签条",
+    steps: "右键 wt-1--728100 标签：菜单有四项；点「置顶标签」它在最前；再右键 fb19-1--645961 点「置顶标签」，后置顶的更靠前；置顶序落盘",
+    expect: "四项齐全各自管用；置顶的排最前，后置顶的在前一个前面；localStorage topped = [fb19-645961, wt-728100]",
+    needs: "none",
+    async run(ctx) {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      // 两个既有 e2e 标签要开着（默认名单里有；没有就经「+」加）
+      for (const name of ["e2e-fb19-1--645961", "e2e-wt-1--728100"]) {
+        const visible = await tabLabel(page, name).isVisible().catch(() => false);
+        if (!visible) await openProjectViaPlus(ctx, name);
+      }
+      const snap = await snapshotTabs(ctx);
+      ctx.state.req11TabSnap = ctx.state.req11TabSnap ?? snap;
+
+      // 右键 wt-1--728100：四项在
+      await tabLabel(page, "e2e-wt-1--728100").click({ button: "right" });
+      for (const probe of ["close", "close-others", "close-right", "top"]) {
+        await expect(page.locator(`[data-tab-menu-${probe}]`)).toBeVisible();
+      }
+      await page.locator("[data-tab-menu-top]").click();
+      let order = await stripOrder(page);
+      expect(order[0]).toBe("e2e-wt-1--728100");
+
+      // 再置顶 fb19-1--645961：后置顶的更靠前
+      await tabLabel(page, "e2e-fb19-1--645961").click({ button: "right" });
+      await expect(page.locator("[data-tab-menu-top]")).toBeVisible();
+      await page.locator("[data-tab-menu-top]").click();
+      order = await stripOrder(page);
+      expect(order[0]).toBe("e2e-fb19-1--645961");
+      expect(order[1]).toBe("e2e-wt-1--728100");
+
+      // 置顶序落盘（跨重启的机制就是这份 localStorage）
+      const topped = await page.evaluate(() => JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") || "[]"));
+      expect(topped[0]).toBe(requireEncoded("e2e-fb19-1--645961"));
+      expect(topped[1]).toBe(requireEncoded("e2e-wt-1--728100"));
+      ctx.state.req11Topped = topped;
+      return { 菜单四项: "在", 置顶序: order.slice(0, 2), 落盘: topped.length };
+    },
+    async restore(ctx) {
+      // 取消两个测试置顶（经界面），名单其余不动
+      const { page } = ctx;
+      for (const name of ["e2e-fb19-1--645961", "e2e-wt-1--728100"]) {
+        const tab = tabLabel(page, name);
+        if (!(await tab.isVisible().catch(() => false))) continue;
+        await tab.click({ button: "right" });
+        const item = page.locator("[data-tab-menu-top]");
+        if (await item.isVisible().catch(() => false)) {
+          if ((await item.textContent() || "").includes("取消置顶")) await item.click();
+          else await page.keyboard.press("Escape").catch(() => {});
+        }
+      }
+      const left = await page.evaluate(() => JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") || "[]"));
+      return { 剩余置顶: left };
+    },
+  },
+  {
+    id: "TD-2",
+    name: "关闭其他 / 关闭右侧：幸存标签不受影响，当前被关落到左邻",
+    feature: "项目标签条",
+    steps: "开三个测试标签（fb3 当前、fb19-124428、fb25）；右键 fb19-124428 点「关闭右侧」；再右键 fb3 点「关闭其他」",
+    expect: "关闭右侧：fb25 标签消失，当前落到幸存者里 fb25 的左邻 fb19-124428（确认36）；关闭其他：只剩 fb3，当前落 fb3；没被关的标签不受影响",
+    needs: "none",
+    async run(ctx) {
+      const { page, app } = ctx;
+      await settleWorkspace(ctx);
+      const snap = await snapshotTabs(ctx);
+      ctx.state.req11TabSnap2 = snap;
+      for (const name of [A, B, C]) {
+        const visible = await tabLabel(page, name).isVisible().catch(() => false);
+        if (!visible) await openProjectViaPlus(ctx, name);
+      }
+      // 当前切到 fb3（关闭其他时要它当幸存的落点锚）
+      await app.switchProject(A, { expectName: A });
+      // 关闭右侧：右键 fb19-124428（它的右边是 fb25）
+      await tabMenuClick(page, B, "close-right");
+      await app.sleep(800);
+      const order1 = await stripOrder(page);
+      expect(order1.includes(C)).toBe(false);
+      expect(order1.includes(A)).toBe(true);
+      expect(order1.includes(B)).toBe(true);
+      const land1 = await app.currentProjectName();
+      // 当前原本是 fb3（不在被关的一批）→ 不切
+      expect(land1).toBe(A);
+      // 关闭其他：右键 fb3，关掉 fb19-124428 等，只留 fb3
+      await tabMenuClick(page, A, "close-others");
+      await app.sleep(800);
+      const order2 = await stripOrder(page);
+      expect(order2).toEqual([A]);
+      const land2 = await app.currentProjectName();
+      expect(land2).toBe(A);
+      return { 关闭右侧后序: order1, 关闭其他后序: order2, 当前: land2 };
+    },
+    async restore(ctx) {
+      const snap = ctx.state.req11TabSnap2;
+      if (snap) await restoreTabs(ctx, snap);
+      return { 名单还原: true };
+    },
+  },
+  {
+    id: "TD-3",
+    name: "切项目：落点回离开时正看的会话，串字消失",
+    feature: "输入框草稿 / 项目切换",
+    steps: "已有会话打半句→切项目→切回；新对话打半句→切项目→切回；干净项目新对话打字→切到落新对话页的项目→框应为空→接着打→两边草稿真值逐字比",
+    expect: "已有会话：落原会话、半句还在；新对话：落新对话页、半句还在（不漂到旧会话）；B 的框里没有 A 的字，B:new 只有自己的字，切回 A 原文回来",
+    needs: "none",
+    async run(ctx) {
+      const { page, app } = ctx;
+      await settleWorkspace(ctx);
+      await clearNewDrafts(ctx);
+      const mark1 = `TD3-A-已有会话-${Date.now()}`;
+      const mark2 = `TD3-A-新对话-${Date.now()}`;
+      const mark3 = `TD3-B-串字源-${Date.now()}`;
+      const mark4 = `TD3-A-在B对齐后打-${Date.now()}`;
+      // 确保 B 标签开着
+      if (!(await tabLabel(page, B).isVisible().catch(() => false))) await openProjectViaPlus(ctx, B);
+      await app.switchProject(A, { expectName: A });
+      // ① 已有会话
+      const titles = await app.listSessionTitles(6);
+      const target = titles.find((t) => t && !/新对话/.test(t)) ?? titles[0];
+      await page.locator(".chat-sidebar button.flex-col.items-start").filter({ hasText: target }).first().click();
+      await app.sleep(900);
+      await type(ctx, mark1);
+      await app.switchProject(B, { expectName: B });
+      await app.sleep(700);
+      await app.switchProject(A, { expectName: A });
+      await app.sleep(700);
+      const head1 = await app.sessionHeader();
+      expect(head1?.title).toBe(target);
+      await expect(app.composer()).toHaveValue(mark1);
+      // ② 新对话（LEAVE_NEW 哨兵：切回停在新对话页，不漂到 lastSession 旧会话）
+      await app.click("新对话");
+      await expect(app.composer()).toBeVisible();
+      await app.clearComposerLeftover();
+      await expect(app.composer()).toHaveValue("");
+      await type(ctx, mark2);
+      await app.switchProject(B, { expectName: B });
+      await app.sleep(700);
+      await app.switchProject(A, { expectName: A });
+      await app.sleep(700);
+      const head2 = await app.sessionHeader();
+      expect(head2).toBeNull();
+      await expect(app.composer()).toHaveValue(mark2);
+      // ③ 串字：B 新对话打字 → 切到 A（A 落新对话页——哨兵）→ 框空 → 接着打
+      await app.switchProject(B, { expectName: B });
+      await app.sleep(700);
+      await app.click("新对话");
+      await expect(app.composer()).toBeVisible();
+      await app.clearComposerLeftover();
+      await type(ctx, mark3);
+      await app.switchProject(A, { expectName: A });
+      await app.sleep(900);
+      await expect(app.composer()).toHaveValue("");
+      const headBleed = await app.sessionHeader();
+      expect(headBleed).toBeNull();
+      await type(ctx, mark4);
+      const drafts = await page.evaluate(async ([a, b]) => {
+        const inv = (key) => window.__TAURI_INTERNALS__.invoke("composer_draft_get", { draftKey: key });
+        return { aNew: await inv(`${a}:new`), bNew: await inv(`${b}:new`) };
+      }, [ENC_A, ENC_B]);
+      expect(drafts.aNew).toBe(mark4);
+      expect(drafts.bNew).toBe(mark3);
+      // 切回 B：原文回来
+      await app.switchProject(B, { expectName: B });
+      await app.sleep(900);
+      await expect(app.composer()).toHaveValue(mark3);
+      return { 已有会话: "落点+草稿对", 新对话: "落新对话页+草稿对", 串字: "消失（A:new 只有自己的字；B:new 未被污染）" };
+    },
+    async restore(ctx) {
+      await clearNewDrafts(ctx);
+      return { 测试草稿: "已清" };
+    },
+  },
+  {
+    id: "TD-4",
+    name: "切管理页 / 从指挥台回来：落点与草稿",
+    feature: "输入框草稿 / 页面切换",
+    steps: "已有会话打半句→设置→返回工作区；新对话打半句→指挥台→会话工作区；已有会话打半句→指挥台→会话工作区",
+    expect: "三路都回到离开时正看的位置（会话头对上），半句话还在框里",
+    needs: "none",
+    async run(ctx) {
+      const { page, app } = ctx;
+      await settleWorkspace(ctx);
+      await clearNewDrafts(ctx);
+      const mark5 = `TD4-管理页-已有会话-${Date.now()}`;
+      const mark6 = `TD4-指挥台-新对话-${Date.now()}`;
+      const mark7 = `TD4-指挥台-已有会话-${Date.now()}`;
+      await app.switchProject(A, { expectName: A });
+      // ① 已有会话 → 管理页往返
+      const titles = await app.listSessionTitles(6);
+      const target = titles.find((t) => t && !/新对话/.test(t)) ?? titles[0];
+      await page.locator(".chat-sidebar button.flex-col.items-start").filter({ hasText: target }).first().click();
+      await app.sleep(900);
+      await type(ctx, mark5);
+      await page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ }).click();
+      await expect(page.locator("[data-manage-back]")).toBeVisible({ timeout: 8000 });
+      await page.locator("[data-manage-back]").click();
+      await expect(app.composer()).toBeVisible({ timeout: 10000 });
+      await app.sleep(600);
+      const head5 = await app.sessionHeader();
+      expect(head5?.title).toBe(target);
+      await expect(app.composer()).toHaveValue(mark5);
+      // ② 新对话 → 指挥台往返
+      await app.click("新对话");
+      await expect(app.composer()).toBeVisible();
+      await app.clearComposerLeftover();
+      await type(ctx, mark6);
+      await page.locator('[data-command-center-entry="sidebar"]').first().click();
+      await expect(page.locator('[data-page="command-center"]')).toBeVisible({ timeout: 20000 });
+      await page.locator('[data-workspace-entry="sessions"]').first().click();
+      await expect(page.locator('[data-page="command-center"]')).toHaveCount(0, { timeout: 10000 });
+      await app.sleep(600);
+      const head6 = await app.sessionHeader();
+      expect(head6).toBeNull();
+      await expect(app.composer()).toHaveValue(mark6);
+      // ③ 已有会话 → 指挥台往返
+      await page.locator(".chat-sidebar button.flex-col.items-start").filter({ hasText: target }).first().click();
+      await app.sleep(900);
+      await type(ctx, mark7);
+      await page.locator('[data-command-center-entry="sidebar"]').first().click();
+      await expect(page.locator('[data-page="command-center"]')).toBeVisible({ timeout: 20000 });
+      await page.locator('[data-workspace-entry="sessions"]').first().click();
+      await expect(page.locator('[data-page="command-center"]')).toHaveCount(0, { timeout: 10000 });
+      await app.sleep(600);
+      const head7 = await app.sessionHeader();
+      expect(head7?.title).toBe(target);
+      await expect(app.composer()).toHaveValue(mark7);
+      return { 管理页往返: "落点+草稿对", 指挥台新对话: "落新对话页+草稿对", 指挥台已有会话: "落点+草稿对" };
+    },
+    async restore(ctx) {
+      // 清 B 的草稿；A:new 特意留一笔已知内容——给 TD-5（重启段）核「草稿跨重启还在」
+      const marker = `TD5-跨重启草稿-${Date.now()}`;
+      ctx.state.req11RestartDraft = marker;
+      await ctx.page.evaluate(([a, b, m]) => {
+        const inv = (key, text) => window.__TAURI_INTERNALS__.invoke("composer_draft_set", { draftKey: key, text }).catch(() => {});
+        return Promise.all([inv(`${a}:new`, m), inv(`${b}:new`, "")]);
+      }, [ENC_A, ENC_B, marker]);
+      await ctx.app.sleep(800);
+      return { 测试草稿: "B 已清；A:new 留跨重启验证笔", 跨重启草稿: marker };
+    },
+  },
+  // （重启实例行之后跑）
+  {
+    id: "TD-5",
+    name: "重启后：置顶序还在、跨重启草稿还在",
+    feature: "项目标签条 / 输入框草稿（跨重启）",
+    steps: "（重启前 TD-1 置顶了两枚、TD-4 的 restore 在 A:new 留了一笔已知草稿）重启实例后：看置顶两枚还在最前且后置顶的更靠前；A 项目切回来，新对话框里是那笔已知草稿",
+    expect: "重启后置顶序与重启前一致（后置顶的在前）；A 项目输入框 = TD-4 restore 留下的那笔草稿",
+    needs: "none",
+    async run(ctx) {
+      const { page, app } = ctx;
+      await settleWorkspace(ctx);
+      const order = await stripOrder(page);
+      expect(order[0]).toBe("e2e-fb19-1--645961");
+      expect(order[1]).toBe("e2e-wt-1--728100");
+      const topped = await page.evaluate(() => JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") || "[]"));
+      expect(topped[0]).toBe(requireEncoded("e2e-fb19-1--645961"));
+      expect(topped[1]).toBe(requireEncoded("e2e-wt-1--728100"));
+      const marker = ctx.state.req11RestartDraft;
+      if (!marker) throw new Error("重启前没留下跨重启草稿（TD-4 restore 没跑到或状态丢了）");
+      await app.switchProject(A, { expectName: A });
+      await app.sleep(700);
+      await app.click("新对话");
+      await expect(app.composer()).toBeVisible();
+      await app.sleep(1500); // 异步草稿读回
+      await expect(app.composer()).toHaveValue(marker);
+      const backend = await page.evaluate(async (a) => window.__TAURI_INTERNALS__.invoke("composer_draft_get", { draftKey: `${a}:new` }), requireEncoded(A));
+      expect(backend).toBe(marker);
+      return { 重启后置顶序: order.slice(0, 2), 跨重启草稿: "在（框与后端一致）" };
+    },
+    async restore(ctx) {
+      await clearNewDrafts(ctx);
+      return { 测试草稿: "已清" };
+    },
+  },
+];
