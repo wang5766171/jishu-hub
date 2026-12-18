@@ -67,7 +67,8 @@ async function addProjectMemoryViaEntry(ctx, projectPath, { file, summary, tags,
   await ed.getByLabel("内容", { exact: true }).fill(content);
   await ed.getByRole("button", { name: "保存", exact: true }).click();
   await expect(m.locator(`[data-memory-row="${cssEscape(file)}"]`)).toBeVisible({ timeout: 10000 });
-  (ctx.state.mpMemories ??= []).push({ scope: "project", file });
+  // projectPath 必须一起登记：restore 按它回到那个项目做删除；只记 file 的话 restore 会静默跳过、记忆残留
+  (ctx.state.mpMemories ??= []).push({ scope: "project", projectPath, file });
   return { file };
 }
 
@@ -173,7 +174,9 @@ export const memoryProjectCases = [
       const listed = page.locator(`[data-memory-project-row="${cssEscape(project.path)}"]`);
       await expect(listed).toBeVisible({ timeout: 8000 });
       const rowText = ((await listed.textContent()) || "").replace(/\s+/g, "");
-      if (!/1条/.test(rowText)) throw new Error(`退回清单后项目行上没看到「1 条」：${JSON.stringify(rowText)}`);
+      // 验收要的是「这个项目带着条数出现」（≥1）：清单里可能还有前面轮次没删净的测试记忆，不要求恰 1 条
+      const count = /(\d+)条/.exec(rowText);
+      if (!count || Number(count[1]) < 1) throw new Error(`退回清单后项目行上没看到「N 条」：${JSON.stringify(rowText)}`);
       // 同一个项目里新会话问暗号
       const { fullId } = await chat(ctx, `E2E项目记忆${n} 这个项目的部署暗号是什么？先查项目记忆再回答暗号本身，不要解释。`);
       const truth = await ctx.truth(ctx.since, [codeword]);
