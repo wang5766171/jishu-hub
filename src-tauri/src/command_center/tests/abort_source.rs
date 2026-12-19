@@ -164,6 +164,85 @@ async fn a_ghost_abort_of_the_stale_round_is_swallowed_and_the_new_round_runs() 
     until(|| h.step(&task.id, "干活").status == StepStatus::Completed).await;
 }
 
+/// 幽灵收场之前，被停掉的旧一轮又出过活（真机 12-19 15:48 那一次：上一轮 settle 之后 pi 自己
+/// 又起了一段、说了话，引擎的下一轮在这期间发了进来）——新一轮的追踪已经记下那些事件，
+/// 幽灵的「中止」还是得吞掉：它是**旧一轮**的收场（那句话缓冲着重发），不是新一轮的结局。
+/// 修以前 `events_seen > 0` 会让吞掉的条件不成立，新一轮被记成「被系统中止」。
+#[tokio::test]
+async fn a_ghost_abort_after_the_stale_round_streamed_more_is_still_swallowed() {
+    let h = Harness::new();
+    let (task, _step, pending) = h.start_single(Tier::FullAuto).await;
+    // 会话号解析出来、记到步骤上：后面的返工轮才会接着同一条会话发。
+    h.push(
+        &pending,
+        vec![TapEvent::SessionResolved {
+            native_id: "native-1".to_string(),
+        }],
+    );
+    h.tick().await;
+    let key = "native-1";
+    h.push(&key, vec![text_event("做了一半")]);
+    // 上一轮收场（turn_end 先到，引擎这边认为它结束了）。
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Complete,
+        }],
+    );
+    // 巡检收下这份结局、请分派者复核；复核要求返工——引擎的下一轮（返工指令）发进同一条
+    // 会话：追踪换到新一轮。
+    h.tick_now().await;
+    h.dispatcher_reply(
+        2,
+        r#"{"verdict": "rework", "note": "补一行", "rework_instruction": "再加一行"}"#,
+    )
+    .await;
+    until(|| h.executor_sends().len() == 2).await;
+    // 被 runtime 停掉的旧一轮在停之前又流出了一段活，落在**新一轮**的追踪上
+    //（track 换轮在先、发起在後，中间这段事件对不上别的归属）。
+    h.push(&key, vec![text_event("旧一轮被停前又说的一段")]);
+    // runtime 的「系统停的、那句话会重发」标记 + 旧一轮的中止收场。
+    h.svc.note_runtime_abort(
+        &key,
+        "发新话时上一轮还没停下来，系统先把旧的一轮停掉了",
+        true,
+    );
+    let passed = h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    assert_eq!(passed.len(), 1, "回合结束照常放行给界面");
+    h.tick().await;
+    h.settle().await;
+    let after = h.step(&task.id, "干活");
+    assert_eq!(
+        after.status,
+        StepStatus::Running,
+        "幽灵收场被吞掉：新一轮（返工那一轮）照常跑，不记被系统中止"
+    );
+    assert!(
+        !h.has_event("被系统中止"),
+        "不写「被系统中止」：那不是这一轮的结局"
+    );
+    assert!(h.handle_sends().is_empty(), "不用请主会话处置");
+    // 重发的那一轮（返工指令）正常收场：照常复核、照常完成。
+    h.push(
+        &key,
+        vec![
+            text_event("按返工指令改好了"),
+            TapEvent::TurnComplete {
+                end: TurnEnd::Complete,
+            },
+        ],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(3, "{\"verdict\": \"done\", \"note\": \"做完了\"}")
+        .await;
+    until(|| h.step(&task.id, "干活").status == StepStatus::Completed).await;
+}
+
 /// 人停的不请主会话（对照：系统停的才问）——用智能审核档再钉一遍。
 #[tokio::test]
 async fn a_user_stop_never_reaches_the_lead() {

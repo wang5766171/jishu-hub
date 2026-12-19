@@ -654,6 +654,10 @@ impl CommandCenterService {
         // 运行时会中止旧的那一轮，那个收场会被记到新一轮头上（12-18 11:27 那一次就是这么挂了八个半小时）。
         if self.step_turn_alive(&step.id) {
             let now = self.now();
+            log::info!(
+                "[command-center] {}的新一轮没有发：上一轮还活着，先等它收场",
+                step.label()
+            );
             let skipped = step_event(
                 step,
                 "step_dispatch_skipped",
@@ -698,6 +702,19 @@ impl CommandCenterService {
             .await
             .ok()
             .flatten();
+        // 时序锚点（§11）：引擎给执行者发起的每一轮都在应用日志里留一行——真机排障时
+        // 「这一轮是谁发的、发到哪条会话、接着谁」全靠它对时间线（12-19 OT-7 排查时这里
+        // 没有日志，只能靠消息长度猜发送方）。
+        log::info!(
+            "[command-center] 给{}发起一轮（{}，{} 字）",
+            step.label(),
+            if known.is_some() {
+                format!("接着会话 {}", known.as_deref().unwrap_or_default())
+            } else {
+                format!("新会话 {}", fresh.as_deref().unwrap_or_default())
+            },
+            message.chars().count()
+        );
         let result = self
             .launcher
             .send(SendRequest {

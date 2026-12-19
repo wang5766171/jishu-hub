@@ -126,7 +126,7 @@ async fn a_human_turn_with_an_instruct_action_pushes_the_step_on() {
         "引擎替分派者给执行者补了这句话（等于人点了「推进」）"
     );
     assert!(steers[0].1.contains("直接用示例配置"));
-    assert!(h.has_event("步骤 1「干活」分派者按你的意思补了一句话：直接用示例配置"));
+    assert!(h.has_event("主会话让步骤 1「干活」接着做：直接用示例配置"));
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
 }
 
@@ -2715,6 +2715,44 @@ async fn a_stopped_turn_on_a_task_with_a_plan_keeps_the_old_talk_failed_note() {
     assert!(!h.has_kind(crate::command_center::talk::LEAD_NO_PLAN_EVENT));
 }
 
+#[tokio::test]
+async fn an_errored_turns_failure_note_is_not_wrapped_twice() {
+    // 分派者这一轮以出错收场：回合追踪给主会话收尾的那句话**已经**是「分派者这一轮没有正常
+    // 结束（出错）」——时间线上再包一层就成了「分派者这一轮没有正常结束（分派者这一轮没有
+    // 正常结束（出错））」（12-19 真机 OT-7 判红时看到的就是这句）。收尾不得自己套自己。
+    let h = Harness::new();
+    let (task, key) = start_from_conversation(&h).await;
+    human_turn(&h, &key, PLAN_ACTION).await;
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(2, &plan(&[("s1", "登录页加验证码", PROJECT_A, &[])]))
+        .await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Confirming);
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    h.push(
+        LEAD_REAL,
+        vec![
+            text_event("说到一半"),
+            TapEvent::TurnComplete {
+                end: TurnEnd::Error,
+            },
+        ],
+    );
+    h.tick_now().await;
+    let failures: Vec<String> = h
+        .events
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|ev| ev.kind == "talk_failed")
+        .map(|ev| ev.text.clone())
+        .collect();
+    assert_eq!(failures.len(), 1, "一条 talk_failed");
+    assert_eq!(
+        failures[0], "分派者这一轮没有正常结束（出错）",
+        "那句话收尾时已经带全了，不再套第二层"
+    );
+}
+
 #[test]
 fn a_tool_handed_plan_gets_the_card_right_after_the_call_without_a_note() {
     // 第二段 4：handed 带 tool_call_id——卡片紧跟在带那次调用的消息后面；那次调用不画小条
@@ -4307,8 +4345,8 @@ async fn two_actions_handed_in_through_the_tool_in_one_turn_are_both_carried_out
     );
     assert!(steers[0].1.contains("直接用示例配置"), "{}", steers[0].1);
     assert!(steers[1].1.contains("日志写进临时目录"), "{}", steers[1].1);
-    assert!(h.has_event("步骤 1「甲」分派者按你的意思补了一句话：直接用示例配置"));
-    assert!(h.has_event("步骤 2「乙」分派者按你的意思补了一句话：日志写进临时目录"));
+    assert!(h.has_event("主会话让步骤 1「甲」接着做：直接用示例配置"));
+    assert!(h.has_event("主会话让步骤 2「乙」接着做：日志写进临时目录"));
 }
 
 #[tokio::test]
@@ -4406,7 +4444,7 @@ async fn a_follow_up_handed_through_the_tool_for_a_finished_step_runs_the_execut
     assert_eq!(sends.len(), sends_before + 1, "作为新一轮发给执行者");
     let last = &sends[sends.len() - 1].message;
     assert!(last.contains("再看一眼登录页"), "{last}");
-    assert!(h.has_event("步骤 1「甲」分派者按你的意思补了一句话：再看一眼登录页"));
+    assert!(h.has_event("主会话让步骤 1「甲」接着做：再看一眼登录页"));
     // 主智能体这一轮结束：不做第二遍。
     h.push(
         LEAD_REAL,
@@ -4417,6 +4455,71 @@ async fn a_follow_up_handed_through_the_tool_for_a_finished_step_runs_the_execut
         h.executor_sends().len(),
         sends_before + 1,
         "回合结束不做第二遍"
+    );
+}
+
+// 同一件人看得见的事——主会话给步骤补了一句话、让它（再）接着做——时间线上只能有一种记法：
+// 九个调度动作里 `continue` 带一句话（`lead_actions.rs`）和 `instruct`（工具 / 文字两条搬法，
+// 02 的 15.1：「现在的 instruct 走的就是这条路，把名字和说明摆出来」）要写同一种事件、同一句话。
+// 统一按 02 的设计记 `lead_action`：「主会话让步骤 N「…」接着做：……」。
+#[tokio::test]
+async fn an_instruct_and_a_continue_write_the_same_timeline_line() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[("s1", "甲", PROJECT_A, &[]), ("s2", "乙", PROJECT_A, &[])]),
+    )
+    .await;
+    h.tick().await;
+    let key = h.step_key(&h.step(&task.id, "甲")).await;
+    h.step_key(&h.step(&task.id, "乙")).await;
+    let lead = h.dispatcher_key(1).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    // 第 1 步做完了。
+    let n = finish_turn(&h, &key, "STEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.step(&task.id, "甲").status, StepStatus::Completed);
+
+    // 经工具交一句「补的话」（instruct）。
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    let receipt = hand_instruct(&h, "1", "再看一眼登录页").await;
+    assert!(receipt.starts_with("已交给引擎"), "{receipt}");
+    assert!(
+        h.has_event("主会话让步骤 1「甲」接着做：再看一眼登录页"),
+        "instruct 与 continue 同一种记法：{}",
+        h.texts().join(" | ")
+    );
+    assert!(
+        !h.has_kind("step_talk_instructed"),
+        "不再有第二种记法：{}",
+        h.kinds().join(" | ")
+    );
+    h.push(
+        LEAD_REAL,
+        vec![text_event("已经转给执行者了。"), complete_event()],
+    );
+    h.tick_now().await;
+
+    // 九个调度动作里的 `continue` 带同一句话：同一种事件、同一句话。
+    let again = h.step(&task.id, "甲").status;
+    assert_eq!(again, StepStatus::Running, "补话那一轮在跑");
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    let landed = h
+        .svc
+        .land_handed_scheduling_tool(
+            &task.id,
+            crate::command_center::lead_actions::LeadSchedulingAction::Continue {
+                step: "1".to_string(),
+                text: Some("再检查一遍".to_string()),
+            },
+        )
+        .await;
+    assert!(landed.is_ok(), "{landed:?}");
+    assert!(h.has_event("主会话让步骤 1「甲」接着做：再检查一遍"));
+    assert!(
+        !h.has_kind("step_talk_instructed"),
+        "两种搬法都只有 lead_action 一种记法"
     );
 }
 

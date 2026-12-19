@@ -460,7 +460,7 @@ export const oneTurnCases = [
     name: "任务做完以后在会话里让主智能体给第 1 步的执行者补一句话：做完的步骤再跑一轮把事办了，回执照实际结果说",
     feature: "做完的步骤也能补话",
     steps: "看板表单建一个一步的小任务 → 点「开始执行」→ 等它做完 → 会话页签里跟主智能体说「第 1 步做完了，请把这件事转给第 1 步的执行者」→ 等主智能体回话 → 盯着任务：第 1 步再跑一轮、又做完 → 读文件 → 读主智能体会话里这次调用的工具结果",
-    expect: "第 1 步已经「已完成」也能补话：时间线上有「分派者按你的意思补了一句话」，步骤回到运行中、再做完；文件里多了那一行；主智能体拿到的回执是「已交给引擎：第 1 步…的执行者已收到这句话」，不是拒绝",
+    expect: "第 1 步已经「已完成」也能补话：时间线上有「主会话让步骤 1…接着做」（lead_action，与九个调度动作同一种记法），步骤回到运行中、再做完；文件里多了那一行；主智能体拿到的回执是「已交给引擎：第 1 步…的执行者已收到这句话」，不是拒绝",
     needs: "model",
     timeoutMs: 1500000,
     restore: ccRestore,
@@ -517,14 +517,14 @@ export const oneTurnCases = [
       let finalText = read();
       while (Date.now() - t0 < 600000) {
         detail = await getTask(ctx, task.id);
-        if (detail.events.some((e) => e.kind === "step_talk_instructed")) sawInstruct = true;
+        if (detail.events.some((e) => e.kind === "lead_action" && (e.text ?? "").includes("接着做："))) sawInstruct = true;
         if (detail.steps[0]?.status === "running") sawRunning = true;
         finalText = read();
         if (sawInstruct && sawRunning && detail.task.status === "done" && (finalText ?? "").includes("second")) break;
         if (detail.events.some((e) => e.kind === "talk_failed")) throw new Error(`主智能体这一轮没正常收场：${timeline(detail)}`);
         await ctx.app.sleep(3000);
       }
-      if (!sawInstruct) throw new Error(`等了 10 分钟，时间线上没有「分派者按你的意思补了一句话」（主智能体没把话转过去，或引擎没做）：${timeline(detail)}`);
+      if (!sawInstruct) throw new Error(`等了 10 分钟，时间线上没有「主会话让步骤 1…接着做」（主智能体没把话转过去，或引擎没做）：${timeline(detail)}`);
       if (!sawRunning) throw new Error("补话之后第 1 步没有回到运行中");
       if (detail.task.status !== "done" || detail.steps[0].status !== "completed") {
         throw new Error(`补话之后任务没有再做一遍做完（任务 ${detail.task.status}，第 1 步 ${detail.steps[0].status}）：${timeline(detail)}`);
@@ -540,7 +540,7 @@ export const oneTurnCases = [
       if (record.found["没有第"]?.tool || record.found["没收到这句话"]?.tool) {
         throw new Error(`主智能体拿到的回执说的是没做成：${JSON.stringify(record.tools).slice(0, 600)}`);
       }
-      const instruct = detail.events.find((e) => e.kind === "step_talk_instructed");
+      const instruct = detail.events.find((e) => e.kind === "lead_action" && (e.text ?? "").includes("接着做："));
       return {
         任务: task.id.slice(0, 8),
         第一步: step.title,

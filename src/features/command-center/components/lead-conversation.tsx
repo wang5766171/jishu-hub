@@ -83,15 +83,16 @@ export function lastPlanRecordSeq(detail: { task: { id: string }; events: Array<
 }
 
 /**
- * 引擎照着主智能体这一轮的回复做了事的时间线记录：验收标准记下、开始出方案 / 给某一步补了话 / 调整方案 /
- * 安排下一批 / 想做没做成 / 这一轮没正常结束（`rust:command_center/talk.rs` 的 `finish_lead_reply`）。
- * 这些记录多了一笔 = 这条会话要重读一次：主智能体经 jishu_action 工具交动作时，那次调用是**读出来**才画成
- * 「主智能体的决定」，直播里它是一张收在「已工作」里的工具卡——不重读，人要等重新进会话才看得到小条
- * （新方案落地本来就会重读；补一句话这种不出新方案的动作，以前就一直看不到）。
+ * 引擎照着主智能体这一轮的回复做了事的时间线记录：验收标准记下、开始出方案 / 给某一步补了话或做了调度
+ * 动作（`lead_action`——两者是同一种记法）/ 调整方案 / 安排下一批 / 想做没做成 / 这一轮没正常结束
+ * （`rust:command_center/talk.rs` 的 `finish_lead_reply`）。这些记录多了一笔 = 这条会话要重读一次：
+ * 主智能体经 jishu_action 工具交动作时，那次调用是**读出来**才画成「主智能体的决定」，直播里它是一张
+ * 收在「已工作」里的工具卡——不重读，人要等重新进会话才看得到小条（新方案落地本来就会重读；
+ * 补一句话这种不出新方案的动作，以前就一直看不到）。
  */
 const HAND_IN_KINDS: ReadonlySet<string> = new Set([
   "dispatch_requested",
-  "step_talk_instructed",
+  "lead_action",
   "talk_replan_requested",
   "talk_batch_requested",
   "talk_action_failed",
