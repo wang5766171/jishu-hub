@@ -2107,6 +2107,10 @@ impl CommandCenterService {
         match landed {
             Ok(content) => Ok(if action.is_look() {
                 content
+            } else if action.is_continue_with_text() {
+                // 带话的 continue 就是「补一句话」：成句已经照 instruct 那份话术拼好了，
+                // 不再套调度的「做成了」框——回执和 instruct 的一字不差。
+                format!("{LEAD_ACTION_ACCEPTED}：{content}")
             } else {
                 format!(
                     "{LEAD_ACTION_ACCEPTED}：{}",

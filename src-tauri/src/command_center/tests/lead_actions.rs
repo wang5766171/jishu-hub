@@ -375,9 +375,14 @@ async fn a_step_the_user_stopped_can_be_continued_by_the_lead_in_the_talk_round(
     h.svc.interrupt_step(&first.id).await.unwrap();
     h.settle().await;
     open_lead_turn(&h).await;
-    hand(&h, serde_json::json!({"type": "continue", "step": 1}))
+    let receipt = hand(&h, serde_json::json!({"type": "continue", "step": 1}))
         .await
         .expect("用户在会话里让它继续：做成了");
+    // 不带话的 continue 不改口：照旧是调度动作那句（带话的才改用 instruct 的回执，见 talk 的用例）。
+    assert!(
+        receipt.contains("做成了：已让步骤 1「干活」接着做"),
+        "不带话照旧那句：{receipt}"
+    );
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
     // 执行者收到的第一行写明是主会话补的话（B2-R3），不是用户。
     assert!(

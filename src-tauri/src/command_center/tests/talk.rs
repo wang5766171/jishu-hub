@@ -4541,6 +4541,55 @@ async fn an_instruct_and_a_continue_write_the_same_timeline_line() {
     );
 }
 
+// 上面那对孪生的回执面：`continue` 带了话就是「补一句话」，回给主会话的那句也和 `instruct`
+// 用同一份话术（`task-receipt-instruct` 的做成句），同一件事不写两种回执；不带话（只是让
+// 停着的步骤接着跑）照旧说调度动作那句「已让……接着做」。
+#[tokio::test]
+async fn a_continue_with_text_answers_with_the_instruct_receipt_sentence() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[("s1", "甲", PROJECT_A, &[]), ("s2", "乙", PROJECT_A, &[])]),
+    )
+    .await;
+    h.tick().await;
+    let key = h.step_key(&h.step(&task.id, "甲")).await;
+    h.step_key(&h.step(&task.id, "乙")).await;
+    let lead = h.dispatcher_key(1).await;
+    resolve_lead(&h, &lead, LEAD_REAL).await;
+    // 第 1 步做完了。
+    let n = finish_turn(&h, &key, "STEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.step(&task.id, "甲").status, StepStatus::Completed);
+
+    h.svc.begin_lead_turn(LEAD_REAL).await.expect("分派者会话");
+    let receipt = h
+        .svc
+        .land_handed_scheduling_tool(
+            &task.id,
+            crate::command_center::lead_actions::LeadSchedulingAction::Continue {
+                step: "1".to_string(),
+                text: Some("再检查一遍".to_string()),
+            },
+        )
+        .await
+        .expect("带话的 continue 做成了");
+    // 与 instruct 那句同一份话术、同一个填法，不再套调度的「做成了」框。
+    let expected = crate::command_center::prompts::instruct_receipt(
+        crate::command_center::prompts::InstructReceipt::Ok,
+        &[("position", "1"), ("title", "甲")],
+    );
+    assert_eq!(
+        receipt,
+        format!(
+            "{}：{expected}",
+            crate::command_center::talk::LEAD_ACTION_ACCEPTED
+        ),
+        "continue 带话的回执就是 instruct 那句"
+    );
+}
+
 #[tokio::test]
 async fn a_follow_up_handed_through_the_tool_for_a_missing_step_tells_the_lead_which_steps_exist() {
     use crate::command_center::talk::LeadToolReceipt;
