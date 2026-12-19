@@ -457,7 +457,12 @@ impl TurnLauncher for HubLauncher {
         };
         let project_path = self.memo.canonical_project(&req.project_path);
         if let Some(key) = &session_id {
-            self.memo.remember_send(key, &req.agent_id, &project_path);
+            self.memo.remember_send(
+                key,
+                &req.agent_id,
+                &project_path,
+                req.worktree_path.as_deref(),
+            );
         }
         let delivery = model_delivery(
             session_id.as_deref(),
