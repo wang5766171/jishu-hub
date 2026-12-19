@@ -426,10 +426,11 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
 
   const startTaskFromConversation = useCallback(async (input: CreateTaskInput, firstMessage?: string | null, liveId?: string | null) => {
     const task = await startCommandCenterTaskFromConversation(input, firstMessage, liveId);
-    // 那句话是引擎替人发的（`send_message_as`），直播里没有它的用户气泡、会话页要拿到真实会话号才挂上
-    //（2026-12-10 反馈第 4 条）：记成「待交接的第一句」，主智能体的会话页签先把它画出来，等页面自己
-    // 读到它再摘（回落规则与后端 `lead_first_message` 一致：firstMessage 有字用它，否则目标）。
-    setPendingLeadFirstMessage(task.id, firstMessage?.trim() || input.goal);
+    // 那句话是引擎替人发的（`send_message_as`），会话页要拿到真实会话号才挂上（2026-12-10 反馈第 4 条）：
+    // 记成「待交接的第一句」，主智能体的会话页签先把它画出来，等页面自己读到它再摘（回落规则与后端
+    // `lead_first_message` 一致：firstMessage 有字用它，否则目标）。带上直播编号（v0.10.2 需求2 第 3 件）：
+    // 任务的会话栏挂上来时按它接前端起的那条直播。
+    setPendingLeadFirstMessage(task.id, firstMessage?.trim() || input.goal, liveId ?? undefined);
     // 建完就落在这个任务的会话上：主智能体正在回答那句话。
     showTask(task.id);
     await refreshTasks();
