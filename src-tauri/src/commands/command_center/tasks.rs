@@ -190,6 +190,8 @@ pub(crate) async fn command_center_create_task(
 /// 第一句话——发起页是常规会话页的输入框（第八轮反馈第 3 条），那句话里可能带附件说明、点名的技能，
 /// 和目标可以不是同一句；不给时就是目标。主智能体定的验收标准随方案动作块交回、接着出方案；事项明确的任务
 /// 不问（第八轮反馈第 2 条，用户：「不要引导智能体去进行询问，事项比较明确的任务，直接规划就行」）。
+/// `pending_key`（v0.10.2 需求2 第 3 件）：前端发起那一次按普通发送起的直播的编号（`pending-` 开头），
+/// 主智能体这一轮用它——前端起的那条直播才接得上事件；不给就由后台自己造。
 #[tauri::command]
 pub(crate) async fn command_center_start_task_from_conversation(
     app: AppHandle,
@@ -207,6 +209,7 @@ pub(crate) async fn command_center_start_task_from_conversation(
     auto_run: Option<bool>,
     executor_mode: Option<String>,
     first_message: Option<String>,
+    pending_key: Option<String>,
 ) -> Result<Task, String> {
     let service = service(&cc)?;
     let request = build_create_request(
@@ -228,7 +231,19 @@ pub(crate) async fn command_center_start_task_from_conversation(
     .await?;
     // 第一句话：给了、且不是空白就用它；否则就是目标（规则和用例在 `command_center::lead_first_message`）。
     let first = crate::command_center::lead_first_message(&request.goal, first_message.as_deref());
-    service.start_task_from_conversation(request, &first).await
+    // 编号只认临时键的写法：拿着别的值当会话号往下传，会被当成续一个不存在的会话。
+    let key = pending_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    if let Some(k) = key {
+        if !crate::agent::command_config::is_transient_session_id(k) {
+            return Err("直播编号无法识别，发起没有进行".to_string());
+        }
+    }
+    service
+        .start_task_from_conversation(request, &first, key)
+        .await
 }
 
 /// 「没拿到方案」之后重试（v0.10.1 需求4 L3 / L4）：还没有方案的任务重新请分派者出方案，任务转回「分派中」。
