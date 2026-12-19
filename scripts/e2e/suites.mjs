@@ -108,6 +108,8 @@ import { req10Cases } from "./blocks/req10-live.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 // 模型与渠道设置（输入框里选的即默认、应用一条龙；先写不跑）
 import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
+// 任务指挥台的 Worktree 模式（v0.10.2 需求16：勾模式建任务、步骤备树、收场清树）
+import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -397,5 +399,10 @@ export const SUITES = {
     name: "开发实例隔离与重起安全·真实路径",
     desc: "开发实例与安装版的隔离与重起安全（要开发实例带调试口在跑；R17-2 / R17-5 要模型，任务走分派模型默认挑 flash）。R17-1 运行器的锁：本运行器持锁时第二个 run.mjs 立刻被拒（不要模型）；R17-2 停前检查·拒绝腿：建一个 flash 测试任务等到步骤执行中，不带 --force 重起被拒并列出任务与步骤（要模型）；R17-3 不再重派：起第二个实例（前端口 1421 / 调试口 9223 / 全新数据目录 ~/.jishu-hub-dev-b，经界面走完开箱引导），安装版数据目录对照轮 / 实验轮快照比对、档案库时间窗内重派事件为 0（不要模型）；R17-4 两个实例并存：重起 B，A 全程不受影响，收尾停 B（不要模型）；R17-5 停前检查·force 腿：带 --force 重起、那一步被启动恢复接着跑（要模型）；R17-6 从带 JISHU_HUB_HOME 的环境里起开发实例：带着指向安装版缺省目录的外层环境变量重起（不给 --hub-home、不带确认变量，不要模型）——重起脚本不再照用外层的值，断言「忽略了」那一行、数据目录还是开发构建缺省的那份、分派者工作目录在 -dev 下。R17-5 / R17-6 都会把运行器附着的实例停一次：按这个顺序排在最后，后面的组经计划的重起点重新附着。测试任务建在一次性目录（不碰仓库）；B 的数据目录按测试后不清理的规矩留着",
     cases: req17Cases,
+  },
+  "worktree-mode-live": {
+    name: "任务指挥台 Worktree 模式·真实路径（v0.10.2 需求16）",
+    desc: "三条都要模型（一律 flash）和已构建的 jishu-cli：每条各登记一个一次性 git 项目（真实命令登记占一次 flash、git init 一次提交，仓库身份只挂在那一趟 git -c 上，只在里面建 / 删任务的工作树）。WTM-1 勾「Worktree 模式」建任务（停在待确认方案）：任务记着模式与集成分支，「执行设置」面板多一节、主会话输入框那一排多一枚 Worktree 徽标，点开写集成分支与每一步的树（还没派发的写「树还没备好」）；WTM-2 开始执行后步骤备树：目录在 <项目>/.jishu-hub/worktrees/ 下、git worktree list 列着、同名分支在、时间线 step_worktree_ready、看板步骤卡与徽标浮层写树名（步骤跑一条约 1 分钟的命令）；WTM-3 任务做完收场清树：已合并、干净的树目录被清掉（分支留着）、时间线 worktrees_swept 写清了几棵。方案里没标 worktree 的步骤默认独占一棵（D7 甲）；share 组、重派 / 重试复用、脏树附注在 Rust 单测里，双实例占用、脏树附注、退出接管三条人工核对（blocks/worktree-mode.mjs 文末），先不跑。会把「自动执行」默认临时改成不勾（收尾经 ccRestore 调回）；测试建的任务、一次性项目默认留着（要删写 --cleanup），没结束的任务收尾经界面取消",
+    cases: worktreeModeCases,
   },
 };

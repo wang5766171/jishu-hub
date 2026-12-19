@@ -263,6 +263,7 @@ async function pickDispatchModel(ctx) {
  * 经界面建一个任务。scope 是项目名（表单「项目范围」里的胶囊，全等）；tier 是档位的中文文案。
  * 分派模型选 pickDispatchModel 的那一项，建完读回任务详情上显示的就是它。方案确认门按任务记：autoRun=true
  * 时勾上表单里的「方案出来后直接开始执行」，建完方案一出来就跑；不勾时建完停在「待确认方案」，start=true 时紧接着点「开始执行」。
+ * worktree=true 勾上「Worktree 模式」（v0.10.2 需求16；目标项目得是 git 仓库，集成分支才是实的）。
  */
 export async function createTask(
   ctx,
@@ -273,6 +274,7 @@ export async function createTask(
     tier = "全托管",
     start = false,
     autoRun = false,
+    worktree = false,
     executorModel = null,
     dispatcherAgent = "jishu-self",
     executorAgent = "jishu-self",
@@ -327,6 +329,13 @@ export async function createTask(
     if (!autoRun && (await box.isChecked())) await box.uncheck();
     await expect(box).toBeChecked({ checked: Boolean(autoRun) });
   }
+  // 「Worktree 模式」（v0.10.2 需求16）：同样按用例要的样子勾 / 不勾。
+  {
+    const box = ccPage(ctx).locator("input[data-create-worktree]");
+    if (worktree && !(await box.isChecked())) await box.check();
+    if (!worktree && (await box.isChecked())) await box.uncheck();
+    await expect(box).toBeChecked({ checked: Boolean(worktree) });
+  }
   await ccPage(ctx).getByRole("button", { name: /^(开始任务|Start task)$/ }).click();
   await expect(ctx.page.locator("#command-center-create-goal")).toHaveCount(0, { timeout: 20000 });
   let task = null;
@@ -336,6 +345,7 @@ export async function createTask(
   }
   if (!task) throw new Error("点了「开始任务」后任务列表里没有多出任务");
   if (Boolean(task.auto_run) !== autoRun) throw new Error(`建完读回的「自动执行」是 ${task.auto_run}，表单里${autoRun ? "勾了" : "没勾"}`);
+  if (Boolean(task.worktree_mode) !== worktree) throw new Error(`建完读回的「Worktree 模式」是 ${task.worktree_mode}，表单里${worktree ? "勾了" : "没勾"}`);
   if (executorPick && `${task.executor_provider}/${task.executor_model}` !== executorPick) {
     throw new Error(`建完读回的执行模型是 ${task.executor_provider}/${task.executor_model}，表单里选的是 ${executorPick}`);
   }
