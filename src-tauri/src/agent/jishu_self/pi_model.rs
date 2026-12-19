@@ -156,6 +156,24 @@ mod tests {
         }
     }
 
+    /// v0.10.2 需求8：没设默认模型时起进程的报错要是指输入框的人话——「用哪个模型」
+    /// 只在输入框里选，设置页没有激活入口了，报错不能再把人往设置页带。
+    /// 隔离：JISHU_HUB_HOME 指到一次性临时目录（settings.json 不存在 → active 为 None）。
+    #[test]
+    fn missing_active_error_points_at_the_input_box() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().expect("临时目录");
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        let err = build_pi_model_args_from_active().expect_err("没有默认模型时要报错");
+        std::env::remove_var("JISHU_HUB_HOME");
+        assert!(
+            err.contains("输入框"),
+            "报错要是指输入框的人话，实际是：{err}"
+        );
+    }
+
     /// Sanity check that the underlying helpers compose. We use a
     /// tmp file so the test is hermetic and safe to run in parallel
     /// (real `~/.jishu-agent/models.json` could be edited by the user

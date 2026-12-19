@@ -4,6 +4,9 @@ import { modelControlStateOf, useModelPicker } from "./use-model-picker";
 
 // mock invokeCommand：options 返回聚合形态，get_active 返回当前模型
 const calls: string[] = [];
+// v0.10.2 需求8：带参数的调用记录（断言 set_active 写了哪个模型用）。
+const callsWithArgs: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+const callsOf = (cmd: string) => callsWithArgs.filter((c) => c.cmd === cmd);
 // P2-10 测试开关：set_active 可注入失败（乐观回滚断言用）。
 const failSetActive = { active: false };
 // 读清单这一次的结果：ok（两条）/ empty（一条都没有）/ fail（报错）/ hold（先不回，等放行——「后端还没回」）。
@@ -11,6 +14,7 @@ const pickup = vi.hoisted(() => ({ mode: "ok" as "ok" | "empty" | "fail" | "hold
 vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: async (cmd: string, args: Record<string, unknown>) => {
     calls.push(cmd);
+    callsWithArgs.push({ cmd, args });
     if (cmd === "get_model_picker_options") {
       if (pickup.mode === "empty") return [];
       if (pickup.mode === "fail") throw new Error("model list boom");
@@ -87,6 +91,23 @@ describe("use-model-picker（v0.8.0 需求3）", () => {
     await waitFor(() => expect(result.current.activeValue).toBe("zhipu/flash"));
     expect(calls).toContain("set_active");
     expect(calls).not.toContain("session_model_set");
+  });
+
+  it("已有会话里选模型：会话锁照写，全局默认同时跟着换（v0.10.2 需求8）", async () => {
+    calls.length = 0;
+    const { result } = renderHook(() => useModelPicker("jishu-self", true, undefined, "s1"));
+    await waitFor(() => expect(result.current.options).toHaveLength(2));
+    await result.current.select("zhipu/flash");
+    await waitFor(() => expect(result.current.activeValue).toBe("zhipu/flash"));
+    // 会话锁：本会话用它。
+    expect(calls).toContain("session_model_set");
+    // 全局默认：以后的新会话也默认用它——输入框里选的即默认。
+    expect(calls).toContain("set_active");
+    const setActiveCalls = callsOf("set_active");
+    expect(setActiveCalls[setActiveCalls.length - 1]?.args.active).toEqual({
+      provider: "zhipu",
+      model: "flash",
+    });
   });
 
   it("写入失败回滚乐观显示值（评审 P2-10）", async () => {
