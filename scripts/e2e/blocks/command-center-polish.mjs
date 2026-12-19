@@ -80,12 +80,14 @@ const latestPlanCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-car
 async function openLeadPlan(ctx) {
   const capsule = ctx.page.locator("[data-lead-plan-capsule]");
   await expect(capsule).toBeVisible({ timeout: 30000 });
-  const card = latestPlanCard(ctx);
-  if (!(await card.count())) {
+  // 只认面板里的那张卡：方案刚落地那一拍，消息里可能短暂画着一张只有标题的卡（详情还没到），
+  // 按「页面上有没有卡」判会误以为面板开着、不去点胶囊。
+  const panel = ctx.page.locator("[data-lead-plan-panel]");
+  if (!(await panel.count())) {
     await capsule.click();
-    await expect(card).toBeVisible({ timeout: 15000 });
+    await expect(panel).toBeVisible({ timeout: 15000 });
   }
-  return card;
+  return panel.locator('[data-plan-card][data-plan-card-latest="true"]');
 }
 
 /** 收起方案面板（Esc）。 */
