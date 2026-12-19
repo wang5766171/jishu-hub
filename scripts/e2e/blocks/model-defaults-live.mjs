@@ -19,8 +19,9 @@
  * 那次误删用户渠道的事故靠这道总闸当场报出来）。MD-1 用「自定义渠道副本」造「从零」
  * ：地址、密钥、**协议**都照原渠道配（协议配通了「应用完能发」才算真发通——回复不
  * 能是那句报错），发送用清单里 flash 一类（真实模型一律 flash），副本按集合差认
- *（点添加之前没有、之后新出现的那个才是）。MD-2 开完会话先等模型清单读稳（后端连
- * 读两次一样）再点菜单——不等的话点击可能落在被替换的旧节点上（调blk5 那次红）。
+ *（点添加之前没有、之后新出现的那个才是）。MD-2 选菜单项按整条 label **整字**匹配
+ *（getByRole 的字符串 name 默认是子串匹配——「glm-5.3」同样命中排在前的「glm-5.3-
+ * flash」，调blk5/6 两轮红的根子，日志中心定案；开菜单前等清单读稳只是顺带保险）。
  */
 import { expect } from "../lib-pw.mjs";
 import {
@@ -182,7 +183,7 @@ export const modelDefaultsCases = [
     steps:
       "开头钉一次性 e2e 项目 → 读当前激活渠道的地址、密钥、协议（造「从零」用，原渠道字段不动）→ 记下当时的 custom-* 键集合与整份 providers 快照 → 管理页模型设置 → 点「添加自定义渠道」→ 贴地址与密钥、协议照原渠道配 → 点页头「应用」→ 等探测转正 → 读后端：新出现的那个 custom 渠道有探测转正的模型清单 → 回会话页新对话发一句话（默认选清单里 flash 一类）→ 等回合收场、回复不是报错句（发通才算）→ 收尾默认写回原值、整份渠道清单写回运行前原样并读回整份深比",
     expect:
-      "点完「应用」不用再点任何一下：后端读回副本渠道的 models 非空（探测转正）、get_active 指向副本里版本最新的一个模型；页面上没有「启用此渠道」「设为激活」按钮；回会话页那一句话按新默认起回合",
+      "点完「应用」不用再点任何一下：后端读回副本渠道的 models 非空（探测转正）；页面上没有「启用此渠道」「设为激活」按钮；回会话页新对话那一句话按所选默认（清单里 flash 一类）起回合、回复不是报错句——发通才算",
     needs: "model",
     timeoutMs: 600000,
     restore: async (ctx) => {
@@ -362,9 +363,9 @@ export const modelDefaultsCases = [
       const sessionModel = await ctx.app.invoke("session_model_get", { sessionId });
       ctx.state.md2 = { agentId, active, sessionId, sessionModel };
 
-      // 等读稳再点：刚开完会话那一拍，模型格还挂着上一会话的旧单（选项非空、
-      // 按钮已画成菜单，但清单还在按新会话重读）——点击可能落在被替换的旧节点
-      // 上（调blk5 那次红）。后端连读两次一样才算稳，稳了才开菜单。
+      // 开菜单前等后端清单读稳（连读两次一样）——不是本轮红的根子（根子是下面
+      // 那个字符串 name 的子串匹配，日志中心已定案），留着当一道廉价的顺带保险：
+      // 刚开完会话清单正在重读，稳了再点。
       let prevOptions = null;
       for (let i = 0; i < 40; i++) {
         const cur = JSON.stringify(await ctx.app.invoke("get_model_picker_options", { agentId }));
@@ -376,11 +377,13 @@ export const modelDefaultsCases = [
       const menu = modelMenuButton(ctx.page);
       await expect(menu).toBeVisible({ timeout: 15000 });
       await menu.click();
-      // 菜单项的可访问名 = 「渠道 · 模型」整条 label，按整条 label 精确点。
-      // .first()：渠道清单里同 id 出现两遍时菜单会有两个同名项（调blk4 的
-      // strict 冲突）——同名项语义上是同一个模型，点哪个都一样；产品侧已在
-      // 转正去重，这里再兜一层。
-      await ctx.page.getByRole("button", { name: other.label }).first().click();
+      // 菜单项按「渠道 · 模型」整条 label **整字**匹配（exact: true）——getByRole
+      // 的字符串 name 默认是**子串**匹配（Playwright 源码：无 exact 时把「=」改写
+      // 成「*=」），「智谱 AI · glm-5.3」同样命中「智谱 AI · glm-5.3-flash」，而
+      // flash 按渠道清单顺序排在前——调blk5/6 两轮红的根子（日志中心 19:31:42
+      // 坐实选中的就是 flash）。.first() 留给同名重复项（同 id 两遍，语义同一个
+      // 模型；产品侧已在转正去重，这里再兜一层）。
+      await ctx.page.getByRole("button", { name: other.label, exact: true }).first().click();
       await expect
         .poll(async () => (await ctx.app.invoke("get_active", { agentId }))?.model, { timeout: 10000 })
         .toBe(other.value.split("/")[1], "已有会话里选的也要写成全局默认");
