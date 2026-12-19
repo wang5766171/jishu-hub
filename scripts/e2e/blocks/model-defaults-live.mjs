@@ -69,6 +69,42 @@ async function restoreProvidersMap(ctx, agentId, before) {
 const modelMenuButton = (page) =>
   page.locator('button[aria-label="选择模型"], button[aria-label="Pick model"]').first();
 
+/** 记运行前的访问档位（每条用例开头各记一次）。本场景包不切档位，这是保险带：
+ * 主代理在调blk4 前后发现实例停在「只读模式」、指挥台任务全卡「待分派」
+ * （调查结论见 04-实施报告真机验证轮：翻转发生在调blk3 收尾之后的窗口里，
+ * 非本包所为）——套件对自己跑过的机器状态要有兜底，跑完不管谁动过都归位。
+ * get_agent_tool_mode 读不回来（undefined）与「未设置」（null）要分开记。 */
+async function snapshotToolMode(ctx) {
+  const agentId = await ctx.app.chatAgentId();
+  const mode = await ctx.app.invoke("get_agent_tool_mode", { agentId }).catch(() => undefined);
+  ctx.state.toolMode = { agentId, mode: mode ?? null };
+  return ctx.state.toolMode;
+}
+
+/** 档位归位：与运行前一致就什么都不做（set_agent_tool_mode 会重启该智能体的
+ * 会话进程，不能白点）；被动过就切回。原值「未设置」（null）时设回「完全访问」
+ * （full）——两档**行为**一样（未设置按完全访问生效），取舍是盘上值从 null 变
+ * full、芯片显示从「未设置」变「完全访问」：宁可丢显示、不许停在只读。 */
+async function restoreToolMode(ctx) {
+  const saved = ctx.state.toolMode;
+  if (!saved) return null;
+  ctx.state.toolMode = null;
+  const current = await ctx.app
+    .invoke("get_agent_tool_mode", { agentId: saved.agentId })
+    .catch(() => undefined);
+  if (current === undefined) return "访问档位读不回来，没动";
+  if ((current ?? null) === (saved.mode ?? null)) return "访问档位与运行前一致（没动过）";
+  const want = saved.mode ?? "full";
+  await ctx.app.invoke("set_agent_tool_mode", { agentId: saved.agentId, mode: want });
+  const back = await ctx.app.invoke("get_agent_tool_mode", { agentId: saved.agentId });
+  if ((back ?? null) !== want) {
+    throw new Error(`还原核对不过：访问档位读回 ${back ?? "（空）"}，要的是 ${want}`);
+  }
+  return saved.mode == null
+    ? `访问档位运行中被改过（读回 ${current}）——已设回「完全访问」（运行前是「未设置」，两档行为一样，显示不再回「未设置」）`
+    : `访问档位运行中被改过（读回 ${current}）——已切回运行前的「${saved.mode}」`;
+}
+
 /** 进管理页「模型设置」页签。 */
 async function openModelsTab(ctx) {
   await openManage(ctx);
@@ -90,7 +126,8 @@ export const modelDefaultsCases = [
     timeoutMs: 600000,
     restore: async (ctx) => {
       const saved = ctx.state.md1;
-      if (!saved) return { 还原: "不需要（本轮没建过渠道）" };
+      const toolMode = await restoreToolMode(ctx);
+      if (!saved) return { 还原: `不需要（本轮没建过渠道）${toolMode ? `；${toolMode}` : ""}` };
       ctx.state.md1 = null;
       // 默认写回原值；整份渠道清单写回运行前原样（副本随整份写回自然消失，
       // 借字段的原渠道若有被动过也一并还原——单条还原兜不住全部）。
@@ -105,12 +142,13 @@ export const modelDefaultsCases = [
         throw new Error(`还原核对不过：默认读回是 ${activeBack ? `${activeBack.provider}/${activeBack.model}` : "（空）"}，运行前是 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（空）"}`);
       }
       return {
-        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}，读回一致；${providersRestored}`,
+        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}，读回一致；${providersRestored}${toolMode ? `；${toolMode}` : ""}`,
       };
     },
     // 判别线：应用完默认还是空 / 探测结果没转正（副本渠道 models 空）/ 页面上还找得到「启用此渠道」或行上的「设为激活」/ 回会话页那句话起不了回合 —— 会红。
     run: async (ctx) => {
       const { page } = ctx;
+      await snapshotToolMode(ctx);
       const agentId = await ctx.app.chatAgentId();
       const active = await ctx.app.invoke("get_active", { agentId });
       if (!active) ctx.skip("当前没有默认模型：没有可借地址与密钥的渠道，造不出「从零」副本");
@@ -199,8 +237,9 @@ export const modelDefaultsCases = [
     needs: "none",
     timeoutMs: 240000,
     restore: async (ctx) => {
+      const toolMode = await restoreToolMode(ctx);
       const saved = ctx.state.md2;
-      if (!saved) return { 还原: "不需要（本轮没换过模型）" };
+      if (!saved) return { 还原: `不需要（本轮没换过模型）${toolMode ? `；${toolMode}` : ""}` };
       ctx.state.md2 = null;
       // 会话锁写回：原来没锁就清掉（model 空 = 清除）。
       await ctx.app.invoke("session_model_set", {
@@ -223,10 +262,11 @@ export const modelDefaultsCases = [
           `还原核对不过：会话锁读回 ${lockBack ? `${lockBack[0]}/${lockBack[1]}` : "（空）"}（运行前 ${saved.sessionModel ? `${saved.sessionModel[0]}/${saved.sessionModel[1]}` : "（空）"}），全局默认读回 ${activeBack ? `${activeBack.provider}/${activeBack.model}` : "（空）"}`,
         );
       }
-      return { 还原: `会话锁与全局默认写回运行前的值（读回一致：锁 ${lockBack ? `${lockBack[0]}/${lockBack[1]}` : "（空）"}）` };
+      return { 还原: `会话锁与全局默认写回运行前的值（读回一致：锁 ${lockBack ? `${lockBack[0]}/${lockBack[1]}` : "（空）"}）${toolMode ? `；${toolMode}` : ""}` };
     },
     // 判别线：选完 get_active 没变（只写了会话锁）/ 新对话页显示的还是旧的 —— 会红。
     run: async (ctx) => {
+      await snapshotToolMode(ctx);
       const agentId = await ctx.app.chatAgentId();
       const options = await ctx.app.invoke("get_model_picker_options", { agentId });
       if (!options || options.length < 2) ctx.skip(`可换的模型只有 ${options?.length ?? 0} 个，验不了「换一个」`);
@@ -297,8 +337,9 @@ export const modelDefaultsCases = [
     needs: "model",
     timeoutMs: 600000,
     restore: async (ctx) => {
+      const toolMode = await restoreToolMode(ctx);
       const saved = ctx.state.md3;
-      if (!saved) return { 还原: "不需要（本轮没应用过模版）" };
+      if (!saved) return { 还原: `不需要（本轮没应用过模版）${toolMode ? `；${toolMode}` : ""}` };
       ctx.state.md3 = null;
       await ctx.app.invoke("set_active", { agentId: saved.agentId, active: saved.active });
       // 整份渠道清单写回运行前原样并读回深比：补填会按预设重配所选渠道
@@ -313,12 +354,13 @@ export const modelDefaultsCases = [
         throw new Error(`还原核对不过：默认读回是 ${activeBack ? `${activeBack.provider}/${activeBack.model}` : "（空）"}，运行前是 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（空）"}`);
       }
       return {
-        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}，读回一致；${providersRestored}`,
+        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}，读回一致；${providersRestored}${toolMode ? `；${toolMode}` : ""}`,
       };
     },
     // 判别线：应用完 get_active 还是运行前的值 / 指向的不是所选服务商的模型 / 新对话那句话起不了回合 —— 会红。
     run: async (ctx) => {
       const agentId = await ctx.app.chatAgentId();
+      await snapshotToolMode(ctx);
       const active = await ctx.app.invoke("get_active", { agentId });
       const store = await ctx.app.invoke("get_models_config", { agentId });
       // 补填要用现成密钥：挑一家已配密钥的渠道。补填下拉列的是预置服务商，
