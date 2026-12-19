@@ -703,6 +703,11 @@ pub struct ChatRequest {
     /// 不同模型=不同签名=独立进程，互不干扰）。仅 jishu-self 消费
     ///（--provider/--model 为 pi 参数）；其余 adapter 忽略。
     pub model_override: Option<(String, String)>,
+    /// v0.10.2 需求15 批次04（D19）：这一回合按任务会话对待（指挥台拉起的回合，或人在主智能体
+    /// 工作目录 / 某一步骤的会话里发的话）。jishu-self 的 `build_acp_command` 用它换算生效档位
+    /// ——任务会话永远不带只读白名单（[`crate::agent::policy::effective_tool_mode`]）。
+    /// 发送侧统一在 `agent_runtime::prepare_gui_turn` 里判定；无头 / CLI 路径恒 false。
+    pub task_session: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

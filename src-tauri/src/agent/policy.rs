@@ -18,7 +18,7 @@
 //! 当前到达策略链的审批请求全部来自交互会话，上下文里不再带通道位。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// 审批动作三分类（wire 语义，对齐 normalized::ApprovalKind）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,12 +280,68 @@ pub fn for_ask_always_session(_session_id: &str) -> PolicyChain {
 /// - readonly → [LowRisk]：ACP/codex 无工具白名单语义（真白名单仅 PiRpc
 ///   的 --tools 机制），与变更前审批同链——写类弹窗由用户亲自拒绝
 /// - 未知值 → 保守走智能审批链
-pub fn for_session_tool_mode(agent_id: &str, session_id: &str) -> PolicyChain {
-    let mode = crate::hub::load_agent_tool_mode(agent_id).unwrap_or_else(|e| {
+///
+/// v0.10.2 需求15 批次04（D19）：档位先经 [`effective_session_tool_mode`] 换算——
+/// 任务会话在只读档下按完全访问走链。
+pub fn for_session_tool_mode(agent_id: &str, project_path: &str, session_id: &str) -> PolicyChain {
+    let mode = effective_session_tool_mode(agent_id, project_path, session_id);
+    chain_for_tool_mode(mode.as_deref(), session_id)
+}
+
+/// 「这条会话是不是任务会话」的判定源（v0.10.2 需求15 批次04，D19）：收（项目目录、会话号）、
+/// 答是不是。由接入层在指挥台建好之后安装（事件门同款——运行时层不认识任务层，上层把判定装
+/// 下来）；没装 = 没有任务会话（指挥台没起来时本来也没有）。任务层的判定口径只有一处
+/// （`CommandCenterService::is_task_session`），这里只是它在运行时层的出口。
+pub type TaskSessionProbe = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+
+static TASK_SESSION_PROBE: RwLock<Option<TaskSessionProbe>> = RwLock::new(None);
+
+/// 安装 / 替换任务会话判定源；`None` = 卸下（进程级一份，后装的为准）。
+pub fn set_task_session_probe(probe: Option<TaskSessionProbe>) {
+    *TASK_SESSION_PROBE
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = probe;
+}
+
+/// 问判定源这条会话是不是任务会话（没装 = 不是）。只该在全局档位是「只读」时问——换算只在
+/// 那种情况下改变结果（[`effective_tool_mode`]），别的时候问了也白问（调用方自己把关）。
+pub fn probe_task_session(project_path: &str, session_id: &str) -> bool {
+    task_session_probe().is_some_and(|probe| probe(project_path, session_id))
+}
+
+fn task_session_probe() -> Option<TaskSessionProbe> {
+    TASK_SESSION_PROBE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// 全局档位 → 生效档位的换算（v0.10.2 需求15 批次04，用户裁决 D19「任务模式下不提供只读模式」）：
+/// 全局是「只读」且这条会话是任务会话 → 按「完全访问」；其余原样。任务要做事——只读白名单里没有
+/// 交方案（`jishu_action`）、写文件的工具，只读下建出的任务只会停在「待分派」还说不清为什么。
+/// 档位换算的唯一去处：起引擎（`jishu_self` 的 `build_acp_command`）与审批链都走它，不留第二套判断。
+pub fn effective_tool_mode(global: Option<&str>, task_session: bool) -> Option<&str> {
+    if task_session && global == Some("readonly") {
+        Some("full")
+    } else {
+        global
+    }
+}
+
+/// 这条会话此刻的生效档位：读全局档位 + 只读时问任务会话判定源 + 换算。全局不是只读时不问
+/// 判定源（结果用不上，不多查）。读不到全局档位按没设置过处理（完全访问）。
+pub fn effective_session_tool_mode(
+    agent_id: &str,
+    project_path: &str,
+    session_id: &str,
+) -> Option<String> {
+    let global = crate::hub::load_agent_tool_mode(agent_id).unwrap_or_else(|e| {
         log::warn!("[policy] 读不到 {agent_id} 的工具模式，按没设置过处理：{e}");
         None
     });
-    chain_for_tool_mode(mode.as_deref(), session_id)
+    let task_session =
+        global.as_deref() == Some("readonly") && probe_task_session(project_path, session_id);
+    effective_tool_mode(global.as_deref(), task_session).map(str::to_string)
 }
 
 /// 纯函数分派（单测面）：mode 缺省/未知与 full 同为完全访问。
@@ -471,5 +527,70 @@ mod tests {
         other_tool.payload =
             serde_json::json!({ "tool": "write", "summary": "x", "mode": "smart" });
         assert_eq!(chain.evaluate(&other_tool), ChainOutcome::Delegate);
+    }
+
+    // ── v0.10.2 需求15 批次04（D19）：任务会话不提供只读 ──────────────────
+
+    /// 换算（纯函数面）：只改「只读 + 任务会话」这一种组合，其余原样。
+    #[test]
+    fn effective_tool_mode_only_rewrites_readonly_for_task_sessions() {
+        use super::effective_tool_mode as f;
+        assert_eq!(f(Some("readonly"), true), Some("full"));
+        assert_eq!(f(Some("readonly"), false), Some("readonly"));
+        assert_eq!(f(Some("full"), true), Some("full"));
+        assert_eq!(f(Some("full-approve"), true), Some("full-approve"));
+        assert_eq!(f(Some("smart-approve"), false), Some("smart-approve"));
+        assert_eq!(f(None, true), None);
+        assert_eq!(f(None, false), None);
+    }
+
+    /// 审批链：全局只读 + 任务会话 → 完全访问那条链（写类也放行）；同样只读、不是任务会话
+    /// → 照旧 LowRisk（写类委托弹窗）。全局不是只读时不问判定源（换了也白换）。
+    #[test]
+    fn task_session_under_readonly_gets_full_access_chain() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", home.path());
+        crate::hub::save_agent_tool_mode("jishu-self", "readonly").expect("写测试档位");
+
+        // 判定源说不是任务会话：照旧只读链（写类委托）。
+        set_task_session_probe(Some(Arc::new(|_project, _session| false)));
+        let regular = for_session_tool_mode("jishu-self", "D:/work/alpha", "sess-1");
+        assert_eq!(
+            regular.evaluate(&ctx(Some("bash"))),
+            ChainOutcome::Delegate,
+            "全局只读的普通会话：写类照旧弹窗"
+        );
+
+        // 判定源说是任务会话：完全访问链（写类放行、不打扰）。
+        set_task_session_probe(Some(Arc::new(|_project, _session| true)));
+        let task = for_session_tool_mode("jishu-self", "D:/work/alpha", "sess-1");
+        assert_eq!(
+            task.evaluate(&ctx(Some("bash"))),
+            ChainOutcome::Allow("always-allow"),
+            "全局只读的任务会话：按完全访问走链"
+        );
+
+        // 没装判定源 = 没有任务会话：照旧只读链。
+        set_task_session_probe(None);
+        let no_probe = for_session_tool_mode("jishu-self", "D:/work/alpha", "sess-1");
+        assert_eq!(
+            no_probe.evaluate(&ctx(Some("bash"))),
+            ChainOutcome::Delegate
+        );
+
+        // 换算只在只读下改变结果：全局完全访问时，任务会话与普通会话同链。
+        crate::hub::save_agent_tool_mode("jishu-self", "full").expect("写测试档位");
+        set_task_session_probe(Some(Arc::new(|_project, _session| true)));
+        let full_mode = for_session_tool_mode("jishu-self", "D:/work/alpha", "sess-1");
+        assert_eq!(
+            full_mode.evaluate(&ctx(Some("bash"))),
+            ChainOutcome::Allow("always-allow")
+        );
+
+        set_task_session_probe(None);
+        std::env::remove_var("JISHU_HUB_HOME");
     }
 }

@@ -42,8 +42,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function deps(provider: string | null, activeId: string | null = "jishu-self") {
-  return { activeId, permissionModes: provider ? MODES : [], permissionModeProvider: provider, projectPath: "D:\\work\\alpha" };
+function deps(provider: string | null, activeId: string | null = "jishu-self", taskMode = false) {
+  return { activeId, permissionModes: provider ? MODES : [], permissionModeProvider: provider, projectPath: "D:\work\alpha", taskMode };
 }
 
 /** 让某个命令的每次调用各返回一个 deferred，按调用顺序取。 */
@@ -258,5 +258,66 @@ describe("useAccessMode：其它提供方", () => {
     expect(result.current.label).toBe("未设置");
     expect(result.current.canSwitch).toBe(false);
     await waitFor(() => expect(invokeMock).not.toHaveBeenCalled());
+  });
+});
+
+describe("useAccessMode：任务模式（v0.10.2 需求15 批次04，D19——任务模式下不提供只读）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("任务模式下：选项里没有「只读模式」", async () => {
+    const reads = deferCommand("get_agent_tool_mode");
+    const { result } = renderHook(() => useAccessMode(deps("hub_tool_mode", "jishu-self", true)));
+    await act(async () => {
+      reads[0].resolve("full");
+      await Promise.resolve();
+    });
+    const values = result.current.options.map((option) => option.value);
+    expect(values).toContain("full");
+    expect(values).toContain("full-approve");
+    expect(values).toContain("smart-approve");
+    expect(values).not.toContain("readonly");
+  });
+
+  it("任务模式 + 全局只读：值与文字都按生效档位显示「完全访问」", async () => {
+    const reads = deferCommand("get_agent_tool_mode");
+    const { result } = renderHook(() => useAccessMode(deps("hub_tool_mode", "jishu-self", true)));
+    await act(async () => {
+      reads[0].resolve("readonly");
+      await Promise.resolve();
+    });
+    expect(result.current.value).toBe("full");
+    expect(result.current.label).toBe("完全访问");
+    expect(result.current.status).toBe("ready");
+  });
+
+  it("非任务模式行为不变：选项里有只读、全局只读照实显示", async () => {
+    const reads = deferCommand("get_agent_tool_mode");
+    const { result } = renderHook(() => useAccessMode(deps("hub_tool_mode")));
+    await act(async () => {
+      reads[0].resolve("readonly");
+      await Promise.resolve();
+    });
+    expect(result.current.value).toBe("readonly");
+    expect(result.current.label).toBe("只读模式");
+    expect(result.current.options.map((option) => option.value)).toContain("readonly");
+  });
+
+  it("任务模式下选别的档照旧写全局那一个设置", async () => {
+    const reads = deferCommand("get_agent_tool_mode");
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "set_agent_tool_mode") return Promise.resolve(null);
+      if (cmd !== "get_agent_tool_mode") return Promise.resolve(null);
+      const d = deferred<string | null>();
+      reads.push(d);
+      return d.promise;
+    });
+    const { result } = renderHook(() => useAccessMode(deps("hub_tool_mode", "jishu-self", true)));
+    await act(async () => {
+      await result.current.handleChange("smart-approve");
+    });
+    const call = invokeMock.mock.calls.find((c) => c[0] === "set_agent_tool_mode");
+    expect(call?.[1]).toEqual({ agentId: "jishu-self", mode: "smart-approve" });
   });
 });
