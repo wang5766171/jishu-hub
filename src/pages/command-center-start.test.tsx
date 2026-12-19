@@ -75,6 +75,8 @@ const DEFAULTS = {
   executorMode: "unified",
   autoRun: false,
   firstMessage: "给登录页加验证码",
+  // v0.10.2 需求2 第 3 件：发起那一次带上直播编号（替身发送那一刻生成的，动态值）。
+  pendingKey: expect.any(String),
 };
 
 /** 两个都装了的智能体（会话页底行的切换器从这里读；任务那边的候选是后端替身给的同一批 id）。 */
@@ -328,10 +330,10 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     const adapter = startAdapterProbe.current!;
     const full = "给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->\n[用户在本次对话中上传了以下文件…]\nD:\\shot.png\n<!--JISHU_HUB_IMAGES_END-->";
     await act(async () => {
-      await adapter.submit(full, { text: "给登录页加验证码", toolIds: ["skill-review"] });
+      await adapter.submit(full, { text: "给登录页加验证码", toolIds: ["skill-review"], liveId: "pending-ec-g6" });
     });
     await waitFor(() => expect(startArgs()).toHaveLength(1));
-    expect(startArgs()[0]).toEqual({ ...DEFAULTS, goal: "给登录页加验证码", firstMessage: full });
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, goal: "给登录页加验证码", firstMessage: full, pendingKey: "pending-ec-g6" });
     await settle();
   });
 
@@ -365,7 +367,7 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
   // 2026-12-10 第四个测试包反馈第 4 条，真机上量的：建任务要等后端把主智能体的会话开起来（4 ~ 11 秒），
   // 这段时间输入框已经清空、页面上什么都没有，像「发了没反应」。2026-12-14 公司体验反馈第 6 条（用户：
   // 「就应该和普通会话一样，一发送直接就进入第三张图的效果」）：按回车这一页当场换成会话页的样子。
-  it("按发送：这一页当场换成会话页的样子（标题栏任务名 + 那句话在消息列第一行 + 正在赶来），不等后端把任务建出来；建完落到任务的会话上", async () => {
+  it("按发送：这一页当场换成会话页的样子（标题栏任务名；那句话在直播里，不在这里另画一份），不等后端把任务建出来；建完落到任务的会话上", async () => {
     // 让「建任务」悬着
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -380,16 +382,17 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     renderPage();
     await ready();
     await typeAndSend("给登录页加验证码");
-    // 后端还没建完：这一页已经是会话页的样子——标题栏先写任务名（按后端起名的规则先算），那句话在第一行，只画一份
+    // 后端还没建完：这一页已经是会话页的样子——标题栏先写任务名（按后端起名的规则先算）
     await waitFor(() => expect(startArgs()).toHaveLength(1));
-    await waitFor(() =>
-      expect(document.querySelector("[data-command-center-start] [data-lead-first-message]")).toHaveTextContent("给登录页加验证码"),
-    );
     expect(document.querySelector("[data-command-center-start] [data-session-pending]")).not.toBeNull();
     expect(document.querySelector("[data-command-center-start] [data-session-title]")).toHaveTextContent("给登录页加验证码");
-    expect(document.querySelector("[data-lead-launch-waiting]")?.textContent).toContain("正在赶来");
     expect(document.querySelector("[data-start-composer-heading]")).toBeNull();
-    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(1);
+    // 那句话不在这里另画一份（v0.10.2 需求2 第 3 件：和普通发送同一条路，由会话页自己的直播渲染画）；
+    // 发起记录带着直播编号，随发起命令交给后台（主智能体那一轮用它，前端起的直播才接得上事件）
+    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(0);
+    const liveId = getLaunching()?.liveId;
+    expect(liveId).toMatch(/^pending-/);
+    expect(startArgs()[0]).toMatchObject({ pendingKey: liveId });
     // 建的这一段不能重发
     expect(startAdapterProbe.current?.ready).toBe(false);
     release();
@@ -399,14 +402,14 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     await settle();
   });
 
-  // 真机核对抓到（2026-12-10 晚）：发起页按回车之后，任务在档案里一出现主区就换成「详情读取中」的骨架——这一段里
-  // 页面上看不到这句话。2026-12-14 公司体验反馈第 6 条（用户：「一发送直接就进入第三张图的效果」）起：任务号还没
-  // 回来、清单已经落在发起的那个任务上、详情还没读到的这一段，主区还是发起页按会话页的样子（那句话 + 正在赶来），
-  // 不是骨架；后端把任务号和「待交接的第一句」给了才交给任务的会话栏。
+  // 真机核对抓到（2026-12-10 晚）：发起页按回车之后，任务在档案里一出现主区就换成「详情读取中」的骨架。2026-12-14
+  // 公司体验反馈第 6 条起：任务号还没回来、清单已经落在发起的那个任务上、详情还没读到的这一段，主区还是发起页
+  // 按会话页的样子（v0.10.2 需求2 第 3 件起那句话在直播里，由会话页自己的直播渲染画），不是骨架；后端把任务号和
+  // 「待交接的第一句」给了才交给任务的会话栏。
   it("任务号还没回来、清单已经落在发起的那个任务上、详情还没读到：主区还是发起页那一屏（会话页的样子），不是骨架；能交给会话页的那一刻才交出去", async () => {
     resetLeadFirstMessageForTests();
     backend({ tasks: [STARTED] });
-    beginLaunch("给登录页加验证码", "给登录页加验证码");
+    beginLaunch("给登录页加验证码", "给登录页加验证码", "pending-live-start-2");
     // 让「读详情」悬着
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -419,24 +422,25 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
       return result;
     });
     renderPage();
-    // 清单到了，默认落在最近有动静的任务上；详情还没到——主区是发起页按会话页的样子，那句话在，不是骨架
+    // 清单到了，默认落在最近有动静的任务上；详情还没到——主区是发起页按会话页的样子（那句话在直播里），不是骨架
     await waitFor(() =>
-      expect(document.querySelector('[data-command-center-main] [data-command-center-start] [data-lead-first-message]')).toHaveTextContent("给登录页加验证码"),
+      expect(document.querySelector('[data-command-center-main] [data-command-center-start] [data-session-pending]')).not.toBeNull(),
     );
-    expect(document.querySelector('[data-command-center-main] [data-session-pending]')).not.toBeNull();
+    expect(document.querySelector('[data-command-center-main] [data-session-title]')).toHaveTextContent("给登录页加验证码");
     expect(document.querySelector('[data-command-center-main] [aria-busy="true"]')).toBeNull();
-    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(0);
+    expect(getLaunching()?.liveId).toBe("pending-live-start-2");
     release();
     // 详情比后端先到（任务已在档案里、后端还没把这句话记成「待交接的第一句」）：它就是发起的那个任务（按目标
     // 那一句话认）——主区不改成任务页、也不换成骨架，照旧那一屏，不空一下。
     await waitFor(() => expect(argsOf(invokeMock, "command_center_get_task").length).toBeGreaterThan(0));
     await settle();
-    expect(document.querySelector('[data-command-center-main] [data-command-center-start] [data-lead-first-message]')).toHaveTextContent("给登录页加验证码");
+    expect(document.querySelector('[data-command-center-main] [data-command-center-start] [data-session-pending]')).not.toBeNull();
     expect(document.querySelector('[data-task-view="chat"]')).toBeNull();
-    // 后端返回：任务号回来了、那句话记成「待交接的第一句」→ 主区交给任务的会话栏，不留第二份
+    // 后端返回：任务号回来了、那句话记成「待交接的第一句」（带上直播编号）→ 主区交给任务的会话栏，不留第二份
     act(() => {
       bindLaunchTask("task-new");
-      setPendingLeadFirstMessage("task-new", "给登录页加验证码");
+      setPendingLeadFirstMessage("task-new", "给登录页加验证码", "pending-live-start-2");
     });
     await waitFor(() => expect(getLaunching()).toBeNull());
     await waitFor(() => expect(document.querySelector('[data-task-view="chat"][data-task-id="task-new"]')).not.toBeNull());
@@ -449,7 +453,7 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
   it("任务号回来了、详情还没读到：主区还是发起页那一屏（会话页的样子），不换骨架；详情到了换成任务的会话栏", async () => {
     resetLeadFirstMessageForTests();
     backend({ tasks: [STARTED], details: { "task-new": makeDetail({ task: STARTED, steps: [] }) } });
-    beginLaunch("给登录页加验证码", "给登录页加验证码");
+    beginLaunch("给登录页加验证码", "给登录页加验证码", "pending-live-start-3");
     // 让「读详情」悬着
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -464,19 +468,18 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     renderPage();
     // 清单到了，落在发起的那个任务上
     await waitFor(() =>
-      expect(document.querySelector('[data-command-center-main] [data-command-center-start] [data-lead-first-message]')).toHaveTextContent("给登录页加验证码"),
+      expect(document.querySelector('[data-command-center-main] [data-command-center-start] [data-session-pending]')).not.toBeNull(),
     );
     // 后端建完了（任务号回来、那句话记下），详情还在读：主区还是发起页按会话页的样子，不是骨架
     act(() => {
       bindLaunchTask("task-new");
-      setPendingLeadFirstMessage("task-new", "给登录页加验证码");
+      setPendingLeadFirstMessage("task-new", "给登录页加验证码", "pending-live-start-3");
     });
     expect(document.querySelector('[data-command-center-main] [data-session-pending]')).not.toBeNull();
     expect(document.querySelector('[data-command-center-main] [data-session-title]')).toHaveTextContent(STARTED.title);
-    expect(document.querySelector('[data-command-center-main] [data-lead-launch-waiting]')?.textContent).toContain("正在赶来");
     expect(document.querySelector('[data-command-center-main] [aria-busy="true"]')).toBeNull();
-    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(1);
-    expect(getLaunching()).not.toBeNull();
+    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(0);
+    expect(getLaunching()?.liveId).toBe("pending-live-start-3");
     // 这一段里输入框不能发（再按回车会建出第二个任务）
     expect(startAdapterProbe.current?.ready).toBe(false);
     // 详情到了：发起页收起，换成任务的会话栏
@@ -495,9 +498,9 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     });
     beginLaunch("给登录页加验证码", "给登录页加验证码");
     renderPage();
-    // 清单到了，默认落在最近有动静的那个任务上（它的目标就是发起的那句）：主区是发起页按会话页的样子，那句话在
+    // 清单到了，默认落在最近有动静的那个任务上（它的目标就是发起的那句）：主区是发起页按会话页的样子
     await waitFor(() =>
-      expect(document.querySelector('[data-command-center-main] [data-command-center-start] [data-lead-first-message]')).toHaveTextContent("给登录页加验证码"),
+      expect(document.querySelector('[data-command-center-main] [data-command-center-start] [data-session-pending]')).not.toBeNull(),
     );
     // 点别的任务：详情照常到、照常画（它的目标和发起的那句对不上，不是发起的那个任务）；发起中的那一屏让位
     fireEvent.click(document.querySelector('[data-task-id="task-other"]') as HTMLElement);
@@ -593,7 +596,7 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     renderPage();
     await ready();
     await expect(
-      startAdapterProbe.current!.submit("@[代码评审]", { text: "  ", toolIds: ["skill-review"] }),
+      startAdapterProbe.current!.submit("@[代码评审]", { text: "  ", toolIds: ["skill-review"], liveId: "pending-ec-g6l" }),
     ).rejects.toThrow("先写一句要做什么，再发起任务。");
     expect(startArgs()).toEqual([]);
     await settle();
@@ -645,7 +648,7 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     await screen.findByRole("textbox", { name: START_INPUT_NAME });
     await settle();
     await expect(
-      startAdapterProbe.current!.submit("给登录页加验证码", { text: "给登录页加验证码", toolIds: [] }),
+      startAdapterProbe.current!.submit("给登录页加验证码", { text: "给登录页加验证码", toolIds: [], liveId: "pending-st-g4" }),
     ).rejects.toThrow("还在准备发起任务要用的智能体和模型，稍等一下再发。");
     expect(startArgs()).toEqual([]);
     await act(async () => {
@@ -719,8 +722,10 @@ describe("发起页的思考档位（用户：「发起任务的时候，没法�
     const page = readFileSync(join(__dirname, "chat-page.tsx"), "utf8");
     // 新会话那一屏的居中布局让位：给了 launchPending 就按会话页布局画（输入框在底下、消息列在上面）
     expect(page).toMatch(/const showStartComposer = !!projectId && \(!selectedSession \|\| selectedSession === "new"\) && !launchPending;/);
-    // 标题栏：没有会话号时原来写「新对话」的地方，给了 launchPending 写任务名
-    expect(page).toMatch(/\) : launchPending \? \(/);
+    // 标题栏：发起态排在「完整会话头」前面（发起那一次当前会话是直播编号，先走完整会话头会把标题变成
+    // 直播编号、还冒出一排对还不存在的会话没有定义的按钮——v0.10.2 需求2 第 3 件），给了 launchPending 写任务名
+    expect(page).toMatch(/\{launchPending \? \(/);
+    expect(page).toMatch(/\) : selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER \? \(/);
     expect(page).toMatch(/<span className="font-medium text-sm truncate min-w-0" data-session-title="">\{launchPending\.title\}<\/span>/);
     // 不能发（这时发出去会另起一个普通会话）、不能选档位（选的会记给「下一个新会话」）
     expect(page).toMatch(/sendDisabled=\{startAdapter \? startAdapter\.ready === false : Boolean\(launchPending\)\}/);

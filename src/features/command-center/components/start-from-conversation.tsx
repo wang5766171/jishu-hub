@@ -11,6 +11,8 @@
  * - 「+」右边的胶囊 = 审批方式（这里不选工具权限）；
  * - 底行的「项目」= 项目范围（可多选，和看板表单一样；不选 = 不限）；
  * - 发送 = 按其余默认值建任务，那句话（连同附件、点名的技能）原样发给主智能体，接着落到新任务的会话上。
+ *   发起那一次和普通发送同一条路（v0.10.2 需求2 第 3 件）：直播由会话页的处理函数起、画面由直播渲染画，
+ *   建任务是后台多出来的一段，前端不为它另画界面。
  * 「+」（附件 / 技能 / MCP / 扩展）、推荐条、草稿、回车发送都是常规会话页自己的，这里不另画。
  *
  * v0.10.1 需求4 批次08（用户 2026-12-15 晚：「会话模式对齐看板模式的能力，看板可以选择的内容，会话模式均可选择」）：
@@ -51,7 +53,6 @@ import { useTaskStartPicks } from "../use-task-start-picks";
 import { beginLaunch, bindLaunchTask, clearLaunch, launchTitleOf, useLaunching } from "../lead-first-message";
 import { ExecutorModeSelector } from "./executor-mode-selector";
 import { InlineNotice } from "./inline-notice";
-import { LeadLaunchLeading } from "./lead-first-message-echo";
 import type { PickerOption } from "./picker-menu";
 import { RolePicker } from "./role-picker";
 
@@ -328,10 +329,9 @@ export function StartFromConversation() {
   // 正在建：这段时间外面不能发（按一下回车建到一半、再按一下会建出第二个任务——首轮评审 B P1-1）。
   const [starting, setStarting] = useState(false);
   // 发出去的那句话和它属于哪个任务（记在发起记录里，不在这一页的状态里）。按下回车这一页当场换成会话页的
-  // 样子（下面 ChatPage 的 `launchPending`）：那句话画在消息列第一行、下面一行「正在赶来」、输入框在底下——
-  // 2026-12-14 公司体验反馈第 6 条，用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」。
-  // 任务建出来、详情到了，这一页才换成任务的会话栏（见 command-center-main），那边接着画同一句。
-  // 建失败时撤掉，那句话回输入框。
+  // 样子（下面 ChatPage 的 `launchPending`）：和普通发送一样，那句话在直播里、输入框在底下——2026-12-14 公司
+  // 体验反馈第 6 条，用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」。任务建出来、详情到了，
+  // 这一页才换成任务的会话栏（见 command-center-main），那边接着画同一条直播。建失败时撤掉，那句话回输入框。
   const launching = useLaunching();
   const submit = useCallback(
     async (message: string, details: StartComposerSubmitDetails) => {
@@ -343,9 +343,11 @@ export function StartFromConversation() {
       const goal = details.text.trim();
       if (!goal) throw new Error(t("commandCenter.start.needGoal"));
       setStarting(true);
-      beginLaunch(message.trim() || goal, goal);
+      // 直播编号（输入框发送一开始造好的那个）随发起记录一起记下，并交给后台——主智能体那一轮用它，
+      // 前端按普通发送起的那条直播才接得上事件（v0.10.2 需求2 第 3 件）。
+      beginLaunch(message.trim() || goal, goal, details.liveId);
       try {
-        const task = await startTaskFromConversation({ ...input, goal, acceptance: null }, message);
+        const task = await startTaskFromConversation({ ...input, goal, acceptance: null }, message, details.liveId);
         // 建成了：这页上选的思考档位已随这次发起交给后端（起会话时取走），这页马上要卸载——
         // 卸载时不再把它当「还没生效的选择」撤掉（见 use-thinking-level 的交接说明）。
         markThinkingLevelHandedToLaunch(input.dispatcherAgentId);
@@ -491,11 +493,8 @@ export function StartFromConversation() {
             onSwitchProject={NO_SWITCH}
             startAdapter={startAdapter}
             // 按下发送就换成会话页的样子：标题栏先写任务名（任务还没建出来时按后端起名的同一条规则先算一个），
-            // 那句话在消息列第一行、下面一行「正在赶来」，输入框在底下（会话建出来之前发不了）。
+            // 那句话在直播里（页面自己的直播渲染画，不另画一份）、输入框在底下（会话建出来之前发不了）。
             launchPending={launching ? { title: pendingTitle } : undefined}
-            listLeading={
-              launching ? <LeadLaunchLeading text={launching.text} agentName={scoped.chatAgent?.display_name ?? null} /> : undefined
-            }
           />
         </div>
       </AgentContext.Provider>

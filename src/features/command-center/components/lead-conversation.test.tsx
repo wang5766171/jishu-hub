@@ -511,6 +511,7 @@ describe("发起任务的第一句话（投影与交接）", () => {
     // 会话消息缓存是模块级的：上一条用例写进去的消息不能留给下一条（否则交接轮询会捡到别人的消息）。
     deleteCachedSessionMessages("sess-lead");
     streamStore.forgetSession("sess-lead");
+    streamStore.forgetSession("pending-live-1");
   });
 
   it("会话号还没解析出来：那句话先画出来（发出去就显示，不用等会话页挂上）", async () => {
@@ -524,22 +525,23 @@ describe("发起任务的第一句话（投影与交接）", () => {
   });
 
   // 2026-12-14 公司体验反馈第 6 条（用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」）。
-  it("发起中、主智能体的会话还没建出来：这一栏按会话页的样子画（标题任务名 + 那句话 + 正在赶来），不写「方案还没出来」；会话号到了换成真的会话页", async () => {
+  it("发起中、主智能体的会话还没建出来：这一栏按会话页的样子画（标题任务名），不写「方案还没出来」、不另画那句话；会话号到了换成真的会话页", async () => {
     leadSession.session_id = null;
     leadWorkspace.current = { project_path: "D:/hub/dispatcher", project_encoded: "hub-dispatcher" };
-    setPendingLeadFirstMessage("task-1", TEXT);
+    setPendingLeadFirstMessage("task-1", TEXT, "pending-live-1");
     mount("task-1", "pending");
     await waitFor(() => expect(document.querySelector('[data-lead-conversation="pending"]')).not.toBeNull());
     // 原来这一段写的那句「方案还没出来，主智能体还没有自己的会话」不出现
     expect(document.querySelector("[data-lead-no-session]")).toBeNull();
-    expect(document.querySelector('[data-lead-conversation="pending"] [data-lead-first-message]')).toHaveTextContent(TEXT);
-    expect(document.querySelector('[data-lead-conversation="pending"] [data-lead-launch-waiting]')).toHaveTextContent("正在赶来");
-    // 交给会话页的：按会话页的样子画（launchPending，标题写任务名），不带会话号
+    // 交给会话页的：按会话页的样子画（launchPending，标题写任务名），当前会话是直播编号；
+    // 那句话由直播画，这里不另画一份，也没有自画的「正在赶来」（v0.10.2 需求2 第 3 件）
     const page = document.querySelector('[data-lead-conversation="pending"] [data-chat-page]');
     expect(page).not.toBeNull();
     expect(page).toHaveAttribute("data-session-pending", "");
-    expect(page).toHaveAttribute("data-session", "");
+    expect(page).toHaveAttribute("data-session", "pending-live-1");
     expect(page?.querySelector("[data-session-title]")).toHaveTextContent("T");
+    expect(page?.querySelector("[data-lead-first-message]")).toBeNull();
+    expect(page?.querySelector("[data-lead-launch-waiting]")).toBeNull();
     // 会话号解析出来了：换成真的会话页（带会话号），那句话原位交给它
     leadSession.session_id = "sess-lead";
     await waitFor(() => expect(document.querySelector('[data-lead-conversation="sess-lead"]')).not.toBeNull(), { timeout: 4000 });
@@ -547,6 +549,59 @@ describe("发起任务的第一句话（投影与交接）", () => {
       document.querySelector('[data-lead-conversation="sess-lead"] [data-chat-page][data-session="sess-lead"] [data-lead-first-message]'),
     ).toHaveTextContent(TEXT);
     expect(document.querySelector('[data-lead-conversation="pending"]')).toBeNull();
+  });
+
+  // v0.10.2 需求2 第 3 件（九步之 6）：任务的会话栏挂上来时当前会话就是直播编号——前端按普通发送起的
+  // 那条直播接着画，不先停在「新会话起始页」。看板表单发起的那条路没有直播编号，不给。
+  it("发起带了直播编号：会话栏挂上来的会话页当前会话就是直播编号", async () => {
+    leadSession.session_id = null;
+    leadWorkspace.current = { project_path: "D:/hub/dispatcher", project_encoded: "hub-dispatcher" };
+    setPendingLeadFirstMessage("task-1", TEXT, "pending-live-1");
+    mount("task-1", "pending");
+    const page = await waitFor(() => {
+      const node = document.querySelector('[data-lead-conversation="pending"] [data-chat-page]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(page).toHaveAttribute("data-session-pending", "");
+    expect(page).toHaveAttribute("data-session", "pending-live-1");
+  });
+
+  it("看板表单发起（没有直播编号）：会话栏的会话页不带会话号，照旧等会话号到了再挂", async () => {
+    leadSession.session_id = null;
+    leadWorkspace.current = { project_path: "D:/hub/dispatcher", project_encoded: "hub-dispatcher" };
+    setPendingLeadFirstMessage("task-1", TEXT);
+    mount("task-1", "pending");
+    const page = await waitFor(() => {
+      const node = document.querySelector('[data-lead-conversation="pending"] [data-chat-page]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(page).toHaveAttribute("data-session", "");
+  });
+
+  it("按直播编号也能触发摘除（过渡期直播按直播编号画，真实会话号还没解析出来）", async () => {
+    leadSession.session_id = "sess-lead";
+    setCachedSessionMessages("sess-lead", []);
+    setPendingLeadFirstMessage("task-1", TEXT, "pending-live-1");
+    mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector("[data-chat-page] [data-lead-first-message]")).not.toBeNull());
+    // 直播里出现同一句话——按直播编号查到（真实会话号那条这时还没有流）
+    streamStore.start("pending-live-1", TEXT);
+    await waitFor(() => expect(getPendingLeadFirstMessage("task-1")).toBeNull());
+    expect(document.querySelector("[data-lead-first-message]")).toBeNull();
+  });
+
+  it("会话号回来：会话页不重挂（原位切过去），换任务才重挂", async () => {
+    leadSession.session_id = null;
+    leadWorkspace.current = { project_path: "D:/hub/dispatcher", project_encoded: "hub-dispatcher" };
+    setPendingLeadFirstMessage("task-1", TEXT, "pending-live-1");
+    mount("task-1", "pending");
+    await waitFor(() => expect(document.querySelector('[data-lead-conversation="pending"] [data-chat-page]')).not.toBeNull());
+    // 会话号解析出来了：还是那个会话页实例（不整页重挂），只是给它的会话号换成了真的
+    leadSession.session_id = "sess-lead";
+    await waitFor(() => expect(document.querySelector('[data-lead-conversation="sess-lead"] [data-chat-page]')).not.toBeNull(), { timeout: 4000 });
+    expect(mounts).toHaveLength(1);
   });
 
   it("会话页挂上来之后：先画的那份交给了会话页，画在消息列表第一行的位置（不叠在会话头上面——那样交接时这句话会跳）", async () => {

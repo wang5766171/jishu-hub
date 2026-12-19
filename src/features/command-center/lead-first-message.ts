@@ -17,7 +17,13 @@
  */
 import { useSyncExternalStore } from "react";
 
-const pending = new Map<string, string>();
+/** 一条投影 = 那句话 + 这次发起起的直播编号（看板表单那条路没有前端直播，编号是 null）。 */
+interface PendingLeadFirstMessage {
+  text: string;
+  liveId: string | null;
+}
+
+const pending = new Map<string, PendingLeadFirstMessage>();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
 
@@ -28,9 +34,11 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** 发起成功后记下那句话（与后端 `lead_first_message` 同一条回落：firstMessage 有字用它，否则 goal）。 */
-export function setPendingLeadFirstMessage(taskId: string, text: string): void {
-  pending.set(taskId, text);
+/** 发起成功后记下那句话（与后端 `lead_first_message` 同一条回落：firstMessage 有字用它，否则 goal）。
+ *  `liveId`（v0.10.2 需求2 第 3 件）：在会话里发起的那条路，前端按普通发送起了直播——任务的会话栏
+ *  挂上来时按它接直播（当前会话切到它、让位也按它查）；看板表单发起没有，不给。 */
+export function setPendingLeadFirstMessage(taskId: string, text: string, liveId?: string): void {
+  pending.set(taskId, { text, liveId: liveId ?? null });
   emit();
 }
 
@@ -40,7 +48,12 @@ export function clearPendingLeadFirstMessage(taskId: string): void {
 }
 
 export function getPendingLeadFirstMessage(taskId: string): string | null {
-  return pending.get(taskId) ?? null;
+  return pending.get(taskId)?.text ?? null;
+}
+
+/** 这条投影带的直播编号（没有 → null；投影摘掉也回到 null）。 */
+export function getPendingLeadLiveId(taskId: string): string | null {
+  return pending.get(taskId)?.liveId ?? null;
 }
 
 export function usePendingLeadFirstMessage(taskId: string): string | null {
@@ -51,20 +64,29 @@ export function usePendingLeadFirstMessage(taskId: string): string | null {
   );
 }
 
+export function usePendingLeadLiveId(taskId: string): string | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => getPendingLeadLiveId(taskId),
+    () => null,
+  );
+}
+
 /**
  * 发起中的那句话（2026-12-10 真机核对：发起页按回车之后，任务在档案里一出现主区就换成「详情读取中」的骨架，
  * 要等后端把主智能体的会话开起来（量到 8 秒多）详情才到——这一段里发起页已经卸掉，页面上看不到这句话）。
  * 按回车那一刻记下，主区在详情读出来之前一直画着它；任务的详情到了（主智能体的会话页挂上来、
  * 接着画它自己那一份）就摘。建失败也摘，那句话回输入框。
  */
-let launching: { text: string; goal: string; taskId: string | null } | null = null;
+let launching: { text: string; goal: string; taskId: string | null; liveId: string | null } | null = null;
 
 /**
  * 按回车那一刻：记下那句话。`text` 是画出来的那一份（和发给主智能体的整句一致）；`goal` 是人打的那一句
- * （任务号还没回来的时候，主区靠它认「正在看的这个任务就是发起的那个」）。
+ * （任务号还没回来的时候，主区靠它认「正在看的这个任务就是发起的那个」）；`liveId` 是这一条发起起的直播的
+ * 编号（v0.10.2 需求2 第 3 件）——后台起主智能体那一轮要用它，任务的会话栏挂上来也按它接直播。
  */
-export function beginLaunch(text: string, goal: string): void {
-  launching = { text, goal, taskId: null };
+export function beginLaunch(text: string, goal: string, liveId?: string): void {
+  launching = { text, goal, taskId: null, liveId: liveId ?? null };
   emit();
 }
 
@@ -92,12 +114,12 @@ export function clearLaunch(): void {
   emit();
 }
 
-/** 主区用：发起中的那句话、人打的那一句、它属于哪个任务（任务号还没回来是 null）。 */
-export function getLaunching(): { text: string; goal: string; taskId: string | null } | null {
+/** 主区用：发起中的那句话、人打的那一句、它属于哪个任务（任务号还没回来是 null）、这一次发起起的直播的编号。 */
+export function getLaunching(): { text: string; goal: string; taskId: string | null; liveId: string | null } | null {
   return launching;
 }
 
-export function useLaunching(): { text: string; goal: string; taskId: string | null } | null {
+export function useLaunching(): { text: string; goal: string; taskId: string | null; liveId: string | null } | null {
   return useSyncExternalStore(subscribe, () => launching, () => null);
 }
 

@@ -19,7 +19,6 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { clearLaunch, getPendingLeadFirstMessage, useLaunching } from "../lead-first-message";
-import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import { useCommandCenter } from "../use-command-center";
 import { useViewMode } from "../command-center-view";
 import { TaskArtifactsProvider } from "../use-task-artifacts";
@@ -36,9 +35,9 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   const viewMode = useViewMode();
   const { selectedTaskId, closeCreateForm } = cc;
   // 发起中的那句话（2026-12-10 反馈第 4 条，真机核对）：任务在档案里一出现主区就换成「详情读取中」，要等后端把
-  // 主智能体的会话开起来（量到 8 秒多）详情才到——这一段里发起页已经卸掉，页面上看不到这句话。
-  // 主区自己画着它，直到主智能体的会话页能接着画（后端已把那句话记成「待交接的第一句」、而且正在看的就是
-  // 这个任务时详情已经到了）才摘——摘早了会空一下，摘晚了会同时出现两份。
+  // 主智能体的会话开起来（量到 8 秒多）详情才到。v0.10.2 需求2 第 3 件起那句话在直播里（发起页和任务的会话栏
+  // 都接着画同一条直播），主区不再自己画它；这里只管「什么时候把发起页换成任务的会话栏」——主智能体的会话页
+  // 能接着画（后端已把那句话记成「待交接的第一句」、而且正在看的就是这个任务时详情已经到了）才换。
   const launching = useLaunching();
   const detail = cc.detail;
   const launchPending =
@@ -54,12 +53,11 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   useEffect(() => {
     if (launchHandedOver) clearLaunch();
   }, [launchHandedOver]);
-  // 详情比后端先到（任务已在档案里、主智能体的会话还没开起来）：会话页这一刻还画不出那句话，主区先不改成
-  // 任务页，照旧画「那句话 + 读取中」。
+  // 详情比后端先到（任务已在档案里、主智能体的会话还没开起来）：主区先不改成任务页，照旧发起页那一屏
+  // （那句话在直播里，不空）。
   const holdingLaunch = launching !== null && !launchPending && viewingLaunchTask && detail !== null;
   const launchSkeleton = (
     <div className="flex flex-1 flex-col gap-4 p-5" aria-label={t("commandCenter.loading")} aria-busy="true">
-      {launching !== null && <LeadFirstMessageEcho text={launching.text} />}
       <Skeleton className="h-6 w-1/2" />
       <Skeleton className="h-20 w-full" />
       <Skeleton className="h-28 w-full" />
