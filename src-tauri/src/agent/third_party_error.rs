@@ -8,6 +8,39 @@
 //! 的调用方），句子集中在这里——改话术不动运行时，各家的原文（stderr、堆栈、
 //! 退出码）永远不走这个函数。
 
+// ── 连接循环错误串里的判型标记（D29）────────────────────────────────────────
+//
+// 产错的一侧（各运行时的连接循环）与判型的一侧（codex_failure_kind / acp_failure_kind）
+// 共用这一份常量：错误句子由这些片段拼出来、判型按同一片段认——改句子两边一起变，
+// 不再有「上游错误文字一变、判断悄悄失效」的错位。
+
+/// 管道断（写 stdin / 刷 stdin 失败——进程已死）。
+pub(crate) const MARKER_STDIN_WRITE_FAILED: &str = "stdin write failed";
+/// 管道断（flush stdin 失败）。
+pub(crate) const MARKER_STDIN_FLUSH_FAILED: &str = "stdin flush failed";
+/// 握手期 stdout 先关（引擎起不来）。
+pub(crate) const MARKER_STDOUT_CLOSED_DURING_HANDSHAKE: &str = "stdout closed during handshake";
+/// 回合进行中 stdout EOF（连接断开）。
+pub(crate) const MARKER_PROCESS_EXITED_UNEXPECTEDLY: &str = "process exited unexpectedly";
+/// 握手等待窗超时。
+pub(crate) const MARKER_RESPONSE_TIMEOUT: &str = "response timeout";
+/// initialize 请求被拒（进程活着、握手没成）。
+pub(crate) const MARKER_INITIALIZE_FAILED: &str = "initialize failed";
+/// 对恢复线程的请求回了错（进程活着）。
+pub(crate) const MARKER_THREAD_RESUME_FAILED: &str = "thread/resume failed";
+/// 对建线程的请求回了错（进程活着）。
+pub(crate) const MARKER_THREAD_START_FAILED: &str = "thread/start failed";
+/// 对开回合的请求回了错（进程活着）。
+pub(crate) const MARKER_TURN_START_FAILED: &str = "turn/start failed";
+/// 等响应时 stdout 先关（引擎起不来，ACP）。
+pub(crate) const MARKER_CLOSED_BEFORE_RESPONSE: &str = "closed before response";
+/// 握手等待窗超时（ACP）。
+pub(crate) const MARKER_HANDSHAKE_TIMEOUT: &str = "handshake timeout";
+/// 会话建立响应缺 sessionId（协议对不上，ACP）。
+pub(crate) const MARKER_NO_SESSION_ID: &str = "did not return sessionId";
+/// 进程对请求回了 JSON-RPC 错误（ACP；判型按整句前缀）。
+pub(crate) const MARKER_ACP_ERROR_PREFIX: &str = "ACP error:";
+
 /// 失败情形。判型在各运行时：按错误串的标记匹配，匹配不到一律归
 /// [`ThirdPartyFailureKind::Unknown`]（不确定就说不确定，不编）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

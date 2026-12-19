@@ -279,10 +279,9 @@ fn spawn_codex_app_server_session_inner(
     control_clone
 }
 
-/// 决策清单 D29：按连接循环的错误串判失败情形（句子在
-/// `crate::agent::third_party_error`）。标记都是本文件代码侧写死的错误串前缀
-/// ——这里是唯一的消费方，改循环错误串时同步这里；匹配不到归 Unknown
-/// （不确定就说不确定，界面文案永远不转述 err/stderr 原文）。
+/// 决策清单 D29：按连接循环的错误串判失败情形（标记常量在
+/// `crate::agent::third_party_error`，产错的连接循环与这里的判型共用同一份）。
+/// 匹配不到归 Unknown（不确定就说不确定，界面文案永远不转述 err/stderr 原文）。
 /// 判定顺序即优先级：管道断（进程死）优先于包着它的 request 失败标记，
 /// 「启动期退出」优先于「握手失败」（同一错误串两者都出现时按更可操作的报）。
 /// `handshake_completed`（错误发生时会话号是否已置上）补充裁定：会话号从未
@@ -294,25 +293,28 @@ fn codex_failure_kind(
     err: &str,
     handshake_completed: Option<bool>,
 ) -> crate::agent::third_party_error::ThirdPartyFailureKind {
+    use crate::agent::third_party_error as markers;
     use crate::agent::third_party_error::ThirdPartyFailureKind as K;
-    let kind = if err.contains("stdin write failed") || err.contains("stdin flush failed") {
+    let kind = if err.contains(markers::MARKER_STDIN_WRITE_FAILED)
+        || err.contains(markers::MARKER_STDIN_FLUSH_FAILED)
+    {
         // 进程已死、管道已断——先按「连接断开」判，再由握手裁定改判（见上）。
         K::Disconnected
-    } else if err.contains("stdout closed during handshake") {
+    } else if err.contains(markers::MARKER_STDOUT_CLOSED_DURING_HANDSHAKE) {
         // 握手期 stdout 先关：引擎起不来（坏件/没装好最常见）。
         K::ExitedDuringStartup
-    } else if err.contains("process exited unexpectedly") {
+    } else if err.contains(markers::MARKER_PROCESS_EXITED_UNEXPECTEDLY) {
         // 回合进行中 stdout EOF：连接断开。
         K::Disconnected
-    } else if err.contains("response timeout") {
+    } else if err.contains(markers::MARKER_RESPONSE_TIMEOUT) {
         // 握手等待窗超时。
         K::StartupTimedOut
-    } else if err.contains("initialize failed") {
+    } else if err.contains(markers::MARKER_INITIALIZE_FAILED) {
         // 进程活着但 initialize 被拒（experimentalApi 与 fallback 都失败）。
         K::HandshakeFailed
-    } else if err.contains("thread/resume failed")
-        || err.contains("thread/start failed")
-        || err.contains("turn/start failed")
+    } else if err.contains(markers::MARKER_THREAD_RESUME_FAILED)
+        || err.contains(markers::MARKER_THREAD_START_FAILED)
+        || err.contains(markers::MARKER_TURN_START_FAILED)
     {
         // 进程活着，但对建线程/开回合的请求回了错误。
         K::EngineRejected
@@ -464,7 +466,12 @@ async fn codex_connection_loop(
             &usage_cell,
         )
         .await
-        .map_err(|e| format!("codex thread/resume failed: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "codex {}: {e}",
+                crate::agent::third_party_error::MARKER_THREAD_RESUME_FAILED
+            )
+        })?;
         flush_buf(&emit, &pending_session_id, &mut buf);
         extract_thread_id(&resp).unwrap_or_else(|| thread_id.clone())
     } else {
@@ -483,7 +490,12 @@ async fn codex_connection_loop(
             &usage_cell,
         )
         .await
-        .map_err(|e| format!("codex thread/start failed: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "codex {}: {e}",
+                crate::agent::third_party_error::MARKER_THREAD_START_FAILED
+            )
+        })?;
         flush_buf(&emit, &pending_session_id, &mut buf);
         extract_thread_id(&resp).unwrap_or_else(|| pending_session_id.clone())
     };
@@ -534,7 +546,12 @@ async fn codex_connection_loop(
         &usage_cell,
     )
     .await
-    .map_err(|e| format!("codex turn/start failed: {e}"))?;
+    .map_err(|e| {
+        format!(
+            "codex {}: {e}",
+            crate::agent::third_party_error::MARKER_TURN_START_FAILED
+        )
+    })?;
     let active_turn_id = extract_turn_id(&turn_resp);
     flush_buf(&emit, &pending_session_id, &mut buf);
     if let Some(event) = first_user_message {
@@ -589,7 +606,8 @@ async fn codex_connection_loop(
                     log::warn!("codex app-server stdout EOF (thread {})", thread_id);
                     if matches!(state, LoopState::Prompting { .. }) {
                         return Err(format!(
-                            "codex app-server process exited unexpectedly (thread {}). Check stderr for details.",
+                            "codex app-server {} (thread {}). Check stderr for details.",
+                            crate::agent::third_party_error::MARKER_PROCESS_EXITED_UNEXPECTEDLY,
                             thread_id
                         ));
                     }
@@ -670,7 +688,8 @@ async fn initialize_codex(
             .await
             .map_err(|fallback_err| {
                 format!(
-                    "codex initialize failed: experimentalApi error: {err}; fallback error: {fallback_err}"
+                    "codex {}: experimentalApi error: {err}; fallback error: {fallback_err}",
+                    crate::agent::third_party_error::MARKER_INITIALIZE_FAILED
                 )
             })?;
             Ok(false)
@@ -697,8 +716,18 @@ async fn wait_for_response(
     loop {
         let line = tokio::time::timeout(Duration::from_secs(45), stdout_rx.recv())
             .await
-            .map_err(|_| "codex app-server response timeout (45s)".to_string())?
-            .ok_or_else(|| "codex app-server stdout closed during handshake".to_string())?;
+            .map_err(|_| {
+                format!(
+                    "codex app-server {} (45s)",
+                    crate::agent::third_party_error::MARKER_RESPONSE_TIMEOUT
+                )
+            })?
+            .ok_or_else(|| {
+                format!(
+                    "codex app-server {}",
+                    crate::agent::third_party_error::MARKER_STDOUT_CLOSED_DURING_HANDSHAKE
+                )
+            })?;
         if line.trim().is_empty() {
             continue;
         }
@@ -1870,14 +1899,18 @@ impl CodexWriter {
 async fn write_line(stdin: &Arc<TokioMutex<ChildStdin>>, msg: &Value) -> Result<(), String> {
     let mut stdin = stdin.lock().await;
     let line = format!("{}\n", msg);
-    stdin
-        .write_all(line.as_bytes())
-        .await
-        .map_err(|e| format!("codex app-server stdin write failed: {e}"))?;
-    stdin
-        .flush()
-        .await
-        .map_err(|e| format!("codex app-server stdin flush failed: {e}"))?;
+    stdin.write_all(line.as_bytes()).await.map_err(|e| {
+        format!(
+            "codex app-server {}: {e}",
+            crate::agent::third_party_error::MARKER_STDIN_WRITE_FAILED
+        )
+    })?;
+    stdin.flush().await.map_err(|e| {
+        format!(
+            "codex app-server {}: {e}",
+            crate::agent::third_party_error::MARKER_STDIN_FLUSH_FAILED
+        )
+    })?;
     Ok(())
 }
 
