@@ -177,10 +177,10 @@ export const modelDefaultsCases = [
       const menu = modelMenuButton(ctx.page);
       await expect(menu).toBeVisible({ timeout: 15000 });
       await menu.click();
-      await ctx.page
-        .getByRole("button", { name: new RegExp(other.label.split(" · ")[1] ?? other.value) })
-        .first()
-        .click();
+      // 菜单项的可访问名 = 「渠道 · 模型」整条 label。按模型名正则 + .first() 抓过
+      // 幽灵行（同名模型挂在多个渠道下，排序还把 custom-* 排在智谱前面——
+      // 第一轮真机抓到了上一条用例刚删的渠道），必须按整条 label 精确点。
+      await ctx.page.getByRole("button", { name: other.label }).click();
       await expect
         .poll(async () => (await ctx.app.invoke("get_active", { agentId }))?.model, { timeout: 10000 })
         .toBe(other.value.split("/")[1], "已有会话里选的也要写成全局默认");
@@ -232,8 +232,12 @@ export const modelDefaultsCases = [
       const agentId = await ctx.app.chatAgentId();
       const active = await ctx.app.invoke("get_active", { agentId });
       const store = await ctx.app.invoke("get_models_config", { agentId });
-      // 补填要用现成密钥：挑一家已配密钥的渠道。
-      const withKey = Object.entries(store?.providers ?? {}).filter(([, p]) => p?.apiKey && p?.baseUrl);
+      // 补填要用现成密钥：挑一家已配密钥的渠道。补填下拉列的是预置服务商，
+      // 自定义渠道（custom-*）不在里面——带密钥的自定义渠道挑不得（第一轮
+      // 真机挑了个 custom-* → 下拉找不到 → 跳过等于没验）。
+      const withKey = Object.entries(store?.providers ?? {}).filter(
+        ([k, p]) => p?.apiKey && p?.baseUrl && !/^custom-/.test(k),
+      );
       if (withKey.length === 0) ctx.skip("没有已配密钥的渠道：补填弹窗没密钥可填");
       const [srcKey, srcConf] = withKey[0];
       ctx.state.md3 = { agentId, active };
