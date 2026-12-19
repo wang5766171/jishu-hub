@@ -529,6 +529,11 @@ pub fn is_default_workspace(path: &Path) -> bool {
     }
 }
 
+/// 默认空间预置的名字（评审遗留第 13 条）。前端 `src/lib/project-display-name.ts` 的同名
+/// 常量靠它判断「名字还是产品预置的那一个、跟着界面语言走」——两边逐字一致由前端
+/// `project-display-name.test.ts` 读这里的源码对锚；要改名，两边一起改。
+pub const DEFAULT_WORKSPACE_PRESET_NAME: &str = "默认空间";
+
 /// 幂等确保默认工作空间就绪：建目录 + manual 注册 + 预置 custom_name「默认空间」。
 ///
 /// hide 尊重语义（E3）：仅在「首次注册」（manual_projects 尚无此路径）时走
@@ -559,7 +564,7 @@ pub fn ensure_default_workspace() -> Result<Project, String> {
             let _ = crate::hub::save_project_meta(
                 &encoded,
                 crate::hub::ProjectMeta {
-                    custom_name: Some("默认空间".to_string()),
+                    custom_name: Some(DEFAULT_WORKSPACE_PRESET_NAME.to_string()),
                     ..existing
                 },
             );
@@ -670,9 +675,7 @@ mod tests {
         // Windows 下正斜杠和反斜杠是同一个分隔符（Open Code 的库里记的是正斜杠）。
         #[cfg(windows)]
         assert!(
-            is_default_workspace(Path::new(
-                &root.to_string_lossy().replace('\\', "/")
-            )),
+            is_default_workspace(Path::new(&root.to_string_lossy().replace('\\', "/"))),
             "同一个目录写成正斜杠也要认"
         );
     }
@@ -738,8 +741,7 @@ mod tests {
         let as_opencode_reports_it = root.to_string_lossy().replace('\\', "/");
         let as_the_builtin_agent_reports_it = root.to_string_lossy().to_string();
         let report = |path: &str, agent: &str| {
-            project_from_agent_path(path, agent, 1, None)
-                .expect("目录在，项目要建得出来")
+            project_from_agent_path(path, agent, 1, None).expect("目录在，项目要建得出来")
         };
         for order in [
             (

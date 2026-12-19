@@ -25,7 +25,9 @@ import { useTranslation } from "react-i18next";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
 import { CapabilitySet } from "@/agents/types";
+import { PLAN_CARD_LANGUAGE } from "@/features/session-kernel/plugins/builtin/command-center-plan-card";
 import { useIsSessionStreaming, useSessionStream } from "@/hooks/use-stream-store";
+import { startsWithInternalMarker } from "@/lib/internal-markers";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Message, Project } from "@/types";
 import { getLeadSession, lastLeadWorkspaceValue } from "../api";
@@ -284,7 +286,9 @@ export function LeadConversation({
     const hasCard =
       cached !== undefined &&
       cached.some((message) =>
-        message.content.some((block) => block.type === "text" && block.text.startsWith("```jishu-plan")),
+        message.content.some(
+          (block) => block.type === "text" && block.text.startsWith("```" + PLAN_CARD_LANGUAGE),
+        ),
       );
     if (cached !== undefined && cached.length > 0 && !hasCard) {
       if (leadStreaming) {
@@ -316,7 +320,7 @@ export function LeadConversation({
             // 读回来的那一句后面可能还跟着引擎附上的内部块（任务现状块等，画的时候才剥）：开头是这句话、
             // 后面只剩内部块，也算读到了。不然先画的那份要等下一次重读才摘，这一轮里同一句话有两个气泡
             // （2026-12-15 开发实例上抓到）。
-            return read.startsWith(text) && /^<JISHU-[A-Z-]+>/.test(read.slice(text.length).trimStart());
+            return read.startsWith(text) && startsWithInternalMarker(read.slice(text.length));
           }),
       );
       if (found || leadHandoffArmedRef.current) {

@@ -57,7 +57,8 @@ const REGENERABLE_TABLES: [&str; 6] = [
 /// - `equipment_tags.stars_note`：星级依据的原始数字（技能市场评分 / GitHub
 ///   星数 / 周下载量）；
 /// - `equipment_tags.downloads` / `downloads_at`：技能市场的总下载量与取值
-///   时刻（只有技能市场有；旧行与取不到的都是 NULL，不拿评分顶替）；
+///   时刻（只有技能市场有；旧行都是 NULL，不拿评分顶替）。`downloads_at` 还兼作
+///   「问过、市场没有数」的核对时刻（下载量仍 NULL，评审遗留第 17 条）；
 /// - `equip_shown`：目录里已经给智能体看过的候选（「之后有新候选才提」的依据）；
 /// - `equip_search_cache`：检索结果的短缓存（正缓存 10 分钟，同一组关键词
 ///   不重复联网）与负缓存行（键前缀 [`SEARCH_NEGATIVE_KEY_PREFIX`] 分开）。
@@ -315,7 +316,8 @@ pub fn shelf_upsert(entry: &ShelfEntry<'_>) -> Result<(), String> {
 
 fn shelf_upsert_on(conn: &Connection, entry: &ShelfEntry<'_>) -> Result<(), rusqlite::Error> {
     let now = now_ms();
-    // downloads_at 与 downloads 同生同灭：给了下载量才有取值时刻。
+    // 这一路没带下载量就不写取值时刻（update 用 COALESCE 保留既有值——包括
+    // 「问过、市场没有数」记下的核对时刻，再见一次不重置它）。
     let downloads_at = entry.downloads.map(|_| now);
     conn.execute(
         "INSERT INTO equipment_tags
@@ -414,19 +416,46 @@ pub fn shelf_seen(item: &SeenItem<'_>) -> Result<(), String> {
 
 /// 货架上还没有下载量的技能市场的件（没装的——推荐里会出现的只有这些），最多 `limit` 件。
 /// 给启动后的补数用：升上来的机器货架上已有的件都是这一版之前进的，没有这个数。
+/// 市场答「没有这个数」的件在 [`DOWNLOADS_RECHECK_MS`] 之内不重问（见 [`shelf_note_downloads_asked`]，
+/// 评审遗留第 17 条）。
 pub fn downloads_missing(limit: usize) -> Vec<String> {
+    let cutoff = now_ms() - DOWNLOADS_RECHECK_MS;
     let found = with_conn(|conn| {
         let mut stmt = conn.prepare(
             "SELECT ref FROM equipment_tags
              WHERE ref LIKE 'skillhub:%' AND installed_at IS NULL AND downloads IS NULL
+               AND (downloads_at IS NULL OR downloads_at < ?2)
              ORDER BY ref LIMIT ?1",
         )?;
         let rows = stmt
-            .query_map([limit as i64], |r| r.get::<_, String>(0))?
+            .query_map(rusqlite::params![limit as i64, cutoff], |r| {
+                r.get::<_, String>(0)
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     });
     found.unwrap_or_default()
+}
+
+/// 市场答「没有这个数」之后，隔多久再问它一次（评审遗留第 17 条）。补数一轮只在启动后跑
+/// 一次：间隔按「问的节奏」定而不是按小时——一周。下载量不是急数据（界面取不到就不显示
+/// 数字），新上的件最迟一周内会被再核对到；比这更短只是白问。
+pub const DOWNLOADS_RECHECK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// 记一笔「问过了，市场没有这个数」（评审遗留第 17 条）：只写核对时刻（`downloads_at`），
+/// 下载量仍是 NULL。[`downloads_missing`] 在 [`DOWNLOADS_RECHECK_MS`] 之内不再把它排进
+/// 要问的清单。旁路资产：写失败只记日志，不影响补数的结果。
+pub fn shelf_note_downloads_asked(r#ref: &str) {
+    let result = with_conn(|conn| {
+        conn.execute(
+            "UPDATE equipment_tags SET downloads_at = ?2 WHERE ref = ?1 AND downloads IS NULL",
+            rusqlite::params![r#ref, now_ms()],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        log::warn!("[equipment] 记「市场没有数」失败 {}: {e}", r#ref);
+    }
 }
 
 /// 给一件补上下载量和取值时刻。只动这两列；已经有数的不覆盖（返回 false）。

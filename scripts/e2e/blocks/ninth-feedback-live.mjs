@@ -349,6 +349,68 @@ export const ninthFeedbackLiveCases = [
     },
   },
   {
+    id: "NF-L11",
+    name: "停止的那一下正好来一条引导：带「已引导」的标回显、之后被处理",
+    feature: "引导消息 · 到达与停止同一瞬的收口（需求1 评审遗留第 22 条）",
+    steps:
+      "新对话 → 一轮长回答 → 「先深入思考再写长文」→ 等思考块出现 → 把引导打进输入框回车（进待发送区，先不点「引导」）→ 「停止」和这一行上的「引导」同一拍点下去 → 最多等 150 秒：这一条的「已引导」占位出现过、落盘里有这条引导（一次）、后面跟着助手回复、占位清空、回合停得下来",
+    expect:
+      "这条引导按引导收场，不当普通消息：回显带「已引导」的标（改前登记被清、不带标），落盘 user 行里它出现一次、之后有助手回复；占位清空；不会一直「思考中」。点晚了（回合已经彻底收口才点「引导」）它走普通发送那条路、没有标——那种算没钉到这个瞬间，如实报",
+    needs: "model",
+    timeoutMs: 420000,
+    restore: async (ctx) => stopTurn(ctx),
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await begin(ctx);
+      await sendTurn(ctx, LONG_ASK);
+      await finishTurn(ctx, { turnBudget: 180000 });
+      await sendTurn(ctx, THINK_ASK);
+      if (!(await waitThinking(ctx))) ctx.skip("模型这一次没有输出思考内容，这条没量到");
+      const mark = "引导庚";
+      const text = `${mark}：在回答最前面加一行「收到${mark}」。`;
+      // 先把话打进待发送区（还没发出去），「停止」和「引导」才有得同一拍点。
+      await app.type(text);
+      await app.composer().press("Enter");
+      const row = page.locator("[data-staged-message]").last();
+      await expect(row).toBeVisible({ timeout: 5000 });
+      const stopButton = page.locator('button[title="停止"]:not([disabled])').first();
+      await expect(stopButton).toBeVisible({ timeout: 5000 });
+      // 同一拍点下：引导正好落在停止收口的窗口里（改前这一瞬到达的引导被当普通消息）。
+      await Promise.all([stopButton.click(), row.getByRole("button", { name: "引导", exact: true }).click()]);
+      await ctx.shot("NF-L11-停止与引导同一拍之后");
+
+      // 等它被处理：这一条的「已引导」占位出现过（带标回显）、落盘里它后面有助手回复。
+      const deadline = Date.now() + 150000;
+      let truth = null;
+      let answered = false;
+      let sawBadge = false;
+      while (Date.now() < deadline) {
+        await app.sleep(1500);
+        if ((await pendingSteers(page)).some((p) => p.includes(mark))) sawBadge = true;
+        truth = await ctx.truth(ctx.since);
+        const last = truth ? truth.timeline.findLastIndex((row2) => row2.role === "user" && row2.text.includes(mark)) : -1;
+        answered = last >= 0 && truth.timeline.slice(last + 1).some((row2) => row2.role === "assistant");
+        if (answered && (await pendingSteers(page)).length === 0 && !(await app.turnActive())) break;
+      }
+      await app.waitIdle(5000, 180000);
+      truth = await ctx.truth(ctx.since);
+      const counts = userRowCounts(truth?.timeline ?? [], [mark]);
+      const lastUser = truth ? truth.timeline.findLastIndex((row2) => row2.role === "user" && row2.text.includes(mark)) : -1;
+      const replyAfter = truth && lastUser >= 0 ? truth.timeline.slice(lastUser + 1).find((row2) => row2.role === "assistant")?.text ?? null : null;
+      const pendingAfter = await pendingSteers(page);
+      const stillRunning = await app.turnActive();
+      const bad = [];
+      if (!sawBadge) bad.push("没采到这一条的「已引导」占位：它没带标回显（当普通消息发了，或没钉到停止的瞬间）");
+      if (counts.some((n) => n !== 1)) bad.push(`落盘里这条引导出现的次数是 ${counts.join(" / ")}（应 1 次）`);
+      if (!replyAfter) bad.push("落盘里这条引导后面没有助手的回复（没有被处理）");
+      if (pendingAfter.length > 0) bad.push(`处理完之后还留着 ${pendingAfter.length} 个「已引导」占位`);
+      if (stillRunning) bad.push("回合一直没停下来（停止钮还在）");
+      await ctx.shot("NF-L11-被处理之后");
+      if (bad.length) throw new Error(bad.join("；"));
+      return { 带标回显: sawBadge, 落盘出现次数: counts, 引导后面的回复: replyAfter, 占位: pendingAfter.length };
+    },
+  },
+  {
     id: "NF-L4",
     name: "一轮长文流到一半点「停止」，上下文环不显示 0%",
     feature: "上下文环 · 中止的回合不报「窗口 − 0」（反馈 #10）",

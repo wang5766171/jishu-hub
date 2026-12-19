@@ -371,6 +371,35 @@ fn draft_title_is_the_first_goal_line() {
     assert!(long.draft_title().ends_with('…'));
 }
 
+/// 评审遗留第 12 条：后端给任务起名（`draft_title`）和前端发起中的临时标题
+/// （`launchTitleOf`）是同一条规则——目标的第一行，超过 40 个字截到 39 个再加省略号。
+/// 这份契约样例两侧共用（前端对照用例在 `src/features/command-center/launch-title-contract.test.ts`，
+/// import 同一个 JSON）：哪一侧改了起名规则，那一侧对这份契约的用例就红，想只改一边、
+/// 不同步另一边，做不到。
+#[test]
+fn draft_title_follows_the_contract_shared_with_the_frontend_launch_title() {
+    #[derive(serde::Deserialize)]
+    struct Sample {
+        goal: String,
+        expected: String,
+    }
+    let contract: Vec<Sample> = serde_json::from_str(include_str!(
+        "../../../../src/features/command-center/launch-title.contract.json"
+    ))
+    .expect("契约 JSON 解析");
+    assert!(contract.len() >= 5, "契约样例别只放一两个");
+    for sample in &contract {
+        let mut req = request(Tier::FullAuto);
+        req.goal = sample.goal.clone();
+        assert_eq!(
+            req.draft_title(),
+            sample.expected,
+            "goal: {:?}",
+            sample.goal
+        );
+    }
+}
+
 #[test]
 fn paths_normalize_for_comparison() {
     let lower = |s: &str| {

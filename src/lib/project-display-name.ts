@@ -7,7 +7,8 @@
 import type { TFunction } from "i18next";
 import type { Project } from "@/types";
 
-/** 后端给默认空间预置的名字。改这里要和 `project.rs` 的 ensure_default_workspace 一起改。 */
+/** 后端给默认空间预置的名字。和 `project.rs` 的 DEFAULT_WORKSPACE_PRESET_NAME 逐字一致——
+ *  两边对锚由本目录测试文件读后端源码钉着（评审遗留第 13 条），要改名两边一起改。 */
 export const DEFAULT_WORKSPACE_PRESET_NAME = "默认空间";
 
 type Named = Pick<Project, "name"> & Partial<Pick<Project, "is_default_workspace">>;
