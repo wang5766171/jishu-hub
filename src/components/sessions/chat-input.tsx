@@ -264,7 +264,8 @@ interface ChatInputProps {
   /** 发送改道（v0.10.0 需求2 装包后第八轮反馈第 3 条：指挥台的发起页就是常规会话页的输入框，发送 = 建任务，
    *  不建普通会话）。给了它，发送就不起流、不调 `send_message`，把组装好的那句话交给外面：
    *  `message` 是原样发出去的那句（点名的技能 `@[…]` 留着、附件说明块跟在后面）；`details.text` 是附件说明块
-   *  之前的那一段、`@[…]` 已摘掉（任务目标用它）；`details.toolIds` 是这条点名的工具。 */
+   *  之前的那一段、`@[…]` 已摘掉（任务目标用它）；`details.toolIds` 是这条点名的工具；`details.liveId` 是
+   *  这一次发送的直播编号（v0.10.2 需求2 第 3 件：后台起主智能体那一轮用它，前端起的直播才接得上事件）。 */
   onSubmitMessage?: (message: string, details: StartComposerSubmitDetails) => Promise<{ sessionId?: string } | void>;
   containerClassName?: string;
   panelClassName?: string;
@@ -1434,9 +1435,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         setRedirectedInFlight(true);
       }
         if (onMessageSent) onMessageSent(pendingId, fullMessage, toolIds);
-        // 发起的那一次：这句话在按回车的那一刻就已经画在发起页顶上（发起页自己先画的那份气泡），
-        // 输入框这里同时清空——后端建任务要一两秒到十几秒，输入框里再留着原文，屏幕上同一句话就有两份。
-        // 没建成（外面抛错）时把原文和附件放回来，和普通发送没发成一个样。
+        // 发起的那一次：通知把直播起起来了（页面自己的直播渲染画那句话），输入框这里同时清空——后端建任务要
+        // 一两秒到十几秒，输入框里再留着原文，屏幕上同一句话就有两份。没建成（外面抛错）时把原文和附件放回来，
+        // 直播由页面那一侧的失败回退收掉，和普通发送没发成一个样。
         const restore = clearComposer ? { message, files } : null;
         if (clearComposer) {
           setMessage("");
@@ -1448,6 +1449,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           const result = await onSubmitMessage(fullMessage, {
             text: options?.plainText ?? fullMessage,
             toolIds: toolIds ?? [],
+            liveId: pendingId,
           });
           if (result?.sessionId && result.sessionId !== pendingId) {
             setActiveSessionId(result.sessionId);

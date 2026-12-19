@@ -7,7 +7,7 @@
  * 外面没准备好时不发 / 附件说明不进任务目标）在 `components/sessions/chat-input-start-adapter.test.tsx`
  * 用真输入框测；整页的样子（真会话页 + 适配）在开发实例上量（EC-D1 ~ D3）。
  */
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { StartComposerAdapter } from "@/features/chat-core/start-composer-adapter";
 
 export const START_INPUT_NAME = "发起输入框";
@@ -28,17 +28,18 @@ type StubProps = {
 
 /** 页面级用例里 `@/pages/chat-page` 的替身：给了发起适配就是发起页，没给就是普通会话页（只留记号）。 */
 export function ChatPageStub(props: StubProps) {
-  const { navigateToSession, startAdapter, launchPending, listLeading } = props;
+  const { navigateToSession, startAdapter, launchPending } = props;
   chatPageStubProps.current = props;
   if (!startAdapter) return <div data-testid="chat-page" data-session={navigateToSession} />;
   startAdapterProbe.current = startAdapter;
   // 和真会话页一致（ChatPage 的 `launchPending`）：外面说「刚发起、主智能体的会话还没建出来」，这一页按会话页的
-  // 样子画——标题栏写任务名、那句话画在消息列第一行（`listLeading`），不再是发起页的标题；输入框照常能打字、发不出去。
+  // 样子画——标题栏写任务名，不再是发起页的标题；那句话在直播里（真会话页自己的直播渲染画），这里不另画；
+  // 输入框照常能打字、发不出去。
   const pending = launchPending as { title: string } | undefined;
-  return <StartPageStub adapter={startAdapter} leading={pending ? (listLeading as ReactNode) : undefined} pendingTitle={pending?.title} />;
+  return <StartPageStub adapter={startAdapter} pendingTitle={pending?.title} />;
 }
 
-export function StartPageStub({ adapter, leading, pendingTitle }: { adapter: StartComposerAdapter; leading?: ReactNode; pendingTitle?: string }) {
+export function StartPageStub({ adapter, pendingTitle }: { adapter: StartComposerAdapter; pendingTitle?: string }) {
   const [text, setText] = useState("");
   const [menu, setMenu] = useState<"none" | "chip" | "model">("none");
   // 外面说还没准备好接（候选没到齐）：能打字，发不出去。刚发起、等会话的那一段同样。
@@ -46,9 +47,10 @@ export function StartPageStub({ adapter, leading, pendingTitle }: { adapter: Sta
   const hasContent = text.trim().length > 0;
   const send = () => {
     if (blocked || !hasContent) return;
-    // 和真输入框一样：首尾空白不发给外面。
+    // 和真输入框一样：首尾空白不发给外面；直播编号在发送那一刻造好（`pending-` 开头，和真输入框同一个写法），
+    // 随那份参数交给外面（v0.10.2 需求2 第 3 件：后台起主智能体那一轮要用它）。
     const trimmed = text.trim();
-    void adapter.submit(trimmed, { text: trimmed, toolIds: [] }).catch((error: unknown) => {
+    void adapter.submit(trimmed, { text: trimmed, toolIds: [], liveId: `pending-${Date.now()}` }).catch((error: unknown) => {
       startAdapterProbe.error = error;
     });
   };
@@ -63,15 +65,11 @@ export function StartPageStub({ adapter, leading, pendingTitle }: { adapter: Sta
         send();
       }}
     >
-      {/* 和真会话页一致：刚发起、等会话的那一段标题栏写任务名、那句话画在它下面；外面给了「顶上那句话」
-          （用户刚发出去、任务还没建出来的那一句）就画它，不画标题。 */}
+      {/* 和真会话页一致：刚发起、等会话的那一段标题栏写任务名（那句话在直播里，这里不另画）。 */}
       {pendingTitle !== undefined ? (
-        <>
-          <span data-session-title="">{pendingTitle}</span>
-          {leading}
-        </>
+        <span data-session-title="">{pendingTitle}</span>
       ) : (
-        (leading ?? <h1 data-start-composer-heading="">{adapter.heading}</h1>)
+        <h1 data-start-composer-heading="">{adapter.heading}</h1>
       )}
       <textarea
         aria-label={START_INPUT_NAME}

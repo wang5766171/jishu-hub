@@ -31,10 +31,18 @@ export default defineConfig(async () => ({
         }
       : undefined,
     watch: {
-      // scripts/e2e/results 是自动化测试的输出目录（在仓库里、git 忽略）：结构快照往里写 .html，
-      // 开发服务器一看到就整页重载——正在跑的用例会被掐断。测试产物不是源码，不监听。
-      // docs 是知识库（只有 Markdown，不进前端构建），同理不监听。
-      ignored: ["**/src-tauri/**", "**/third_party/**", "**/scripts/e2e/results/**", "**/docs/**"],
+      // 不是前端源码的东西一概不监听——开发服务器一看到文件变化就整页重载，正在跑的用例会被掐断：
+      // scripts（自动化测试的脚本、它写出的测试产物和开发实例的浏览器配置目录——里面的文件被开着，
+      // 监听它启动时会直接报错退出）、docs 和各处 Markdown、测试文件、Rust 和引擎。
+      // 写法带前导 `**/`：监听器是拿绝对路径去匹配的，不带的话匹配不上。
+      ignored: [
+        "**/src-tauri/**",
+        "**/third_party/**",
+        "**/scripts/**",
+        "**/docs/**",
+        "**/*.md",
+        "**/*.{test,spec}.{ts,tsx,js,jsx,mjs}",
+      ],
     },
   },
   optimizeDeps: {

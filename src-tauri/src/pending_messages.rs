@@ -51,7 +51,9 @@
 use rusqlite::Connection;
 
 /// schema 版本。v2（评审修复轮 R2）：身份改为自增主键（删行后不复用）+
-/// 新增 `state` 列（入口账 / 落地账 / 终态未送达）。
+/// 新增 `state` 列（入口账 / 落地账 / 终态未送达）。挂着的提问是可再生数据
+///（用户裁决 2026-12-16，需求6「数据迁移精简」）：版本不符（含 v1 旧库与
+/// 更高版本号）直接 DROP 重建，不写原地升级。
 const SCHEMA_VERSION: i64 = 2;
 
 /// 入口账：已受理、尚未写入引擎。
@@ -72,26 +74,6 @@ const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS pending_user_messages (
     state      TEXT NOT NULL,
     UNIQUE (session_id, sent_at)
 );";
-
-/// v1 → v2 换表（自增主键加列加不出来，只能换表）。账本是用户未送达消息的
-/// 唯一保险，不能 DROP 重建——旧行照搬。旧行分不清入口账还是落地账，一律按
-/// 「落地账」判定：它们按时间规则该销的销、该留的留，与修前口径一致。
-const MIGRATE_V1_TO_V2: &str = "
-CREATE TABLE pending_user_messages_v2 (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL,
-    agent_id   TEXT NOT NULL DEFAULT '',
-    content    TEXT NOT NULL,
-    sent_at    INTEGER NOT NULL,
-    state      TEXT NOT NULL,
-    UNIQUE (session_id, sent_at)
-);
-INSERT INTO pending_user_messages_v2 (session_id, agent_id, content, sent_at, state)
-    SELECT session_id, agent_id, content, sent_at, 'sent'
-    FROM pending_user_messages ORDER BY rowid;
-DROP TABLE pending_user_messages;
-ALTER TABLE pending_user_messages_v2 RENAME TO pending_user_messages;
-";
 
 fn db_path() -> std::path::PathBuf {
     crate::agent::manifest::hub_home().join("pending_messages.db")
@@ -157,7 +139,7 @@ impl Drop for PinnedLedgerClock {
 }
 
 /// 打开连接并确保 schema（与 memory_store 同款：每次建连接 + busy_timeout +
-/// 幂等 CREATE；仅更高版本降级时 DROP 重建——pending 数据可再生，弃置可接受）。
+/// 版本不符 DROP 重建——pending 数据可再生，弃置可接受）。
 fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>) -> Result<T, String> {
     #[cfg(test)]
     {
@@ -178,40 +160,31 @@ fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>) -> Re
     f(&conn).map_err(|e| e.to_string())
 }
 
-/// 建表 / 迁移到当前版本。开库失败在这里以 Err 返回——调用方据此区分「库
-/// 打不开」与「行不在」（评审修复轮 R2：此前两者都折叠成 0 行，开库失败会被
-/// 当成「入口账已被清除」而新记一条，一笔消息两条账）。
+/// 建表：版本不符（v1 旧库、从没设过版本号的库、更高版本号）直接 DROP 重建
+/// ——没有原地升级的代码路径。开库失败在这里以 Err 返回——调用方据此区分
+/// 「库打不开」与「行不在」（评审修复轮 R2：此前两者都折叠成 0 行，开库失败
+/// 会被当成「入口账已被清除」而新记一条，一笔消息两条账）。
 fn ensure_schema(conn: &Connection) -> Result<(), String> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|e| e.to_string())?;
-    if version > SCHEMA_VERSION {
-        conn.execute_batch("DROP TABLE IF EXISTS pending_user_messages;")
-            .map_err(|e| e.to_string())?;
-    }
     if version == SCHEMA_VERSION {
         return Ok(());
     }
-    // 先拿写锁再读版本：两个连接同时首开时，后到的在锁内看到已是 v2，直接跳过
-    // （否则会把已迁移的表再搬一遍，状态列被抹回「落地账」）。
+    // 先拿写锁再读版本：两个连接同时首开时，后到的在锁内看到已是当前版本，
+    // 直接跳过（否则会把先到的刚建好的表再删一遍）。
     conn.execute_batch("BEGIN IMMEDIATE;")
         .map_err(|e| e.to_string())?;
-    let migrated = (|| -> Result<(), rusqlite::Error> {
+    let rebuilt = (|| -> Result<(), rusqlite::Error> {
         let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if current != SCHEMA_VERSION {
-            let legacy_exists = conn
-                .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_user_messages'")?
-                .exists([])?;
-            if legacy_exists {
-                conn.execute_batch(MIGRATE_V1_TO_V2)?;
-            } else {
-                conn.execute_batch(CREATE_TABLE)?;
-            }
+            conn.execute_batch("DROP TABLE IF EXISTS pending_user_messages;")?;
+            conn.execute_batch(CREATE_TABLE)?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         Ok(())
     })();
-    match migrated {
+    match rebuilt {
         Ok(()) => conn.execute_batch("COMMIT;").map_err(|e| e.to_string()),
         Err(e) => {
             let _ = conn.execute_batch("ROLLBACK;");
@@ -1169,17 +1142,18 @@ mod tests {
         drop(guard);
     }
 
-    /// schema v1 → v2：旧表原样换到新表（不 DROP 重建），旧行一律按落地账
-    /// 判定，`user_version` 升到 2。
+    /// 版本不符直接重建（需求6 第 38 条）：挂着的提问登记簿是可再生数据，
+    /// 没有 v1 → v2 的原地升级——旧版本的库（v1 表、user_version=1，或更高的
+    /// 版本号）开一次就把表删了按当前结构重建，旧行弃置，版本号归位。
     #[test]
-    fn schema_v1_rows_migrate_in_place_and_are_judged_as_sent() {
+    fn schema_version_mismatch_rebuilds_instead_of_upgrading_in_place() {
         let guard = crate::agent::manifest::env_test_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("JISHU_HUB_HOME", home.path());
         {
-            // 手工搭一张 v1 旧表（评审修复轮 R2 之前的结构）。
+            // 手工搭一张 v1 旧表（评审修复轮 R2 之前的结构），带着两行旧账。
             let conn = Connection::open(db_path()).unwrap();
             conn.execute_batch(
                 "CREATE TABLE pending_user_messages (
@@ -1196,19 +1170,30 @@ mod tests {
             .unwrap();
         }
 
-        assert_eq!(
-            states_of("s-legacy"),
-            vec!["修前留下的账|sent".to_string(), "另一条|sent".to_string()],
-            "旧行照搬，按落地账判定"
+        assert!(
+            states_of("s-legacy").is_empty(),
+            "旧行不搬：版本不符整表重建"
         );
         let version: i64 =
             with_conn(|conn| conn.query_row("PRAGMA user_version", [], |r| r.get(0))).unwrap();
         assert_eq!(version, SCHEMA_VERSION);
-        // 旧行按时间规则该销的销。
-        let unsent = dedupe_against("s-legacy", &[1]);
-        assert_eq!(unsent.len(), 1, "落盘时刻 1 只能结清记账时刻 1 的那一笔");
-        assert_eq!(unsent[0].content, "另一条");
+        // 重建出来的是当前结构：记账—落地—读的链路照常可用。
+        let entry = record("s-fresh", "jishu-self", "新账").unwrap();
+        confirm_entries(&[entry], "s-fresh", "jishu-self", "新账", ledger_now_ms()).unwrap();
+        assert_eq!(states_of("s-fresh"), vec!["新账|sent".to_string()]);
+        drop_session("s-fresh");
 
+        // 版本比程序新（降级）：同样重建，不是只在旧版本分支里才重建。
+        {
+            let conn = Connection::open(db_path()).unwrap();
+            conn.execute_batch("PRAGMA user_version = 99;").unwrap();
+        }
+        assert!(load("s-any").unwrap().is_empty());
+        let version: i64 =
+            with_conn(|conn| conn.query_row("PRAGMA user_version", [], |r| r.get(0))).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+
+        drop_session("s-legacy");
         std::env::remove_var("JISHU_HUB_HOME");
         drop(guard);
     }
@@ -1354,21 +1339,21 @@ mod tests {
         }
     }
 
-    /// 公司电脑实证（主控转）：一个会话重开后底部挂着 6 条「未送达」，其中 5
-    /// 条实际都已送达并被处理过。来源是旧包留下的**存量账**——旧包入口按用户
-    /// 原文记账、销账按拼了注入块之后的文本比对，每发一条留一条。
+    /// 公司电脑实证（主控转）的形状：一个会话重开后底部挂着 6 条「未送达」，
+    /// 其中 5 条实际都已送达并被处理过。存量账现在的来源是**进程被杀**——
+    /// 落地账没等到实时回执也没来得及落终态就留在库里（v1 旧表不再原地升级：
+    /// 版本不符整表重建，见 [`schema_version_mismatch_rebuilds_instead_of_upgrading_in_place`]）。
     ///
     /// 形状照那份会话来（内容全是合成）：会话文件 6 条用户消息（前 5 条在
     /// 11-25、第 6 条在 11-26；每条后面都有助手回复与工具结果；其中一处连续
-    /// 5 条 429 报错条目）；v1 旧表同一会话 6 行，内容是用户原文，记账比落盘
-    /// 早几百毫秒到几秒；第 6 行对应的消息根本没落盘（夹在第 5、6 条之间）。
+    /// 5 条 429 报错条目）；库里同一会话 6 行落地账，内容是用户原文，记账比
+    /// 落盘早几百毫秒到几秒；第 6 行对应的消息根本没落盘（夹在第 5、6 条之间）。
     ///
-    /// 销法：迁移后旧行一律是落地账；加载时按顺序与时间，6 条落盘的用户消息
-    /// 依次结清 6 行。第 6 条结清的是没落盘的那一行——第 6 条自己的账早被新包
-    /// 实时销掉了，所以谁也不剩。修前按文本全等对账（原文 ≠ 原文 + 注入块），
-    /// 一行也销不掉。
+    /// 销法：加载时按顺序与时间，6 条落盘的用户消息依次结清 6 行。第 6 条
+    /// 结清的是没落盘的那一行——第 6 条自己的账早被实时销掉了，所以谁也不剩。
+    /// 修前按文本全等对账（原文 ≠ 原文 + 注入块），一行也销不掉。
     #[test]
-    fn legacy_rows_from_old_builds_settle_by_order_and_time() {
+    fn crash_leftover_rows_settle_by_order_and_time() {
         let guard = crate::agent::manifest::env_test_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -1427,21 +1412,16 @@ mod tests {
         let (_dir, path) = write_session_file("20251125_032155_sid-legacy-rows.jsonl", lines);
 
         {
-            // 手工搭一张 v1 旧表（旧包的账）：入口按用户原文记，落地后不改写。
+            // 手工搭当前结构的库（进程被杀留下的存量账）：6 行落地账，内容是
+            // 用户原文，记账比落盘早；第 6 行对应的消息根本没落盘。
             let conn = Connection::open(db_path()).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE pending_user_messages (
-                    session_id TEXT NOT NULL,
-                    agent_id   TEXT NOT NULL DEFAULT '',
-                    content    TEXT NOT NULL,
-                    sent_at    INTEGER NOT NULL,
-                    PRIMARY KEY (session_id, sent_at)
-                );",
-            )
-            .unwrap();
+            conn.execute_batch(CREATE_TABLE).unwrap();
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .unwrap();
             for index in 0..5 {
                 conn.execute(
-                    "INSERT INTO pending_user_messages VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO pending_user_messages (session_id, agent_id, content, sent_at, state)
+                     VALUES (?1, ?2, ?3, ?4, 'sent')",
                     rusqlite::params![
                         session,
                         "jishu-self",
@@ -1451,9 +1431,10 @@ mod tests {
                 )
                 .unwrap();
             }
-            // 第 6 行：用户把第 5 条改写后又发了一遍，旧版本没落盘——排在第 5、6 条之间。
+            // 第 6 行：用户把第 5 条改写后又发了一遍，那一条没落盘——排在第 5、6 条之间。
             conn.execute(
-                "INSERT INTO pending_user_messages VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO pending_user_messages (session_id, agent_id, content, sent_at, state)
+                 VALUES (?1, ?2, ?3, ?4, 'sent')",
                 rusqlite::params![
                     session,
                     "jishu-self",
@@ -1462,9 +1443,8 @@ mod tests {
                 ],
             )
             .unwrap();
-            conn.pragma_update(None, "user_version", 1).unwrap();
         }
-        // 前置：迁移后 6 行都在，一律按落地账判定。
+        // 前置：6 行都在，一律是落地账。
         let before = states_of(session);
         assert_eq!(before.len(), 6, "{before:?}");
         assert!(

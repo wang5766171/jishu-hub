@@ -444,7 +444,7 @@ async fn edits_are_refused_when_the_task_is_not_adjustable() {
     req.goal = "另一个目标".into();
     let orphan = h
         .svc
-        .start_task_from_conversation(req, "帮我做点事")
+        .start_task_from_conversation(req, "帮我做点事", None)
         .await
         .unwrap();
     let refusal = h

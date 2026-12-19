@@ -1167,6 +1167,17 @@ pub struct LeadBusy {
     pub queued_messages: usize,
 }
 
+/// 这条会话是不是任务会话（v0.10.2 需求15 批次04，D19「任务模式下不提供只读模式」）：主会话与
+/// 步骤会话的访问权限按钮问它（`commands::command_center` 的 `command_center_task_context`）——
+/// 任务模式下选不到只读、只读档下按钮显示的是完全访问。判定口径与发送入口 / 审批链同一个
+/// （`CommandCenterService::is_task_session`）。字段名按前后端约定是 camelCase（见 contract）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskContextInfo {
+    /// 这条会话是不是任务会话（主智能体工作目录里的会话，或某一步骤的会话）。
+    pub is_task_session: bool,
+}
+
 /// 事件门交给引擎的事件（由运行时的归一化事件换算而来）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TapEvent {

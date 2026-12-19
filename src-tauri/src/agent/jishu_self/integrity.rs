@@ -1,23 +1,25 @@
-//! v0.10.2 需求3（02 §3「很小的核对」）：内置扩展包的完整性核对与修一次。
+//! v0.10.2 需求3：内置扩展包的完整性核对与修一次。
 //!
 //! 「齐不齐」以**引擎能不能装载**为准：真起一次引擎试装载（复用
 //! [`JishuSelfAgent::verify_engine_boot`]），从 stderr 认坏包（复用
-//! [`super::pi_health`] 的诊断行解析；静态规则会在健康包上误报，见需求 01 §6）。
+//! [`super::pi_health`] 的诊断行解析；静态规则会在健康包上误报）。
 //!
 //! 指纹（文件数 + 总大小，只读一遍目录）挡住「每次启动都真起引擎」：装完或
 //! 核对通过时记下，之后每次启动先比——**一样就过**；不一样、没记录、或有
 //! 「待修」才真查。指纹只抓得住少了/多了文件；个别文件内容变了而数与大小
 //! 不变抓不住——那种引擎起不来时由 pi_health 的立刻停用兜住。
 //!
-//! 修复（一次为限）：拿安装锁（同 02 §2 那一把）→ 取证 → 把坏包目录整个
+//! 修复（一次为限）：拿安装锁（[`super::install_gate`] 那一把，四条安装路
+//! 共用）→ 取证 → 把坏包目录整个
 //! 改名挪开 → **装回它自己的 package.json 写着的版本**（读不出来才用清单
 //! 钉定版；不降级手动升级过的包）→ 再试装载。好了删挪走的那份、刷新指纹；
 //! 没好留着，记下修时的指纹——**指纹不变不再修**。装回走 npm 直装文件、
 //! 不写注册（pi install 会补注册 = 替你启用）；停用着的包修好还是停用着。
 //!
 //! 记录落机枢数据目录的小 JSON（`hub_home()/pi-ext-fingerprints.json`，
-//! 原子写；缺失/损坏按空处理——DEVELOP_READ §13「记录类小状态」）。「待修」
-//! 由 pi_health 停用坏件时记（[`mark_pending_repair`]），下次启动核对时修。
+//! 原子写；缺失/损坏按空处理——丢了顶多下次启动真查一遍重建，不值得为它
+//! 挡启动）。「待修」由 pi_health 停用坏件时记（[`mark_pending_repair`]），
+//! 下次启动核对时修。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -46,8 +48,8 @@ struct IntegrityRecord {
     /// 待修：pi_health 停用坏件时记下的包目录名，下次启动核对时修。
     #[serde(default)]
     pending_repair: Vec<String>,
-    /// 修过一次没修好：包目录名 → 修的那次的指纹。指纹不变不再修
-    /// （02 §3「修一次不好就停」）。None = 修的时候目录已经不在。
+    /// 修过一次没修好：包目录名 → 修的那次的指纹。指纹不变不再修——同一个
+    /// 样子修第二次不会有别的结果。None = 修的时候目录已经不在。
     #[serde(default)]
     repair_failed: BTreeMap<String, Option<Fingerprint>>,
 }
@@ -91,7 +93,7 @@ pub(crate) fn pending_repair_dirs() -> Vec<String> {
 }
 
 /// 记一笔「待修」：pi_health 立刻停用了装载失败的坏件之后调——修放到下次
-/// 启动的核对里，不放在「你正等回答」的那条路上（02 §3「引擎起不来时」）。
+/// 启动的核对里，不放在「你正等回答」的那条路上。
 pub(crate) fn mark_pending_repair(dir: &str) {
     let mut record = load_record();
     if record.pending_repair.iter().any(|d| d == dir) {
@@ -137,7 +139,7 @@ fn record_builtin_fingerprints(record: &mut IntegrityRecord, root: &Path) {
     }
 }
 
-// ── 取证那一条（02 §4）──
+// ── 取证那一条 ──
 
 /// 取证日志的正文（纯函数，字段由测试钉住）。记：包与版本、试装载的报错
 /// 原文、包目录的文件数与总大小、npm 的 package.json / package-lock.json
@@ -198,7 +200,7 @@ pub(crate) fn evidence_message(
     .join("\n")
 }
 
-// ── 从试装载的报错认坏包（02 §6 第 3 件）──
+// ── 从试装载的报错认坏包 ──
 
 /// stderr 里认坏包：复用 [`pi_health::failed_extension_paths`] 的诊断行解析 +
 /// npm 目录抽取；**工具名冲突行不算**（`conflicts with`——冲突不是坏包，
@@ -288,14 +290,14 @@ async fn repair_step(
         return None;
     }
     let fp_before = fingerprint_of(&pkg_path);
-    // 修一次不好就停：这个样子修过了，指纹变了才再修（02 §3）。
+    // 修一次不好就停：这个样子修过了，指纹变了才再修。
     if record.repair_failed.get(dir).copied().flatten() == fp_before {
         log::info!("[pi-integrity] {dir} 这个状态修过一次没修好，指纹没变不再修");
         record.pending_repair.retain(|d| d != dir);
         return None;
     }
     let version = previous_version_of(dir);
-    // 取证（02 §4）：重装会把现场冲掉，先记那一条（时间在日志行上）。
+    // 取证：重装会把现场冲掉，先记那一条（时间在日志行上）。
     let npm_dir = root
         .parent()
         .map(Path::to_path_buf)
@@ -435,7 +437,7 @@ async fn verify_and_repair(record: &mut IntegrityRecord, root: &Path) -> Result<
     }
 }
 
-/// 装完核对（02 §3「装完」时机，四条安装路共用）：真起一次引擎试装载；
+/// 装完核对（四条安装路共用）：真起一次引擎试装载；
 /// 报装载失败 → 认包、取证、修一次。修好 → Ok 并刷新指纹；修不好 → Err，
 /// 调用方按那条路原来的失败处理走。
 pub(crate) async fn verify_after_install() -> Result<(), String> {
@@ -889,7 +891,7 @@ mod tests {
         assert!(broken_dirs("Warning: something").is_empty());
     }
 
-    /// 日志-1（02 §4）：取证那一条字段齐（包/版本/报错原文/文件数与总大小/
+    /// 日志-1：取证那一条字段齐（包/版本/报错原文/文件数与总大小/
     /// package.json 与 lock 里的条目），口令类字段不进日志。
     #[test]
     fn evidence_message_carries_fields_and_no_secrets() {

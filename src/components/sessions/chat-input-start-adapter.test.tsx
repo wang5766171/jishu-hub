@@ -35,7 +35,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 import { streamStore } from "@/hooks/use-stream-store";
 
 type Props = ComponentProps<typeof ChatInput>;
-type SubmitDetails = { text: string; toolIds: string[] };
+type SubmitDetails = { text: string; toolIds: string[]; liveId: string };
 
 const TOOLS = [
   { id: "skill-review", display_name: "代码评审", description: "做完评审一遍", usage: "", enabled: false, injectable: true, category: "skill" },
@@ -126,11 +126,31 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     type("给登录页加验证码");
     pressEnter();
     await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
-    expect(onSubmitMessage.mock.calls[0]).toEqual(["给登录页加验证码", { text: "给登录页加验证码", toolIds: [] }]);
+    expect(onSubmitMessage.mock.calls[0]).toEqual(["给登录页加验证码", { text: "给登录页加验证码", toolIds: [], liveId: expect.stringMatching(/^pending-/) }]);
     // 这一条不走普通发送：不开乐观流、不调 send_message。
     expect(streamStore.start).not.toHaveBeenCalled();
     expect(sendCalls()).toHaveLength(0);
     await waitFor(() => expect(textbox().value).toBe(""));
+  });
+
+  it("EC-G6t 发起那一次也发「已发出」的通知（v0.10.2 需求2 第 3 件）：通知交给页面（直播由页面的处理函数起、当前会话由它切），编号和交给外面的那份是同一个；输入框一侧不再另起直播", async () => {
+    const onMessageSent = vi.fn();
+    const { onSubmitMessage } = mount({ onMessageSent });
+    type("给登录页加验证码");
+    pressEnter();
+    await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
+    // 通知只发一次，带着那句话和工具引用——页面收到后自己起直播（带防重）、把当前会话切到这个编号上。
+    expect(onMessageSent).toHaveBeenCalledTimes(1);
+    const [sid, msg, toolIds] = onMessageSent.mock.calls[0] as [string, string, string[]];
+    expect(sid).toMatch(/^pending-/);
+    expect(msg).toBe("给登录页加验证码");
+    expect(toolIds).toEqual([]);
+    // 交给外面的那份参数里是同一个编号——后台起主智能体那一轮用它，前端起的那条直播才接得上事件。
+    const [, details] = onSubmitMessage.mock.calls[0] as [string, SubmitDetails];
+    expect(details.liveId).toBe(sid);
+    // 直播不由输入框起：另起的一次会把页面刚起的那条整条重置（起直播没有防重）。
+    expect(streamStore.start).not.toHaveBeenCalled();
+    expect(sendCalls()).toHaveLength(0);
   });
 
   it("EC-G6b 点「发送」和回车是同一条路；Shift+回车不发送（换行）；只有空白不能发", async () => {
@@ -180,7 +200,7 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
     const [message, details] = onSubmitMessage.mock.calls[0] as [string, SubmitDetails];
     expect(message).toBe("@[代码评审] 给登录页加验证码，做完 @[代码评审] 一遍");
-    expect(details).toEqual({ text: "给登录页加验证码，做完 一遍", toolIds: ["skill-review", "skill-review"] });
+    expect(details).toEqual({ text: "给登录页加验证码，做完 一遍", toolIds: ["skill-review", "skill-review"], liveId: expect.stringMatching(/^pending-/) });
   });
 
   it("EC-G6e 带附件：任务目标取附件说明之前的那一段；整句里附件说明在最后", async () => {
@@ -274,7 +294,7 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     releaseSave();
     await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
     expect(saveCalls()).toHaveLength(1);
-    expect(onSubmitMessage.mock.calls[0][1]).toEqual({ text: "给登录页加验证码", toolIds: [] });
+    expect(onSubmitMessage.mock.calls[0][1]).toEqual({ text: "给登录页加验证码", toolIds: [], liveId: expect.stringMatching(/^pending-/) });
     await waitFor(() => expect(textbox().value).toBe(""));
   });
 
@@ -304,7 +324,7 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
     const [message, details] = onSubmitMessage.mock.calls[0] as [string, SubmitDetails];
     expect(message).toBe("@[代码评审]");
-    expect(details).toEqual({ text: "", toolIds: ["skill-review"] });
+    expect(details).toEqual({ text: "", toolIds: ["skill-review"], liveId: expect.stringMatching(/^pending-/) });
   });
 
   it("EC-G6k 手输一条这页不提供的扩展命令：不交给外面、不当成一句话发出去、输入框不清空，告诉页面这条命令现在不能用", async () => {
@@ -411,7 +431,7 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
     pressEnter();
     await waitFor(() => expect(onSubmitMessage).toHaveBeenCalledTimes(1));
     expect(saveCalls()).toHaveLength(2);
-    expect(onSubmitMessage.mock.calls[0][1]).toEqual({ text: "给登录页加验证码", toolIds: [] });
+    expect(onSubmitMessage.mock.calls[0][1]).toEqual({ text: "给登录页加验证码", toolIds: [], liveId: expect.stringMatching(/^pending-/) });
     expect(String(onSubmitMessage.mock.calls[0][0])).toContain("Image 1（批次 b-1）: D:\\hub\\uploads\\shot.png");
     await waitFor(() => expect(textbox().value).toBe(""));
   });
@@ -423,7 +443,7 @@ describe("输入框的发送改道（onSubmitMessage）", () => {
 
     pressEnter();
     await waitFor(() => expect(onSendFailed).toHaveBeenCalledWith("先写一句要做什么，再发起任务。"));
-    expect(onSubmitMessage.mock.calls[0][1]).toEqual({ text: "", toolIds: [] });
+    expect(onSubmitMessage.mock.calls[0][1]).toEqual({ text: "", toolIds: [], liveId: expect.stringMatching(/^pending-/) });
     expect(sendCalls()).toHaveLength(0);
     expect(streamStore.start).not.toHaveBeenCalled();
     expect(screen.getByDisplayValue("Image 1")).toBeInTheDocument();

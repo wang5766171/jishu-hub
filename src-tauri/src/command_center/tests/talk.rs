@@ -1462,7 +1462,7 @@ async fn start_from_conversation_req(h: &Harness, mut req: CreateTaskRequest) ->
     req.acceptance = None;
     let task = h
         .svc
-        .start_task_from_conversation(req, FIRST_WORDS)
+        .start_task_from_conversation(req, FIRST_WORDS, None)
         .await
         .expect("在会话里发起");
     let key = h.dispatcher_key(1).await;
@@ -1502,6 +1502,46 @@ async fn starting_from_the_conversation_sends_the_users_words_to_a_fresh_lead_se
     assert_eq!(h.dispatcher_calls(), 1);
 }
 
+/// v0.10.2 需求2 第 3 件：发起那一次前端按普通发送起了直播（页面用直播渲染画「正在赶来」），后台起主智能体
+/// 那一轮要用前端给的编号——事件按同一个键发给前端，前端起的那条直播才接得上；建任务本身不变。
+#[tokio::test]
+async fn starting_from_the_conversation_runs_the_turn_under_the_frontends_live_key() {
+    let h = Harness::new();
+    let mut req = gated_request(Tier::FullAuto);
+    req.goal = FIRST_WORDS.to_string();
+    req.acceptance = None;
+    let task = h
+        .svc
+        .start_task_from_conversation(req, FIRST_WORDS, Some("pending-frontend-live"))
+        .await
+        .expect("在会话里发起");
+    // 建任务那一段不变：任务照建、那句话照发（附任务现状块）。
+    assert_eq!(task.status, TaskStatus::Pending);
+    // 发起是后台任务：等那一轮真的发出去再对编号。
+    assert_eq!(
+        h.dispatcher_key(1).await,
+        "pending-frontend-live",
+        "主智能体这一轮用前端给的直播编号"
+    );
+    let send = h.dispatcher_send(1);
+    assert_eq!(
+        send.pending_key.as_deref(),
+        Some("pending-frontend-live"),
+        "主智能体这一轮用前端给的直播编号"
+    );
+    assert!(send.message.starts_with(FIRST_WORDS), "{}", send.message);
+    assert!(send.message.contains(TASK_TALK_OPEN));
+    // 事件出口按同一个键分发（追踪按它登记）。
+    assert!(
+        h.svc.is_tracked("pending-frontend-live"),
+        "这一轮按前端给的编号追踪"
+    );
+    assert!(
+        h.svc.ui_followable_turn("pending-frontend-live", true),
+        "这一轮的事件照常发界面"
+    );
+}
+
 /// 这三个用例共用进程级的一次性意图登记表（thinking_scope）：分派者用别的用例不用的
 /// 智能体号，而且三个用例之间也各不相同——登记表是全局的，并行时同一个号会互相把对方
 /// 的档位取走（12-14 全库跑的时候三条共用一个号，「没选档位」那条取走了「选了档位」那条的）。
@@ -1521,7 +1561,7 @@ async fn start_for_thinking(h: &Harness, agent: &str, fail_first: bool) {
     let mut req = gated_request(Tier::FullAuto);
     req.dispatcher_agent_id = agent.to_string();
     h.svc
-        .start_task_from_conversation(req, FIRST_WORDS)
+        .start_task_from_conversation(req, FIRST_WORDS, None)
         .await
         .expect("在会话里发起");
     until(|| h.launcher.sends().iter().any(|r| r.agent_id == agent)).await;
@@ -1597,7 +1637,7 @@ async fn concurrent_launches_hand_levels_under_their_own_keys_and_a_failure_clea
     let mut req = gated_request(Tier::FullAuto);
     req.dispatcher_agent_id = THINK_AGENT_PAIR.to_string();
     h.svc
-        .start_task_from_conversation(req, FIRST_WORDS)
+        .start_task_from_conversation(req, FIRST_WORDS, None)
         .await
         .expect("在会话里发起");
     until(|| h.launcher.sends().len() >= 2).await;
@@ -1743,7 +1783,7 @@ async fn when_the_first_words_cannot_be_sent_the_task_stays_and_says_why() {
     h.launcher.fail_send(1, "Agent not found: ghost");
     let task = h
         .svc
-        .start_task_from_conversation(gated_request(Tier::FullAuto), FIRST_WORDS)
+        .start_task_from_conversation(gated_request(Tier::FullAuto), FIRST_WORDS, None)
         .await
         .expect("任务建得出来");
     h.wait_event("没能把这句话发给主智能体").await;
@@ -3086,7 +3126,7 @@ async fn the_first_message_can_differ_from_the_goal() {
                  截图: C:/tmp/shot.png\n<!--JISHU_HUB_IMAGES_END-->";
     let task = h
         .svc
-        .start_task_from_conversation(req, first)
+        .start_task_from_conversation(req, first, None)
         .await
         .expect("在会话里发起");
     assert_eq!(

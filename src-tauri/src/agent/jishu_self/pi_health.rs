@@ -98,7 +98,7 @@ pub(crate) fn heal_failed_extensions(stderr: &str) -> HealOutcome {
             super::pi_registry::builtin_pi_display_name(&dir).unwrap_or_else(|| dir.clone());
         match super::pi_registry::disable_extension(&source, &display, RUNTIME_DISABLE_REASON) {
             Ok(_) => {
-                // v0.10.2 需求3（02 §3「引擎起不来时」）：照旧立刻停用、不挡会话；
+                // v0.10.2 需求3：照旧立刻停用、不挡会话；
                 // 同时记「待修」，修放到下次启动的核对里（修好也不替你启用）。
                 super::integrity::mark_pending_repair(&dir);
                 out.disabled.push((display, source));

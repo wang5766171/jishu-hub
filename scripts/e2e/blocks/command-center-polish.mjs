@@ -6,8 +6,11 @@
  *                  换执行者重做时目标不能用于任务，后端拒绝
  * - CQ-4 ~ CQ-8、CQ-10、CQ-11   要模型（一律 flash）：方案确认面板逐步选执行者；会话方案卡片 / 右上角任务弹窗 /「…」里换人；
  *                  真实出方案不闪代码块；第一次尝试不受「等分派者回应的时间」限制（CQ-7）；点一次停止就停（CQ-8）；
- *                  混合执行者的任务跑完；叫主智能体换执行者。CQ-12（超时之后点重试）已随「出方案改成一段」退役：
- *                  第一次尝试没有超时了，真实模型下造不出那个前提。
+ *                  混合执行者的任务跑完；叫主智能体换执行者。（老的 CQ-12「超时之后点重试」已随「出方案改成一段」退役，
+ *                  编号让给 v0.10.2 需求15 批次04 的新用例。）
+ * - CQ-12   要模型（v0.10.2 需求15 批次04，D19「任务模式下不提供只读模式」）：普通对话切「只读模式」后，
+ *                  发起页 / 主会话 / 步骤会话里访问权限都选不到只读、按钮显示「完全访问」，小任务照常执行完，
+ *                  普通对话的档位没被改。会切换访问档位（开头记下、收尾被动过才切回并读回核对）。
  *
  * 纪律同别的指挥台积木：只走用户能走的路。CDP 只调读命令（command_center_list_tasks / get_task / command_center_agents /
  * plugin_config_get_all）做观测；换执行者、重试、取消都经界面点。唯一的例外是 CQ-13：经命令层发两次「换执行者重做」，
@@ -32,7 +35,9 @@ import {
   getSettings,
   listTasks,
   LONG_COMMAND,
+  newTaskButton,
   nonce,
+  openCommand,
   openCreateForm,
   openSettings,
   pickOption,
@@ -75,17 +80,19 @@ const planPanel = (ctx, id) => ctx.page.locator(`section[data-plan-confirm="${id
 const planFailedCard = (ctx) => ctx.page.locator("[data-plan-failed]");
 const taskPopup = (ctx) => ctx.page.locator('[data-panel="command-center-step"]');
 const latestPlanCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
-/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+/** 主会话的方案卡收进了输入框上方的胶囊：默认折叠，点胶囊居中展开面板。
  *  返回面板里的那张卡；面板已开着就直接给。 */
 async function openLeadPlan(ctx) {
   const capsule = ctx.page.locator("[data-lead-plan-capsule]");
   await expect(capsule).toBeVisible({ timeout: 30000 });
-  const card = latestPlanCard(ctx);
-  if (!(await card.count())) {
+  // 只认面板里的那张卡：方案刚落地那一拍，消息里可能短暂画着一张只有标题的卡（详情还没到），
+  // 按「页面上有没有卡」判会误以为面板开着、不去点胶囊。
+  const panel = ctx.page.locator("[data-lead-plan-panel]");
+  if (!(await panel.count())) {
     await capsule.click();
-    await expect(card).toBeVisible({ timeout: 15000 });
+    await expect(panel).toBeVisible({ timeout: 15000 });
   }
-  return card;
+  return panel.locator('[data-plan-card][data-plan-card-latest="true"]');
 }
 
 /** 收起方案面板（Esc）。 */
@@ -324,6 +331,66 @@ async function backToBuiltinAgent(ctx) {
   else await page.keyboard.press("Escape").catch(() => {});
 }
 
+// ── CQ-12（v0.10.2 需求15 批次04，D19「任务模式下不提供只读模式」）的几样 ──────────────
+
+/** 发起页「+」右边那枚胶囊（审批方式；中英都认）点开后的选项文字——这一屏没有工具权限入口。 */
+async function starterChipOptions(ctx) {
+  const chip = ctx.page.locator('button[title="审批方式"], button[title="Approval mode"]').first();
+  await expect(chip).toBeVisible({ timeout: 15000 });
+  await ctx.app.dismiss();
+  await chip.click();
+  // 菜单项是触发钮的兄弟节点、自身没有 title（与访问权限菜单同一副 DOM，读法照 lib-pw 的 accessModeOptions）
+  const items = chip.locator("xpath=..").locator("button:not([title])");
+  await items.first().waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
+  const labels = [];
+  for (const item of await items.all()) {
+    const label = ((await item.locator("span").first().textContent().catch(() => "")) || "").trim();
+    if (label) labels.push(label);
+  }
+  await ctx.app.dismiss();
+  return labels;
+}
+
+/** 读当前输入区那枚访问权限胶囊：等它脱离「读取中…」，回标签与菜单选项。 */
+async function accessFacts(ctx) {
+  const trigger = ctx.page.locator('button[title="访问权限"]').first();
+  await expect(trigger).toBeVisible({ timeout: 15000 });
+  await expect
+    .poll(async () => ((await trigger.textContent()) || "").trim(), { timeout: 20000 })
+    .not.toBe("读取中…");
+  const label = ((await trigger.textContent()) || "").trim();
+  const options = await ctx.app.accessModeOptions();
+  return { label, options };
+}
+
+/** 记运行前的访问档位（写法照 model-defaults-live：读不回来（undefined）与「未设置」（null）分开记）。 */
+async function snapshotToolMode(ctx) {
+  const agentId = await ctx.app.chatAgentId();
+  const mode = await ctx.app.invoke("get_agent_tool_mode", { agentId }).catch(() => undefined);
+  ctx.state.cq12ToolMode = { agentId, mode: mode ?? null };
+  return ctx.state.cq12ToolMode;
+}
+
+/** 档位归位：与运行前一致就什么都不做；被动过就切回并读回核对。原值「未设置」（null）时设回「完全访问」——
+ *  两档行为一样（未设置按完全访问生效），宁可丢显示、不许停在只读。 */
+async function restoreToolModeCq12(ctx) {
+  const saved = ctx.state.cq12ToolMode;
+  if (!saved) return null;
+  ctx.state.cq12ToolMode = null;
+  const current = await ctx.app.invoke("get_agent_tool_mode", { agentId: saved.agentId }).catch(() => undefined);
+  if (current === undefined) return "访问档位读不回来，没动";
+  if ((current ?? null) === (saved.mode ?? null)) return "访问档位与运行前一致（没动过）";
+  const want = saved.mode ?? "full";
+  await ctx.app.invoke("set_agent_tool_mode", { agentId: saved.agentId, mode: want });
+  const back = await ctx.app.invoke("get_agent_tool_mode", { agentId: saved.agentId });
+  if ((back ?? null) !== want) {
+    throw new Error(`还原核对不过：访问档位读回 ${back ?? "（空）"}，要的是 ${want}`);
+  }
+  return saved.mode == null
+    ? `访问档位运行中被改过（读回 ${current}）——已设回「完全访问」（运行前是「未设置」，两档行为一样，显示不再回「未设置」）`
+    : `访问档位运行中被改过（读回 ${current}）——已切回运行前的「${saved.mode}」`;
+}
+
 async function restorePolish(ctx) {
   try {
     return await ccRestore(ctx);
@@ -447,6 +514,7 @@ export const commandCenterPolishCases = [
           await expect(card.locator("[data-plan-card-executor-picker]")).toHaveCount(0);
           await expect(card.locator('[data-picker="plan-card-agent"]')).toHaveCount(0);
           notes.方案卡片 = "没有两栏、没有下拉";
+          await closeLeadPlan(ctx);
         } else notes.方案卡片 = "这条会话里没有方案胶囊，没测到";
         if (!(await ctx.page.locator('[data-panel-id="session.command-center-step"]').count())) {
           await openFromSessionHub(ctx, "session.command-center-step");
@@ -755,7 +823,7 @@ export const commandCenterPolishModelCases = [
       const ordered = byPosition(landed.steps);
       const problems = [];
 
-      // 会话里的方案卡：点输入框上方的胶囊展开面板（v0.10.2 需求15 批次03）；每一步固定两栏。
+      // 会话里的方案卡：点输入框上方的胶囊展开面板；每一步固定两栏。
       await showChat(ctx);
       const card = await openLeadPlan(ctx);
       const tiles = card.locator("[data-plan-card-step]");
@@ -774,7 +842,8 @@ export const commandCenterPolishModelCases = [
       if ((switched.steps.find((s) => s.id === last.id)?.agent_id ?? "") !== other.id) problems.push("在方案卡片上换了最后一步，档案里没变");
       if (!switched.events.some((e) => e.kind === "step_agent_changed" && e.step_id === last.id)) problems.push("在方案卡片上换了执行者，时间线里没有这一笔");
 
-      // 看板的方案确认面板：和卡片是同一份数据。
+      // 看板的方案确认面板：和卡片是同一份数据（先收起方案面板，它开着时接住整页的点击）。
+      await closeLeadPlan(ctx);
       await selectTask(ctx, task.id);
       await expandAttention(ctx);
       const panel = planPanel(ctx, task.id);
@@ -952,6 +1021,7 @@ export const commandCenterPolishModelCases = [
         if (!sawDecision) ctx.warn("主智能体在回复里写了动作块，会话里却没有「主智能体的决定」小条");
       }
       await ctx.shot(`CQ6-方案落地-${nonce()}`);
+      await closeLeadPlan(ctx);
       await showBoard(ctx);
       await cancelTaskGui(ctx, task.id);
       return {
@@ -1210,6 +1280,7 @@ export const commandCenterPolishModelCases = [
       if (thirdFresh) await expect(card.locator(`[data-plan-card-step="${thirdFresh.id}"] [data-picker="plan-card-agent"]`)).toHaveAttribute("data-value", other.id);
       if (/；执行者：|【执行者方式】|你是任务分派者/.test(await convText(ctx))) problems.push("会话里露出了话术里的字样");
       await ctx.shot(`CQ11-新方案-${nonce()}`);
+      await closeLeadPlan(ctx);
       await showBoard(ctx);
       await cancelTaskGui(ctx, task.id);
       if (problems.length) throw new Error(problems.join("；"));
@@ -1218,6 +1289,123 @@ export const commandCenterPolishModelCases = [
         你说的: ask.replace(/（e2e [^）]*）$/, ""),
         新方案的执行者: fresh.map((step) => `第 ${step.position} 步：${named(step)}`),
         会话卡片: "只有一张，第 2、3 步写着那一家",
+      };
+    },
+   },
+  {
+    id: "CQ-12",
+    name: "任务模式下选不到只读（D19）：普通对话切「只读模式」后，发起页没有工具权限入口、主会话与步骤会话的访问权限显示「完全访问」且菜单里没有只读，小任务照常执行完；回到普通对话档位还是只读",
+    feature: "访问权限档位 / 任务指挥台（任务模式下不提供只读模式）",
+    steps:
+      "记运行前的访问档位 → 普通对话里点开访问权限、选「只读模式」→ 指挥台发起页：那一排的胶囊是审批方式（点开只有三档审批方式，没有「只读模式」，这一屏没有工具权限入口）→ 一句话发一个小任务（一步、写一个文件）→ 主会话：访问权限按钮显示「完全访问」、菜单里没有只读 → 方案卡片出现，点「开始执行」→ 等步骤执行完（没有停在「待分派」）→ 进步骤会话：按钮同样显示「完全访问」、菜单里没有只读 → 回到普通对话（新对话）：按钮还是「只读模式」、菜单里还有只读 → 收尾把档位切回运行前（被动过才切回并读回核对）",
+    expect:
+      "全局只读时：发起页选不到只读（那一格是审批方式）；主会话与步骤会话的按钮都显示「完全访问」（按生效档位显示，显示的是事实）、菜单里没有「只读模式」；小任务从方案落地到步骤执行完一路不停在「待分派」，时间线上没有「主智能体这一轮没有交方案」，项目里真的写出了那个文件；普通对话的按钮还是「只读模式」、菜单里还有只读（全局设置没被改）",
+    needs: "model",
+    timeoutMs: 1200000,
+    restore: async (ctx) => {
+      const base = await restorePolish(ctx);
+      const toolMode = await restoreToolModeCq12(ctx).catch((e) => {
+        throw new Error(`访问档位没归位：${String(e).slice(0, 160)}`);
+      });
+      return { 还原: [base?.还原, toolMode].filter(Boolean).join("；") || "没有要还原的" };
+    },
+    // 判别线：发起页的胶囊里有只读 / 主会话或步骤会话的按钮不显示「完全访问」、菜单里有只读 /
+    // 任务停在「待分派」（时间线有 dispatch_gave_up）/ 文件没写出来 / 普通对话的档位被改 —— 会红。
+    run: async (ctx) => {
+      await ctx.app.ensureWorkspace();
+      requireModel(ctx);
+      await ensureNotAutoRun(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-cq12-");
+      const fileName = `cq-ro-${nonce()}.txt`;
+
+      // ── 1. 普通对话里切「只读模式」（先记运行前的档位，收尾切回）。
+      await snapshotToolMode(ctx);
+      const switched = await ctx.app.setAccessMode("只读模式");
+      if (!switched.switched && switched.before !== "只读模式") {
+        ctx.skip(`普通对话里切不到「只读模式」（当前「${switched.before}」，菜单里没有这一档）——当前智能体的权限档位不由 Hub 工具模式提供`);
+      }
+
+      // ── 2. 发起页：那一排的胶囊是审批方式，菜单里没有只读；这一屏没有工具权限入口。
+      await openCommand(ctx);
+      await newTaskButton(ctx).click();
+      await expect(startPage(ctx)).toBeVisible({ timeout: 20000 });
+      const chipOptions = await starterChipOptions(ctx);
+      if (chipOptions.some((label) => label.includes("只读"))) {
+        throw new Error(`发起页那枚胶囊的菜单里有只读：${chipOptions.join("、")}`);
+      }
+      const startAccess = await ctx.page
+        .locator('[data-command-center-start] button[title="访问权限"]')
+        .count();
+      if (startAccess) throw new Error("发起页出现了工具权限入口（应只有审批方式那一格）");
+
+      // ── 3. 一句话发一个小任务（一步、写一个文件），等方案落地。
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。只做一件事：在项目根目录创建 ${fileName}，内容一行 ok。不要创建别的文件。（e2e ${nonce()}）`;
+      const task = await startFromConversation(ctx, goal);
+      const landed = await waitTask(
+        ctx,
+        task.id,
+        (d) => (d.steps.length > 0 && d.task.status === "confirming") || ENDED.includes(d.task.status),
+        { budgetMs: 420000, stepMs: 1000 },
+      );
+      if (landed.detail.events.some((e) => e.kind === "dispatch_gave_up" || e.kind === "talk_action_failed")) {
+        throw new Error(`只读档下主智能体没能交方案（这正是 D19 要修的）：${timeline(landed.detail)}`);
+      }
+      if (landed.detail.task.status !== "confirming" || !landed.detail.steps.length) {
+        throw new Error(`方案没有落地（状态 ${landed.detail.task.status}）：${timeline(landed.detail)}`);
+      }
+
+      // ── 4. 主会话：按钮显示「完全访问」（生效档位），菜单里没有只读。
+      await showChat(ctx);
+      const leadAccess = await accessFacts(ctx);
+      await ctx.shot(`CQ12-主会话访问权限-${nonce()}`);
+      if (leadAccess.label !== "完全访问") throw new Error(`主会话的访问权限按钮显示「${leadAccess.label}」，应显示「完全访问」`);
+      if (!leadAccess.options.length) throw new Error("主会话的访问权限菜单读不到选项（可能回合还在进行，触发钮禁用）");
+      if (leadAccess.options.includes("只读模式")) throw new Error(`主会话的菜单里有只读：${leadAccess.options.join("、")}`);
+
+      // ── 5. 方案卡片出现 → 开始执行 → 等步骤执行完（没有停在「待分派」）。
+      await selectTask(ctx, task.id);
+      await expandAttention(ctx);
+      const panel = planPanel(ctx, task.id);
+      await expect(panel).toBeVisible({ timeout: 15000 });
+      await panel.getByRole("button", { name: START_RUN }).click();
+      const end = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 600000, stepMs: 2000 });
+      if (end.detail.task.status !== "done") {
+        throw new Error(`任务没有执行完（状态 ${end.detail.task.status}）：${timeline(end.detail)}`);
+      }
+      if (end.detail.events.some((e) => e.kind === "dispatch_gave_up")) {
+        throw new Error(`时间线上有「主智能体没有交方案」：${timeline(end.detail)}`);
+      }
+      if (!fs.existsSync(path.join(p.dir, fileName))) {
+        throw new Error(`步骤说做完了，项目里却没有 ${fileName}（只读白名单挡住了写文件——D19 没生效）`);
+      }
+
+      // ── 6. 进步骤会话：按钮同样显示「完全访问」、菜单里没有只读。
+      const stepped = end.detail.steps.find((st) => st.session_id) ?? null;
+      if (!stepped) ctx.skip(`任务完成了，但没有任何步骤记下会话号——步骤会话这一半没核对：${timeline(end.detail)}`);
+      await enterStepSession(ctx, stepped);
+      const stepAccess = await accessFacts(ctx);
+      await ctx.shot(`CQ12-步骤会话访问权限-${nonce()}`);
+      if (stepAccess.label !== "完全访问") throw new Error(`步骤会话的访问权限按钮显示「${stepAccess.label}」，应显示「完全访问」`);
+      if (stepAccess.options.length && stepAccess.options.includes("只读模式")) {
+        throw new Error(`步骤会话的菜单里有只读：${stepAccess.options.join("、")}`);
+      }
+
+      // ── 7. 回到普通对话（新对话）：按钮还是「只读模式」、菜单里还有只读（全局设置没被改）。
+      await ctx.app.newConversation();
+      const back = await accessFacts(ctx);
+      if (back.label !== "只读模式") throw new Error(`回到普通对话，访问权限按钮显示「${back.label}」，应还是「只读模式」（全局设置被任务改了）`);
+      if (back.options.length && !back.options.includes("只读模式")) {
+        throw new Error(`回到普通对话，菜单里没有只读了：${back.options.join("、")}`);
+      }
+      await ctx.shot(`CQ12-普通对话档位未变-${nonce()}`);
+      return {
+        任务: task.id.slice(0, 8),
+        方案步骤: end.detail.steps.map((st) => st.title),
+        写出的文件: fileName,
+        主会话: `${leadAccess.label}｜菜单 ${leadAccess.options.length} 档`,
+        步骤会话: `${stepAccess.label}｜菜单 ${stepAccess.options.length} 档`,
+        普通对话: back.label,
+        任务结束状态: end.detail.task.status,
       };
     },
   },

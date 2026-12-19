@@ -39,10 +39,14 @@ impl CommandCenterService {
     ///
     /// `message` 可以和目标（`req.goal`）不是同一句（第八轮反馈第 3 条：发起页是常规会话页的输入框，
     /// 那句话里可能带附件说明、点名的技能）——目标是要做成什么，`message` 是原样发给主智能体的话。
+    ///
+    /// `pending_key`（v0.10.2 需求2 第 3 件）：前端发起那一次按普通发送起了直播，这一轮要用它的编号——
+    /// 事件按同一个键发给前端，前端起的那条直播才接得上。不给（看板表单那条路没有前端直播）才自己造一个。
     pub async fn start_task_from_conversation(
         self: &Arc<Self>,
         req: CreateTaskRequest,
         message: &str,
+        pending_key: Option<&str>,
     ) -> Result<Task, String> {
         let message = message.trim();
         if message.is_empty() {
@@ -58,8 +62,9 @@ impl CommandCenterService {
         let me = Arc::clone(self);
         let id = task.id.clone();
         let first = message.to_string();
+        let key = pending_key.map(str::to_string);
         self.spawn_job(async move {
-            me.open_lead_conversation(&id, &first).await;
+            me.open_lead_conversation(&id, &first, key.as_deref()).await;
         });
         Ok(task)
     }
@@ -75,7 +80,7 @@ impl CommandCenterService {
     ) -> Result<Task, String> {
         let message = first_message.map(str::trim).filter(|m| !m.is_empty());
         match message {
-            Some(message) => self.start_task_from_conversation(req, message).await,
+            Some(message) => self.start_task_from_conversation(req, message, None).await,
             None => self.create_task(req).await,
         }
     }
@@ -194,7 +199,14 @@ impl CommandCenterService {
     /// 在会话里发起的任务：把用户那句话发给主智能体（新会话）。和人在分派者会话里说话同样对待——
     /// 附上任务现状块（这时它写的是「验收标准由你定，事项明确就直接交出方案动作」），回放时这一块不给人看；主智能体答完
     /// 引擎照 `talk::finish_lead_reply` 读它的动作块。没能发出去：任务留着，时间线写明原因。
-    pub(super) async fn open_lead_conversation(self: Arc<Self>, task_id: &str, message: &str) {
+    /// `pending_key`：前端发起那一次起的直播用的编号（前端按普通发送先画了「正在赶来」，这一轮要接在那条直播上）；
+    /// 不给才自己造。
+    pub(super) async fn open_lead_conversation(
+        self: Arc<Self>,
+        task_id: &str,
+        message: &str,
+        pending_key: Option<&str>,
+    ) {
         let wanted = task_id.to_string();
         let Ok((task, context, steps)) = self
             .db(move |s| {
@@ -223,7 +235,10 @@ impl CommandCenterService {
             // `lead_talk_block` 按时间线带上。
             &super::lead_view::LeadExtras::default(),
         );
-        let key = engine::new_pending_key();
+        // 前端发起那一次起的直播用的编号（事件按它发给前端，直播才接得上）；没给才自己造。
+        let key = pending_key
+            .map(str::to_string)
+            .unwrap_or_else(engine::new_pending_key);
         self.begin_lead_turn_new_session(&task.id, &key).await;
         // 发起页选的思考档位（记成「这家智能体的下一个新会话」的一次性意图）：这次发起把它
         // 取走、按**这一次发起的临时键**转交给运行时（评审遗留第 1 条，照 `models_to_lock`

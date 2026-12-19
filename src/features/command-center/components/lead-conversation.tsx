@@ -35,13 +35,14 @@ import {
   clearPendingLeadFirstMessage,
   getPendingLeadFirstMessage,
   usePendingLeadFirstMessage,
+  usePendingLeadLiveId,
 } from "../lead-first-message";
 import type { LeadSessionInfo } from "../types";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
 import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
 import { LeadPlanFloating } from "./plan-capsule";
-import { LeadFirstMessageEcho, LeadLaunchLeading } from "./lead-first-message-echo";
+import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import { TaskSettingsChip } from "./task-settings-chip";
 import { LeadWorktreeBadge } from "./lead-worktree-badge";
 import {
@@ -297,6 +298,9 @@ export function LeadConversation({
   // 页面每次读盘都写它）——之后只出现页面读出来的那一份。缓存写入的那一刻同步摘（onCachedSessionMessages）：
   // 摘掉和「画出读到的那一份」落在同一次渲染里，两份不会同时出现，中间也不会空一下。
   const echo = usePendingLeadFirstMessage(taskId);
+  // 这条投影带的直播编号（v0.10.2 需求2 第 3 件）：在会话里发起的那条路，前端按普通发送起了直播——
+  // 会话栏挂上来时当前会话按它接上（下面 launching 那一支），让位也按它查（真实会话号还没解析出来的过渡期）。
+  const echoLiveId = usePendingLeadLiveId(taskId);
   useEffect(() => {
     if (echo === null || !session_id) return;
     const text = echo.trim();
@@ -327,18 +331,30 @@ export function LeadConversation({
   }, [echo, session_id, taskId]);
   // 让位：直播里已经把这句话画成了本轮的用户气泡，先画的那份就摘。主智能体的会话刚建起来那一刻，页面从
   // 磁盘读还是空的（引擎还没把这句话落盘），上面磁盘读取那条路这时等不到——不等它让位，同一句话两个气泡
-  // （2026-12-15 开发实例上抓到）。
-  const liveUserMessage = useSessionStream(session_id)?.pendingUserMessage ?? null;
+  // （2026-12-15 开发实例上抓到）。过渡期直播按直播编号画（真实会话号还没解析出来、对应关系还没建立）：
+  // 两个键都查（v0.10.2 需求2 第 3 件）。
+  // 两个键各查一次（都是无条件调用的 hook，不能用 `??` 串在一起——短路会让第二个 hook 时有时无）。
+  const sessionPending = useSessionStream(session_id)?.pendingUserMessage ?? null;
+  const echoPending = useSessionStream(echoLiveId)?.pendingUserMessage ?? null;
+  const liveUserMessage = sessionPending ?? echoPending;
   useEffect(() => {
     if (echo === null || liveUserMessage === null) return;
     if (liveUserMessage.trim() !== echo.trim()) return;
     leadHandoffArmedRef.current = false;
     clearPendingLeadFirstMessage(taskId);
   }, [echo, liveUserMessage, taskId]);
-  // 发起中、主智能体的会话还没建出来（「待交接的第一句」还在、会话号还没有）：这一栏照会话页的样子画——
-  // 标题栏任务名、那句话在消息列第一行、下面一行「正在赶来」、输入框在底下；会话号到了原地换成真的会话页
-  // （2026-12-14 公司体验反馈第 6 条，用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」）。
-  const launching = echo !== null && session_id === null && knownPath !== "" && knownAgentId !== "";
+  // 发起中、主智能体的会话还没建出来（「待交接的第一句」还在、会话号还没有）：这一栏挂的就是常规会话页，
+  // 当前会话给直播编号（在会话里发起的那条路——前端按普通发送起的直播接着画；v0.10.2 需求2 第 3 件）；
+  // 看板表单发起的那条路没有前端直播，不给编号，会话号到了再挂真的会话页。
+  // 这一屏等到什么时候：等到主智能体的真实会话号出来。不能按「待交接的第一句」还在不在判——直播把这句话
+  // 画成本轮用户气泡的那一刻它就摘了（上面的「让位」），可真实会话号要到引擎起来才解析出来（开发实例上实测
+  // 5 秒上下）。按它判，摘掉的那一拍这一栏就换成了「主智能体还没有自己的会话」，这句话跟着消失到会话号出来
+  // 为止。所以头一回见到这份投影时把「哪个任务、哪条直播发起的」记下来，记下的那一刻起、会话号出来之前，
+  // 这一栏一直是按直播编号画着的那一页。
+  const [launch, setLaunch] = useState<{ taskId: string; liveId: string | null } | null>(null);
+  if (echo !== null && launch?.taskId !== taskId) setLaunch({ taskId, liveId: echoLiveId });
+  const launching =
+    (echo !== null || launch?.taskId === taskId) && session_id === null && knownPath !== "" && knownAgentId !== "";
   const projectName = t("commandCenter.lead.projectName");
   const project = useMemo<Project>(
     () => ({
@@ -424,17 +440,18 @@ export function LeadConversation({
   if (launching) {
     // 和发起页按下回车以后是同一个样子（start-from-conversation 也给 ChatPage `launchPending`）：任务建出来、
     // 这一栏挂上来的那一拍不跳回「发起页 + 气泡挂在输入框上方」，也不写「方案还没出来，主智能体还没有自己的会话」。
+    // 会话页按任务加 key（与下面真会话页同一把）：会话号到了原位换过去、整页不重挂，换任务才重挂。
     return (
       <LeadActionStreamShield>
         <LeadTaskContext.Provider value={leadContext}>
           <AgentContext.Provider value={providerValue}>
             <div className="min-h-0 flex-1" data-lead-conversation="pending" data-lead-agent={knownAgentId}>
               <ChatPage
+                key={taskId}
                 currentProject={project}
                 hideSidebar
-                navigateToSession={null}
+                navigateToSession={launch?.taskId === taskId ? launch.liveId : echoLiveId}
                 launchPending={{ title: taskTitle }}
-                listLeading={<LeadLaunchLeading text={echo ?? ""} agentName={scoped.chatAgent?.display_name ?? null} />}
                 composerAbove={composerAbove}
                 composerAfterChip={composerAfterChip}
                 onRefresh={NO_REFRESH}
@@ -468,7 +485,7 @@ export function LeadConversation({
         <AgentContext.Provider value={providerValue}>
           <div className="min-h-0 flex-1" data-lead-conversation={session_id} data-lead-agent={agent_id}>
             <ChatPage
-              key={session_id}
+              key={taskId}
               currentProject={project}
               hideSidebar
               navigateToSession={session_id}

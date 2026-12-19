@@ -58,7 +58,7 @@ const INSTALL_RETRY_DELAY: std::time::Duration = std::time::Duration::from_milli
 pub(crate) fn pi_spawn_blocked() -> bool {
     STARTUP_HOOK_RUNNING.load(Ordering::SeqCst)
         || INIT_IN_PROGRESS.load(Ordering::SeqCst)
-        // v0.10.2 需求3（02 §2 堵源头）：机枢装扩展包期间同样不起新引擎——
+        // v0.10.2 需求3：机枢装扩展包期间同样不起新引擎——
         // 起来的引擎发现登记与实装对不上会自己去装同一个包（两个安装程序）。
         || crate::agent::jishu_self::install_gate::package_install_running()
 }
@@ -465,7 +465,7 @@ pub(crate) async fn ensure_agent_runtime(
         if let Some(dir) = record_path.parent() {
             crate::agent::jishu_self::engine_bin::sweep_parked(dir);
         }
-        // v0.10.2 需求3（02 §3）：运行时「已是这一版」也比对 5 个内置包的
+        // v0.10.2 需求3：运行时「已是这一版」也比对 5 个内置包的
         // 指纹——公司电脑的坏包（版本号对、文件缺 5 个）就是这么漏掉的。
         // 指纹一致时零动作（不起引擎、不装）；不一致或有待修才后台真查。
         tauri::async_runtime::spawn(async {

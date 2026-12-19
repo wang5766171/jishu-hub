@@ -138,6 +138,7 @@ import {
 } from "@/features/chat-core/use-model-picker";
 import { startComposerThinkingLevels, useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
 import { useCompaction } from "@/features/chat-core/use-compaction";
+import { useTaskSessionContext } from "@/features/chat-core/use-task-session-context";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
 import type { StartComposerAdapter } from "@/features/chat-core/start-composer-adapter";
 import { ComposerContextFooter, ComposerFooterItem, COMPOSER_FOOTER_TRIGGER_CLASS } from "@/components/sessions/composer-context-footer";
@@ -284,23 +285,6 @@ export function ChatPage({
   // agent_config=agent 自己的配置文件。禁止按 agentId 分支。
   const permissionModes = active?.permission_modes ?? [];
   const permissionModeProvider = active?.permission_mode_provider ?? null;
-  // ── M3：访问/权限模式域迁 use-access-mode（三提供方加载/派生/变更保存/
-  // 刷新键；置于 modelPicker 之前——其刷新回调引用 refreshAccessMode）。 ──
-  const {
-    canSwitch: supportsAccessModeSwitch,
-    options: accessModeOptions,
-    value: accessModeValue,
-    status: accessModeStatus,
-    label: accessModeLabel,
-    approvalAlwaysHidden,
-    handleChange: handleAccessModeChange,
-    refresh: refreshAccessMode,
-  } = useAccessMode({
-    activeId,
-    permissionModes,
-    permissionModeProvider,
-    projectPath: projectPathForSettings,
-  });
   // 应用内确认/提示弹窗（替代系统原生 confirm/message，样式与应用统一）。
   // 注意：解构必须先于所有把 confirmDialog/alertDialog 写进 useCallback
   // 依赖数组的 handler——依赖数组在渲染期求值，靠后的 const 会触发 TDZ
@@ -359,6 +343,32 @@ export function ChatPage({
 
   // selectedSession: null or real backend UUID — never fake IDs
   const [selectedSession, setSelectedSession] = useState<string | null>(null);
+  // 这条会话是不是任务会话（v0.10.2 需求15 批次04，D19）：主会话 / 步骤会话问后台
+  // （command_center_task_context），没问回来之前按任务模式对待（宁可少给一个选项）。
+  const taskSessionContext = useTaskSessionContext(
+    startAdapter ? null : currentProject?.path ?? null,
+    selectedSession,
+  );
+  // ── M3：访问/权限模式域迁 use-access-mode（三提供方加载/派生/变更保存/
+  // 刷新键；置于 modelPicker 之前——其刷新回调引用 refreshAccessMode）。 ──
+  const {
+    canSwitch: supportsAccessModeSwitch,
+    options: accessModeOptions,
+    value: accessModeValue,
+    status: accessModeStatus,
+    label: accessModeLabel,
+    approvalAlwaysHidden,
+    handleChange: handleAccessModeChange,
+    refresh: refreshAccessMode,
+  } = useAccessMode({
+    activeId,
+    permissionModes,
+    permissionModeProvider,
+    projectPath: projectPathForSettings,
+    // 任务模式（v0.10.2 需求15 批次04，D19「任务模式下不提供只读模式」）：发起页按页面状态算
+    // （有发起适配就是）；主会话 / 步骤会话问后台，没问回来之前按任务模式对待（宁可少给一个选项）。
+    taskMode: Boolean(startAdapter) || taskSessionContext,
+  });
   // v0.9.8 需求24：正在查看的会话 = 已读。挂在选中态上而不是各条「打开会话」的路径上——
   // 判定点只有这一个。
   useUnreadClearedOnView(selectedSession);
@@ -2051,8 +2061,20 @@ export function ChatPage({
           <div className="hidden" />
         ) : (
           <>
-            {/* Session header */}
-            {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
+            {/* Session header。发起态排最前（v0.10.2 需求2 第 3 件）：发起那一次当前会话已切到直播编号，
+                没有这一支挡着会先走「完整会话头」——标题变成直播编号、还冒出一排对还不存在的会话没有定义的按钮。 */}
+            {launchPending ? (
+              // 主智能体的会话还没建出来：标题栏先照会话页的样子画（任务名 + 智能体 + 模型）；悬浮、刷新、
+              // 终端这些要有会话才有的按钮，等会话号到了随真正的会话头一起出来。
+              <div className="px-5 h-[44px] flex items-center justify-between border-b border-l1" style={{ background: "var(--color-layer-1)" }} data-session-pending="">
+                <span className="font-medium text-sm truncate min-w-0" data-session-title="">{launchPending.title}</span>
+                <span className="flex shrink-0 items-center gap-1 pl-3">
+                  {active?.display_name && <span className="text-xs text-muted-foreground truncate">{active.display_name}</span>}
+                  {/* 主智能体的会话还没建出来、一条回复也没有：写发起时选的模型（下一条回复会用的那个）。 */}
+                  <ActiveModelLabel label={modelControl === "menu" && pickerValue ? activeModelLabel : null} />
+                </span>
+              </div>
+            ) : selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
               <div className="flex items-center justify-between px-5 h-[44px] border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
                 <div className="flex items-center gap-2 min-w-0">
                   {/* v0.10.1 需求6：聚合会话的标题一个（切换过智能体的会话，标题跟着聚合会话走）。 */}
@@ -2111,17 +2133,6 @@ export function ChatPage({
                   {/* v0.9.2 需求1 M4：插件头部动作宿主（会话导出等轻动作）。 */}
                   <SessionPluginActions ctx={sessionKernelCtx} enabled={enabledSessionPlugins} />
                 </div>
-              </div>
-            ) : launchPending ? (
-              // 主智能体的会话还没建出来：标题栏先照会话页的样子画（任务名 + 智能体 + 模型）；悬浮、刷新、
-              // 终端这些要有会话才有的按钮，等会话号到了随真正的会话头一起出来。
-              <div className="px-5 h-[44px] flex items-center justify-between border-b border-l1" style={{ background: "var(--color-layer-1)" }} data-session-pending="">
-                <span className="font-medium text-sm truncate min-w-0" data-session-title="">{launchPending.title}</span>
-                <span className="flex shrink-0 items-center gap-1 pl-3">
-                  {active?.display_name && <span className="text-xs text-muted-foreground truncate">{active.display_name}</span>}
-                  {/* 主智能体的会话还没建出来、一条回复也没有：写发起时选的模型（下一条回复会用的那个）。 */}
-                  <ActiveModelLabel label={modelControl === "menu" && pickerValue ? activeModelLabel : null} />
-                </span>
               </div>
             ) : (
               <div className="px-5 h-[44px] flex items-center border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
@@ -2187,14 +2198,6 @@ export function ChatPage({
                       leading={listLeading}
                       projectPath={currentProject?.path ?? null}
                     />
-                  </div>
-                ) : launchPending && listLeading ? (
-                  // 会话还没建出来（刚发起任务）：没有会话就没有消息列，那句话（外面给的 listLeading）先画在
-                  // 消息列第一行的位置上——容器和上面消息列同宽同内边距，会话号到了原位换过去。
-                  <div data-turn-scope="main" className="message-stream relative">
-                    <div className="mx-auto w-full max-w-[var(--message-content-max-width)] space-y-(--space-3) px-4 py-3">
-                      {listLeading}
-                    </div>
                   </div>
                 ) : null}
                 {/* Only show StreamingMessage while the stream is active.
@@ -2346,10 +2349,28 @@ export function ChatPage({
               stagedApiRef={stagedApiRef}
               onStagedStranded={handleStagedStranded}
               onDraftCarried={handleDraftCarried}
-              onMessageSent={startAdapter ? undefined : handleMessageSent}
+              // 发起那一次也走普通发送的同一条路（v0.10.2 需求2 第 3 件）：通知照发——直播由页面的处理函数起、
+              // 当前会话由它切到直播编号、画面由直播渲染画出来；输入框一侧不再另起一次直播（会把刚起的整条重置）。
+              onMessageSent={handleMessageSent}
               // 发起适配：发送不起流、不建普通会话，把那句话交给外面（指挥台拿它建任务）；它说还没准备好（建任务的
               // 候选没到齐）时可以照常打字，发送钮灰着、回车不发。
-              onSubmitMessage={startAdapter ? startAdapter.submit : undefined}
+              onSubmitMessage={
+                startAdapter
+                  ? async (message, details) => {
+                      try {
+                        await startAdapter.submit(message, details);
+                      } catch (err) {
+                        // 发起没成：上面的通知已经起了直播、把页面切到直播编号——这一轮不会再有事件来收场，
+                        // 直播收掉、页面回到发起页（那句话已由输入框放回原文，原因交给页面提示）。
+                        streamStore.drop(details.liveId);
+                        setOptimisticSessions((prev) => prev.filter((session) => session.id !== details.liveId));
+                        setSelectedSession(null);
+                        selectedSessionRef.current = null;
+                        throw err;
+                      }
+                    }
+                  : undefined
+              }
               // 主智能体的会话还没建出来时（launchPending）也不能发：这时发出去会另起一个普通会话。
               sendDisabled={startAdapter ? startAdapter.ready === false : Boolean(launchPending)}
               onBeforeSend={handleBeforeSend}

@@ -345,7 +345,7 @@ describe("useCommandCenterState", () => {
       await result.current.startTaskFromConversation(input);
     });
 
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([input]);
+    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([{ ...input, pendingKey: null }]);
     expect(argsOf(invokeMock, "command_center_create_task")).toEqual([]);
     expect(result.current.selectedTaskId).toBe("task-new");
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
@@ -377,7 +377,7 @@ describe("useCommandCenterState", () => {
     await act(async () => {
       await result.current.startTaskFromConversation(input, first);
     });
-    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([{ ...input, firstMessage: first }]);
+    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([{ ...input, firstMessage: first, pendingKey: null }]);
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([{ taskId: "task-new" }]);
     // 那句话是引擎替人发的：记成「待交接的第一句」，主智能体的会话页签先画出来（2026-12-10 反馈第 4 条）。
     expect(getPendingLeadFirstMessage("task-new")).toBe(first.trim());
@@ -409,6 +409,37 @@ describe("useCommandCenterState", () => {
       await result.current.startTaskFromConversation(input);
     });
     expect(getPendingLeadFirstMessage("task-new")).toBe("给登录页加验证码");
+    resetLeadFirstMessageForTests();
+  });
+
+  it("在会话里发起带了直播编号（v0.10.2 需求2 第 3 件）：随发起命令下发——主智能体那一轮用它，前端起的直播才接得上事件", async () => {
+    installBackend(invokeMock, {
+      tasks: [],
+      startFromConversation: (input) => makeTask({ id: "task-new", title: input.goal, goal: input.goal, status: "pending" }),
+    });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+    const input = {
+      goal: "给登录页加验证码",
+      acceptance: null,
+      projectScope: [],
+      tier: "full_auto" as const,
+      dispatcherAgentId: "jishu-self",
+      dispatcherProvider: null,
+      dispatcherModel: null,
+      executorAgentId: "jishu-self",
+      executorProvider: null,
+      executorModel: null,
+      autoRun: false,
+      executorMode: "unified" as const,
+      firstMessage: null,
+    };
+    await act(async () => {
+      await result.current.startTaskFromConversation(input, null, "pending-1700000000000");
+    });
+    expect(argsOf(invokeMock, "command_center_start_task_from_conversation")).toEqual([
+      { ...input, pendingKey: "pending-1700000000000" },
+    ]);
     resetLeadFirstMessageForTests();
   });
 

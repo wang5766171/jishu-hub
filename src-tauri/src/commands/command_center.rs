@@ -312,6 +312,15 @@ pub(crate) fn setup(app: &AppHandle) {
                 service.clone(),
                 launcher.memo(),
             )));
+            // v0.10.2 需求15 批次04（D19）：任务会话判定源装进运行时层（事件门同款——运行时层
+            // 不认识任务层，上层把判定装下来）。起引擎（prepare_gui_turn）与审批链（policy）
+            // 都问它：任务会话在只读档下按完全访问，不带只读白名单。
+            crate::agent::policy::set_task_session_probe(Some(std::sync::Arc::new({
+                let service = service.clone();
+                move |project_path: &str, session_id: &str| {
+                    service.is_task_session(project_path, session_id)
+                }
+            })));
             app.manage(CommandCenterState {
                 service: Some(service.clone()),
                 error: None,

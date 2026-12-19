@@ -250,6 +250,8 @@ pub async fn send_message(
         message,
         model_override,
         tool_ids,
+        // 人在界面上发的话：是不是任务会话由 prepare_gui_turn 按判定源算（那里统一判定）。
+        false,
         lead_block,
         worktree.as_deref(),
     )
@@ -270,6 +272,9 @@ pub async fn send_message(
 /// 传空。工作树（v0.10.2 需求16，02 第 2.2 节）：任务步骤的树从这里带给发送本体——新会话进树里跑，
 /// 已有会话也以步骤的树为准（第三方执行者的会话记录不认工作树，不带着跑就回主目录了）；树目录
 /// 不在了发送本体自己回落主目录。真实入口是 [`send_turn`]。
+///
+/// v0.10.2 需求15 批次04（D19）：指挥台拉起的回合**一律按任务会话对待**（新会话拿临时键发起，
+/// 按会话号找不到步骤）——引擎永远不带只读白名单。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn send_message_as(
     app: AppHandle,
@@ -292,6 +297,7 @@ pub(crate) async fn send_message_as(
         message,
         model_override,
         tool_ids,
+        true,
         lead_block,
         worktree_path,
     )
@@ -307,6 +313,8 @@ pub(crate) async fn send_message_as(
 /// `new_session_worktree`：给了就在这棵工作树里跑（目录不在了回落：新对话照项目目录，已有会话看
 /// 自己的记录）。界面的命令是「新对话领到的树」（v0.10.1 需求2）；引擎那条路传的是**任务步骤的树**
 /// （v0.10.2 需求16）——新会话、已有会话都以它为准。
+/// `task_session`：这一回合已知按任务会话对待（v0.10.2 需求15 批次04，D19）——指挥台拉起的回合
+/// 传 `true`；人在界面上发的话传 `false`，`prepare_gui_turn` 里再按判定源算（全局只读时才问）。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn send_turn(
     app: AppHandle,
@@ -320,6 +328,7 @@ pub(crate) async fn send_turn(
     // `@[名]` 引用解析（所有出口的默认）；编辑重发显式传入（文本之外还
     // 带着「编辑态保留的工具」这一意图）。
     tool_ids: Option<Vec<String>>,
+    task_session: bool,
     lead_block: &str,
     new_session_worktree: Option<&str>,
 ) -> Result<ChatSession, String> {
@@ -575,6 +584,7 @@ pub(crate) async fn send_turn(
                 pending_entry,
                 user_text: Some(user_text),
                 worktree_path,
+                task_session,
             },
         )?
     };
@@ -716,6 +726,8 @@ fn current_spawn_signature(
             pending_entry: None,
             user_text: None,
             worktree_path: worktree_path.map(str::to_string),
+            // 只算签名：是不是任务会话由 prepare_gui_turn 按判定源算（那里统一判定）。
+            task_session: false,
         },
     )
     .ok()?;
@@ -1357,6 +1369,8 @@ async fn spawn_resume_session_process(
                 pending_entry: None,
                 user_text: None,
                 worktree_path,
+                // 静默恢复：是不是任务会话由 prepare_gui_turn 按判定源算（那里统一判定）。
+                task_session: false,
             },
         )?
     };

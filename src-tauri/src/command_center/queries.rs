@@ -186,6 +186,20 @@ impl CommandCenterService {
         }))
     }
 
+    /// 这条会话是不是任务会话（v0.10.2 需求15 批次04，用户裁决 D19「任务模式下不提供只读模式」）：
+    /// 主智能体工作目录里的会话（[`crate::agent_runtime::is_lead_workspace`]），或者某一步骤的会话
+    /// （[`Self::step_for_session`]，真实会话号与临时键都认）。判定口径只有这一处——发送入口
+    /// （经接入层装进运行时层的判定源）、审批链（同）和只读命令 `command_center_task_context` 都问它。
+    /// 只在全局档位是「只读」时被问到（换算只在那种情况下改变结果，别的时候不多查）。
+    pub fn is_task_session(&self, project_path: &str, session_id: &str) -> bool {
+        if crate::agent_runtime::is_lead_workspace(project_path) {
+            return true;
+        }
+        self.step_for_session(session_id)
+            .map(|found| found.is_some())
+            .unwrap_or(false)
+    }
+
     /// 某个会话是不是某个任务的主会话（分派者的会话；侧边任务面板用）。按会话号认，三处查：
     /// 这一刻指挥台正追踪着的主会话（真实会话号刚解析出来、还没落库）、任务记着的主会话号、
     /// 档案里的「主智能体会话」标记（编辑重发换了会话号之后，旧会话号只在标记里）。

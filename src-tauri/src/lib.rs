@@ -814,6 +814,7 @@ pub fn run() {
             commands::command_center::command_center_answer_request,
             commands::command_center::command_center_step_for_session,
             commands::command_center::command_center_lead_task_for_session,
+            commands::command_center::command_center_task_context,
             commands::command_center::command_center_attention_count,
             // v0.10.2 需求16 第一步：档案被另一个活实例占着 → 指挥台顶部的占用提示。
             commands::command_center::command_center_archive_held,
