@@ -120,8 +120,10 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let db = tempfile::tempdir().unwrap();
-        std::env::set_var("JISHU_EQUIPMENT_DB", db.path().join("equipment.db"));
-        crate::agent::equipment_db::ensure_schema().unwrap();
+        std::env::set_var(
+            "JISHU_PROJECT_PROFILES_DB",
+            db.path().join("project_profiles.db"),
+        );
         let project = tempfile::tempdir().unwrap();
         // 目录名带空格：验证路径不被拆开。
         let dir = project.path().join("my project");
@@ -171,6 +173,6 @@ mod tests {
             again.project_path, profile.project_path,
             "同一个项目同一条记录（路径没被拆开）"
         );
-        std::env::remove_var("JISHU_EQUIPMENT_DB");
+        std::env::remove_var("JISHU_PROJECT_PROFILES_DB");
     }
 }
