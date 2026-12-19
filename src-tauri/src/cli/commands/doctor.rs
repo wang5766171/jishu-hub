@@ -58,9 +58,9 @@ pub fn run(
 }
 
 fn check_hub_dir(fix: bool) -> Result<CheckResult, CliError> {
-    let home = dirs::home_dir()
-        .ok_or_else(|| CliError::Internal("Cannot find home directory".to_string()))?;
-    let hub_dir = home.join(".jishu-hub");
+    // 需求17（D9 甲）：问 `hub_home()`——显式设了 `JISHU_HUB_HOME` 照设的走，
+    // 开发构建缺省落在 `~/.jishu-hub-dev`，不再自己拼用户主目录下的 `~/.jishu-hub`。
+    let hub_dir = crate::agent::manifest::hub_home();
 
     if hub_dir.exists() {
         Ok(CheckResult {
@@ -147,5 +147,33 @@ fn check_jishu_command(fix: bool) -> CheckResult {
         name: "tui.jishu_command",
         pass,
         detail: Some(detail),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 需求17（03-实施计划 1.2）：体检的 hub 目录要问 `hub_home()`——显式设了
+    /// `JISHU_HUB_HOME` 就检查那份数据目录，不再自己拼用户主目录下的
+    /// `~/.jishu-hub`（修复前查的是真实 home：机器上有 `~/.jishu-hub` 时
+    /// pass 是 true，两条断言都红）。
+    #[test]
+    fn check_hub_dir_follows_jishu_hub_home() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().expect("临时目录");
+        let target = tmp.path().join("hub-home");
+        std::env::set_var("JISHU_HUB_HOME", &target);
+        let r = check_hub_dir(false).unwrap();
+        std::env::remove_var("JISHU_HUB_HOME");
+        assert!(!r.pass, "指向的数据目录不存在时要报 ✗：{}", r.name);
+        let detail = r.detail.unwrap_or_default();
+        assert!(
+            detail.contains(&target.to_string_lossy().to_string().replace('\\', "/"))
+                || detail.contains(target.to_string_lossy().as_ref()),
+            "体检说的问题要指向 JISHU_HUB_HOME 里的那个目录，实际说的是：{detail}"
+        );
     }
 }

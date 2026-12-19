@@ -283,3 +283,18 @@ fn adding_a_project_back_takes_it_out_of_the_hidden_set() {
     assert!(is_project_hidden("D--Code--other").unwrap());
     assert!(!is_project_hidden(&project.encoded_name).unwrap());
 }
+
+/// 需求17（03-实施计划 1.2）：机枢状态文件所在的 hub 目录要问 `hub_home()`——
+/// 显式设了 `JISHU_HUB_HOME` 就落在那份数据目录里，不再自己拼用户主目录下的
+/// `~/.jishu-hub`（修复前返回真实 home 的路径，断言红）。
+/// state.json 本身另有 isolated_state_dir 的测试隔离（见 [`isolated`]），
+/// 这条只测 `hub_dir` 这个路径解析跟着环境变量走。
+#[test]
+fn hub_dir_follows_jishu_hub_home() {
+    let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().expect("临时目录");
+    std::env::set_var("JISHU_HUB_HOME", tmp.path());
+    let dir = hub_dir().unwrap();
+    std::env::remove_var("JISHU_HUB_HOME");
+    assert_eq!(dir, tmp.path(), "机枢状态目录要跟着 JISHU_HUB_HOME 走");
+}

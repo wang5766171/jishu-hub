@@ -688,9 +688,13 @@ fn is_hub_home(path: &Path) -> bool {
         }
     };
     let path = lexical_normalize(absolute(path));
+    // 需求17（D9 甲）：两个缺省目录都要认（`~/.jishu-hub` 与开发实例的
+    // `~/.jishu-hub-dev`），再加上当下的数据目录与显式重定向——hub 自己的
+    // 数据目录在任何构建里都不能被当成项目标记。
     [
         Some(crate::agent::manifest::hub_home()),
         crate::agent::manifest::default_hub_home(),
+        crate::agent::manifest::default_hub_home_dev(),
     ]
     .into_iter()
     .flatten()

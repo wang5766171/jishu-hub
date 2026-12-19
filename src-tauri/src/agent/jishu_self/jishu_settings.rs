@@ -34,8 +34,9 @@ pub struct ActiveModel {
 }
 
 pub fn default_settings_path() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or_else(|| "Cannot find home directory".to_string())?;
-    Ok(home.join(".jishu-hub").join("settings.json"))
+    // 需求17（D9 甲）：问 `hub_home()`——显式设了 `JISHU_HUB_HOME` 照设的走，
+    // 开发构建缺省落在 `~/.jishu-hub-dev`，不再自己拼用户主目录下的 `~/.jishu-hub`。
+    Ok(crate::agent::manifest::hub_home().join("settings.json"))
 }
 
 pub fn load() -> Result<JishuSettings, String> {
@@ -162,6 +163,25 @@ mod tests {
             !raw.contains("\"active\""),
             "active field should be skipped when None, raw = {raw}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 需求17（03-实施计划 1.2）：机枢设置要问 `hub_home()`——显式设了
+    /// `JISHU_HUB_HOME` 就落在那份数据目录里，不再自己拼用户主目录下的
+    /// `~/.jishu-hub`（修复前返回真实 home 的路径，断言红）。
+    #[test]
+    fn default_settings_path_follows_jishu_hub_home() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().expect("临时目录");
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        let p = default_settings_path().unwrap();
+        std::env::remove_var("JISHU_HUB_HOME");
+        assert_eq!(
+            p,
+            tmp.path().join("settings.json"),
+            "机枢设置要跟着 JISHU_HUB_HOME 走：{}",
+            p.display()
+        );
     }
 }

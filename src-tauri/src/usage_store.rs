@@ -145,18 +145,21 @@ static LAST_OPEN_FAILURE: Mutex<Option<(std::time::Instant, String)>> = Mutex::n
 /// 又不至于密到每个事件都撞一次 5 秒级的 busy 超时。
 const OPEN_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// 没换临时 home 的时候账本在哪：正式构建是用户真实的 `<home>/.jishu-hub`。
+/// 没换临时 home 的时候账本在哪：问 [`crate::agent::manifest::hub_home`]——
+/// 显式设了 `JISHU_HUB_HOME` 照设的走，开发构建缺省落在 `~/.jishu-hub-dev`，
+/// 正式构建照旧 `~/.jishu-hub`（需求17 D9 甲；原来自己从 agent 目录的上一级拼
+/// `~/.jishu-hub`，环境变量盖不到它）。
 #[cfg(not(test))]
 fn unoverridden_ledger_dir() -> Result<PathBuf, String> {
-    let agent_root = crate::agent::jishu_self::paths::agent_root().map_err(|e| e.to_string())?;
-    let home = agent_root.parent().ok_or("Cannot find home directory")?;
-    Ok(home.join(".jishu-hub"))
+    Ok(crate::agent::manifest::hub_home())
 }
 
-/// 没换临时 home 的时候账本在哪（测试构建）：进程专属的临时目录。线程局部的临时 home 盖不到
-/// 连接循环（它跑在 Tauri 的全局运行时上，不在测试线程里），不这么兜的话每跑一遍 `cargo test`
-/// 都会往用户真实的 usage.db 里写测试数据（2026-12-10 评审修复时查出的老账：真实的库里有
-/// 一千多条测试留下的压缩记录）。
+/// 没换临时 home 的时候账本在哪（测试构建）：进程专属的临时目录，**刻意不问环境变量**——
+/// 线程局部的临时 home 盖不到连接循环（它跑在 Tauri 的全局运行时上，不在测试线程里），
+/// 不这么兜的话每跑一遍 `cargo test` 都会往真实的 usage.db 里写测试数据（2026-12-10
+/// 评审修复时查出的老账：真实的库里有千多条测试留下的压缩记录）。测试环境里外层
+/// 可能带着 `JISHU_HUB_HOME`（比如执行者的会话本身就跑在设了它的实例里），账本不跟它走
+/// 才守得住「测试不碰真实账本」；显式环境变量只对真实构建生效（见下一项）。
 #[cfg(test)]
 fn unoverridden_ledger_dir() -> Result<PathBuf, String> {
     Ok(std::env::temp_dir().join(format!("jishu-usage-test-{}", std::process::id())))
