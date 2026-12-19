@@ -219,8 +219,16 @@ export const equipRecommendCases = [
       if (tags.length === 0) ctx.skip(`当前项目「${project.name}」没有项目标签，建议条本来就不该出——换一个代码项目再跑（或用 --project 指定）`);
 
       await ctx.app.invoke("set_scene_suggest_dismissed", { value: false });
-      await ctx.app.invoke("equip_config_set", { enabled: true });
+      // 总开关照人的走法拨：到管理页那一页点开，再回工作区。输入框的项目画像只在开关开着的时候读，而且只在
+      // 挂上来 / 换项目时读一次——对着还开着的页面从后端改配置，它读不到画像，建议条按项目标签对不上任何件
+      //（开发实例上开关原本是关的，这么红过）。
+      await openRecommendPage(ctx);
+      if ((await masterSwitch(ctx.page).getAttribute("aria-checked")) !== "true") {
+        await masterSwitch(ctx.page).click();
+      }
+      await expect(masterSwitch(ctx.page)).toHaveAttribute("aria-checked", "true");
       try {
+        await ctx.app.ensureWorkspace();
         await settleWorkspace(ctx);
         await ctx.app.newConversation();
         const strip = ctx.page.locator("[data-scene-suggest]");
@@ -246,6 +254,9 @@ export const equipRecommendCases = [
 
         // 输入命中排前（不发送）。「做完提醒我」只对得上「桌面通知」这一件：它装着的时候没有可装的件可以按输入来排，
         // 依据也就不会改成「因为你输入了…」——那一半在这台机器上没测到，如实说，不当成红。
+        // 「排最前」只在项目标签少的项目上成立：排序按分数，项目标签对上一条 1 分、输入命中一个词 2 分——
+        // 项目标签多的项目里，按标签对上两条以上的件会和输入命中打平或排到它前面。拿标签多的项目跑
+        //（比如 --project jishu-hub）红在这里，不是产品问题，换标签少的项目，或把这一半记成没量到。
         const notifyInstalled = (await ctx.app.invoke("plugin_list")).plugins.some((p) => p.id === "session.desktop-notify");
         let basis2 = "";
         if (notifyInstalled) {

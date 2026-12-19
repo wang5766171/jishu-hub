@@ -36,6 +36,10 @@ pub struct AgentTurnRequest {
     /// （`chat::session_worktree_dir` / `git_worktree::claim_standby`）；`None` = 在项目目录里跑。
     /// 只有声明了 `WORKTREE_SESSION` 能力位的智能体、且走长连接通道时才生效（见 `prepare_gui_turn`）。
     pub worktree_path: Option<String>,
+    /// v0.10.2 需求15 批次04（D19）：这一回合已知按任务会话对待（指挥台拉起的回合传 `true`——
+    /// 新会话拿临时键发起，按会话号找不到步骤）；人在界面上发的话传 `false`，`prepare_gui_turn`
+    /// 里再按判定源算（全局档位是只读时才问）。
+    pub task_session: bool,
 }
 
 /// hub 上下文环境变量（v0.8.1 需求8 P1）：GUI 会话 spawn 智能体进程时
@@ -328,6 +332,20 @@ pub fn prepare_gui_turn(
             .contains(crate::agent::AgentCapabilities::WORKTREE_SESSION)
     });
 
+    // v0.10.2 需求15 批次04（D19「任务模式下不提供只读模式」）：任务会话的引擎永远不带只读
+    // 白名单。指挥台拉起的回合（`task_session`）直接算；人在界面上发的话按判定源算——全局
+    // 档位是只读时才问（换算只在那种情况下改变结果，别的时候不多查）。在这里统一判定，发送
+    // 入口、漂移重签、静默恢复三条路都带上（ChatRequest.task_session），不留第二处判断。
+    let task_session = request.task_session
+        || (crate::hub::load_agent_tool_mode(&request.agent_id)
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("readonly")
+            && request.session_id.as_deref().is_some_and(|sid| {
+                crate::agent::policy::probe_task_session(&request.project_path, sid)
+            }));
+
     match transport {
         TransportSurface::AcpPreferred
         | TransportSurface::PiRpc
@@ -337,6 +355,7 @@ pub fn prepare_gui_turn(
                 session_id: native_session_id.clone(),
                 message: request.message.clone(),
                 model_override: request.model_override.clone(),
+                task_session,
             };
             let mut command = agent.build_acp_command(&req)?;
             // hub 上下文 env 注入（v0.8.1 需求8 P1）：ACP 会话进程同样可读。
@@ -377,6 +396,7 @@ pub fn prepare_gui_turn(
                 session_id: native_session_id,
                 message: request.message.clone(),
                 model_override: request.model_override.clone(),
+                task_session,
             };
             let mut command = agent.build_chat_command(req);
             for (key, value) in hub_context_envs(
@@ -759,6 +779,8 @@ fn run_pi_rpc_turn_blocking(
         session_id: native_session_id,
         message: request.message.clone(),
         model_override: request.model_override.clone(),
+        // 无头路径：不经指挥台，恒非任务会话（见 ChatRequest::task_session）。
+        task_session: false,
     };
     let spec = agent.build_acp_command(&req)?;
     let resolved_session_prompt_injection = agent.resolved_session_prompt_injection();
@@ -919,6 +941,8 @@ fn run_cli_turn_blocking(
         session_id: request.session_id.clone(),
         message: request.message.clone(),
         model_override: request.model_override.clone(),
+        // 无头路径：不经指挥台，恒非任务会话（见 ChatRequest::task_session）。
+        task_session: false,
     };
     let mut cmd = agent.build_chat_command(req);
     let pipe_stdin = agent.pipe_chat_stdin();
@@ -1062,6 +1086,8 @@ fn run_acp_turn_blocking(
         session_id: native_session_id.clone(),
         message: request.message.clone(),
         model_override: request.model_override.clone(),
+        // 无头路径：不经指挥台，恒非任务会话（见 ChatRequest::task_session）。
+        task_session: false,
     };
     let spec = agent.build_acp_command(&req)?;
     let mut cmd = tokio::process::Command::new(&spec.program);

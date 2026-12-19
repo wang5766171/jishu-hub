@@ -13,6 +13,7 @@ pub(crate) async fn route_tool_approval(
     stdin: &Arc<TokioMutex<ChildStdin>>,
     msg: &serde_json::Value,
     agent_id: &str,
+    project_path: &str,
     session_id: &str,
     pending_tool_approvals: &mut HashMap<String, PiToolApproval>,
 ) -> Option<NormalizedEvent> {
@@ -37,10 +38,11 @@ pub(crate) async fn route_tool_approval(
     // 插件 bash 仍弹审批。统一走 for_session_tool_mode：
     // full→[AlwaysAllow]、full-approve/readonly→[LowRisk]、
     // smart-approve→[Once, LowRisk]。
-    let hub_mode = crate::hub::load_agent_tool_mode(agent_id)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| "full".to_string());
+    // v0.10.2 需求15 批次04（D19）：读档与显示都按**生效档位**（effective_session_tool_mode——
+    // 全局只读 + 任务会话按完全访问），链和给界面看的 mode 是同一档。
+    let hub_mode =
+        crate::agent::policy::effective_session_tool_mode(agent_id, project_path, session_id)
+            .unwrap_or_else(|| "full".to_string());
     let approval_ctx = crate::agent::policy::ApprovalContext {
         kind: crate::agent::policy::ApprovalKindWire::Other,
         session_id: session_id.to_string(),
@@ -51,7 +53,8 @@ pub(crate) async fn route_tool_approval(
             "mode": hub_mode,
         }),
     };
-    let approval_chain = crate::agent::policy::for_session_tool_mode(agent_id, session_id);
+    let approval_chain =
+        crate::agent::policy::for_session_tool_mode(agent_id, project_path, session_id);
     match approval_chain.evaluate(&approval_ctx) {
         crate::agent::policy::ChainOutcome::Allow(policy_id) => {
             let _ = send_pi_command(

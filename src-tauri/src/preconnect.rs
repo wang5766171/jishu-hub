@@ -177,6 +177,10 @@ fn build_spec(
         user_text: None,
         // 池里暖着的进程按项目目录起；工作树里的会话签名不同、工作目录不同，不会接管到它
         worktree_path: None,
+        // v0.10.2 需求15 批次04：按「新会话首连」形态起——任务会话不是（引擎拉起的回合直接带
+        // 标记，不走池）。全局只读时池里暖着的带 --tools 白名单的进程与任务会话（不带白名单）
+        // 签名不同，不会被接管（take_for_turn 的签名比对兜底）。
+        task_session: false,
     };
     let prepared = agent_runtime::prepare_gui_turn(registry, request).ok()?;
     // 签名走回合签名同一个函数：命令行、环境、启动时固定的配置（审批开关）一把尺子，

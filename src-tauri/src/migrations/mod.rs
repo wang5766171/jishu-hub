@@ -9,14 +9,17 @@
 //! - 反例教训（zcode 3.12.3 迁移静默失效）：每个迁移执行后带健康
 //!   自检（脚本内部对账），失败绝不静默——critical 失败阻止进入主界面。
 //!
+//! 注册表只收**不可再生数据**的迁移（用户裁决 2026-12-16，需求6「数据迁移
+//! 精简」）：可再生的数据不写迁移——各自的库带版本号，版本不符就删了重建
+//! （equipment.db 开库时自查，见 `agent::equipment_db`）。守卫只护这里的
+//! 迁移条目（`scripts/guard/checks/migration-protection.mjs`）。
+//!
 //! 执行模型：`applied.json` 记已应用集合；启动时（GUI setup 与 CLI main
 //! 双入口，消费者之前）跑差集；`migrations.lock` 文件锁防双进程并发；
 //! 每条迁移**必须幂等**（中断后重启从头重跑该条不出脏数据）。
 
-mod v0_10_1_equipment_downloads;
-mod v0_10_1_project_profiles;
 mod v0_10_2_clear_default_model;
-mod v0_9_8_equipment_db;
+mod v0_10_2_project_profiles_move;
 mod v0_9_8_extensions_db;
 
 use std::path::PathBuf;
@@ -36,13 +39,12 @@ pub struct Migration {
     pub run: fn(&MigrationCtx) -> Result<(), String>,
 }
 
-/// 注册表（append-only：按版本序排列，只增不改；元素为静态项引用）。
+/// 注册表（append-only：按版本序排列，只增不改；元素为静态项引用；只收
+/// 不可再生数据的迁移——可再生的见本文件头注）。
 const MIGRATIONS: &[&Migration] = &[
     &v0_9_8_extensions_db::MIGRATION,
-    &v0_9_8_equipment_db::MIGRATION,
-    &v0_10_1_project_profiles::MIGRATION,
-    &v0_10_1_equipment_downloads::MIGRATION,
     &v0_10_2_clear_default_model::MIGRATION,
+    &v0_10_2_project_profiles_move::MIGRATION,
 ];
 
 /// 已应用记录（applied.json 数组元素）。
@@ -316,13 +318,13 @@ mod tests {
         }])
         .unwrap();
         assert_eq!(load_applied().len(), 1);
-        // 注册表已追加 M-2（v0.9.8-equipment-db）、M-3（v0.10.1-project-profiles）、
-        // v0.10.1-equipment-downloads 与 v0.10.2-clear-default-model——仅应用 M-1 →
-        // 差集 4（真实注册表未来追加时本断言随版本更新）。
+        // 注册表剩下三条（需求6 精简迁移后）：v0.9.8-extensions-db（已应用，不
+        // 在差集里）、v0.10.2-clear-default-model、v0.10.2-project-profiles-move
+        // ——差集 2（真实注册表未来追加时本断言随版本更新）。
         let st = status();
         assert_eq!(
             st.get("pending").and_then(|p| p.as_array()).map(Vec::len),
-            Some(4)
+            Some(2)
         );
         std::env::remove_var("JISHU_MIGRATIONS_DIR");
     }
@@ -340,14 +342,13 @@ mod tests {
         }
     }
 
-    /// 一台已经在这个版本的开发版上跑过的机器：旧的迁移都应用过，标签库还是加「下载量」两列之前的样子。
-    /// 启动时待执行的迁移要把两列补上、标签库读得出来——补不上的话货架整张读不出来，建议条上一个可装的件都不出。
-    /// 库和迁移记录都落在临时目录里，不碰用户的 equipment.db 和 applied.json。
-    /// v0.10.2 起注册表里有动 agent 设置文件的迁移（清旧默认模型）——run_pending
-    /// 会走到它，agent 主目录也一并换上一次性的临时目录，不碰用户真实的
-    /// ~/.jishu-agent。
+    /// 项目画像搬家（需求6 第 38 条）：旧库（equipment.db）里有手工加的标签与
+    /// 手工删的记录，启动时待执行的迁移把它们搬进独立的小库 project_profiles.db；
+    /// 旧表不删（回滚到旧代码时读的还是它）；新代码只读写新库。库和迁移记录都
+    /// 落在临时目录里，不碰用户的 equipment.db 和 applied.json；agent 主目录也
+    /// 换上一次性的临时目录（run_pending 会走到清旧默认模型那条）。
     #[test]
-    fn a_machine_already_on_this_version_gets_the_new_columns_on_startup() {
+    fn startup_moves_project_profiles_into_their_own_db() {
         let _guard = crate::agent::manifest::env_test_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -360,13 +361,97 @@ mod tests {
                 std::env::var_os("JISHU_MIGRATIONS_DIR"),
             ),
             ("JISHU_EQUIPMENT_DB", std::env::var_os("JISHU_EQUIPMENT_DB")),
+            (
+                "JISHU_PROJECT_PROFILES_DB",
+                std::env::var_os("JISHU_PROJECT_PROFILES_DB"),
+            ),
         ]);
         std::env::set_var("JISHU_HUB_HOME", tmp.path());
         std::env::set_var("JISHU_MIGRATIONS_DIR", tmp.path().join("migrations"));
         let db = tmp.path().join("equipment.db");
         std::env::set_var("JISHU_EQUIPMENT_DB", &db);
+        // 新库的位置跟着 hub home 走——不设 JISHU_PROJECT_PROFILES_DB，
+        // 验证搬家迁移动的是真路径。
+        std::env::remove_var("JISHU_PROJECT_PROFILES_DB");
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE project_profiles (
+                   project_path TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]',
+                   removed TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL
+                 );
+                 INSERT INTO project_profiles (project_path, tags, removed, updated_at) VALUES
+                   ('C:/proj-a', '[{\"tag\":\"我的标签\",\"source\":\"manual\",\"at\":1}]', '[]', 1),
+                   ('C:/proj-b', '[{\"tag\":\"rust\",\"source\":\"file\",\"at\":2}]', '[\"删过的\"]', 2);",
+            )
+            .unwrap();
+        }
 
-        // 标签库是加两列之前的样子（九列），带着一行旧数据。
+        run_pending(None).unwrap();
+
+        // 新库：两行都在，手工加的与手工删的原样搬过去。
+        {
+            let conn = rusqlite::Connection::open(tmp.path().join("project_profiles.db")).unwrap();
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM project_profiles", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 2, "两行都搬进了新库");
+            let (tags, removed): (String, String) = conn
+                .query_row(
+                    "SELECT tags, removed FROM project_profiles WHERE project_path = 'C:/proj-b'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(tags, "[{\"tag\":\"rust\",\"source\":\"file\",\"at\":2}]");
+            assert_eq!(removed, "[\"删过的\"]", "手工删的记录也在");
+        }
+        // 旧表还在、行还在（不删——回滚窗口用）。
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM project_profiles", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 2, "旧表不删，行原样留着");
+        }
+        // 新代码只读写新库：清单从新库读得出来。
+        let list = crate::agent::project_profile::profile_list().unwrap();
+        assert_eq!(list.len(), 2, "画像清单从新库读");
+    }
+
+    /// 一台跑过 v0.10.1 开发版的机器升上来：equipment.db 是旧样子（没有版本
+    /// 号、标签库十一列、project_profiles 带着手工标签），applied.json 里记着
+    /// 三条已撤掉的推荐库迁移。启动一次：搬家迁移把手工标签搬进新小库；第一
+    /// 次开 equipment.db 把可再生的表重建到当前结构（标签库读得出来、版本号
+    /// 写上）；旧表 project_profiles 原样留着。库和迁移记录都落在临时目录里，
+    /// 不碰用户的 equipment.db 和 applied.json；agent 主目录也换上一次性的
+    /// 临时目录（run_pending 会走到清旧默认模型那条），不碰 ~/.jishu-agent。
+    #[test]
+    fn a_machine_from_v0_10_1_starts_up_clean() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _agent_home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let tmp = tempfile::tempdir().unwrap();
+        let _restore = EnvRestore(vec![
+            ("JISHU_HUB_HOME", std::env::var_os("JISHU_HUB_HOME")),
+            (
+                "JISHU_MIGRATIONS_DIR",
+                std::env::var_os("JISHU_MIGRATIONS_DIR"),
+            ),
+            ("JISHU_EQUIPMENT_DB", std::env::var_os("JISHU_EQUIPMENT_DB")),
+            (
+                "JISHU_PROJECT_PROFILES_DB",
+                std::env::var_os("JISHU_PROJECT_PROFILES_DB"),
+            ),
+        ]);
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        std::env::set_var("JISHU_MIGRATIONS_DIR", tmp.path().join("migrations"));
+        let db = tmp.path().join("equipment.db");
+        std::env::set_var("JISHU_EQUIPMENT_DB", &db);
+        std::env::remove_var("JISHU_PROJECT_PROFILES_DB");
+
+        // 旧库：没有版本号；标签库带着一行旧数据；画像表带着手工标签。
         {
             let conn = rusqlite::Connection::open(&db).unwrap();
             conn.execute_batch(
@@ -377,16 +462,23 @@ mod tests {
                    description TEXT NOT NULL DEFAULT '', stars_note TEXT NOT NULL DEFAULT ''
                  );
                  INSERT INTO equipment_tags (ref, title, tags, updated_at)
-                 VALUES ('skillhub:old', '旧技能', '[\"旧标签\"]', 1);",
+                 VALUES ('skillhub:old', '旧技能', '[\"旧标签\"]', 1);
+                 CREATE TABLE project_profiles (
+                   project_path TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]',
+                   removed TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL
+                 );
+                 INSERT INTO project_profiles (project_path, tags, removed, updated_at)
+                 VALUES ('C:/proj', '[{\"tag\":\"我的标签\",\"source\":\"manual\",\"at\":1}]', '[]', 1);",
             )
             .unwrap();
         }
-        // 加两列之前的迁移都已经应用过。
+        // 三条已撤掉的推荐库迁移：机器上应用过的记录还在（无害的残留）。
         save_applied(
             &[
                 "v0.9.8-extensions-db",
                 "v0.9.8-equipment-db",
                 "v0.10.1-project-profiles",
+                "v0.10.1-equipment-downloads",
             ]
             .iter()
             .map(|id| AppliedRecord {
@@ -401,12 +493,15 @@ mod tests {
 
         run_pending(None).unwrap();
 
-        let rows = crate::agent::equipment_db::tags_list().expect("启动以后标签库要读得出来");
-        assert_eq!(rows.len(), 1, "旧行保留");
-        assert_eq!(rows[0].r#ref, "skillhub:old");
-        assert_eq!(rows[0].downloads, None, "旧数据没有下载量");
+        // 第一次开 equipment.db：可再生的表重建到当前结构，标签库读得出来。
+        let rows = crate::agent::equipment_db::tags_list().expect("标签库要读得出来");
+        assert!(rows.is_empty(), "可再生的旧数据清了：{rows:?}");
         {
             let conn = rusqlite::Connection::open(&db).unwrap();
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, crate::agent::equipment_db::SCHEMA_VERSION);
             let columns: Vec<String> = conn
                 .prepare("PRAGMA table_info(equipment_tags)")
                 .unwrap()
@@ -417,9 +512,20 @@ mod tests {
             assert!(
                 columns.iter().any(|c| c == "downloads")
                     && columns.iter().any(|c| c == "downloads_at"),
-                "两列没补上：{columns:?}"
+                "重建出来的是当前的列：{columns:?}"
             );
+            let n: i64 = conn
+                .query_row("SELECT COUNT(*) FROM project_profiles", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "旧表原样留着（回滚窗口用）");
         }
+        // 手工标签在新小库里读得出来（清单按存下去的键原样读，不做键归一）。
+        let list = crate::agent::project_profile::profile_list().unwrap();
+        assert!(
+            list.iter()
+                .any(|p| p.tags.iter().any(|t| t.tag == "我的标签")),
+            "手工标签搬过来了：{list:?}"
+        );
         assert_eq!(
             status()
                 .get("pending")

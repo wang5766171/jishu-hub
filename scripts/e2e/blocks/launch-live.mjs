@@ -1,5 +1,5 @@
 /**
- * 发起任务走普通会话的那条路（v0.10.2 需求2 第 3 件，用例编号 LN-1 起）。
+ * 发起任务走普通会话的那条路（用例编号 LN-1 起）。
  *
  * 覆盖什么（一律真实模型；用户裁决原话：「我发送之后就走和会话一样的逻辑（这个我强调过很多遍了），页面完全
  * 应该直接第二个图，不应该有第一个图。只是任务会话像你说的一样，会额外走一段创建任务的逻辑，但是那也是
@@ -109,8 +109,10 @@ export const launchLiveCases = [
           st.samples += 1;
           const marks = '[data-user-message="true"]';
           const roots = [document.querySelector("[data-command-center-start]"), ccRoot(), document.querySelector('[data-task-view="chat"]')].filter(Boolean);
+          // 三个根互相包含（发起页在主区里、会话页也在主区里）：同一个气泡会从几个根里各查到一次，去重后再数。
           const nodes = roots
             .flatMap((root) => [...root.querySelectorAll(marks)])
+            .filter((n, i, all) => all.indexOf(n) === i)
             .filter(visible)
             .filter((n) => (n.textContent || "").includes(needle))
             .filter((n) => !n.parentElement?.closest(marks));

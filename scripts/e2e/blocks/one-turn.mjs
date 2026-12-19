@@ -51,17 +51,19 @@ const LEAKS = ["JISHU-", EXAM_PROMPT, "```jishu-plan"];
 
 const latestCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
 
-/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+/** 主会话的方案卡收进了输入框上方的胶囊：默认折叠，点胶囊居中展开面板。
  *  返回面板里的那张卡；面板已开着就直接给。 */
 async function openLeadPlan(ctx) {
   const capsule = ctx.page.locator("[data-lead-plan-capsule]");
   await expect(capsule).toBeVisible({ timeout: 30000 });
-  const card = latestCard(ctx);
-  if (!(await card.count())) {
+  // 只认面板里的那张卡：方案刚落地那一拍，消息里可能短暂画着一张只有标题的卡（详情还没到），
+  // 按「页面上有没有卡」判会误以为面板开着、不去点胶囊。
+  const panel = ctx.page.locator("[data-lead-plan-panel]");
+  if (!(await panel.count())) {
     await capsule.click();
-    await expect(card).toBeVisible({ timeout: 15000 });
+    await expect(panel).toBeVisible({ timeout: 15000 });
   }
-  return card;
+  return panel.locator('[data-plan-card][data-plan-card-latest="true"]');
 }
 
 /** 收起方案面板（Esc）：它开着时浮在窗口正中、接住整页的点击，看完要切页签、点别处之前先收起来。 */

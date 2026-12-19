@@ -4,8 +4,8 @@ use std::process::Stdio;
 
 use crate::agent::jishu_self::{pi_model, pi_runtime, pi_session};
 use crate::agent::normalized::ContentBlock;
-use crate::agent::{AgentRegistry, ConfigSurface, NormalizedEvent};
-use crate::agent_runtime::{run_turn_blocking, AgentTurnRequest};
+use crate::agent::{AgentRegistry, ConfigSurface, NormalizedEvent, TransportSurface};
+use crate::agent_runtime::{run_turn_blocking, transport_for_agent, AgentTurnRequest};
 use crate::cli::args::ChatAction;
 use crate::cli::error::CliError;
 use crate::cli::jsonl::JsonlWriter;
@@ -62,6 +62,13 @@ fn send(
     if registry.get(&agent_id).is_none() {
         return Err(CliError::NotFound(format!("Agent not found: {agent_id}")));
     }
+    // 要起 pi 引擎的发送与交互同一条自愈（D18 甲）：别的 transport 不碰共享池，
+    // 不多此一举。判法与 run_turn_blocking 派发用的同一个 resolve_transport。
+    if transport_for_agent(&registry, &agent_id).map_err(CliError::Internal)?
+        == TransportSurface::PiRpc
+    {
+        ensure_pi_pool_ready_for_engine_start()?;
+    }
 
     let output = run_turn_blocking(
         &registry,
@@ -76,6 +83,8 @@ fn send(
             user_text: None,
             // 命令行发话不进工作树（会话级工作树只属于界面里的对话，v0.10.1 需求2）
             worktree_path: None,
+            // 命令行不经指挥台，恒非任务会话（v0.10.2 需求15 批次04）
+            task_session: false,
         },
         None,
     )
@@ -173,10 +182,41 @@ fn resume(id: &str) -> Result<(), CliError> {
     run_jishu_self_interactive(&location.project_path, Some(location.path.as_path()))
 }
 
+/// 起引擎前先走机枢同一条自愈（D18 甲的口径：命令行直起的引擎装包时也要拿
+/// 安装锁）。包齐全时零代价——不拿锁、不起任何子进程；要装就拿跨进程安装
+/// 锁装齐（同 [`crate::agent::jishu_self::install_gate`]）。装不上或等锁到
+/// 期限：不起引擎，把原因用用户语言报出去（调用方非零退出）。不包住引擎
+/// 运行的整个过程——只在起引擎前对齐一次。
+fn ensure_pi_pool_ready_for_engine_start() -> Result<(), CliError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| CliError::Internal(e.to_string()))?;
+    let outcome = runtime
+        .block_on(crate::agent::jishu_self::JishuSelfAgent::ensure_pi_extensions_installed())
+        .map_err(CliError::Internal)?;
+    // 与机枢启动同一收尾：装上了就同步运行时配置与注册表（部分失败也同步装成了的）。
+    crate::agent::jishu_self::JishuSelfAgent::apply_install_outcome(&outcome);
+    if !outcome.failed.is_empty() {
+        // 装不上不起引擎：带着缺口起引擎，引擎会自己去装（第二个安装程序），
+        // 正是裁决要堵的并发。非零退出由调用方按 Err 返回。
+        return Err(CliError::Internal(format!(
+            concat!(
+                "扩展包装不上（{}）",
+                "，无法启动对话",
+                "；请稍后再试或检查网络"
+            ),
+            outcome.failed.join("；")
+        )));
+    }
+    Ok(())
+}
+
 fn run_jishu_self_interactive(
     project_path: &str,
     session_file: Option<&Path>,
 ) -> Result<(), CliError> {
+    ensure_pi_pool_ready_for_engine_start()?;
     let runtime = pi_runtime::resolve_pi_runtime().map_err(CliError::Internal)?;
     let model_args = pi_model::build_pi_model_args_from_active().map_err(CliError::Internal)?;
     let sessions_root = pi_session::pi_sessions_root().map_err(CliError::Internal)?;
@@ -341,5 +381,102 @@ mod tests {
             .any(|arg| arg == "--append-system-prompt"));
         assert!(!invocation.args.iter().any(|arg| arg == "agent-bridge"));
         assert!(!invocation.args.iter().any(|arg| arg == "--mode"));
+    }
+
+    // ── 批次02 追加（D18 甲）：起引擎前先走机枢同一条自愈 ──
+
+    /// 测试隔离：进程级锁（探针替身、环境变量与安装闸全局态共用）+ 临时 home。
+    struct Isolation {
+        _env_lock: std::sync::MutexGuard<'static, ()>,
+        _home: crate::agent::jishu_self::paths::TestHome,
+    }
+
+    impl Isolation {
+        fn new() -> Self {
+            let _env_lock = crate::agent::manifest::env_test_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+            Isolation { _env_lock, _home }
+        }
+
+        fn agent_root(&self) -> std::path::PathBuf {
+            self._home.path().join(".jishu-agent")
+        }
+    }
+
+    /// 把 5 个内置包按钉定版本布齐（parse_npm_source 取版本——与自愈同口径）。
+    fn lay_current_builtin_pool(agent_root: &std::path::Path) {
+        let root = agent_root.join("agent").join("npm").join("node_modules");
+        for (source, dir, _) in crate::agent::jishu_self::builtin_extensions() {
+            let (_, ver) = crate::agent::jishu_self::parse_npm_source(&source);
+            let pkg = root.join(dir.as_str());
+            std::fs::create_dir_all(&pkg).unwrap();
+            std::fs::write(
+                pkg.join("package.json"),
+                format!(r#"{{"name":"{dir}","version":"{ver}"}}"#),
+            )
+            .unwrap();
+        }
+    }
+
+    /// 健康路径零代价：包齐全时直接过——不拿锁（install.lock 不出现）、
+    /// 不起任何子进程。
+    #[test]
+    fn engine_start_heal_is_zero_cost_when_pool_is_current() {
+        let iso = Isolation::new();
+        lay_current_builtin_pool(&iso.agent_root());
+        ensure_pi_pool_ready_for_engine_start().expect("包齐全应直接过");
+        assert!(
+            !iso.agent_root().join("install.lock").exists(),
+            "健康路径不该拿安装锁"
+        );
+    }
+
+    /// 包缺了、装不上（测试环境解析不到运行时）：不起引擎，报用户语言。
+    #[test]
+    fn engine_start_refuses_when_packages_cannot_be_installed() {
+        let iso = Isolation::new();
+        lay_current_builtin_pool(&iso.agent_root());
+        // 弄缺一个：整个目录删掉。
+        let root = iso
+            .agent_root()
+            .join("agent")
+            .join("npm")
+            .join("node_modules");
+        std::fs::remove_dir_all(root.join("pi-subagents")).unwrap();
+        let err = match ensure_pi_pool_ready_for_engine_start() {
+            Ok(()) => panic!("装不上不该放行起引擎"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains("无法启动对话"), "给用户的话：{err}");
+        assert!(err.contains("请稍后再试"), "给下一步：{err}");
+    }
+
+    /// 别的进程拿着安装锁、又到了期限：不起引擎，报「另一个程序正在安装…」。
+    #[test]
+    fn engine_start_reports_when_another_process_is_installing() {
+        let iso = Isolation::new();
+        lay_current_builtin_pool(&iso.agent_root());
+        std::fs::remove_dir_all(
+            iso.agent_root()
+                .join("agent")
+                .join("npm")
+                .join("node_modules")
+                .join("pi-subagents"),
+        )
+        .unwrap();
+        let lock_file = iso.agent_root().join("install.lock");
+        let mut child =
+            crate::agent::jishu_self::install_gate::tests::spawn_lock_holder(&lock_file);
+        let _timeout = crate::agent::jishu_self::install::tests::InstallTimeoutGuard::arm(300);
+        let err = match ensure_pi_pool_ready_for_engine_start() {
+            Ok(()) => panic!("锁被别人拿着、装不上，不该放行"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains("另一个程序正在安装"), "不出现内部术语：{err}");
+        assert!(err.contains("请稍后再试"), "给下一步：{err}");
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

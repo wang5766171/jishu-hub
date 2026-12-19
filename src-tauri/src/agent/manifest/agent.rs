@@ -613,6 +613,7 @@ chat_command = ["x", "--prompt", "{prompt}", "--cwd", "{cwd}"]
             session_id: Some("s1".to_string()),
             message: "hi there; rm -rf /".to_string(),
             model_override: None,
+            task_session: false,
         };
         // build_chat_command 返回 Command（无法检视 argv）——经 expand_template
         // 间接验证：值里的 shell 元字符只作为单个 argv 段传递。
@@ -703,6 +704,7 @@ paths = ['D:\tools\zcode\zcode.exe', 'zcode']
                 project_path: "C:/w".into(),
                 session_id: Some("s1".into()),
                 model_override: None,
+                task_session: false,
             })
             .expect("acp spec");
         assert_eq!(spec.program, "node");
@@ -715,6 +717,7 @@ paths = ['D:\tools\zcode\zcode.exe', 'zcode']
                 project_path: "C:/w".into(),
                 session_id: None,
                 model_override: None,
+                task_session: false,
             })
             .unwrap();
         assert_eq!(spec.args[0], "/bridge.js");
