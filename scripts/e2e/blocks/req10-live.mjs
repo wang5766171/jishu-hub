@@ -23,23 +23,32 @@ import { sendText, waitReply } from "../steps/stream-chat.mjs";
 const PROJECT = "e2e-fb3-1--458708";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 给 list_sessions 的 IPC 调用装计数器（返回当前计数）——「没有整表重读」的直接判据。 */
-const armListSessionCounter = (ctx) =>
-  ctx.page.evaluate(() => {
-    const internals = window.__TAURI_INTERNALS__;
-    if (!internals.__slCount) {
-      internals.__slCount = 0;
-      const orig = internals.invoke.bind(internals);
-      internals.invoke = (cmd, args, opts) => {
-        if (cmd === "list_sessions") internals.__slCount += 1;
-        return orig(cmd, args, opts);
-      };
-    }
-    return internals.__slCount;
-  });
+/** 数 list_sessions 被调用了几次：经调试口的网络事件数（IPC 走 http://ipc.localhost/<命令>）。
+ *  `__TAURI_INTERNALS__.invoke` 是不可写的属性（writable: false），在页面里给它换包装是静默无效的，
+ *  计数永远是 0——要数命令被调了几次，在网络事件这一侧数。 */
+const listSessionRequests = (ctx) => {
+  if (!ctx.listSessionRequests) {
+    const state = { count: 0 };
+    state.listener = (req) => {
+      let pathname = "";
+      try {
+        pathname = new URL(req.url()).pathname;
+      } catch {
+        return; // 不是 http 地址的请求不管
+      }
+      if (pathname === "/list_sessions") state.count += 1;
+    };
+    ctx.page.on("request", state.listener);
+    ctx.listSessionRequests = state;
+  }
+  return ctx.listSessionRequests;
+};
+
+/** 读当前计数（装计数器就是挂上那个监听）。 */
+const armListSessionCounter = async (ctx) => listSessionRequests(ctx).count;
 
 /** 读 list_sessions 计数器的当前值。 */
-const listSessionCount = (ctx) => ctx.page.evaluate(() => window.__TAURI_INTERNALS__?.__slCount ?? 0);
+const listSessionCount = (ctx) => Promise.resolve(listSessionRequests(ctx).count);
 
 const sidebar = (ctx) => ctx.page.locator(".chat-sidebar");
 const sessionRow = (ctx, id) => sidebar(ctx).locator(`button[data-session-id="${id}"]`);
