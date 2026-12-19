@@ -3,8 +3,15 @@
 //! 存储选型（用户质询 2026-11-22 定案）：运行时四份资产合一个 SQLite/WAL
 //! 库（一域一库，对齐需求4 extensions.db 方向）——按行更新粒度、并发写
 //! WAL 化解（安装链挂标 vs 推荐卡回写 tags_hint vs 画像落盘）、「只增不
-//! 减资产」语义用表约束表达。建库走需求16 迁移框架 **M-2**
-//! （v0_9_8_equipment_db.rs；M-1 已 applied 不能改）。
+//! 减资产」语义用表约束表达。
+//!
+//! 迁移策略（需求6「数据迁移精简」用户裁决 2026-12-16）：本库全是**可再生**
+//! 数据——版本不符（`PRAGMA user_version`，含从没设过版本号的旧库）就把
+//! 可再生的六张表删了重建，不写 ALTER/迁移（架构文档 §13 的纪律）。版本
+//! 检查挂在 [`with_conn`] 开库那一步：机枢和 `jishu-cli` 共用这份库文件，
+//! 两头走的是同一个检查。项目画像不在此列——用户手工加、手工删的项目标签
+//! 是不可再生数据，已挪到自己的小库（[`super::project_profile`]）；本库的
+//! 重建**永不碰**旧表 `project_profiles`（留在库里，回滚窗口用）。
 //!
 //! 数据分层（防两本账）：
 //! - 官方件档案真源 = curated.json（编译期，tags/stars 随版本）——本库
@@ -18,7 +25,7 @@ use rusqlite::Connection;
 use std::path::PathBuf;
 
 /// db 路径（测试隔离：JISHU_EQUIPMENT_DB 重定向——与 extensions_db 同模式）。
-fn db_path() -> PathBuf {
+pub(crate) fn db_path() -> PathBuf {
     if let Ok(p) = std::env::var("JISHU_EQUIPMENT_DB") {
         if !p.trim().is_empty() {
             return PathBuf::from(p);
@@ -27,7 +34,92 @@ fn db_path() -> PathBuf {
     crate::agent::manifest::hub_home().join("equipment.db")
 }
 
-/// 这个库的连接出口。项目画像（`project_profile`）的读写与这里共用同一份库。
+/// schema 版本（`PRAGMA user_version`）。可再生的六张表随它整体换代：改了
+/// [`SCHEMA_SQL`] 里的任何一句，必须把这里抬一档——版本号是旧库触发重建的
+/// 唯一信号（守卫会拦「改建表语句不抬版本号」）。
+pub const SCHEMA_VERSION: i64 = 1;
+
+/// 可再生的六张表（删表清单固定这六张，**永不含 `project_profiles`**——那是
+/// 用户手工标签的旧表，回滚窗口用）。
+const REGENERABLE_TABLES: [&str; 6] = [
+    "equipment_tags",
+    "task_profiles",
+    "equip_recommended",
+    "equip_origins",
+    "equip_shown",
+    "equip_search_cache",
+];
+
+/// 六张表的当前建表语句（全列都在 CREATE 里写齐——重建就是 DROP + 重建，
+/// 没有 ALTER）。列的业务含义（写在 Rust 注释里，SQL 里的行内注释保持短句）：
+/// - `equipment_tags.description`：第三方件的一句话说明（见过即入库时记下的；
+///   没有说明的不进推荐——「没有说明的不推荐」的质量线靠它）；
+/// - `equipment_tags.stars_note`：星级依据的原始数字（技能市场评分 / GitHub
+///   星数 / 周下载量）；
+/// - `equipment_tags.downloads` / `downloads_at`：技能市场的总下载量与取值
+///   时刻（只有技能市场有；旧行与取不到的都是 NULL，不拿评分顶替）；
+/// - `equip_shown`：目录里已经给智能体看过的候选（「之后有新候选才提」的依据）；
+/// - `equip_search_cache`：检索结果的短缓存（正缓存 10 分钟，同一组关键词
+///   不重复联网）与负缓存行（键前缀 [`SEARCH_NEGATIVE_KEY_PREFIX`] 分开）。
+const SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS equipment_tags (
+  -- 装备统一 ref（skillhub:<slug> / pi:<source>；官方 curated:*
+  -- 档案在 curated.json 不入库，防双真源）。
+  ref          TEXT PRIMARY KEY,
+  title        TEXT NOT NULL DEFAULT '',
+  -- JSON 数组（中文短语，L0 子串命中）。
+  tags         TEXT NOT NULL DEFAULT '[]',
+  stars        INTEGER NOT NULL DEFAULT 3,
+  -- official | tested | signals（官方件不落本表，此列多为
+  -- install/lazy 场景的 signals；agent 实测可升 tested）。
+  stars_basis  TEXT NOT NULL DEFAULT 'signals',
+  -- install | lazy（固化时机；设计三时机之两机）。
+  source       TEXT NOT NULL DEFAULT 'lazy',
+  installed_at INTEGER,
+  updated_at   INTEGER NOT NULL,
+  -- 一句话说明。
+  description  TEXT NOT NULL DEFAULT '',
+  -- 星级依据的原始数字。
+  stars_note   TEXT NOT NULL DEFAULT '',
+  -- 总下载量与取值时刻。
+  downloads    INTEGER,
+  downloads_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS task_profiles (
+  session_id TEXT PRIMARY KEY,
+  scene      TEXT NOT NULL DEFAULT 'custom',
+  keywords   TEXT NOT NULL DEFAULT '[]',
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS equip_recommended (
+  session_id TEXT NOT NULL,
+  ref        TEXT NOT NULL,
+  at         INTEGER NOT NULL,
+  PRIMARY KEY (session_id, ref)
+);
+CREATE TABLE IF NOT EXISTS equip_origins (
+  ref TEXT PRIMARY KEY,
+  -- recommend-card | input-bar | market-zone | onboarding | manual
+  via TEXT NOT NULL,
+  at  INTEGER NOT NULL
+);
+-- 已给智能体看过的候选。
+CREATE TABLE IF NOT EXISTS equip_shown (
+  session_id TEXT NOT NULL,
+  ref        TEXT NOT NULL,
+  at         INTEGER NOT NULL,
+  PRIMARY KEY (session_id, ref)
+);
+-- 检索短缓存与负缓存。
+CREATE TABLE IF NOT EXISTS equip_search_cache (
+  cache_key TEXT PRIMARY KEY,
+  payload   TEXT NOT NULL,
+  at        INTEGER NOT NULL
+);
+"#;
+
+/// 这个库的连接出口。开库先核版本号（[`rebuild_if_stale`]），再交给调用方
+/// ——机枢和 `jishu-cli` 两头共用这一份库文件，也都从这里走。
 pub(super) fn with_conn<T>(
     f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>,
 ) -> Result<T, String> {
@@ -42,116 +134,49 @@ pub(super) fn with_conn<T>(
         .map_err(|e| format!("equipment.db busy_timeout 失败: {e}"))?;
     conn.pragma_update(None, "journal_mode", "WAL")
         .map_err(|e| format!("equipment.db WAL 失败: {e}"))?;
+    rebuild_if_stale(&conn).map_err(|e| format!("equipment.db 版本检查失败: {e}"))?;
     f(&conn).map_err(|e| format!("equipment.db 操作失败: {e}"))
 }
 
-/// 建表（幂等；M-2 迁移与首次消费双入口共用）。
+/// 版本不符（含从没设过版本号的旧库）就把可再生的六张表删了重建、写上当前
+/// 版本号——与 usage_store 同一策略（本库全是可再生数据，旧数据弃置）。
 ///
-/// 桌面应用只经迁移框架（`migrations/`）调它，而且只在「升级后首次启动」那一次：**这里加了表或列，
-/// 必须在 `migrations/` 下追加一条迁移**——只改这里的话，已经升过的机器永远补不上，标签库整张读不出来。
-pub fn ensure_schema() -> Result<(), String> {
-    with_conn(|conn| {
-        conn.execute_batch(
-            r#"
-            CREATE TABLE IF NOT EXISTS equipment_tags (
-              -- 装备统一 ref（skillhub:<slug> / pi:<source>；官方 curated:*
-              -- 档案在 curated.json 不入库，防双真源）。
-              ref          TEXT PRIMARY KEY,
-              title        TEXT NOT NULL DEFAULT '',
-              -- JSON 数组（中文短语，L0 子串命中）。
-              tags         TEXT NOT NULL DEFAULT '[]',
-              stars        INTEGER NOT NULL DEFAULT 3,
-              -- official | tested | signals（官方件不落本表，此列多为
-              -- install/lazy 场景的 signals；agent 实测可升 tested）。
-              stars_basis  TEXT NOT NULL DEFAULT 'signals',
-              -- install | lazy（固化时机；设计三时机之两机）。
-              source       TEXT NOT NULL DEFAULT 'lazy',
-              installed_at INTEGER,
-              updated_at   INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS task_profiles (
-              session_id TEXT PRIMARY KEY,
-              scene      TEXT NOT NULL DEFAULT 'custom',
-              keywords   TEXT NOT NULL DEFAULT '[]',
-              updated_at INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS equip_recommended (
-              session_id TEXT NOT NULL,
-              ref        TEXT NOT NULL,
-              at         INTEGER NOT NULL,
-              PRIMARY KEY (session_id, ref)
-            );
-            CREATE TABLE IF NOT EXISTS equip_origins (
-              ref TEXT PRIMARY KEY,
-              -- recommend-card | input-bar | market-zone | onboarding | manual
-              via TEXT NOT NULL,
-              at  INTEGER NOT NULL
-            );
-            -- v0.10.1 需求5：项目画像（一个项目一行；标签列表里每个标签带来源与时间）。
-            CREATE TABLE IF NOT EXISTS project_profiles (
-              project_path TEXT PRIMARY KEY,
-              -- JSON：[{tag, source: file|agent|manual, at}]
-              tags         TEXT NOT NULL DEFAULT '[]',
-              -- JSON：[tag]——用户手工删掉的标签，不再当作依据
-              removed      TEXT NOT NULL DEFAULT '[]',
-              updated_at   INTEGER NOT NULL
-            );
-            -- v0.10.1 需求5：目录里已经给智能体看过的候选（「之后有新候选才提」的依据）。
-            CREATE TABLE IF NOT EXISTS equip_shown (
-              session_id TEXT NOT NULL,
-              ref        TEXT NOT NULL,
-              at         INTEGER NOT NULL,
-              PRIMARY KEY (session_id, ref)
-            );
-            -- v0.10.1 需求5：检索结果的短缓存（10 分钟；同一组关键词不重复联网）。
-            CREATE TABLE IF NOT EXISTS equip_search_cache (
-              cache_key TEXT PRIMARY KEY,
-              payload   TEXT NOT NULL,
-              at        INTEGER NOT NULL
-            );
-            "#,
-        )?;
-        // v0.10.1 需求5：标签库补两列（已有库原地加列，幂等）——description 是
-        // 第三方件的一句话说明（「没有说明的不推荐」的质量线靠它），stars_note
-        // 是星级依据的原始数字（技能市场评分 / GitHub 星数 / 周下载量）。
-        add_column_if_missing(
-            conn,
-            "equipment_tags",
-            "description",
-            "TEXT NOT NULL DEFAULT ''",
-        )?;
-        add_column_if_missing(
-            conn,
-            "equipment_tags",
-            "stars_note",
-            "TEXT NOT NULL DEFAULT ''",
-        )?;
-        // v0.10.1 需求5 改造（展示口径）：货架存技能市场的总下载量——旧行与
-        // 取不到的都是 NULL（不拿 score 或收藏数顶替），downloads_at 记它是
-        // 什么时候取到的；downloads 为 NULL 时它也是 NULL。
-        add_column_if_missing(conn, "equipment_tags", "downloads", "INTEGER")?;
-        add_column_if_missing(conn, "equipment_tags", "downloads_at", "INTEGER")?;
-        Ok(())
-    })
-}
-
-/// 给已有的表补一列（列已存在则不动）。用于原地升级，不走 DROP 重建。
-fn add_column_if_missing(
-    conn: &Connection,
-    table: &str,
-    column: &str,
-    decl: &str,
-) -> Result<(), rusqlite::Error> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let exists = stmt
-        .query_map([], |r| r.get::<_, String>(1))?
-        .collect::<Result<Vec<String>, _>>()?
-        .iter()
-        .any(|c| c == column);
-    if exists {
+/// 删表、重建、写版本号放在一个立即开始的事务里，拿到锁以后再核一次版本号
+/// （与 `pending_messages` 同款）：机枢和 `jishu-cli` 是同一个库上的两个进程，
+/// 不这样做的话后到的会把先到的刚建好的再删一遍。
+fn rebuild_if_stale(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version == SCHEMA_VERSION {
         return Ok(());
     }
-    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let rebuilt = || -> Result<(), rusqlite::Error> {
+        let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if current != SCHEMA_VERSION {
+            let drops = REGENERABLE_TABLES
+                .iter()
+                .map(|t| format!("DROP TABLE IF EXISTS {t};"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            conn.execute_batch(&format!(
+                "{drops}\n{SCHEMA_SQL} PRAGMA user_version = {SCHEMA_VERSION};"
+            ))?;
+        }
+        Ok(())
+    }();
+    match rebuilt {
+        Ok(()) => conn.execute_batch("COMMIT"),
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
+/// 触发一次开库检查（版本不符就重建）。库的建表全部在 [`with_conn`] 开库那
+/// 一步完成——这里只是显式开一次：`jishu-cli equip` 与测试用。
+pub fn ensure_schema() -> Result<(), String> {
+    with_conn(|_| Ok(()))
 }
 
 fn now_ms() -> i64 {
@@ -1148,5 +1173,102 @@ mod tests {
         })
         .unwrap();
         assert_eq!(left, Some(0), "过期的负缓存行照常被清掉");
+    }
+
+    /// 版本不符重建（需求6 第 38 条）：旧样子的库（没有版本号、九列旧表、
+    /// `project_profiles` 带着手工标签）开一次 → 可再生的六张表删了重建
+    /// （结构是当前的、行清空）、版本号写上；`project_profiles` 一个字节不动。
+    /// 第二个连接再开一次：已是当前版本，不再重建（先到的刚写进去的行还在）。
+    /// 库落在临时目录里，不碰用户的 equipment.db。
+    #[test]
+    fn version_mismatch_rebuilds_the_regenerable_tables_and_never_touches_profiles() {
+        let _guard = lock();
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("equipment.db");
+        std::env::set_var("JISHU_EQUIPMENT_DB", &db);
+        // 旧库：没有版本号；标签库是九列的旧样子，带着一行旧数据；画像表带着
+        // 用户手工加的标签；推荐记录里也有旧数据。
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE equipment_tags (
+                   ref TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
+                   stars INTEGER NOT NULL DEFAULT 3, stars_basis TEXT NOT NULL DEFAULT 'signals',
+                   source TEXT NOT NULL DEFAULT 'lazy', installed_at INTEGER, updated_at INTEGER NOT NULL
+                 );
+                 INSERT INTO equipment_tags (ref, title, tags, updated_at)
+                 VALUES ('skillhub:old', '旧技能', '[\"旧标签\"]', 1);
+                 CREATE TABLE equip_recommended (
+                   session_id TEXT NOT NULL, ref TEXT NOT NULL, at INTEGER NOT NULL,
+                   PRIMARY KEY (session_id, ref)
+                 );
+                 INSERT INTO equip_recommended VALUES ('s-old', 'curated:pi-lens', 1);
+                 CREATE TABLE project_profiles (
+                   project_path TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]',
+                   removed TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL
+                 );
+                 INSERT INTO project_profiles (project_path, tags, removed, updated_at)
+                 VALUES ('C:/proj', '[{\"tag\":\"我的标签\",\"source\":\"manual\",\"at\":1}]', '[\"删过的\"]', 1);",
+            )
+            .unwrap();
+        }
+
+        // 第一个连接开一次：重建 + 写版本号。
+        let rows = tags_list().expect("重建以后标签库要读得出来");
+        assert!(rows.is_empty(), "可再生的旧行清了：{rows:?}");
+        let version = || {
+            with_conn(|c| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))).unwrap()
+        };
+        assert_eq!(version(), 1, "版本号写上了");
+        {
+            let conn = Connection::open(&db).unwrap();
+            let columns: Vec<String> = conn
+                .prepare("PRAGMA table_info(equipment_tags)")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(
+                columns.iter().any(|c| c == "downloads")
+                    && columns.iter().any(|c| c == "downloads_at"),
+                "重建出来的是当前的列：{columns:?}"
+            );
+            let recommended: i64 = conn
+                .query_row("SELECT COUNT(*) FROM equip_recommended", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(recommended, 0, "六张可再生的表都清了");
+            let (tags, removed): (String, String) = conn
+                .query_row(
+                    "SELECT tags, removed FROM project_profiles WHERE project_path = 'C:/proj'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                tags,
+                "[{\"tag\":\"我的标签\",\"source\":\"manual\",\"at\":1}]"
+            );
+            assert_eq!(removed, "[\"删过的\"]", "画像表（手工标签）一个字节不动");
+        }
+
+        // 第二个连接开一次：不再重建——先到的刚写进去的行还在。
+        shelf_seen(&SeenItem {
+            r#ref: "skillhub:fresh",
+            title: "新技能",
+            tags: &["新标签".to_string()],
+            stars: 4,
+            stars_basis: "skillhub-score",
+            stars_note: "100",
+            description: "重建后进来的",
+            downloads: None,
+        })
+        .unwrap();
+        let again = tags_list().unwrap();
+        assert!(
+            again.iter().any(|r| r.r#ref == "skillhub:fresh"),
+            "第二次开库不再重建：{again:?}"
+        );
+        assert_eq!(version(), 1);
     }
 }

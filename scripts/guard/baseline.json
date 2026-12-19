@@ -253,6 +253,7 @@
         "src-tauri/src/agent/plugin/market.rs::\"curated.json 结构非法（市场单一真源解析失败，检查 _meta/entries/bundles 字段拼写）: {e}\"",
         "src-tauri/src/agent/plugin/market.rs::\"{id} 为系统内置/必装扩展不可卸载（要彻底不装载，在插件中心把它关掉）\"",
         "src-tauri/src/agent/policy.rs::log::warn!(\"[policy] 读不到 {agent_id} 的工具模式，按没设置过处理：{e}\");",
+        "src-tauri/src/agent/project_profile.rs::\"项目画像库的版本（{version}）高于当前程序支持的版本（{SCHEMA_VERSION}），请先升级应用\"",
         "src-tauri/src/agent/project_profile.rs::format!(\"tech-stack.json 结构非法（项目画像对照表解析失败，检查字段拼写）: {e}\")",
         "src-tauri/src/agent/project_profile.rs::log::error!(\"[project-profile] {e}；本版本识别不了技术栈，文件标签按空处理\");",
         "src-tauri/src/agent/skill_deploy.rs::\"[skill-deploy] {name}: 母本较新，目标侧独有文件视为旧版残留，随母本删除\"",
@@ -757,12 +758,19 @@
       "version": 1,
       "steps": 1
     },
+    "agent/project_profile.rs": {
+      "version": 1,
+      "steps": 1
+    },
+    "agent/equipment_db.rs": {
+      "version": 1,
+      "sig": "3c42153cfcce57d69de542e1ff3bc28efc09ae5c0d46b8090990a44413f81230"
+    },
     "migrations": {
-      "entries": 4,
+      "entries": 3,
       "ids": [
-        "v0.10.1-equipment-downloads",
-        "v0.10.1-project-profiles",
-        "v0.9.8-equipment-db",
+        "v0.10.2-clear-default-model",
+        "v0.10.2-project-profiles-move",
         "v0.9.8-extensions-db"
       ]
     }

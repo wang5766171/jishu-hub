@@ -16,15 +16,18 @@
 //! 不减；手工标签谁都不覆盖；用户手工删掉的标签进「已移除」清单，不再当作依据，
 //! 文件识别与智能体都加不回来（只有用户自己再加回来才解除）。
 //!
-//! 存储：equipment.db 的 `project_profiles` 表（可再生的记账类，随 hub 走）。
+//! 存储：自己的小库 `project_profiles.db`（需求6「数据迁移精简」起与 equipment.db
+//! 分家）：用户手工加、手工删的标签是不可再生数据——库带版本号、只原地升级、
+//! 永不 DROP 重建（守卫护着）。文件标签与智能体标签可再生，但和手工标签合在
+//! 一行里，跟着这张表一起保。旧表留在 equipment.db 里不删（回滚窗口用），搬
+//! 家由迁移 `v0_10_2_project_profiles_move.rs` 一次完成。
 //! 项目键 = 规范化后的绝对路径（与 `jishu-cli memory` 的项目键同一算法）。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-
-use super::equipment_db::with_conn;
 
 const STACK_JSON: &str = include_str!("../../resources/project-profile/tech-stack.json");
 
@@ -619,7 +622,103 @@ pub fn normalize_tag(raw: &str) -> Option<String> {
     tag.chars().any(|c| c.is_alphanumeric()).then_some(tag)
 }
 
-// ── 存取（equipment.db · project_profiles） ─────────────────────────────────
+// ── 存取（project_profiles.db · project_profiles） ──────────────────────────
+
+/// db 路径（测试隔离：JISHU_PROJECT_PROFILES_DB 重定向——与 extensions_db 同模式）。
+pub(crate) fn db_path() -> PathBuf {
+    if let Ok(p) = std::env::var("JISHU_PROJECT_PROFILES_DB") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    crate::agent::manifest::hub_home().join("project_profiles.db")
+}
+
+/// 当前程序支持的库版本（`PRAGMA user_version`）。库里有用户手工加、手工删的
+/// 标签（不可再生）：**只原地升级，永不 DROP 重建**——以后改表结构时在
+/// [`MIGRATION_STEPS`] 上补一步原地迁移。
+pub const SCHEMA_VERSION: i64 = 1;
+
+/// v1 建表（与 equipment.db 里那张旧表同构——搬家的行原样复制得进来）。
+/// 两列 JSON 的含义：`tags` 是 `[{tag, source: file|agent|manual, at}]`；
+/// `removed` 是用户手工删掉的标签清单（不再当作依据）。
+const CREATE_V1: &str = "
+CREATE TABLE IF NOT EXISTS project_profiles (
+    project_path TEXT PRIMARY KEY,
+    -- JSON：[{tag, source, at}]
+    tags         TEXT NOT NULL DEFAULT '[]',
+    -- JSON：[tag]，用户删过的
+    removed      TEXT NOT NULL DEFAULT '[]',
+    updated_at   INTEGER NOT NULL
+);
+";
+
+/// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级
+/// 一级走到最新；以后加版本时在这里补一步原地迁移即可——不 DROP、不重建。
+const MIGRATION_STEPS: [(i64, &str, &str); 1] = [(1, CREATE_V1, "初始化项目画像库失败")];
+
+/// 这个库的连接出口。机枢与 `jishu-cli` 共用同一份库文件，都从这里走；
+/// 开库先逐级迁移到 [`SCHEMA_VERSION`]。
+fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>) -> Result<T, String> {
+    let path = db_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let conn = Connection::open(&path).map_err(|e| format!("project_profiles.db 打开失败: {e}"))?;
+    // 撞上另一个进程（jishu-cli / 搬家迁移）持锁时等一等，不直接报错。
+    conn.busy_timeout(std::time::Duration::from_secs(3))
+        .map_err(|e| format!("project_profiles.db busy_timeout 失败: {e}"))?;
+    conn.pragma_update(None, "journal_mode", "WAL")
+        .map_err(|e| format!("project_profiles.db WAL 失败: {e}"))?;
+    migrate_to_current(&conn)?;
+    f(&conn).map_err(|e| format!("project_profiles.db 操作失败: {e}"))
+}
+
+/// 逐级原地迁移到 [`SCHEMA_VERSION`]：每一级一个事务，语句和「版本号 = 这
+/// 一级」同生同灭（与聚合会话库同款）。版本比程序新：报错不打开，不猜结构。
+fn migrate_to_current(conn: &Connection) -> Result<(), String> {
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| format!("读取项目画像库版本失败: {e}"))?;
+    if version > SCHEMA_VERSION {
+        return Err(format!(
+            "项目画像库的版本（{version}）高于当前程序支持的版本（{SCHEMA_VERSION}），请先升级应用"
+        ));
+    }
+    let mut current = version;
+    for (target, sql, failure) in MIGRATION_STEPS {
+        if current >= target {
+            continue;
+        }
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(|e| format!("{failure}：{e}"))?;
+        tx.execute_batch(sql)
+            .map_err(|e| format!("{failure}：{e}"))?;
+        tx.execute_batch(&format!("PRAGMA user_version = {target};"))
+            .map_err(|e| format!("{failure}：{e}"))?;
+        tx.commit().map_err(|e| format!("{failure}：{e}"))?;
+        current = target;
+    }
+    Ok(())
+}
+
+/// 搬家迁移的写入侧：把 equipment.db 旧表里的行原样复制进来——**只插入
+/// 没有的行**（按项目键），已有的不动：连跑两遍结果一样（中途崩溃重跑不会
+/// 把新库里已经改过的行冲回旧值）。
+pub(crate) fn import_legacy_rows(rows: &[(String, String, String, i64)]) -> Result<(), String> {
+    with_conn(|conn| {
+        for (project_path, tags, removed, updated_at) in rows {
+            conn.execute(
+                "INSERT INTO project_profiles (project_path, tags, removed, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(project_path) DO NOTHING",
+                rusqlite::params![project_path, tags, removed, updated_at],
+            )?;
+        }
+        Ok(())
+    })
+}
 
 /// 一条项目标签：标签 + 来源（file / agent / manual）+ 打标时间（epoch 毫秒）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -925,11 +1024,16 @@ mod tests {
     use super::*;
 
     /// 测试隔离（与 equipment_db 同模式）：锁由测试持有整个周期——
-    /// JISHU_EQUIPMENT_DB 环境变量在并行测试间独占。全部落在临时目录里。
+    /// JISHU_PROJECT_PROFILES_DB 环境变量在并行测试间独占。全部落在临时目录里。
+    /// 先开一次库（建表、定 WAL）——journal 模式的切换撞上别的连接持锁时是
+    /// 立刻报错不吃 busy_timeout 的，后面的并发用例得在 WAL 已定的库上跑。
     fn temp_db(_guard: &std::sync::MutexGuard<'_, ()>) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("JISHU_EQUIPMENT_DB", dir.path().join("equipment.db"));
-        super::super::equipment_db::ensure_schema().unwrap();
+        std::env::set_var(
+            "JISHU_PROJECT_PROFILES_DB",
+            dir.path().join("project_profiles.db"),
+        );
+        with_conn(|_| Ok(())).unwrap();
         dir
     }
 
@@ -1046,7 +1150,10 @@ mod tests {
         let (_t, p) = dir_with(
             &["tsconfig.json", "src-tauri/"],
             &[
-                ("package.json", "{\"devDependencies\":{\"@tauri-apps/cli\":\"2\"}}"),
+                (
+                    "package.json",
+                    "{\"devDependencies\":{\"@tauri-apps/cli\":\"2\"}}",
+                ),
                 ("src-tauri/Cargo.toml", "[package]\nname = \"app\"\n"),
             ],
         );
@@ -1327,7 +1434,8 @@ mod tests {
             dir_with(&["src/"], &[("Cargo.toml", "[package]\nname = \"lib\"\n")]);
         let project = project.to_string_lossy().to_string();
 
-        let external = rusqlite::Connection::open(db_dir.path().join("equipment.db")).unwrap();
+        let external =
+            rusqlite::Connection::open(db_dir.path().join("project_profiles.db")).unwrap();
         external
             .busy_timeout(std::time::Duration::from_millis(0))
             .unwrap();
