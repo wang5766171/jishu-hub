@@ -193,7 +193,7 @@ impl Drop for InstallGuard {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// 闸门/预热池相关全局态与 preconnect、agent_runtime_init 的用例共用一把
@@ -297,7 +297,7 @@ mod tests {
     }
 
     /// 起一个真子进程拿住跨进程锁不放，等它的 ready 标记出现（已持锁）。
-    fn spawn_lock_holder(lock_file: &std::path::Path) -> std::process::Child {
+    pub(crate) fn spawn_lock_holder(lock_file: &std::path::Path) -> std::process::Child {
         let ready = lock_file.with_extension("ready");
         let _ = std::fs::remove_file(&ready);
         let exe = std::env::current_exe().expect("测试二进制路径");
