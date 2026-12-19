@@ -23,6 +23,24 @@ import { sendText, waitReply } from "../steps/stream-chat.mjs";
 const PROJECT = "e2e-fb3-1--458708";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** 给 list_sessions 的 IPC 调用装计数器（返回当前计数）——「没有整表重读」的直接判据。 */
+const armListSessionCounter = (ctx) =>
+  ctx.page.evaluate(() => {
+    const internals = window.__TAURI_INTERNALS__;
+    if (!internals.__slCount) {
+      internals.__slCount = 0;
+      const orig = internals.invoke.bind(internals);
+      internals.invoke = (cmd, args, opts) => {
+        if (cmd === "list_sessions") internals.__slCount += 1;
+        return orig(cmd, args, opts);
+      };
+    }
+    return internals.__slCount;
+  });
+
+/** 读 list_sessions 计数器的当前值。 */
+const listSessionCount = (ctx) => ctx.page.evaluate(() => window.__TAURI_INTERNALS__?.__slCount ?? 0);
+
 const sidebar = (ctx) => ctx.page.locator(".chat-sidebar");
 const sessionRow = (ctx, id) => sidebar(ctx).locator(`button[data-session-id="${id}"]`);
 
@@ -197,6 +215,8 @@ export const req10Cases = [
       const rowCountBefore = await page.evaluate(() => document.querySelectorAll("button[data-session-id]").length);
 
       // 右键 → 刷新会话；等行上的转圈（刷新态）结束
+      // 直接判据：刷新一行不再调 list_sessions（整表重拉的话这个数一定涨）
+      const countBeforeRefresh = await armListSessionCounter(ctx);
       const row = sessionRow(ctx, target.id);
       await row.click({ button: "right" });
       const item = page.getByRole("menuitem", { name: /^(刷新会话|Refresh session)$/ });
@@ -222,8 +242,41 @@ export const req10Cases = [
       if (rowCountAfter !== rowCountBefore) {
         throw new Error(`刷新一行后清单行数变了：${rowCountBefore} → ${rowCountAfter}`);
       }
+      const countAfterRefresh = await listSessionCount(ctx);
+      if (countAfterRefresh !== countBeforeRefresh) {
+        throw new Error(`「刷新会话」把整张清单重拉了（list_sessions 多调 ${countAfterRefresh - countBeforeRefresh} 次）——刷新一行不该整表重读`);
+      }
 
-      return { 刷新前分区: sectionBefore, 刷新后分区: sectionAfter, 正文气泡数: bubblesAfter.length, 清单行数: rowCountAfter };
+      return { 刷新前分区: sectionBefore, 刷新后分区: sectionAfter, 正文气泡数: bubblesAfter.length, 清单行数: rowCountAfter, 整表重拉次数: countAfterRefresh - countBeforeRefresh };
+    },
+    async restore() {
+      return { 无副作用: "刷新只读，不动数据" };
+    },
+  },
+  {
+    id: "RQ10-3",
+    name: "顶部「刷新列表」仍是整表重读（行为保持）",
+    feature: "会话列表 × 手动刷新",
+    steps: "装上 list_sessions 计数器 → 点侧栏顶部的「刷新列表」→ 读计数器",
+    expect: "list_sessions 调用数增加——手动刷新就是整表重读，这条行为保持不变",
+    needs: "none",
+    timeoutMs: 120000,
+    async run(ctx) {
+      await settleWorkspace(ctx);
+      if (!(await sidebar(ctx).isVisible().catch(() => false))) {
+        await openProjectViaPlus(ctx, PROJECT);
+        await settleWorkspace(ctx);
+      }
+      const before = await armListSessionCounter(ctx);
+      await ctx.page.locator('button[title="刷新列表"], button[title="Refresh list"]').first().click({ timeout: 6000 });
+      await waitSessionList(ctx);
+      await sleep(600);
+      const after = await listSessionCount(ctx);
+      if (after <= before) {
+        throw new Error(`点「刷新列表」后 list_sessions 没有被调用（${before} → ${after}）——手动刷新的整表重读丢了`);
+      }
+      await ctx.shot("RQ10-3-手动刷新整表");
+      return { 刷新前计数: before, 刷新后计数: after };
     },
     async restore() {
       return { 无副作用: "刷新只读，不动数据" };
