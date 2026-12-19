@@ -29,8 +29,9 @@
  * （不独立的网页进程可能正被它用着）。
  * 机枢数据目录自需求17 起分开了：开发构建缺省用自己的 `~/.jishu-hub-dev`（或 --hub-home 指的那份），
  * 和安装版的 `~/.jishu-hub` 不再共用——开发实例的启动恢复碰不到安装版的任务。智能体目录
- * （~/.jishu-agent：引擎、会话文件、扩展、模型配置）照旧共用；近 20 秒有会话文件在写时照样停：
- * 会话目录还分不出在写的是谁的；这里停的只是开发实例自己的引擎，安装版的回合不受影响。
+ * （~/.jishu-agent：引擎、会话文件、扩展、模型配置）照旧共用。停之前先看：经调试口只读查这个
+ * 实例自己的数据目录里有没有在跑的（执行中的任务步骤、进行中的回合），有就拒绝、--force 才停；
+ * 会话文件近期有写入不再作为停的依据——那分不清是谁写的，实例自己的事问它自己。
  *
  * 网页进程默认用独立的用户数据目录：安装版正在运行时，不独立的网页进程会并进安装版那一个，调试口就起不来
  * （调试口参数只在网页进程第一次建出来的时候生效）。这个目录不入库（results/），重起多少次都是同一份。
@@ -53,20 +54,22 @@ const VITE_ENTRY = String.raw`\vite\bin\vite.js`;
 const TAURI_ENTRY = String.raw`\@tauri-apps\cli\tauri.js`;
 /** 根的后代里认得、会跟着停的几种。名单以外的后代一律不碰（见文件头）。 */
 const KNOWN_CHILDREN = new Set(["jishu-hub.exe", "jishu-engine.exe", "jishu-cli.exe", "cargo.exe", "esbuild.exe", "msedgewebview2.exe"]);
-const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "hub-home", "dev-port", "timeout", "list", "stop", "start", "help", "h"]);
+const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "hub-home", "dev-port", "force", "timeout", "list", "stop", "start", "help", "h"]);
 
-const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--hub-home <目录>] [--dev-port <前端端口>] [--timeout <毫秒>]
+const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--hub-home <目录>] [--dev-port <前端端口>] [--force] [--timeout <毫秒>]
        node scripts/e2e/restart-dev.mjs --list | --stop | --start
        node scripts/e2e/restart-dev.mjs --help
-停掉这个仓库的开发实例（只停它：安装版、别的仓库的实例都不碰），再起一个带调试口的，等它进到主界面。
+停掉这个仓库的开发实例（只停它：安装版、别的仓库或别的端口的实例都不碰），再起一个带调试口的，等它进到主界面。
+停之前先看这个实例自己里面有没有人在跑（执行中的任务步骤、进行中的回合，经调试口只读查它自己的数据目录）——有就拒绝，--force 才停。
 实例按「仓库 + 前端端口」认：同仓库起第二个实例时给它一个没被占用的 --dev-port，不会被拦。
 --target-dir   开发构建的产物目录（默认 <仓库>/src-tauri/target，设了 CARGO_TARGET_DIR 就用它）
---port         调试口（默认和运行器同一个：环境变量 JISHU_CDP_URL 里的端口，没设就是 9222；多实例时每个实例要自己的调试口）
+--port         调试口（默认和运行器同一个：环境变量 JISHU_CDP_URL 里的端口，没设就是 9222；多实例时每个实例要自己的调试口；停前检查也用它问实例——要停一个用别的调试口起的实例，带上它当时用的 --port）
 --dev-port     前端端口（默认 1420；环境变量 JISHU_DEV_PORT 也可给；非默认端口时应用的 devUrl 由临时合并的 Tauri 配置跟上，网页进程的用户数据目录也换成每口一份，除非 --profile 显式指定）
 --profile      网页进程的用户数据目录（默认 scripts/e2e/results/webview-profile，非默认前端端口时 webview-profile-<前端端口>；--no-profile 不设——安装版开着时调试口可能起不来）
 --hub-home     这个实例的机枢数据目录（环境变量 JISHU_HUB_HOME；不给就用应用的缺省——开发构建自需求17 起是 ~/.jishu-hub-dev）
+--force        停前检查发现有人在跑（或检查不了）时仍要停
 --timeout      等主界面最多等多久（默认 600000 毫秒）
-退出码：0 完成；1 没停干净 / 没等到主界面；2 参数不对；3 只起（--start）时这个前端端口已被占用；4 不是 Windows。`;
+退出码：0 完成；1 没停干净 / 没等到主界面；2 参数不对；3 只起（--start）时这个前端端口已被占用；4 不是 Windows；5 停之前发现这个实例里有在跑的（或检查不了），--force 才停。`;
 
 function parseArgs(argv) {
   const out = {};
@@ -262,6 +265,59 @@ if ($c.Count -gt 0) {
   return String(out || "").trim();
 }
 
+const sinceText = (v) => {
+  if (!v) return "未知时间";
+  const ms = v > 1e12 ? v : v * 1000;
+  try {
+    return new Date(ms).toLocaleString("zh-CN", { hour12: false });
+  } catch {
+    return String(v);
+  }
+};
+
+/**
+ * 重起之前先看（需求17 第四件）：只读查这个实例里面有没有人在跑——执行中的任务步骤
+ * （指挥台档案）和进行中的回合（普通会话）。查法是经调试口连上实例让它自己答
+ * （command_center_list_tasks / command_center_get_task / chat_active_sessions，都只读），
+ * 不写任何数据；连不上（实例没带调试口 / 已经挂了）时如实说查不了。
+ * 返回 { ok, steps:[{task, step, since}], sessions:[会话号], errors:[一句话] , why }。
+ */
+async function checkBusy({ cdpPort }) {
+  let browser;
+  try {
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`, { timeout: 5000 });
+    const page = browser.contexts()[0]?.pages().find((p) => isJishuPageUrl(p.url() || ""));
+    if (!page) return { ok: false, steps: [], sessions: [], errors: [], why: "调试口上没有应用的页面" };
+    const findings = await page.evaluate(async () => {
+      const inv = (c, a = {}) => window.__TAURI_INTERNALS__.invoke(c, a);
+      const out = { steps: [], sessions: [], errors: [] };
+      try {
+        const tasks = (await inv("command_center_list_tasks")) || [];
+        for (const t of tasks.filter((x) => (x.running_steps || 0) > 0)) {
+          const d = await inv("command_center_get_task", { taskId: t.id });
+          for (const s of (d.steps || []).filter((x) => x.status === "running")) {
+            out.steps.push({ task: t.title, step: `第 ${s.position} 步 ${s.title}`, since: s.started_at ?? s.updated_at });
+          }
+        }
+      } catch (e) {
+        out.errors.push(`指挥台查不了：${String(e).slice(0, 160)}`);
+      }
+      try {
+        const act = (await inv("chat_active_sessions")) || [];
+        out.sessions = act.map((s) => String(s.session_id ?? s.sessionId ?? "")).filter(Boolean);
+      } catch (e) {
+        out.errors.push(`会话查不了：${String(e).slice(0, 160)}`);
+      }
+      return out;
+    });
+    return { ok: true, why: "", ...findings };
+  } catch (e) {
+    return { ok: false, steps: [], sessions: [], errors: [], why: String(e?.message || e).slice(0, 200) };
+  } finally {
+    await browser?.close().catch(() => {});
+  }
+}
+
 /** 尽力停：轮到某个进程号时它可能已经跟着父进程退了（Stop-Process 会报找不到、退出码变 1），所以不看这一句的成败，回查进程表才算数。 */
 async function stopProcesses(procs) {
   if (!procs.length) return [];
@@ -386,8 +442,39 @@ async function main() {
     return 0;
   }
 
+  // 调试口提前解析：停之前的检查要用它问实例（要停一个用别的调试口起的实例，带它当时用的 --port）。
+  const cdpPort = Number((CDP_ENDPOINT.match(/:(\d+)\/?$/) || [])[1] || 9222);
+  const askedPort = Number(args.port || cdpPort);
+  if (!Number.isInteger(askedPort) || askedPort < 1 || askedPort > 65535) {
+    console.error(`调试口不合法：${args.port}\n${USAGE}`);
+    return 2;
+  }
+
   let left = [];
   if (!args.start) {
+    // 停之前先看（需求17 第四件）：只读问这个实例自己有没有人在跑；有就拒绝，--force 才停。
+    if (stoppable.length) {
+      console.log(`停之前先看：经调试口 ${askedPort} 问这个实例里面有没有人在跑……`);
+      const busy = await checkBusy({ cdpPort: askedPort });
+      const busyCount = busy.steps.length + busy.sessions.length;
+      const engines = found.filter((p) => p.lower === "jishu-engine.exe").length;
+      if (busy.ok) {
+        for (const s of busy.steps) console.log(`  执行中的步骤：任务「${s.task}」${s.step}（从 ${sinceText(s.since)} 起）`);
+        for (const sid of busy.sessions) console.log(`  进行中的回合：会话 ${sid}`);
+        if (engines) console.log(`  另有 ${engines} 个引擎进程活着（引擎常驻不等于有回合在跑，不计入拒绝理由）。`);
+        for (const err of busy.errors) console.log(`  ⚠ ${err}`);
+      }
+      if (!busy.ok && !args.force) {
+        console.error(`停之前检查不了这个实例里有没有人在跑（${busy.why}）——不带 --force 不盲停。确认里面没人在跑 / 就是要硬停，加 --force。`);
+        return 5;
+      }
+      if (busyCount > 0 && !args.force) {
+        console.error(`这个实例里有在跑的（执行中的步骤 ${busy.steps.length} 个、进行中的回合 ${busy.sessions.length} 个，见上面列出的）——不停。确认要停，加 --force。`);
+        return 5;
+      }
+      if (busyCount > 0 && args.force) console.log("⚠ --force：无视上面列出的在跑项，照停（停掉后由启动恢复接着跑）。\n");
+      if (!busy.ok && args.force) console.log(`⚠ --force：检查不了也照停（${busy.why}）。\n`);
+    }
     console.log(`停开发实例：${stoppable.length ? `${stoppable.length} 个进程` : "没有在跑的"}`);
     for (const p of decided) console.log(`  ${p.stop ? "停" : "不动"} ${describe(p)}`);
     left = await stopProcesses(stoppable);
@@ -414,12 +501,6 @@ async function main() {
   }
   if (args.stop) return 0;
 
-  const cdpPort = Number((CDP_ENDPOINT.match(/:(\d+)\/?$/) || [])[1] || 9222);
-  const askedPort = Number(args.port || cdpPort);
-  if (!Number.isInteger(askedPort) || askedPort < 1 || askedPort > 65535) {
-    console.error(`调试口不合法：${args.port}\n${USAGE}`);
-    return 2;
-  }
   const webview = mergeWebviewArgs(process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, askedPort);
   // 机枢数据目录（需求17）：--hub-home 或外层环境变量指到哪就是哪；都不给时不用设——
   // 应用自己按构建类型取缺省（开发构建 ~/.jishu-hub-dev，不再和安装版共用）。
