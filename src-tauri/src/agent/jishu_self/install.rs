@@ -324,7 +324,7 @@ fn summarize_install_results(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     /// v0.9.8 评审修复轮 R2：内置包自愈的结果把「装成了哪些」和「哪些失败了」
     /// 分开给。修前任一包失败就整体返回 Err——装成了的包随之丢失，调用方当作
@@ -366,12 +366,12 @@ mod tests {
     /// 测试期间缩短安装类子进程的期限（毫秒），离开作用域恢复默认。构造时
     /// 取得进程级锁（[`INSTALL_TIMEOUT_LOCK`]），同一时刻只有一条测试在改
     /// 这个全局开关；析构先写回 0，锁随字段 drop 在其后才释放。
-    struct InstallTimeoutGuard {
+    pub(crate) struct InstallTimeoutGuard {
         _timeout_lock: std::sync::MutexGuard<'static, ()>,
     }
 
     impl InstallTimeoutGuard {
-        fn arm(millis: u64) -> Self {
+        pub(crate) fn arm(millis: u64) -> Self {
             let _timeout_lock = INSTALL_TIMEOUT_LOCK
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());

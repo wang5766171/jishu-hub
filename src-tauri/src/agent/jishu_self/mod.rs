@@ -2,7 +2,7 @@ pub(crate) mod config;
 // v0.10.1 需求3：引擎可执行文件的名字（jishu-engine）与安装 / 自愈 / 清理时怎么落盘。
 pub(crate) mod engine_bin;
 // F3 拆分：引擎安装 / 版本对比 / 安装结果汇总搬进 install.rs（纯搬迁）。
-mod install;
+pub(crate) mod install;
 // v0.10.2 需求3：四条安装路共用的安装互斥闸（挡新引擎 + 清预热池）。
 pub(crate) mod install_gate;
 // v0.10.2 需求3：内置扩展包完整性核对（指纹 / 装完核对 / 修一次）。
