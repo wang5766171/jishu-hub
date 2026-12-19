@@ -161,7 +161,7 @@ fn rename_aside(file: &Path) -> std::io::Result<Parked> {
             Err(e) => return Err(e),
         }
     }
-    unreachable!("重试循环最后一次必然返回");
+    unreachable!("rename_aside retry loop returns on its last attempt");
 }
 
 /// 安装失败回滚：把挪开的文件放回原名（复制可能已经在原名上写了新文件，rename 直接盖掉）。尽力而为。
