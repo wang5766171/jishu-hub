@@ -54,8 +54,18 @@ export const modelDefaultsCases = [
         delete store.providers[saved.copyKey];
         await ctx.app.invoke("set_models_config", { agentId: saved.agentId, config: store });
       }
+      // 读回核对（写回 ≠ 写对）：默认与副本渠道都要跟运行前一致。
+      const activeBack = await ctx.app.invoke("get_active", { agentId: saved.agentId });
+      const activeOk = saved.active
+        ? activeBack?.provider === saved.active.provider && activeBack?.model === saved.active.model
+        : activeBack == null;
+      if (!activeOk) {
+        throw new Error(`还原核对不过：默认读回是 ${activeBack ? `${activeBack.provider}/${activeBack.model}` : "（空）"}，运行前是 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（空）"}`);
+      }
+      const storeBack = await ctx.app.invoke("get_models_config", { agentId: saved.agentId });
+      if (storeBack?.providers?.[saved.copyKey]) throw new Error(`还原核对不过：副本渠道 ${saved.copyKey} 还在盘上`);
       return {
-        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}；副本渠道 ${saved.copyKey} 已删`,
+        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}，读回一致；副本渠道 ${saved.copyKey} 已删，读回不在`,
       };
     },
     // 判别线：应用完默认还是空 / 探测结果没转正（副本渠道 models 空）/ 页面上还找得到「启用此渠道」或行上的「设为激活」/ 回会话页那句话起不了回合 —— 会红。
@@ -146,7 +156,21 @@ export const modelDefaultsCases = [
         model: saved.sessionModel ? saved.sessionModel[1] : "",
       });
       await ctx.app.invoke("set_active", { agentId: saved.agentId, active: saved.active });
-      return { 还原: "会话锁与全局默认写回运行前的值" };
+      // 读回核对：会话锁与全局默认都要跟运行前一致（原来没锁读回必须是空）。
+      const lockBack = await ctx.app.invoke("session_model_get", { sessionId: saved.sessionId });
+      const lockOk = saved.sessionModel
+        ? lockBack?.[0] === saved.sessionModel[0] && lockBack?.[1] === saved.sessionModel[1]
+        : lockBack == null;
+      const activeBack = await ctx.app.invoke("get_active", { agentId: saved.agentId });
+      const activeOk = saved.active
+        ? activeBack?.provider === saved.active.provider && activeBack?.model === saved.active.model
+        : activeBack == null;
+      if (!lockOk || !activeOk) {
+        throw new Error(
+          `还原核对不过：会话锁读回 ${lockBack ? `${lockBack[0]}/${lockBack[1]}` : "（空）"}（运行前 ${saved.sessionModel ? `${saved.sessionModel[0]}/${saved.sessionModel[1]}` : "（空）"}），全局默认读回 ${activeBack ? `${activeBack.provider}/${activeBack.model}` : "（空）"}`,
+        );
+      }
+      return { 还原: `会话锁与全局默认写回运行前的值（读回一致：锁 ${lockBack ? `${lockBack[0]}/${lockBack[1]}` : "（空）"}）` };
     },
     // 判别线：选完 get_active 没变（只写了会话锁）/ 新对话页显示的还是旧的 —— 会红。
     run: async (ctx) => {
@@ -223,8 +247,16 @@ export const modelDefaultsCases = [
       if (!saved) return { 还原: "不需要（本轮没应用过模版）" };
       ctx.state.md3 = null;
       await ctx.app.invoke("set_active", { agentId: saved.agentId, active: saved.active });
+      // 读回核对：默认要跟运行前一致。
+      const activeBack = await ctx.app.invoke("get_active", { agentId: saved.agentId });
+      const activeOk = saved.active
+        ? activeBack?.provider === saved.active.provider && activeBack?.model === saved.active.model
+        : activeBack == null;
+      if (!activeOk) {
+        throw new Error(`还原核对不过：默认读回是 ${activeBack ? `${activeBack.provider}/${activeBack.model}` : "（空）"}，运行前是 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（空）"}`);
+      }
       return {
-        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}`,
+        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}，读回一致`,
       };
     },
     // 判别线：应用完 get_active 还是运行前的值 / 指向的不是所选服务商的模型 / 新对话那句话起不了回合 —— 会红。
@@ -256,9 +288,12 @@ export const modelDefaultsCases = [
       const dialog = ctx.page.locator('[role="dialog"]').last();
       await expect(dialog).toBeVisible({ timeout: 15000 });
       // 补填：选服务商、贴同一家现成的密钥、模型勾选不动（默认全勾）。
+      // selectOption 的 label/value 都是全等匹配——传正则永远配不上，静默掉进
+      // catch 走了跳过（前两轮真机的「找不到服务商」都是这个）。下拉选项的
+      // value = 预置 id = 渠道键，按 value 精确选。
       const presetOption = dialog.locator("select").first();
-      await presetOption.selectOption({ label: new RegExp(srcConf?.name || srcKey) }).catch(() => {
-        ctx.skip(`服务商下拉里找不到「${srcConf?.name || srcKey}」：先在模型设置里把它的预设加进来再跑`);
+      await presetOption.selectOption({ value: srcKey }).catch(() => {
+        ctx.skip(`服务商下拉里没有预置「${srcKey}」（下拉只列预置服务商）：先在模型设置里把它的预设加进来再跑`);
       });
       const keyInput = dialog.locator('input[type="password"]').first();
       await keyInput.fill(srcConf.apiKey);
@@ -271,6 +306,15 @@ export const modelDefaultsCases = [
       if (after.provider !== srcKey) {
         throw new Error(`应用完的默认指向了「${after.provider}」，不是补填选的「${srcKey}」`);
       }
+      // 观测：应用给所选渠道写了什么（补填贴的是同一家现成密钥、预设自带地址）——
+      // 字段应与运行前一致，模型清单按产品语义合并（只增不减）。
+      const storeAfter = await ctx.app.invoke("get_models_config", { agentId });
+      const confAfter = storeAfter?.providers?.[srcKey];
+      const fieldsSame = ["name", "baseUrl", "api"].every(
+        (f) => confAfter?.[f] === srcConf?.[f],
+      );
+      const modelsBefore = (srcConf?.models ?? []).length;
+      const modelsAfter = (confAfter?.models ?? []).length;
 
       await settleWorkspace(ctx);
       await ctx.app.newConversation();
@@ -282,6 +326,10 @@ export const modelDefaultsCases = [
         运行前默认: active ? `${active.provider}/${active.model}` : "（空）",
         应用后默认: `${after.provider}/${after.model}`,
         直接能发: "新对话按新默认起了回合",
+        渠道字段: fieldsSame
+          ? "name/地址/协议与运行前一致（密钥位重填的是同一家现成密钥）"
+          : "有变化",
+        渠道模型数: `${modelsBefore} → ${modelsAfter}（预设清单合并进清单，只增不减）`,
       };
     },
   },
