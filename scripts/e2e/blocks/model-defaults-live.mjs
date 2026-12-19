@@ -10,16 +10,29 @@
  *         （不发送，只要真机界面）。
  * - MD-3  配置模版应用完，所选模型即默认，直接能发消息（要模型）。
  *
- * 纪律同 common-v0100：只走用户能走的路，CDP 只调读命令做观测；动过的默认与渠道由
- * restore 钩子写回并读回核对——**MD-1 / MD-3 开头把整份 providers 记快照，restore
- * 把整份渠道清单写回运行前原样并读回整份深比**（models.json 是用户真实数据：探测
- * 转正会给渠道并新模型、模版补填会按预设重配清单与字段、应用会新建渠道——单条
- * 还原兜不住全部，调blk4 那次误删用户渠道的事故靠这道总闸当场报出来）。MD-1 用
- * 「自定义渠道副本」造「从零」：地址与密钥读自当前激活渠道（同一家端点，探测真的
- * 会过），副本按集合差认（点添加之前没有、之后新出现的那个才是）。
+ * 纪律同 common-v0100：只走用户能走的路，CDP 只调读命令做观测；**开头钉一个一次性
+ * e2e 项目**（调blk5 教训：场景包继承实例当前停着的项目，把三条用例跑进了真实项目
+ * 里），最后一条用例的 restore 整包收尾；动过的默认与渠道由 restore 钩子写回并读回
+ * 核对——**MD-1 / MD-3 开头把整份 providers 记快照，restore 把整份渠道清单写回运行
+ * 前原样并读回整份深比**（models.json 是用户真实数据：探测转正会给渠道并新模型、
+ * 模版补填会按预设重配清单与字段、应用会新建渠道——单条还原兜不住全部，调blk4
+ * 那次误删用户渠道的事故靠这道总闸当场报出来）。MD-1 用「自定义渠道副本」造「从零」
+ * ：地址、密钥、**协议**都照原渠道配（协议配通了「应用完能发」才算真发通——回复不
+ * 能是那句报错），发送用清单里 flash 一类（真实模型一律 flash），副本按集合差认
+ *（点添加之前没有、之后新出现的那个才是）。MD-2 开完会话先等模型清单读稳（后端连
+ * 读两次一样）再点菜单——不等的话点击可能落在被替换的旧节点上（调blk5 那次红）。
  */
 import { expect } from "../lib-pw.mjs";
-import { listSessions, manageMenu, openManage, settleWorkspace } from "./common-v0100.mjs";
+import {
+  createDisposableProject,
+  enterProjectViaCard,
+  listSessions,
+  manageMenu,
+  openManage,
+  registerDisposableProject,
+  removeDisposableProject,
+  settleWorkspace,
+} from "./common-v0100.mjs";
 
 /** 一句话里带的唯一串（多条用例都发「只回复两个字：收到。」，靠它分清是哪一条）。 */
 const nonce = () => String(Date.now()).slice(-6);
@@ -113,13 +126,61 @@ async function openModelsTab(ctx) {
   });
 }
 
+/** 开头钉一个一次性 e2e 项目：场景包**不继承**实例当前停着的项目（调blk5 因此
+ * 把三条用例跑进了真实项目里、在人家项目里建了会话）。登记走真实命令（一条很短
+ * 的消息，默认档 flash）。记进 ctx.state.e2eProj，最后一条用例的 restore 收尾。
+ * 同轮前序用例已钉过的话只确认当前项目就是它——不在就抛错，绝不落回真实项目。 */
+async function ensureE2eProject(ctx) {
+  if (ctx.state.e2eProj) {
+    const cur = await ctx.app.currentProjectName();
+    if (cur !== ctx.state.e2eProj.name) {
+      throw new Error(`当前项目是「${cur}」，不是本轮钉的一次性项目「${ctx.state.e2eProj.name}」`);
+    }
+    return ctx.state.e2eProj;
+  }
+  const before = await ctx.app.currentProjectName();
+  const proj = createDisposableProject("e2e-md");
+  await registerDisposableProject(ctx, proj, { what: "本场景包" });
+  await enterProjectViaCard(ctx, proj.name, { dir: proj.dir });
+  // 记状态放在钉完之后：登记那步如实跳过（如 CLI 不在）时不留半途状态，
+  // 后续用例各自如实跳过，而不是拿着没钉成的项目名校验失败。
+  ctx.state.e2eProj = proj;
+  ctx.state.projectBefore = before;
+  return proj;
+}
+
+/** 收尾：一次性项目整包移除（它里面的会话都是测试建的——登记那条加用例建的，
+ * 逐条经界面删掉后项目自己从清单消失、临时目录删掉），然后切回运行前停着的项目。 */
+async function cleanupE2eProject(ctx) {
+  const proj = ctx.state.e2eProj;
+  if (!proj) return null;
+  delete ctx.state.e2eProj;
+  const notes = [];
+  try {
+    notes.push(await removeDisposableProject(ctx, proj));
+  } catch (e) {
+    notes.push(`一次性项目没移除干净（${String(e?.message || e).split("\n")[0]}）：目录 ${proj.dir} 留着`);
+  }
+  const original = ctx.state.projectBefore;
+  delete ctx.state.projectBefore;
+  if (original && !/^e2e-/.test(original)) {
+    try {
+      await ctx.app.switchProject(original, { expectName: original });
+      notes.push(`切回运行前的当前项目「${original}」`);
+    } catch (e) {
+      notes.push(`没切回「${original}」（${String(e?.message || e).split("\n")[0]}）`);
+    }
+  }
+  return notes.join("；");
+}
+
 export const modelDefaultsCases = [
   {
     id: "MD-1",
     name: "从零到第一次对话 = 4 击 + 1 密钥：应用一条龙（保存 → 探测转正 → 无默认时记最新），中间没有「启用 / 激活」可点",
     feature: "模型设置 × 应用一条龙",
     steps:
-      "读当前激活渠道的地址与密钥（造「从零」用，原渠道字段不动）→ 记下当时的 custom-* 键集合与整份 providers 快照 → 管理页模型设置 → 点「添加自定义渠道」→ 贴地址与密钥 → 点页头「应用」→ 等探测转正 → 读后端：新出现的那个 custom 渠道有探测转正的模型清单、默认记到副本里最新的一个 → 回会话页发一句话 → 收尾默认写回原值、整份渠道清单写回运行前原样并读回整份深比",
+      "开头钉一次性 e2e 项目 → 读当前激活渠道的地址、密钥、协议（造「从零」用，原渠道字段不动）→ 记下当时的 custom-* 键集合与整份 providers 快照 → 管理页模型设置 → 点「添加自定义渠道」→ 贴地址与密钥、协议照原渠道配 → 点页头「应用」→ 等探测转正 → 读后端：新出现的那个 custom 渠道有探测转正的模型清单 → 回会话页新对话发一句话（默认选清单里 flash 一类）→ 等回合收场、回复不是报错句（发通才算）→ 收尾默认写回原值、整份渠道清单写回运行前原样并读回整份深比",
     expect:
       "点完「应用」不用再点任何一下：后端读回副本渠道的 models 非空（探测转正）、get_active 指向副本里版本最新的一个模型；页面上没有「启用此渠道」「设为激活」按钮；回会话页那一句话按新默认起回合",
     needs: "model",
@@ -149,12 +210,14 @@ export const modelDefaultsCases = [
     run: async (ctx) => {
       const { page } = ctx;
       await snapshotToolMode(ctx);
+      await ensureE2eProject(ctx);
       const agentId = await ctx.app.chatAgentId();
       const active = await ctx.app.invoke("get_active", { agentId });
       if (!active) ctx.skip("当前没有默认模型：没有可借地址与密钥的渠道，造不出「从零」副本");
       const store = await ctx.app.invoke("get_models_config", { agentId });
       const src = store?.providers?.[active.provider];
       if (!src?.baseUrl || !src?.apiKey) ctx.skip(`渠道 ${active.provider} 没配地址或密钥，造不出副本`);
+      const srcApi = src.api ?? "anthropic-messages";
       // 认副本靠集合差（调blk4 事故教训：按「custom-* 取最后一个」认，生成键
       // 数字开头排在用户既有渠道前面就认错行、restore 误删用户渠道）。点添加
       // 之前记下 custom-* 集合，之后**新出现的那个**才是本轮建的；整份 providers
@@ -176,6 +239,9 @@ export const modelDefaultsCases = [
       // 1 次密钥输入 + 地址。
       await page.getByLabel(/^(API 地址|API Base URL)$/).fill(src.baseUrl);
       await keyInput.fill(src.apiKey);
+      // 协议照原渠道配：骨架默认 openai-completions，对原渠道的端点发送不通
+      //（调blk5 的那一发就是这么报错的——回合照常收场但回复是「本轮对话失败」）。
+      await page.getByLabel(/^(API 协议|API [Pp]rotocol)$/).selectOption({ value: srcApi });
       // 1 击：页头「应用」。
       const apply = page.getByRole("button", { name: /^(应用|Apply)$/ }).first();
       await expect(apply).toBeEnabled({ timeout: 15000 });
@@ -203,25 +269,29 @@ export const modelDefaultsCases = [
         )
         .toBeGreaterThan(0, "探测到的模型要直接进副本渠道的清单（转正，不用点一下）");
 
-      // 回会话页 1 击：直接发一句话。发之前像用户那样在输入框里选副本里最新的一个
-      //（这一步顺带验「输入框里选的即默认」；副本是自定义渠道，不在预置可见性里，
-      // 选完它就是默认、菜单里恒可见）。
+      // 回会话页 1 击：直接发一句话。发送用的默认选清单里 flash 一类
+      //（真实模型一律 flash），没有 flash 才退到版本最新的——顺带验「输入框里
+      // 选的即默认」：副本是自定义渠道，不在预置可见性里，选完它就是默认。
       await settleWorkspace(ctx);
       await ctx.app.newConversation();
       const after = await ctx.app.invoke("get_models_config", { agentId });
       const copy = after.providers[ctx.state.md1.copyKey];
-      const newest = (copy.models ?? [])
-        .map((m) => m.id)
-        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
-      await ctx.app.invoke("set_active", { agentId, active: { provider: ctx.state.md1.copyKey, model: newest } });
+      const ids = (copy.models ?? []).map((m) => m.id);
+      const flashFirst = ids.find((id) => /flash/i.test(id)) ??
+        ids.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
+      await ctx.app.invoke("set_active", { agentId, active: { provider: ctx.state.md1.copyKey, model: flashFirst } });
       await ctx.app.send(`只回复两个字：收到。${nonce()}`);
       if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
       await ctx.app.waitTurn({ budgetMs: 180000 });
+      // 「应用完能发」要真的发通：回合收了场还不够，回复不能是那句报错
+      //（调blk5 的那一发协议不通，回合照常收场、用例假绿——教训钉在这）。
+      await expect(page.getByText(/本轮对话失败/)).toHaveCount(0);
       await ctx.shot("MD1-从零四击后直接能发");
       return {
         副本渠道: ctx.state.md1.copyKey,
         转正进清单的模型数: (copy.models ?? []).length,
-        发消息用的默认: `${ctx.state.md1.copyKey}/${newest}`,
+        发消息用的默认: `${ctx.state.md1.copyKey}/${flashFirst}`,
+        回复: "不是报错句（发通为准）",
         旧按钮: "页面上没有「启用此渠道」「设为激活」",
       };
     },
@@ -231,7 +301,7 @@ export const modelDefaultsCases = [
     name: "已有会话里在输入框选模型：这个会话用它，全局默认同时换掉，新会话直接默认它",
     feature: "会话页模型选择 × 输入框里选的即默认",
     steps:
-      "开一条已有会话 → 记下它的会话锁与全局默认 → 输入框模型菜单里换成另一项 → 读后端：会话锁 = 新选的、全局默认也 = 新选的 → 新对话：输入框显示的就是新选的 → 收尾会话锁与全局默认各写回原值",
+      "开一条已有会话 → 记下它的会话锁与全局默认 → 等模型清单读稳（后端连读两次一样）→ 输入框模型菜单里换成另一项 → 读后端：会话锁 = 新选的、全局默认也 = 新选的 → 新对话：输入框显示的就是新选的 → 收尾会话锁与全局默认各写回原值",
     expect:
       "切换后 session_model_get(这条会话) = 新选的；get_active = 新选的；新对话页模型菜单显示新选的；正在聊的其它会话不受影响（各自会话锁照旧）",
     needs: "none",
@@ -267,6 +337,7 @@ export const modelDefaultsCases = [
     // 判别线：选完 get_active 没变（只写了会话锁）/ 新对话页显示的还是旧的 —— 会红。
     run: async (ctx) => {
       await snapshotToolMode(ctx);
+      await ensureE2eProject(ctx);
       const agentId = await ctx.app.chatAgentId();
       const options = await ctx.app.invoke("get_model_picker_options", { agentId });
       if (!options || options.length < 2) ctx.skip(`可换的模型只有 ${options?.length ?? 0} 个，验不了「换一个」`);
@@ -290,6 +361,17 @@ export const modelDefaultsCases = [
       const sessionId = target.id;
       const sessionModel = await ctx.app.invoke("session_model_get", { sessionId });
       ctx.state.md2 = { agentId, active, sessionId, sessionModel };
+
+      // 等读稳再点：刚开完会话那一拍，模型格还挂着上一会话的旧单（选项非空、
+      // 按钮已画成菜单，但清单还在按新会话重读）——点击可能落在被替换的旧节点
+      // 上（调blk5 那次红）。后端连读两次一样才算稳，稳了才开菜单。
+      let prevOptions = null;
+      for (let i = 0; i < 40; i++) {
+        const cur = JSON.stringify(await ctx.app.invoke("get_model_picker_options", { agentId }));
+        if (cur !== null && cur === prevOptions) break;
+        prevOptions = cur;
+        await ctx.app.sleep(300);
+      }
 
       const menu = modelMenuButton(ctx.page);
       await expect(menu).toBeVisible({ timeout: 15000 });
@@ -331,15 +413,20 @@ export const modelDefaultsCases = [
     name: "配置模版应用完，所选模型即默认，直接能发消息",
     feature: "配置模版 × 应用即默认",
     steps:
-      "记运行前的默认与整份 providers 快照 → 管理页「配置模版」→ 应用「日常开发」→ 补填弹窗选一家已配密钥的服务商预设（密钥从盘上读同一家现成的）、模型勾选不动（默认全勾）→ 点「应用」→ 读后端：默认指向所选服务商的模型 → 回会话页新对话直接发一句话 → 等回合收场 → 收尾默认写回原值、整份渠道清单写回运行前原样并读回整份深比",
+      "确认停在一次性 e2e 项目 → 记运行前的默认与整份 providers 快照 → 管理页「配置模版」→ 应用「日常开发」→ 补填弹窗选一家已配密钥的服务商预设（密钥从盘上读同一家现成的）、模型勾选不动（默认全勾）→ 点「应用」→ 读后端：默认指向所选服务商的模型 → 回会话页新对话直接发一句话 → 等回合收场 → 收尾默认写回原值、整份渠道清单写回运行前原样并读回整份深比、一次性项目整包收尾",
     expect:
       "模版应用后 get_active 不再需要人去激活：指向所选服务商的模型（勾多个时是版本最新的一个）；新对话那一句话按新默认起回合",
     needs: "model",
     timeoutMs: 600000,
     restore: async (ctx) => {
       const toolMode = await restoreToolMode(ctx);
+      // 本场景包最后一条用例：一次性项目在这里整包收尾（删它自己的会话、删临时
+      // 目录、切回运行前停着的项目）——成败、跳过、中断都会走到这。
+      const projectOut = await cleanupE2eProject(ctx);
       const saved = ctx.state.md3;
-      if (!saved) return { 还原: `不需要（本轮没应用过模版）${toolMode ? `；${toolMode}` : ""}` };
+      if (!saved) {
+        return { 还原: `不需要（本轮没应用过模版）${toolMode ? `；${toolMode}` : ""}${projectOut ? `；${projectOut}` : ""}` };
+      }
       ctx.state.md3 = null;
       await ctx.app.invoke("set_active", { agentId: saved.agentId, active: saved.active });
       // 整份渠道清单写回运行前原样并读回深比：补填会按预设重配所选渠道
@@ -354,13 +441,14 @@ export const modelDefaultsCases = [
         throw new Error(`还原核对不过：默认读回是 ${activeBack ? `${activeBack.provider}/${activeBack.model}` : "（空）"}，运行前是 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（空）"}`);
       }
       return {
-        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}，读回一致；${providersRestored}${toolMode ? `；${toolMode}` : ""}`,
+        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}，读回一致；${providersRestored}${toolMode ? `；${toolMode}` : ""}${projectOut ? `；${projectOut}` : ""}`,
       };
     },
     // 判别线：应用完 get_active 还是运行前的值 / 指向的不是所选服务商的模型 / 新对话那句话起不了回合 —— 会红。
     run: async (ctx) => {
-      const agentId = await ctx.app.chatAgentId();
       await snapshotToolMode(ctx);
+      await ensureE2eProject(ctx);
+      const agentId = await ctx.app.chatAgentId();
       const active = await ctx.app.invoke("get_active", { agentId });
       const store = await ctx.app.invoke("get_models_config", { agentId });
       // 补填要用现成密钥：挑一家已配密钥的渠道。补填下拉列的是预置服务商，
