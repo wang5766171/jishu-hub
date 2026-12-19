@@ -1242,6 +1242,8 @@ mod tests {
             plan_confirmed: true,
             plan_revision: 0,
             last_plan_issue: None,
+            worktree_mode: false,
+            integration_branch: None,
             created_at: 0,
             updated_at: 0,
             finished_at: None,
