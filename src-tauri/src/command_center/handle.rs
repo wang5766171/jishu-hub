@@ -416,12 +416,10 @@ pub(crate) fn handle_prompt(
         ],
         &[],
     );
-    let rule_interrupt =
-        internal_prompts::prompt_body(internal_prompts::PROMPT_TASK_RULE_INTERRUPT.id)
-            .unwrap_or_default();
-    let rule_escalate =
-        internal_prompts::prompt_body(internal_prompts::PROMPT_TASK_RULE_ESCALATE.id)
-            .unwrap_or_default();
+    // 另外两条没有占位符，也走同一个取法（编译期常量直接渲染，评审遗留第 14 条）——
+    // 以前按登记 id 运行时查表、读不到时悄悄变空：考卷少一段没有人报错。
+    let rule_interrupt = render(&internal_prompts::PROMPT_TASK_RULE_INTERRUPT, &[], &[]);
+    let rule_escalate = render(&internal_prompts::PROMPT_TASK_RULE_ESCALATE, &[], &[]);
     // 结尾的纠正括注：有就多一个空行 + 「（……）」，没有就什么都不添。
     let corrective_tail = corrective
         .map(|note| format!("\n（{note}）"))
@@ -1215,6 +1213,75 @@ mod tests {
         // 失败 / 被打断：那时处置的是上游那一步本身（提示词里带上下游），不另请一次。
         assert!(HandleTrigger::deps_blocked("装依赖", "失败了").is_none());
         assert!(HandleTrigger::deps_blocked("装依赖", "被打断了").is_none());
+    }
+
+    /// 评审遗留第 14 条：处置考卷里的三条判定规则和其它话术同一个取法（编译期常量直接
+    /// 渲染），不再按登记 id 运行时查表——查表那一路读不到时悄悄变空，考卷少一段没人
+    /// 报错。这里把三条规则各自的标志性句子钉进考卷：哪一条的取法断了（没登记、读不到），
+    /// 这条用例红。
+    #[test]
+    fn the_handle_exam_carries_all_three_decision_rules() {
+        let task = Task {
+            id: "t".into(),
+            title: "T".into(),
+            goal: "把事做完".into(),
+            acceptance: None,
+            project_scope: vec![],
+            tier: Tier::FullAuto,
+            status: TaskStatus::Active,
+            dispatcher_agent_id: "d".into(),
+            dispatcher_provider: None,
+            dispatcher_model: None,
+            dispatcher_session_id: None,
+            executor_agent_id: None,
+            executor_provider: None,
+            executor_model: None,
+            executor_mode: ExecutorMode::Unified,
+            plan_summary: None,
+            auto_run: true,
+            plan_confirmed: true,
+            plan_revision: 0,
+            last_plan_issue: None,
+            created_at: 0,
+            updated_at: 0,
+            finished_at: None,
+        };
+        let step = Step::new(
+            "s".into(),
+            "t",
+            1,
+            "建配置".into(),
+            "建 config.txt".into(),
+            "D:/p".into(),
+            vec![],
+            None,
+            0,
+        );
+        let stuck = handle_prompt(
+            &task,
+            &step,
+            &HandleTrigger::Stuck { idle_secs: 700 },
+            &[],
+            600,
+            &[],
+            None,
+            false,
+            0,
+            &[],
+            "",
+        );
+        assert!(
+            stuck.contains("选 interrupt，写清楚让它怎么继续"),
+            "「打断」那一条在考卷里"
+        );
+        assert!(
+            stuck.contains("选 escalate，把理由写清楚"),
+            "「交给人」那一条在考卷里"
+        );
+        assert!(
+            stuck.contains("选 instruct，把话说具体"),
+            "「补一句话」那一条在考卷里"
+        );
     }
 
     #[test]
