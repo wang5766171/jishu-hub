@@ -3301,8 +3301,9 @@ fn the_pending_talk_block_carries_the_plan_materials() {
         &no_others,
         &Default::default(),
     );
+    // 「除默认的之外没有别的」那一形只有这里渲染：整句钉死（改一个字这里会红）。
     assert!(
-        block.contains("除默认的之外，目前没有别的可用执行智能体"),
+        block.contains("agent 字段：除默认的之外，目前没有别的可用执行智能体，一律留空。"),
         "{block}"
     );
     assert!(!block.contains("原样写这些 id 之一"), "{block}");
@@ -4706,7 +4707,9 @@ async fn a_tool_action_from_a_session_that_is_not_the_lead_is_refused_with_a_rea
 // 对照是搬之前——话术还内联在代码里的时候——渲染出来的整块：两种措辞 × 三种任务状态，共六份。
 // 以后改了措辞：改话术文件 + 版本号 +1 + 台账追加一行，再把这里的对照换成新的整块。
 
-/// 说明块的几种任务状态：还没有方案（没有验收标准）、执行中（三步各一种状态、带验收标准）、已完成。
+/// 说明块的几种任务状态：还没有方案（没有验收标准）、执行中（三步各一种状态、带验收标准）、已完成；
+/// 另有一份**分步指定**的待出方案任务（带可选执行智能体）——【执行者方式】的 per_step 片段和
+/// 【出方案的要求】里 agent 字段那一行，只有它渲染出来，逐字节对照也靠它。
 fn talk_block_cases() -> Vec<(
     &'static str,
     Task,
@@ -4732,6 +4735,16 @@ fn talk_block_cases() -> Vec<(
         projects_locked: false,
         known_agents: Vec::new(),
     };
+    // 分步指定的同款材料：默认执行者之外还有两个可选（【出方案的要求】里 agent 字段走「列出 id」那一形）。
+    let mut per_step_materials = materials.clone();
+    per_step_materials.known_agents = vec![
+        EXECUTOR.to_string(),
+        "codex".to_string(),
+        "opencode".to_string(),
+    ];
+    let mut per_step = sample_task("t-per-step", TaskStatus::Pending);
+    per_step.executor_mode = ExecutorMode::PerStep;
+    per_step.acceptance = None;
     let mut active = sample_task("t-active", TaskStatus::Active);
     active.acceptance = Some("登录接口有测试".into());
     let steps = vec![
@@ -4741,6 +4754,7 @@ fn talk_block_cases() -> Vec<(
     ];
     vec![
         ("pending", pending, Vec::new(), materials),
+        ("pending-perstep", per_step, Vec::new(), per_step_materials),
         ("active", active, steps.clone(), PlanMaterials::default()),
         (
             "done",
@@ -4754,7 +4768,7 @@ fn talk_block_cases() -> Vec<(
 #[test]
 fn the_task_talk_block_reads_exactly_as_it_did_before_the_wording_moved_into_files() {
     use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
-    let exported: [(&str, &str, LeadHandoff); 6] = [
+    let exported: [(&str, &str, LeadHandoff); 8] = [
         (
             "pending",
             include_str!("fixtures/task-talk/pending-text.txt"),
@@ -4763,6 +4777,18 @@ fn the_task_talk_block_reads_exactly_as_it_did_before_the_wording_moved_into_fil
         (
             "pending",
             include_str!("fixtures/task-talk/pending-tool.txt"),
+            LeadHandoff::Tool,
+        ),
+        // 分步指定的任务补的对照：【执行者方式】的 per_step 措辞和【出方案的要求】里
+        // 「原样写这些 id 之一」那一行只有它渲染出来——改这两处的话术，这里必须跟着重出。
+        (
+            "pending-perstep",
+            include_str!("fixtures/task-talk/pending-perstep-text.txt"),
+            LeadHandoff::Text,
+        ),
+        (
+            "pending-perstep",
+            include_str!("fixtures/task-talk/pending-perstep-tool.txt"),
             LeadHandoff::Tool,
         ),
         (

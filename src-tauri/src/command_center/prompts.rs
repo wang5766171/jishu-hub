@@ -672,12 +672,18 @@ fn request_seg(view: &RequestView<'_>) -> String {
     }
 }
 
-/// 三档审批共用的「正在执行的步骤」块（数据行，截断在这里做）。
+/// 三档审批共用的「正在执行的步骤」块（块头在话术 `task-step`；两行数据在这里拼，截断也在这里做）。
 fn step_seg(step_title: &str, step_instruction: &str) -> String {
-    format!(
-        "【正在执行的步骤】\n{}\n{}\n",
-        step_title,
-        truncate_chars(step_instruction.trim(), INSTRUCTION_CHARS)
+    render(
+        &internal_prompts::PROMPT_TASK_STEP,
+        &[],
+        &[
+            ("title", step_title),
+            (
+                "instruction",
+                &truncate_chars(step_instruction.trim(), INSTRUCTION_CHARS),
+            ),
+        ],
     )
 }
 

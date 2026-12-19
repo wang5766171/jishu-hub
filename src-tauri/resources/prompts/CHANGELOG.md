@@ -203,6 +203,21 @@
   不写禁令），【规则】里对应那条同步改指 continue；同一句也写进随包扩展 jishu-lead-action.ts
   的工具描述（两处字面一致有对照用例钉着）。task-talk 六份说明块对照样本手工同步。
 
+- 2026-12-19 v0.10.2 需求5（评审遗留·内部卫生）：成句的两处迁进模板——task-prior v1 新增
+  （给执行者的【前情】首句，`batch_prompts::prior_context` 用）、task-step v1 新增（三档审批
+  考卷共用的【正在执行的步骤】块头，标题与指令两行数据仍在代码里截断拼装）。渲染结果与迁前
+  逐字节相同，task-prompts 的对照样本原样通过。同批记「数据行不迁」的口径：话术目录只收成句的
+  固定文字；随档案变化的单行数据（「没有 XX」的兜底句、批次抬头、每步一行的摘要等）留在代码里
+  拼，不入台账——它们不是话术，改它们不是改措辞。
+- 2026-12-19 v0.10.2 需求5（评审遗留·内部卫生）：并档的版本号口径——几份话术并成一份、换了新
+  id 时，新 id 的版本号**从并入内容的历史最高版本起步**，不从 v1 重新数（查版本锚点日志时能看出
+  它带着以前的措辞变更）。照这一口径补账：task-completion 抬到 v2（并入的 task-completion-tool
+  历史最高 v2）、task-reminder 抬到 v2（并入的 task-reminder-tool 历史最高 v2）。正文未动。
+- 2026-12-19 v0.10.2 需求5（评审遗留·内部卫生）：task-talk 说明块补「分步指定」的整块对照两份
+  （pending-perstep-text / -tool：分步指定 + 可选执行智能体 codex、opencode）——【执行者方式】的
+  per_step 措辞和【出方案的要求】里「原样写这些 id 之一」那一行原先只有「包含某句」的断言，
+  现在整块逐字节钉住；「除默认的之外没有别的可用执行智能体」那一形没有对照样本，改为整句钉死。
+
 ## 各话术占位符
 
 | 话术 | 版本 | 占位符 | 填充方 |
@@ -239,6 +254,8 @@
 | task-choice-values | 1 | （无；正文不带换行收尾——拼在整卷的行里） | command_center::prompts::approval_prompt（裁决 / 转述两份考卷共用的四个选项值） |
 | task-relay | 1 | `{{json_only}}`、`{{step}}`、`{{request}}`、`{{user_answer}}` | 同上（分派者·转达给执行者） |
 | task-executor | 3 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{tier_handoff}}`、`{{completion}}`、`{{worktree_path}}`/`{{worktree_branch}}`/`{{integration_branch}}`（v0.10.2 需求16 的工作地点前缀）；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_review}}`、`{{#in_worktree}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板） |
+| task-prior | 1 | （无；正文以换行收尾，后面的批次 / 步骤数据行由代码按档案拼） | command_center::batch_prompts::prior_context（给执行者的【前情】首句） |
+| task-step | 1 | `{{title}}`、`{{instruction}}`（两行数据，截断在代码里做） | command_center::prompts::step_seg（三档审批考卷共用的「正在执行的步骤」块） |
 | task-rework | 1 | `{{title}}`、`{{note}}`、`{{rework_instruction}}`、`{{reminder}}`；裁剪片段 `{{#has_note}}` | command_center::prompts::executor_turn_prompt（执行者·返工） |
 | task-follow-up | 1 | `{{title}}`、`{{message}}`、`{{reminder}}` | 同上（执行者·推进） |
 | task-resume | 1 | `{{title}}`、`{{idle_secs}}`、`{{instruction}}`、`{{reminder}}` | 同上（执行者·打断续跑） |
@@ -248,8 +265,8 @@
 | task-agents | 1 | `{{default_executor}}`、`{{others}}`；裁剪片段 `{{#unified}}`/`{{#per_step}}`、`{{#has_others}}`/`{{#no_others}}` | command_center::prompts::agents_seg（【执行智能体】块） |
 | task-split-rules | 2 | 裁剪片段 `{{#worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务多一条划树的规则） | command_center::prompts::split_rules_seg（【拆分要求】，考卷与材料共用） |
 | task-plan-format | 2 | 裁剪片段 `{{#worktree}}`/`{{#plain}}`（开了 Worktree 模式的任务，样例行多一个 `worktree` 字段） | command_center::prompts::plan_format_seg（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用） |
-| task-completion | 1 | `{{tool}}`；裁剪片段 `{{#tool}}`（调 jishu_step_result 工具上报，含报不成回明文的兜底）/ `{{#text}}`（回复最后一行写 STEP_RESULT 行） | command_center::prompts::completion_seg（执行者收尾约定，按收尾方式二选一） |
-| task-reminder | 1 | （无；渲染后不带换行收尾——拼在短轮模板最后一行里）；裁剪片段 `{{#tool}}` / `{{#text}}` | command_center::prompts::reminder_seg（一轮结尾提醒，同上二选一） |
+| task-completion | 2 | `{{tool}}`；裁剪片段 `{{#tool}}`（调 jishu_step_result 工具上报，含报不成回明文的兜底）/ `{{#text}}`（回复最后一行写 STEP_RESULT 行）。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::completion_seg（执行者收尾约定，按收尾方式二选一） |
+| task-reminder | 2 | （无；渲染后不带换行收尾——拼在短轮模板最后一行里）；裁剪片段 `{{#tool}}` / `{{#text}}`。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::reminder_seg（一轮结尾提醒，同上二选一） |
 | task-request | 2 | `{{approval_lines}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |
 | task-plan-brief | 2 | `{{projects}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段 `{{#agent_unified}}`/`{{#agent_no_others}}`/`{{#agent_others}}` | command_center::talk::plan_brief_block（对话里【出方案的要求】整段，填进 task-talk-start 的 `{{plan_brief}}`） |
 | task-notes | 2 | `{{reason}}`（只有换人重做用）；裁剪片段 `{{#retry}}`、`{{#restart_session}}`、`{{#restart_fresh}}`、`{{#resume}}`、`{{#redo}}`、`{{#redo_no_reason}}`、`{{#dirty_tree}}`（v0.10.2 需求16，与六种情形叠着用） | command_center::prompts::note_seg / note_seg_with / dirty_tree_seg（执行者步骤指令的附注） |
