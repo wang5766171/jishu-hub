@@ -53,18 +53,20 @@ const VITE_ENTRY = String.raw`\vite\bin\vite.js`;
 const TAURI_ENTRY = String.raw`\@tauri-apps\cli\tauri.js`;
 /** 根的后代里认得、会跟着停的几种。名单以外的后代一律不碰（见文件头）。 */
 const KNOWN_CHILDREN = new Set(["jishu-hub.exe", "jishu-engine.exe", "jishu-cli.exe", "cargo.exe", "esbuild.exe", "msedgewebview2.exe"]);
-const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "hub-home", "timeout", "list", "stop", "start", "help", "h"]);
+const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "hub-home", "dev-port", "timeout", "list", "stop", "start", "help", "h"]);
 
-const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--hub-home <目录>] [--timeout <毫秒>]
+const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--hub-home <目录>] [--dev-port <前端端口>] [--timeout <毫秒>]
        node scripts/e2e/restart-dev.mjs --list | --stop | --start
        node scripts/e2e/restart-dev.mjs --help
 停掉这个仓库的开发实例（只停它：安装版、别的仓库的实例都不碰），再起一个带调试口的，等它进到主界面。
+实例按「仓库 + 前端端口」认：同仓库起第二个实例时给它一个没被占用的 --dev-port，不会被拦。
 --target-dir   开发构建的产物目录（默认 <仓库>/src-tauri/target，设了 CARGO_TARGET_DIR 就用它）
---port         调试口（默认和运行器同一个：环境变量 JISHU_CDP_URL 里的端口，没设就是 9222）
---profile      网页进程的用户数据目录（默认 scripts/e2e/results/webview-profile；--no-profile 不设——安装版开着时调试口可能起不来）
+--port         调试口（默认和运行器同一个：环境变量 JISHU_CDP_URL 里的端口，没设就是 9222；多实例时每个实例要自己的调试口）
+--dev-port     前端端口（默认 1420；环境变量 JISHU_DEV_PORT 也可给；非默认端口时应用的 devUrl 由临时合并的 Tauri 配置跟上，网页进程的用户数据目录也换成每口一份，除非 --profile 显式指定）
+--profile      网页进程的用户数据目录（默认 scripts/e2e/results/webview-profile，非默认前端端口时 webview-profile-<前端端口>；--no-profile 不设——安装版开着时调试口可能起不来）
 --hub-home     这个实例的机枢数据目录（环境变量 JISHU_HUB_HOME；不给就用应用的缺省——开发构建自需求17 起是 ~/.jishu-hub-dev）
 --timeout      等主界面最多等多久（默认 600000 毫秒）
-退出码：0 完成；1 没停干净 / 没等到主界面；2 参数不对；3 只起（--start）时开发实例已经在跑；4 不是 Windows。`;
+退出码：0 完成；1 没停干净 / 没等到主界面；2 参数不对；3 只起（--start）时这个前端端口已被占用；4 不是 Windows。`;
 
 function parseArgs(argv) {
   const out = {};
@@ -117,15 +119,19 @@ async function runPsRetry(command, tries = 3) {
 /**
  * 属于「这个仓库的开发实例」的进程：三个根（开发构建出来的 jishu-hub.exe、vite、tauri 命令行）+ 它们的后代。
  * 后代按父子关系一层层收：进程号的父进程必须比自己早启动（防止进程号被别的程序复用后误认成后代）。
+ * 给了 devPort 时只输出「监听那个前端口的实例家族」：监听口的那个 vite 沿原始父链向上的家族根
+ * （tauri 命令行——中间隔着的 cmd / npm 壳不在仓库进程名单里，向上找直到碰到）+ 家族根的全部后代；
+ * 同仓库另一个端口上的实例（另一棵家族树）不在内。不给 devPort 时输出全部（--list 用）。
  * 返回 [{ name, pid, ppid, exe, root }]。
  */
-async function listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry, tauriEntry }) {
+async function listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry, tauriEntry, devPort = 0 }) {
   const out = await runPsRetry(`
 $all = @(Get-CimInstance Win32_Process)
 $byId = @{}
 foreach ($p in $all) { $byId[[int]$p.ProcessId] = $p }
 $debugExe = '${psQuote(debugExe)}'
 $prefix = '${psQuote(nodeModulesPrefix)}'
+$devPort = ${Number(devPort) || 0}
 $mine = @{}
 $roots = @{}
 foreach ($p in $all) {
@@ -147,7 +153,40 @@ while ($grew) {
     if ($parent -and $mine.ContainsKey([int]$parent.ProcessId) -and $p.CreationDate -ge $parent.CreationDate) { $mine[$thisId] = $p; $grew = $true }
   }
 }
+$family = $null
+if ($devPort -gt 0) {
+  # 监听目标前端口的那个进程（应当是这棵树里的 vite）；不在仓库进程名单里就不切家族（输出空，当作没有实例在跑）
+  $holder = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if ($holder.Count -gt 0) {
+    $holderPid = [int]$holder[0].OwningProcess
+    if ($mine.ContainsKey($holderPid)) {
+      $family = @{}
+      $family[$holderPid] = $true
+      $cur = $holderPid
+      $depth = 0
+      while ($depth -lt 20) {
+        $depth++
+        $proc = $byId[$cur]
+        if (-not $proc) { break }
+        $ppid = [int]$proc.ParentProcessId
+        if ($ppid -le 0 -or -not $byId.ContainsKey($ppid) -or $ppid -eq $cur) { break }
+        if ($mine.ContainsKey($ppid)) { $family[$ppid] = $true }
+        $cur = $ppid
+      }
+      $grew = $true
+      while ($grew) {
+        $grew = $false
+        foreach ($p in $mine.Values) {
+          $thisId = [int]$p.ProcessId
+          if ($family.ContainsKey($thisId)) { continue }
+          if ($family.ContainsKey([int]$p.ParentProcessId)) { $family[$thisId] = $true; $grew = $true }
+        }
+      }
+    }
+  }
+}
 foreach ($p in $mine.Values) {
+  if ($family -ne $null -and -not $family.ContainsKey([int]$p.ProcessId)) { continue }
   $root = if ($roots.ContainsKey([int]$p.ProcessId)) { 'root' } else { 'child' }
   '{0}|{1}|{2}|{3}|{4}' -f $p.Name, $p.ProcessId, $p.ParentProcessId, $root, $p.ExecutablePath
 }
@@ -205,6 +244,24 @@ async function stillAlive(pids) {
   return pids.filter((p) => alive.has(p));
 }
 
+/** 这个前端端口上有没有人在监听（任何进程都算——同一端口起不了第二个 vite）。 */
+async function portOccupied(port) {
+  const out = await runPsRetry(`@(Get-NetTCPConnection -LocalPort ${Number(port)} -State Listen -ErrorAction SilentlyContinue).Count`);
+  return Number(String(out || "0").trim()) > 0;
+}
+
+/** 占着这个前端端口的是谁（报进程名 + 进程号；读不到时给空串）。 */
+async function portHolder(port) {
+  const out = await runPsRetry(`
+$c = @(Get-NetTCPConnection -LocalPort ${Number(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1)
+if ($c.Count -gt 0) {
+  $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$c[0].OwningProcess)" -ErrorAction SilentlyContinue
+  if ($proc) { '{0}（进程号 {1}）' -f $proc.Name, $proc.ProcessId } else { '进程号 ' + $c[0].OwningProcess }
+}
+`);
+  return String(out || "").trim();
+}
+
 /** 尽力停：轮到某个进程号时它可能已经跟着父进程退了（Stop-Process 会报找不到、退出码变 1），所以不看这一句的成败，回查进程表才算数。 */
 async function stopProcesses(procs) {
   if (!procs.length) return [];
@@ -226,8 +283,10 @@ const describe = (p) => `${p.name} | 进程号 ${p.pid} | ${p.root ? "根" : "�
  * 命令和目录都经环境变量传，不拼进 PowerShell 的命令文本（中文、单引号、空格都不用管）。
  * 返回启动器（那个 cmd）的进程号。
  */
-function launchDev({ repo, logPath, env }) {
-  const command = `cd /d "${repo}" && npm run tauri dev >> "${logPath}" 2>&1`;
+function launchDev({ repo, logPath, env, tauriConfigArgs = [] }) {
+  // 临时合并的 Tauri 配置经 npm 转给 tauri dev（需求17：非默认前端端口时 devUrl 要跟着走）；路径有空格时加引号。
+  const extra = tauriConfigArgs.length ? " " + tauriConfigArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ") : "";
+  const command = `cd /d "${repo}" && npm run tauri dev${extra} >> "${logPath}" 2>&1`;
   const out = execFileSync(
     "powershell.exe",
     [
@@ -303,13 +362,21 @@ async function main() {
   const targetDir = path.resolve(String(args["target-dir"] || process.env.CARGO_TARGET_DIR || path.join(repo, "src-tauri", "target")));
   const debugExe = path.join(targetDir, "debug", "jishu-hub.exe");
   const nodeModulesPrefix = path.join(repo, "node_modules") + path.sep;
-  const found = await listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry: VITE_ENTRY, tauriEntry: TAURI_ENTRY });
+  // 前端端口（需求17 第二件）：--dev-port 或环境变量 JISHU_DEV_PORT，缺省 1420（不带参数时行为和原来一样）。
+  const devPortRaw = args["dev-port"] !== undefined && args["dev-port"] !== true ? String(args["dev-port"]) : String(process.env.JISHU_DEV_PORT || "").trim();
+  const devPort = Number(devPortRaw || 1420);
+  if (!Number.isInteger(devPort) || devPort < 1 || devPort > 65535) {
+    console.error(`前端端口不合法：${devPortRaw}\n${USAGE}`);
+    return 2;
+  }
+  // 实例按「仓库 + 前端端口」认：重起 / 只停只停监听这个口的那一棵实例家族；--list 不切家族（全列）。
+  const found = await listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry: VITE_ENTRY, tauriEntry: TAURI_ENTRY, devPort: args.list ? 0 : devPort });
   const others = await otherHubApps(found.map((p) => p.pid));
   const decided = decide(found, others.length > 0);
   const stoppable = decided.filter((p) => p.stop);
 
   if (args.list) {
-    console.log(`仓库：${repo}\n开发构建：${debugExe}${fs.existsSync(debugExe) ? "" : "（还没有构建出来）"}`);
+    console.log(`仓库：${repo}\n开发构建：${debugExe}${fs.existsSync(debugExe) ? "" : "（还没有构建出来）"}${args.list ? "\n（--list 列出这个仓库的全部开发实例进程，不按前端端口切家族）" : ""}`);
     if (!decided.length) {
       console.log("这个仓库的开发实例没有在跑。");
     } else {
@@ -338,7 +405,11 @@ async function main() {
     }
     if (restLeft.length) console.log(`还有 ${restLeft.length} 个不动的进程在跑（进程号 ${restLeft.join("、")}）——不是开发实例自己的进程，留给它们自己结束。`);
   } else if (found.length) {
-    console.error(`这个仓库的开发实例已经在跑（${found.length} 个进程）——只起（--start）不起第二个；要重起就不带 --start。`);
+    console.error(`这个仓库在前端端口 ${devPort} 上的实例家族已在跑（${found.length} 个进程）——只起（--start）不起第二个；要重起就不带 --start。`);
+    return 3;
+  } else if (await portOccupied(devPort)) {
+    const holder = await portHolder(devPort);
+    console.error(`前端端口 ${devPort} 已被别的进程占用${holder ? `（${holder}）` : ""}——同一个端口起不了第二个；给这个实例换个没被占用的端口：--dev-port <端口>。`);
     return 3;
   }
   if (args.stop) return 0;
@@ -364,19 +435,32 @@ async function main() {
       : null;
   // 用户数据目录和启动日志放在被重起的那个仓库的 results/ 下（不入库；开发服务器不监听这个目录，网页进程怎么写都不会触发整页重载）
   const resultsDir = path.join(repo, "scripts", "e2e", "results");
-  const profile = args["no-profile"] ? "" : path.resolve(String(args.profile && args.profile !== true ? args.profile : path.join(resultsDir, "webview-profile")));
+  // 多实例时每个实例要自己的网页用户数据目录：同一个目录的第二个网页进程会并进第一个的浏览器进程，
+  // 调试口参数只在第一次建出来的时候生效，第二个实例的调试口就起不来了。非默认前端端口时按端口分目录，
+  // 除非显式给了 --profile。
+  const defaultProfileName = devPort === 1420 ? "webview-profile" : `webview-profile-${devPort}`;
+  const profile = args["no-profile"] ? "" : path.resolve(String(args.profile && args.profile !== true ? args.profile : path.join(resultsDir, defaultProfileName)));
   const timeoutMs = Number(args.timeout || 600000);
   const logPath = path.join(resultsDir, "dev-instance.log");
   fs.mkdirSync(resultsDir, { recursive: true });
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: webview.value };
   if (hubHome) env.JISHU_HUB_HOME = hubHome;
+  // 前端端口跟着走：vite 读环境变量；非默认端口时应用的 devUrl 用临时合并的 Tauri 配置跟上
+  //（tauri dev -c <文件> 会把它合并进 tauri.conf.json，不改仓库里的配置文件本身）。
+  let tauriConfigArgs = [];
+  if (devPort !== 1420) {
+    env.JISHU_DEV_PORT = String(devPort);
+    const overridePath = path.join(resultsDir, `tauri-dev-override-${devPort}.json`);
+    fs.writeFileSync(overridePath, JSON.stringify({ build: { devUrl: `http://localhost:${devPort}` } }, null, 2));
+    tauriConfigArgs = ["--", "--config", overridePath];
+  }
   if (profile) {
     env.WEBVIEW2_USER_DATA_FOLDER = profile;
     fs.mkdirSync(profile, { recursive: true });
   }
-  fs.appendFileSync(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}｜数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev）"}）=====\r\n`);
-  const launcherPid = launchDev({ repo, logPath, env });
-  console.log(`起开发实例：${repo}（启动器进程号 ${launcherPid}）\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}｜机枢数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev，不与安装版共用）"}\n  输出追加在 ${logPath}`);
+  fs.appendFileSync(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}｜前端端口 ${devPort}｜数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev）"}）=====\r\n`);
+  const launcherPid = launchDev({ repo, logPath, env, tauriConfigArgs });
+  console.log(`起开发实例：${repo}（启动器进程号 ${launcherPid}）\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜前端端口 ${devPort}${devPort !== 1420 ? "（应用的 devUrl 已随临时合并的 Tauri 配置指过去）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}｜机枢数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev，不与安装版共用）"}\n  输出追加在 ${logPath}`);
   if (!profile) console.log("  ⚠ 没设独立的用户数据目录：安装版正在运行时，这个实例会并进它的网页进程，调试口起不来。");
 
   const ready = await waitReady({ port: webview.port, timeoutMs });
