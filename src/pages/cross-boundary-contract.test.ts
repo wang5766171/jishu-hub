@@ -419,6 +419,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_answer_request",
       // v0.10.2 需求15 批次01：直接调整方案——在最后追加一步（不经过主智能体，点下去就完成）。
       "command_center_append_step",
+      // v0.10.2 需求16：档案是不是被另一个机枢实例占着（指挥台顶部的提示条每 5 秒读一次）。
+      "command_center_archive_held",
       // v0.10.0 公司实测反馈轮第 13 条：产物页签——各步骤会话里的工具调用。
       "command_center_artifacts",
       "command_center_attention_count",
