@@ -59,11 +59,13 @@ const TOOL_NAME_LIMIT: usize = 512;
 
 // ── 备忘 ────────────────────────────────────────────────────────────────
 
-/// 一个会话由哪个智能体、在哪个目录里跑（答复需要另起一轮时用）。
+/// 一个会话由哪个智能体、在哪个目录里跑（答复需要另起一轮时用）。工作树（v0.10.2 需求16）：
+/// 任务步骤的会话记下它的树——答复兜底另起一轮时也进树里跑，不回主目录。
 #[derive(Debug, Clone)]
 struct SessionProfile {
     agent_id: String,
     project_path: String,
+    worktree: Option<String>,
 }
 
 /// 事件门截获「向用户提问」时记下的答复所需信息。
@@ -101,11 +103,14 @@ impl Memo {
         f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// 记下一次发起：这个会话键由哪个智能体、在哪个目录里跑。
-    fn remember_send(&self, key: &str, agent_id: &str, project_path: &str) {
+    /// 记下一次发起：这个会话键由哪个智能体、在哪个目录里跑、在不在某棵任务工作树里。
+    fn remember_send(&self, key: &str, agent_id: &str, project_path: &str, worktree: Option<&str>) {
         let profile = SessionProfile {
             agent_id: agent_id.to_string(),
             project_path: project_path.to_string(),
+            worktree: worktree
+                .filter(|w| !w.trim().is_empty())
+                .map(str::to_string),
         };
         self.with(|memo| {
             memo.profiles.insert(key.to_string(), profile);
@@ -451,7 +456,12 @@ impl TurnLauncher for HubLauncher {
         };
         let project_path = self.memo.canonical_project(&req.project_path);
         if let Some(key) = &session_id {
-            self.memo.remember_send(key, &req.agent_id, &project_path);
+            self.memo.remember_send(
+                key,
+                &req.agent_id,
+                &project_path,
+                req.worktree_path.as_deref(),
+            );
         }
         let delivery = model_delivery(
             session_id.as_deref(),
@@ -486,6 +496,7 @@ impl TurnLauncher for HubLauncher {
             };
             let state = app_state(&app)?;
             // 引擎自己发起的回合：不附任务现状块、不等发言权（引擎正拿着它；装包后第二轮补修）。
+            // 工作树（v0.10.2 需求16）：任务步骤的树——新会话进树里跑，已有会话也以它为准。
             let session = chat::send_message_as(
                 app.clone(),
                 state,
@@ -496,6 +507,7 @@ impl TurnLauncher for HubLauncher {
                 model_override,
                 None,
                 "",
+                req.worktree_path.as_deref(),
             )
             .await
             .map_err(plain_error)?;
@@ -639,6 +651,7 @@ impl TurnLauncher for HubLauncher {
                 None,
                 None,
                 "",
+                profile.worktree.as_deref(),
             )
             .await
             .map_err(plain_error)?;
@@ -1444,7 +1457,7 @@ mod tests {
         // 清单里的路径是 Windows 写法；方案里可能写成正斜杠、大小写不同。
         const CANONICAL: &str = r"D:\work\alpha";
         let memo = Memo::default();
-        memo.remember_send("pending-1", EXECUTOR, CANONICAL);
+        memo.remember_send("pending-1", EXECUTOR, CANONICAL, None);
         memo.on_resolved("pending-1", "native-1");
         assert_eq!(memo.native_id("pending-1"), "native-1");
         assert_eq!(memo.native_id("native-1"), "native-1");
@@ -1587,6 +1600,7 @@ mod tests {
             executor_provider: None,
             executor_model: None,
             executor_mode: crate::command_center::ExecutorMode::Unified,
+            worktree_mode: false,
             // 这个用例测的是默认的确认门：不勾「自动执行」。
             auto_run: false,
             known_projects: vec![KnownProject {

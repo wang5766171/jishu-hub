@@ -367,9 +367,9 @@ pub(super) fn insert_task_row(
          dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
          executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
          known_projects, known_agents, auto_run, executor_provider, executor_model, executor_mode, \
-         plan_confirmed, plan_revision) \
+         plan_confirmed, plan_revision, worktree_mode, integration_branch) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
-         ?20, ?21, ?22, ?23, ?24)",
+         ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
         params![
             task.id,
             task.title,
@@ -396,6 +396,10 @@ pub(super) fn insert_task_row(
             i64::from(task.plan_confirmed),
             // 新任务还没有方案；之后只由方案落地的定向写点改（`plan_revisions.rs`）。
             i64::from(task.plan_revision),
+            // Worktree 模式与集成分支（v0.10.2 需求16）：建任务时定；集成分支读不到时为空，
+            // 第一次准备树兜底写（`Store::set_task_integration_branch_if_empty`）。
+            i64::from(task.worktree_mode),
+            task.integration_branch,
         ],
     )
     .map_err(db_err)?;

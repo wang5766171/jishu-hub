@@ -196,7 +196,7 @@ pub(super) fn plain_error(message: &str) -> String {
     }
 }
 
-/// 到终态 / 受阻 / 打断后的步骤行：清租约、清卡住标记、记结束时刻。
+/// 到终态 / 受阻 / 打断后的步骤行：清租约（连同归属的实例）、清卡住标记、记结束时刻。
 pub(super) fn settled_step(
     step: &Step,
     status: StepStatus,
@@ -210,6 +210,7 @@ pub(super) fn settled_step(
     next.stuck_since = None;
     next.lease_token = None;
     next.lease_at = None;
+    next.lease_owner = None;
     next.updated_at = now;
     next.finished_at = if matches!(
         status,
@@ -243,12 +244,16 @@ fn result_summary(note: &str, executor_text: &str) -> Option<String> {
 /// `held_tasks`：方案还没被人确认的任务（R1；`Task::plan_confirmed` 为假——停在「方案待确认」的，和
 /// 方案没确认过、正在调整方案的）。它们的运行中步骤照常处理（回合结束要复核），但**不推进**：
 /// 排队的不变就绪，就绪的不领租约。
+/// `instance` / `live_others`（v0.10.2 需求16 的「一个步骤一个执行者」）：发租约时把步骤记到本实例
+/// 名下；租约还属于**别的活实例**的步骤不碰——那边自己的进程在管它，这里再派就是第二个执行者。
 pub(super) fn plan_tick(
     all: &[Step],
     settings: &CcSettings,
     infos: &HashMap<String, TrackedInfo>,
     open_request_steps: &HashSet<String>,
     held_tasks: &HashSet<String>,
+    instance: &str,
+    live_others: &HashSet<String>,
     now: i64,
 ) -> TickPlan {
     let mut plan = TickPlan::default();
@@ -271,6 +276,8 @@ pub(super) fn plan_tick(
             infos,
             open_request_steps,
             held_tasks.contains(task_id),
+            instance,
+            live_others,
             now,
             &mut plan,
         );
@@ -286,6 +293,21 @@ fn find_step<'a>(current: &'a [Step], all: &'a [Step], id: &str) -> Option<&'a S
         .or_else(|| all.iter().find(|s| s.id == id))
 }
 
+/// share 组的占用判定（v0.10.2 需求16，02 第 6 条）：这一步要的树（同组同项目）此刻有没有
+/// 兄弟步骤占着——占着的判据是「还在执行中」。独立步骤和不同项目 / 不同组的兄弟不挡。
+fn tree_held_by_sibling(current: &[Step], step: &Step) -> bool {
+    let Some(group) = step.worktree_group.as_deref() else {
+        return false;
+    };
+    let project = normalize_path(&step.project_path);
+    current.iter().any(|s| {
+        s.id != step.id
+            && s.status == StepStatus::Running
+            && s.worktree_group.as_deref() == Some(group)
+            && normalize_path(&s.project_path) == project
+    })
+}
+
 /// 记下步骤的最新状态：同一步骤在一次巡检里改了几次，只留最后一条（少写
 /// 库，读结果时也只有一个答案）。
 fn push_update(plan: &mut TickPlan, step: Step) {
@@ -297,7 +319,8 @@ fn push_update(plan: &mut TickPlan, step: Step) {
 
 /// 一个任务的一次巡检。`current` 是这个任务未到终态的步骤，每一步的改动
 /// 立刻写回 `current`，后面的判断看到的都是最新状态。`held` 为真表示方案还
-/// 没被人确认（R1）：只处理运行中的步骤，不推进任何新步骤。
+/// 没被人确认（R1）：只处理运行中的步骤，不推进任何新步骤。`instance` / `live_others`
+/// 见 [`plan_tick`]（一个步骤一个执行者）。
 fn schedule_task(
     mine: &[Step],
     all: &[Step],
@@ -305,6 +328,8 @@ fn schedule_task(
     infos: &HashMap<String, TrackedInfo>,
     open_requests: &HashSet<String>,
     held: bool,
+    instance: &str,
+    live_others: &HashSet<String>,
     now: i64,
     plan: &mut TickPlan,
 ) {
@@ -517,12 +542,28 @@ fn schedule_task(
             break;
         }
         let step = current[i].clone();
+        // 派发之前看一眼租约（一个步骤一个执行者）：租约还属于别的活实例的步骤不领——那边自己的
+        // 进程在管它，这里再派就是第二个执行者。归属是自己或已经不在了的（实例退出了）照常。
+        if step
+            .lease_owner
+            .as_deref()
+            .is_some_and(|owner| live_others.contains(owner))
+        {
+            continue;
+        }
+        // share 组的占用闸（v0.10.2 需求16，02 第 6 条「一棵树同一时刻只归一个执行者」）：同组同项目
+        // 有兄弟步骤还在执行中（含这一轮巡检里刚领了租约的——`current` 随领随更新），这一步先不派，
+        // 等它收场（完成 / 失败 / 跳过 / 取消 / 打断）。判定放在派发之前，不在备树那一步补救。
+        if tree_held_by_sibling(&current, &step) {
+            continue;
+        }
         let lease = new_token();
         let mut next = step.clone();
         next.status = StepStatus::Running;
         next.attempt += 1;
         next.lease_token = Some(lease.clone());
         next.lease_at = Some(now);
+        next.lease_owner = Some(instance.to_string());
         next.started_at = step.started_at.or(Some(now));
         next.last_progress_at = Some(now);
         next.suspected_stuck = false;
@@ -668,6 +709,9 @@ impl CommandCenterService {
                 provider: frozen.as_ref().map(|m| m.provider.clone()),
                 model: frozen.as_ref().map(|m| m.model.clone()),
                 keep_session_model: true,
+                // 这一步的工作树（v0.10.2 需求16）：接入层把会话进程放进树里跑；树目录不在了
+                // 发送入口自己回落主目录（和会话那一栏同一条规矩）。
+                worktree_path: step.worktree_path.clone(),
             })
             .await;
         match result {
@@ -705,6 +749,15 @@ impl CommandCenterService {
         // 标记只看不取：取走是在这一轮「真的跑过」之后（`handle_turn_end`）——发出去了不算，这一轮没任何产出
         // 就出错收场时引擎会按「没跑起来」自动重试，重试的那一轮还得带这句。
         let restart_retry = self.is_restart_retry(&step.id);
+        // 第一次派发前准备好这一步的工作树（v0.10.2 需求16，02 第 2.2 节）：已备好的原样返回——
+        // 重派、恢复、重试复用同一棵。备不成（git 出错）按「这一轮没发出去」处理，不在主目录里凑合跑。
+        let step = match super::step_worktree::ensure_step_tree(self.as_ref(), &step, &task).await {
+            Ok(step) => step,
+            Err(e) => {
+                self.on_launch_failure(&step, e).await;
+                return;
+            }
+        };
         // 已有会话的步骤被重新发起（人点了重试 / 改方案后重新执行）：接回原来的会话，并说清是接着做。
         let plain_note = if restart_retry {
             restart_note(&step)
@@ -714,6 +767,18 @@ impl CommandCenterService {
             resume_note()
         } else {
             String::new()
+        };
+        // 树里有上一次留下的没提交的改动（重派 / 恢复 / 重试都可能撞上）：附注里写明，先看一眼再动手。
+        let dirty_tree = match (task.worktree_mode, step.worktree_path.as_deref()) {
+            (true, Some(path)) => crate::git_worktree::is_dirty(std::path::Path::new(path))
+                .await
+                .unwrap_or(false),
+            _ => false,
+        };
+        let plain_note = if dirty_tree {
+            super::prompts::append_dirty_tree(&plain_note)
+        } else {
+            plain_note
         };
         let agent_id = executor_agent(&step, &task);
         let report = self.step_report(&agent_id);

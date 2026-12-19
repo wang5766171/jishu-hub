@@ -322,15 +322,13 @@ pub fn prepare_gui_turn(
         .session_id
         .clone()
         .filter(|session_id| !crate::agent::command_config::is_transient_session_id(session_id));
-    // v0.10.1 需求2：会话在 hub 建的 git 工作树里跑。只认声明了 `WORKTREE_SESSION` 能力位的智能体，
-    // 也只对长连接通道生效（能力位本身只有长连接通道声明）：进程的工作目录换成工作树，启动命令
-    // 交给这家智能体自己调整（会话记录仍归在项目下）。项目归属、上下文环境变量（JISHU_PROJECT_PATH）
-    // 照旧按项目目录——工作树是「在哪儿干活」，不是另一个项目。
-    let worktree = request.worktree_path.clone().filter(|_| {
-        agent
-            .capabilities()
-            .contains(crate::agent::AgentCapabilities::WORKTREE_SESSION)
-    });
+    // v0.10.1 需求2 + v0.10.2 需求16：会话在 git 工作树里跑。给了树就把进程的工作目录换成它——
+    // 会话那一栏只有声明了 `WORKTREE_SESSION` 能力位的智能体会给（界面的领用入口只认那几家）；
+    // 任务步骤的树是引擎备的，**和执行者是哪家无关**（第三方执行者也在自己的树里跑，02 第 4 节）。
+    // 启动命令的调整（会话记录仍归在项目下这类）交给声明了角色的适配器；没有角色的只换目录。
+    // 项目归属、上下文环境变量（JISHU_PROJECT_PATH）照旧按项目目录——工作树是「在哪儿干活」，
+    // 不是另一个项目。
+    let worktree = request.worktree_path.clone();
 
     // v0.10.2 需求15 批次04（D19「任务模式下不提供只读模式」）：任务会话的引擎永远不带只读
     // 白名单。指挥台拉起的回合（`task_session`）直接算；人在界面上发的话按判定源算——全局

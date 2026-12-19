@@ -269,8 +269,9 @@ pub async fn send_message(
 }
 
 /// 引擎自己拉起的回合用的发送入口（任务指挥台的出站适配器）：和界面那条同一个本体，`lead_block`
-/// 传空、**永远不带工作树**——工作树只属于人在界面上开的对话（v0.10.1 需求2），任务级的
-/// 「在 Worktree 中执行」不在本版。真实入口是 [`send_turn`]。
+/// 传空。工作树（v0.10.2 需求16，02 第 2.2 节）：任务步骤的树从这里带给发送本体——新会话进树里跑，
+/// 已有会话也以步骤的树为准（第三方执行者的会话记录不认工作树，不带着跑就回主目录了）；树目录
+/// 不在了发送本体自己回落主目录。真实入口是 [`send_turn`]。
 ///
 /// v0.10.2 需求15 批次04（D19）：指挥台拉起的回合**一律按任务会话对待**（新会话拿临时键发起，
 /// 按会话号找不到步骤）——引擎永远不带只读白名单。
@@ -285,6 +286,7 @@ pub(crate) async fn send_message_as(
     model_override: Option<(String, String)>,
     tool_ids: Option<Vec<String>>,
     lead_block: &str,
+    worktree_path: Option<&str>,
 ) -> Result<ChatSession, String> {
     send_turn(
         app,
@@ -297,7 +299,7 @@ pub(crate) async fn send_message_as(
         tool_ids,
         true,
         lead_block,
-        None,
+        worktree_path,
     )
     .await
 }
@@ -308,8 +310,9 @@ pub(crate) async fn send_message_as(
 /// 「人说话」那条路去等它（装包后第二轮补修：那样每一步的复核都会卡满一次超时）。
 ///
 /// `lead_block`：要附在消息后面的任务现状块；空 = 不附。
-/// `new_session_worktree`：新对话领到的工作树（v0.10.1 需求2）；已有的会话不看它，看自己的记录
-///（[`session_worktree_dir`]）。
+/// `new_session_worktree`：给了就在这棵工作树里跑（目录不在了回落：新对话照项目目录，已有会话看
+/// 自己的记录）。界面的命令是「新对话领到的树」（v0.10.1 需求2）；引擎那条路传的是**任务步骤的树**
+/// （v0.10.2 需求16）——新会话、已有会话都以它为准。
 /// `task_session`：这一回合已知按任务会话对待（v0.10.2 需求15 批次04，D19）——指挥台拉起的回合
 /// 传 `true`；人在界面上发的话传 `false`，`prepare_gui_turn` 里再按判定源算（全局只读时才问）。
 #[allow(clippy::too_many_arguments)]

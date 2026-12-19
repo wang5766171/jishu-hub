@@ -58,6 +58,9 @@ pub struct SendRequest {
     /// 手动切过模型，就以他的为准；v0.10.0 公司实测反馈轮第 7 条）。为假 = 每次都锁成给定的
     /// 模型（分派者用）。新会话不受这个开关影响：都是显式下发。
     pub keep_session_model: bool,
+    /// 这一步的工作树（v0.10.2 需求16，02 第 2.2 节）：接入层把会话进程放进这棵树里跑（新会话的工作
+    /// 目录、已有会话以它为准）。没有 = 照旧在项目目录里跑。
+    pub worktree_path: Option<String>,
 }
 
 /// 拉起结果。`session_key` 是这轮对话随后事件所用的键：新会话就是发起时给的
@@ -813,6 +816,8 @@ impl CommandCenterService {
             provider: task.dispatcher_provider.clone(),
             model: task.dispatcher_model.clone(),
             keep_session_model: false,
+            // 分派者的会话不进任何工作树（它在 hub 自己的目录里跑）。
+            worktree_path: None,
         });
         // 发起也归这一轮的时限管。到点还没返回，不把它丢下了事：说不准这句话已经交给运行时了——
         // 再等一小会儿（[`LAUNCH_GRACE`]），按它**真实的结果**办（见下面「没能发起」「这一轮真的发起去了」）。

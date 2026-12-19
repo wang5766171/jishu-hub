@@ -4681,6 +4681,52 @@ fn the_task_talk_block_reads_exactly_as_it_did_before_the_wording_moved_into_fil
     }
 }
 
+/// Worktree 模式开着（v0.10.2 需求16）：说明块的【出方案的要求】带【Worktree 模式】段、划树的规则
+/// 和带 `worktree` 字段的样例（和考卷同一份）；没开的一处都不带（上面的逐字对照已钉住）。
+#[test]
+fn the_talk_plan_brief_carries_the_worktree_materials_when_the_mode_is_on() {
+    use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
+    let cases = talk_block_cases();
+    // 【出方案的要求】只在任务还没有方案（说明块带「现在就由你来出方案」那一段）时出现。
+    let (_, task, steps, materials) = cases
+        .iter()
+        .find(|(name, _, _, _)| *name == "pending")
+        .expect("对照的任务状态");
+    let mut worktree_task = task.clone();
+    worktree_task.worktree_mode = true;
+    worktree_task.integration_branch = Some("main".into());
+    let block = talk_context_block_with(
+        &worktree_task,
+        steps,
+        LeadHandoff::Text,
+        materials,
+        &Default::default(),
+    );
+    assert!(
+        block.contains("【Worktree 模式】"),
+        "说明块要带 Worktree 段"
+    );
+    assert!(block.contains("集成分支 main"));
+    assert!(
+        block.contains("标了 worktree 的步骤各在自己的工作树里做"),
+        "拆分要求多一条划树的规则"
+    );
+    assert!(
+        block.contains("\"worktree\": \"own\""),
+        "方案样例带 worktree 字段"
+    );
+
+    let plain = talk_context_block_with(
+        task,
+        steps,
+        LeadHandoff::Text,
+        materials,
+        &Default::default(),
+    );
+    assert!(!plain.contains("【Worktree 模式】"));
+    assert!(!plain.contains("worktree"));
+}
+
 /// 改了说明块的话术以后重出对照样本（照 task-prompts 的 `rewrite_snapshot_fixtures` 的做法）：
 /// `cargo test --manifest-path src-tauri/Cargo.toml --lib rewrite_task_talk_fixtures -- --ignored`
 #[test]

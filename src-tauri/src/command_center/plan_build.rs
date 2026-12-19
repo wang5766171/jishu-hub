@@ -64,6 +64,7 @@ pub(super) fn expand_kept_steps(
             && step.project.trim().is_empty()
             && step.depends_on.is_empty()
             && step.agent.is_none()
+            && step.worktree.is_none()
             && !step.redo;
         if !shorthand {
             continue;
@@ -86,6 +87,47 @@ pub(super) fn expand_kept_steps(
         expanded += 1;
     }
     expanded
+}
+
+/// 方案落地时给要树的步骤定下树的名字和分支名（v0.10.2 需求16，E19）：目录和分支同名，
+/// `<任务短号>-<步骤的 slug>`（第 2 批起的 slug 带批次前缀，和前面批次的树不撞）；共用的用组名。
+/// 返回 (分支名, 组名)；不要树的 (None, None)。只写这两格——路径与基点是第一次准备树时才写的。
+pub(super) fn plan_worktree_columns(
+    task_id: &str,
+    plan_id: &str,
+    batch_no: u32,
+    use_: &WorktreeUse,
+) -> (Option<String>, Option<String>) {
+    let short = task_id.get(..8).unwrap_or(task_id);
+    match use_ {
+        WorktreeUse::None => (None, None),
+        WorktreeUse::Own => (
+            Some(format!("{short}-{}", tree_slug_of(plan_id, batch_no))),
+            None,
+        ),
+        WorktreeUse::Share(group) => (Some(format!("{short}-{group}")), Some(group.clone())),
+    }
+}
+
+/// 树名里的步骤段：方案 id 清洗成目录 / 分支名里安全的字符；空了用 `step` 兜底。
+fn tree_slug_of(plan_id: &str, batch_no: u32) -> String {
+    let cleaned: String = plan_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let base = cleaned.trim_matches('-');
+    let base = if base.is_empty() { "step" } else { base };
+    if batch_no > 1 {
+        format!("b{batch_no}-{base}")
+    } else {
+        base.to_string()
+    }
 }
 
 /// 给新插入的步骤分配不重复的 id：首次用 `<任务 id>-<方案 id>`，重名时加 `~n`。
@@ -138,6 +180,11 @@ pub(super) fn steps_from_plan(
                 now,
             );
             step.batch_no = batch_no;
+            // 落地时定下树的名字和分支（v0.10.2 需求16）：分支名也是「这一步要一棵树」的标记，
+            // 第一次派发前引擎按它备树、写路径与基点。
+            let (branch, group) = plan_worktree_columns(task_id, &p.id, batch_no, &p.worktree);
+            step.worktree_branch = branch;
+            step.worktree_group = group;
             step
         })
         .collect()
@@ -293,6 +340,14 @@ pub(super) fn merge_replan(
             executor_before.push((update.len(), e.agent_id.clone()));
         }
         next.agent_id = agent;
+        // 工作树（v0.10.2 需求16）：树还没备好（路径为空）的，按新方案重定分支名与组；备好的不动——
+        // 重派复用同一棵树。
+        if next.worktree_path.is_none() {
+            let plan_id = plan_id_of(e, task_id).unwrap_or_default().to_string();
+            let (branch, group) = plan_worktree_columns(task_id, &plan_id, batch_no, &p.worktree);
+            next.worktree_branch = branch;
+            next.worktree_group = group;
+        }
         next.updated_at = now;
         update.push(next);
     }

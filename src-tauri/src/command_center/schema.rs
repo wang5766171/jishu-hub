@@ -10,7 +10,8 @@
 //! 一种标记）、给任务表原地加「已归档」一列；v10（v0.10.2 需求15 任务指挥台逻辑优化，批次01 与
 //! 批次02 的六样一次做完，见 [`MIGRATE_V9_TO_V10`]）加方案修订表、停下的说明表，给任务表加
 //! 「当前修订号」「主会话上次看过」，给步骤表加「服务商 / 模型」，并把存量的方案记录与步骤编号
-//! 一次性整理进去。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
+//! 一次性整理进去；v11（v0.10.2 需求16 Worktree 模式）给任务表加「Worktree 模式」「集成分支」、给步骤表
+//! 加工作树五列、加活实例表。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
 //! 不 DROP、不重建（任务档案是不可再生的长期数据，重建等于清空用户档案）。每一级迁移是一个事务
 //! （语句和版本号同生同灭），做到一半失败不留半截。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
@@ -24,7 +25,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -249,6 +250,23 @@ SELECT id AS step_id,
 UPDATE steps SET position = (SELECT new_pos FROM renumber_map WHERE step_id = steps.id);
 ";
 
+/// v10 → v11（v0.10.2 需求16 Worktree 模式，02 第 5 节）：任务表原地加「Worktree 模式」与「集成分支」，
+/// 步骤表原地加工作树五列（树的路径、分支名、从哪个提交拉的、共用时的组名、租约归属的实例号），
+/// 加「活实例」表（一个步骤一个执行者：每个机枢进程启动时登记、每隔几秒心跳、退出时删；心跳过期的算死）。
+/// 纯加列加表，不动任何一行存量数据：存量任务都是「没开 Worktree 模式」，存量步骤都没有树。
+const MIGRATE_V10_TO_V11: &str = "
+ALTER TABLE tasks ADD COLUMN worktree_mode INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN integration_branch TEXT;
+ALTER TABLE steps ADD COLUMN worktree_path TEXT;
+ALTER TABLE steps ADD COLUMN worktree_branch TEXT;
+ALTER TABLE steps ADD COLUMN base_commit TEXT;
+ALTER TABLE steps ADD COLUMN worktree_group TEXT;
+ALTER TABLE steps ADD COLUMN lease_owner TEXT;
+CREATE TABLE IF NOT EXISTS live_instances (
+    instance_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, heartbeat_at INTEGER NOT NULL
+);
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -288,7 +306,8 @@ impl Store {
     /// 逐级迁移到 [`SCHEMA_VERSION`]：v1 建表，v2 给请求表原地加列，v3 加批次，v4 给任务表加「自动执行」，
     /// v5 给任务表加定格的执行模型，v6 加主智能体会话的标记表并从存量任务回填，v7 给任务表加「执行者方式」，
     /// v8 给任务表加「方案确认过没有」并回填，v9 加有标记的会话表、给任务表加「已归档」，v10 加方案修订
-    /// 表与停下的说明表、回填存量方案记录、重排步骤编号。
+    /// 表与停下的说明表、回填存量方案记录、重排步骤编号，v11 加任务的 Worktree 模式两列、步骤的工作树
+    /// 五列与活实例表。
     /// 以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移即可——不 DROP、不重建
     /// （任务档案是不可再生的长期数据）。
     ///
@@ -317,7 +336,7 @@ impl Store {
 }
 
 /// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级一级走到最新。
-const MIGRATION_STEPS: [(i64, &str, &str); 10] = [
+const MIGRATION_STEPS: [(i64, &str, &str); 11] = [
     (1, CREATE_V1, "初始化任务档案库失败"),
     // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。
     (2, MIGRATE_V1_TO_V2, "升级任务档案库到 v2 失败"),
@@ -338,6 +357,8 @@ const MIGRATION_STEPS: [(i64, &str, &str); 10] = [
     // v10（v0.10.2 需求15 任务指挥台逻辑优化）：方案修订表、停下的说明表、任务与步骤的新列，
     // 存量方案记录回填成修订行、步骤编号一次性重排。
     (10, MIGRATE_V9_TO_V10, "升级任务档案库到 v10 失败"),
+    // v11（v0.10.2 需求16 Worktree 模式）：任务的 Worktree 模式与集成分支、步骤的工作树五列、活实例表。
+    (11, MIGRATE_V10_TO_V11, "升级任务档案库到 v11 失败"),
 ];
 
 /// 档案库文件在 hub 数据目录里的位置（整个程序只有这一处拼这个路径）。

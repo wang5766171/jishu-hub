@@ -44,6 +44,7 @@ import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
 import { LeadPlanFloating } from "./plan-capsule";
 import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import { TaskSettingsChip } from "./task-settings-chip";
+import { LeadWorktreeBadge } from "./lead-worktree-badge";
 import {
   deleteCachedSessionMessages,
   getCachedSessionMessages,
@@ -390,9 +391,16 @@ export function LeadConversation({
   // 两条小条（任务停下来等你、上次的调整没成功）浮在它上面。数据取任务当前的步骤，详情取不到它自己不画。
   const composerAbove = useMemo(() => <LeadPlanFloating taskId={taskId} />, [taskId]);
   // 输入框那一排的只读「执行设置」胶囊（v0.10.2 需求15 第 9 条）：任务建好以后一直在；详情还没到
-  // （或任务已删）那一拍先不画。
+  // （或任务已删）那一拍先不画。任务开了 Worktree 模式时，同一排再挂一枚「Worktree」徽标
+  // （v0.10.2 需求16 1.8：点开说明集成分支和每一步的树）。
   const composerAfterChip = useMemo(
-    () => (detailReady && cc?.detail ? <TaskSettingsChip task={cc.detail.task} /> : undefined),
+    () =>
+      detailReady && cc?.detail ? (
+        <>
+          <LeadWorktreeBadge detail={cc.detail} />
+          <TaskSettingsChip task={cc.detail.task} />
+        </>
+      ) : undefined,
     [detailReady, cc?.detail],
   );
   // 引擎正让主智能体出方案 / 调整方案的那一轮（v0.10.2 需求15 批次02 17.4，E48）：人在主会话里发的

@@ -54,6 +54,8 @@ async fn build_create_request(
     auto_run: Option<bool>,
     // 执行者方式（v0.10.1 需求4）：`unified`（统一，缺省）/ `per_step`（分步指定）。不传 = 统一。
     executor_mode: Option<String>,
+    // Worktree 模式（v0.10.2 需求16）：任务级，建任务时定。不传 = 关。
+    worktree_mode: Option<bool>,
 ) -> Result<CreateTaskRequest, String> {
     let service = service(cc)?;
     let tier = Tier::parse(tier.trim()).ok_or_else(|| "审批档无法识别，请重新选择".to_string())?;
@@ -126,6 +128,7 @@ async fn build_create_request(
         executor_mode,
         // 分步指定的任务不接受「直接开始执行」（建任务时拦下，见 `CreateTaskRequest::validate`）。
         auto_run: auto_run.unwrap_or_else(|| service.settings().auto_run_default),
+        worktree_mode: worktree_mode.unwrap_or(false),
         known_projects: projects
             .into_iter()
             .map(|project| KnownProject {
@@ -157,6 +160,8 @@ pub(crate) async fn command_center_create_task(
     auto_run: Option<bool>,
     // 执行者方式（v0.10.1 需求4）：`unified`（统一，缺省）/ `per_step`（分步指定）。
     executor_mode: Option<String>,
+    // Worktree 模式（v0.10.2 需求16）：任务级，建任务时定。不传 = 关。
+    worktree_mode: Option<bool>,
     // 第一句话（v0.10.1「出方案改成一段」第三段 2，可选）：给了且非空 → 和「在会话里发起」同一条路，
     // 任务以「还没有方案」建好、这句话原样发给主智能体（前端按界面语言把用户的意图整理好传过来）；
     // 不给 → 看板老路（直接出考卷），一个字不变。
@@ -178,6 +183,7 @@ pub(crate) async fn command_center_create_task(
         executor_model,
         auto_run,
         executor_mode,
+        worktree_mode,
     )
     .await?;
     service
@@ -208,6 +214,7 @@ pub(crate) async fn command_center_start_task_from_conversation(
     executor_model: Option<String>,
     auto_run: Option<bool>,
     executor_mode: Option<String>,
+    worktree_mode: Option<bool>,
     first_message: Option<String>,
     pending_key: Option<String>,
 ) -> Result<Task, String> {
@@ -227,6 +234,7 @@ pub(crate) async fn command_center_start_task_from_conversation(
         executor_model,
         auto_run,
         executor_mode,
+        worktree_mode,
     )
     .await?;
     // 第一句话：给了、且不是空白就用它；否则就是目标（规则和用例在 `command_center::lead_first_message`）。
@@ -347,6 +355,16 @@ pub(crate) async fn command_center_attention_tasks(
     blocking(move || service.attention_tasks()).await
 }
 
+/// 档案被谁占着（v0.10.2 需求16 第一步）：另一个活实例（心跳没过期）正用着这份档案库时，
+/// 返回它的实例号，指挥台顶部拿它提示「另一个机枢进程在跑，这里不自动推进」；没被占 → `None`。
+#[tauri::command]
+pub(crate) async fn command_center_archive_held(
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<Option<String>, String> {
+    let service = service(&cc)?;
+    Ok(service.archive_held_by())
+}
+
 #[tauri::command]
 pub(crate) async fn command_center_attention_count(
     cc: tauri::State<'_, CommandCenterState>,
@@ -442,9 +460,11 @@ mod tests {
                 executor_mode: ExecutorMode::Unified,
                 plan_summary: None,
                 auto_run: false,
+                worktree_mode: false,
                 plan_confirmed: true,
                 plan_revision: 0,
                 last_plan_issue: None,
+                integration_branch: None,
                 created_at: 1,
                 updated_at: 2,
                 finished_at: None,
@@ -468,10 +488,10 @@ mod tests {
             Some(1)
         );
         assert!(flat.get("task").is_none() && flat.get("counters").is_none());
-        // 任务的 22 个字段（v0.10.1 需求4 起「执行者方式」、v0.10.2 需求15 起「当前是第几版方案」、
-        // 批次02 起「上次的调整没有成功」）
+        // 任务的 24 个字段（v0.10.1 需求4 起「执行者方式」、v0.10.2 需求15 起「当前是第几版方案」、
+        // 批次02 起「上次的调整没有成功」、需求16 起「Worktree 模式 + 集成分支」）
         // + 4 个计数 + 项目路径 + 批次数（任务批次）+ 归档了没有（v0.10.1 需求11）。
-        assert_eq!(flat.len(), 29);
+        assert_eq!(flat.len(), 31);
         assert_eq!(flat.get("archived").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(flat.get("auto_run").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(

@@ -257,6 +257,20 @@ describe("新建任务表单", () => {
     await settle();
   });
 
+  it("Worktree 模式（v0.10.2 需求16）：勾上下发 worktreeMode: true，默认不勾", async () => {
+    await openForm();
+    const box = () => document.querySelector("[data-create-worktree]") as HTMLInputElement;
+    expect(box()).not.toBeNull();
+    expect(box()).not.toBeChecked();
+
+    fillGoal("给登录页加验证码");
+    fireEvent.click(box());
+    expect(box()).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+    await waitFor(() => expect(argsOf(invokeMock, "command_center_create_task")).toHaveLength(1));
+    expect(argsOf(invokeMock, "command_center_create_task")[0]).toMatchObject({ worktreeMode: true });
+  });
+
   it("提交：入参形状（审批档默认全托管、项目范围是数组、分派字段齐全），成功后收起表单并选中新任务", async () => {
     await openForm();
     fillGoal("  给登录页加验证码  ");
@@ -283,6 +297,7 @@ describe("新建任务表单", () => {
     executorModel: "glm-5.3",
     // 表单默认统一执行者（v0.10.1 需求4）；选「分步指定执行者」的用例见 command-center-executor-mode.test.tsx。
     executorMode: "unified",
+    worktreeMode: false,
     autoRun: false,
     // 「出方案改成一段」：表单按界面语言整理成的一段话，随建任务请求传给后端。
     firstMessage: "请安排这个任务。\n要做成什么：给登录页加验证码\n验收标准：登录必须先过验证码",

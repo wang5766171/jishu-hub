@@ -81,6 +81,8 @@ pub(crate) async fn deliver_queued_lead_message(
         None,
         None,
         &started.block,
+        // 分派者的会话在 hub 自己的目录里跑，不进工作树。
+        None,
     )
     .await;
     if sent.is_err() {

@@ -285,6 +285,16 @@ pub struct Task {
     /// （最后一条 `plan_issue` 之后没有 `plan_adopted` 才算还挂着），档案的任务行里没有这一列。
     #[serde(default)]
     pub last_plan_issue: Option<PlanIssue>,
+    /// 任务开了 Worktree 模式（v0.10.2 需求16，02 第 2 节，D7 甲）：主智能体出方案时给每一步标
+    /// 工作树，步骤的执行者从派发到收尾都在自己的树里。建任务时定下，之后不改；整行覆盖
+    /// （`update_task_row`）不写它——同审批档那几列的规矩。
+    #[serde(default)]
+    pub worktree_mode: bool,
+    /// 集成分支（E19）：步骤的树从它拉、做完合回它。建任务时记主检出所在的分支；读不到为空，
+    /// 第一次准备树时按项目当前分支兜底并写回（[`Store::set_task_integration_branch`]）。
+    /// 同上，整行覆盖不写它。
+    #[serde(default)]
+    pub integration_branch: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,
@@ -399,10 +409,40 @@ pub struct Step {
     /// 读出来补上的，档案的步骤行里没有这一列。
     #[serde(default)]
     pub stop_note: Option<StopNote>,
+    /// 这一步的工作树路径（v0.10.2 需求16）：第一次派发前准备好树时写，之后不变——重派、恢复、
+    /// 重试复用同一棵。
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    /// 工作树的分支名。方案落地时定下（也是「这一步要一棵树」的标记，E19：目录和分支同名）；准备树时
+    /// 按它建。没开 Worktree 模式的任务、方案里标了不用的步骤都是 `None`。
+    #[serde(default)]
+    pub worktree_branch: Option<String>,
+    /// 树从哪个提交拉的（准备树时写；重派时靠它知道基点没变）。
+    #[serde(default)]
+    pub base_commit: Option<String>,
+    /// 共用树时记组名（方案里 `share:<名字>` 的 `<名字>`）；独占的为空。
+    #[serde(default)]
+    pub worktree_group: Option<String>,
+    /// 这一步的租约归属哪个机枢实例（v0.10.2 需求16 的「一个步骤一个执行者」）：领租约时写、收场时清。
+    /// 另一个**活**实例派发的步骤，本实例不重排、不巡检、不派第二个执行者。
+    #[serde(default)]
+    pub lease_owner: Option<String>,
 }
 
 fn default_batch_no() -> u32 {
     1
+}
+
+/// 方案里每一步对工作树的标注（v0.10.2 需求16，D7 甲）：主智能体在方案里标，引擎照办。
+/// 取值见 `reply_parse` 的解析（`worktree` 字段）；没写的按独占。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreeUse {
+    /// 独占一棵（`"own"`，缺省也是它）。
+    Own,
+    /// 和同名的步骤共用一棵（`"share:<名字>"`）。
+    Share(String),
+    /// 不用工作树（`""`），在项目目录里做。
+    None,
 }
 
 impl Step {
@@ -449,6 +489,11 @@ impl Step {
             provider: None,
             model: None,
             stop_note: None,
+            worktree_path: None,
+            worktree_branch: None,
+            base_commit: None,
+            worktree_group: None,
+            lease_owner: None,
         }
     }
 
@@ -925,6 +970,10 @@ pub struct CreateTaskRequest {
     pub executor_mode: ExecutorMode,
     /// 方案出来直接开始执行、不等人确认。分步指定的任务不能勾（建任务时拦下）。
     pub auto_run: bool,
+    /// 任务开 Worktree 模式（v0.10.2 需求16，02 第 2.1 节，E21）：步骤的执行者从派发到收尾都在
+    /// 各自的工作树里。任务级，建任务时定，之后不改；不给 = 关。
+    #[serde(default)]
+    pub worktree_mode: bool,
     pub known_projects: Vec<KnownProject>,
     /// 当前可用、可以干活的智能体 id。
     pub known_agents: Vec<String>,

@@ -74,6 +74,7 @@ function createTaskArgs(input: CreateTaskInput) {
     executorModel: input.executorModel,
     autoRun: input.autoRun,
     executorMode: input.executorMode,
+    worktreeMode: input.worktreeMode,
   };
 }
 
@@ -127,6 +128,11 @@ export function lastLeadWorkspaceValue(): LeadWorkspace | null {
 
 export function getCommandCenterTask(taskId: string): Promise<TaskDetail> {
   return invokeCommand<TaskDetail>("command_center_get_task", { taskId });
+}
+
+/** 档案被谁占着（v0.10.2 需求16）：另一个机枢进程活着时返回它的实例号，指挥台顶部提示用；没被占 → null。 */
+export function commandCenterArchiveHeld(): Promise<string | null> {
+  return invokeCommand<string | null>("command_center_archive_held");
 }
 
 /** 这个任务的分派者（主智能体）的会话在哪儿（v0.10.0 公司实测反馈轮装包后第二轮：右栏的「会话」页签

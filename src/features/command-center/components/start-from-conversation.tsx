@@ -275,6 +275,16 @@ export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
                 {t("commandCenter.stepExecutors.autoRunOffForPerStep")}
               </p>
             )}
+            {/* Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行，互不踩脚。 */}
+            <label className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                data-start-worktree={picks.worktreeMode ? "true" : "false"}
+                checked={picks.worktreeMode}
+                onChange={(event) => picks.setWorktreeMode(event.target.checked)}
+              />
+              {t("commandCenter.create.worktreeMode")}
+            </label>
           </div>
         </div>
       </PopoverContent>

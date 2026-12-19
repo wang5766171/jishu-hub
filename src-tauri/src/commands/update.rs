@@ -665,6 +665,8 @@ pub(crate) fn install_update(app: tauri::AppHandle, installer_path: String) -> R
     {
         open::that(&installer_path).map_err(|e| e.to_string())?;
     }
+    // 装更新前退出也是退出：把自己从活实例表里删掉（v0.10.2 需求16），下一个实例立刻接管。
+    crate::commands::command_center::note_app_exiting(&app);
     app.exit(0);
     Ok(())
 }

@@ -132,6 +132,10 @@ pub struct PlanStep {
     /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14）：只对已完成的步骤有意义。
     #[serde(default, deserialize_with = "lenient_bool")]
     pub redo: bool,
+    /// 这一步用不用工作树（v0.10.2 需求16，D7 甲）：`"own"` 独占一棵 / `"share:<名字>"` 共用 / `""` 不用。
+    /// 没写（null / 缺字段）按独占；取值认不出时整份方案退回（[`validate_plan`]）。
+    #[serde(default)]
+    pub worktree: Option<String>,
 }
 
 /// 「重做」标记：布尔，也认写成字符串 / 数字的（模型偶尔这么写）；认不出一律按 false。
@@ -348,6 +352,50 @@ pub struct PlannedStep {
     pub agent_id: Option<String>,
     /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14；落库时只对已完成的步骤生效）。
     pub redo: bool,
+    /// 这一步的工作树标注（v0.10.2 需求16）：没开 Worktree 模式的任务一律 [`WorktreeUse::None`]。
+    pub worktree: WorktreeUse,
+}
+
+/// 方案里 `worktree` 字段的取值（D7 甲）：`"own"` / `"share:<名字>"` / `""`（不用）。
+/// 没写（null / 缺字段）按独占；认不出的取值是方案的错，整份退回。
+/// 组名会成为树的目录名和分支名，只认「字母或数字开头，只含字母、数字、`.`、`_`、`-`，不超过 64 字」。
+pub fn parse_worktree_use(value: &str) -> Result<WorktreeUse, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(WorktreeUse::None);
+    }
+    if value.eq_ignore_ascii_case("own") {
+        return Ok(WorktreeUse::Own);
+    }
+    if let Some(group) = value.strip_prefix("share:") {
+        return valid_tree_name(group)
+            .then(|| WorktreeUse::Share(group.to_string()))
+            .ok_or_else(|| {
+                format!(
+                    "步骤的 worktree「{value}」里的组名只能用字母、数字、`.`、`_`、`-`（不超过 64 个字符）"
+                )
+            });
+    }
+    Err(format!(
+        "步骤的 worktree「{value}」认不出：写 \"own\"（独占一棵）、\"share:<名字>\"（共用一棵）或 \"\"（不用工作树）"
+    ))
+}
+
+/// 树名 / 组名的字符集（会成为目录名和分支名）。
+pub fn valid_tree_name(name: &str) -> bool {
+    let mut count = 0usize;
+    for ch in name.chars() {
+        count += 1;
+        if !(ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' || ch == '-') {
+            return false;
+        }
+    }
+    count > 0
+        && count <= 64
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
 }
 
 /// 校验一整份方案。任何一步不合格都整份退回，错误消息说明是哪一步、为什么。
@@ -355,7 +403,13 @@ pub struct PlannedStep {
 /// 校验项：至少一步；id 唯一（缺 id 时按顺序补 `s<n>`）；标题与指令非空；
 /// `project` 必须是清单里的路径；`depends_on` 过 [`checked_deps`]（依赖存在、不依赖
 /// 自己、不成环；重复的去掉）。`agent` 不在可用清单里不算错，回落为默认执行智能体。
-pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<PlannedStep>, String> {
+/// `worktree`（v0.10.2 需求16）：任务开了 Worktree 模式才认——没写的按独占（D7 甲），取值认不出
+/// 整份退回；任务没开模式的一律当「不用」，模型写了也不理。
+pub fn validate_plan(
+    doc: &PlanDoc,
+    ctx: &PlanContext<'_>,
+    worktree_mode: bool,
+) -> Result<Vec<PlannedStep>, String> {
     if doc.steps.is_empty() {
         return Err("方案里没有任何步骤".to_string());
     }
@@ -409,6 +463,12 @@ pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<Planned
             .map(str::trim)
             .filter(|a| !a.is_empty() && known_agents.iter().any(|k| k.as_str() == *a))
             .map(str::to_string);
+        let worktree = if worktree_mode {
+            parse_worktree_use(step.worktree.as_deref().unwrap_or("own"))
+                .map_err(|reason| format!("步骤「{id}」的 {reason}"))?
+        } else {
+            WorktreeUse::None
+        };
         out.push(PlannedStep {
             id: id.clone(),
             title: title.to_string(),
@@ -417,6 +477,7 @@ pub fn validate_plan(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<Planned
             depends_on: deps,
             agent_id,
             redo: step.redo,
+            worktree,
         });
     }
     Ok(out)

@@ -575,6 +575,8 @@ pub fn sample_task(id: &str, status: TaskStatus) -> Task {
         plan_confirmed: status != TaskStatus::Confirming,
         plan_revision: 0,
         last_plan_issue: None,
+        worktree_mode: false,
+        integration_branch: None,
         created_at: BASE_MS,
         updated_at: BASE_MS,
         finished_at: None,
@@ -1074,6 +1076,7 @@ pub fn request(tier: Tier) -> CreateTaskRequest {
         executor_mode: ExecutorMode::Unified,
         // 存量用例按「出方案立刻执行」写：默认勾上。
         auto_run: true,
+        worktree_mode: false,
         known_projects: vec![
             KnownProject {
                 path: PROJECT_A.to_string(),

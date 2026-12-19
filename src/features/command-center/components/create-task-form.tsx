@@ -105,6 +105,9 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
   const [dispatcherAgentPicked, setDispatcherAgentPicked] = useState(saved?.dispatcherAgentId != null);
   const [executorAgentPicked, setExecutorAgentPicked] = useState(saved?.executorAgentId != null);
   const [autoRunPicked, setAutoRun] = useState<boolean | null>(saved?.autoRun ?? null);
+  // Worktree 模式（v0.10.2 需求16）：人没动之前不勾，动过以人为准。
+  const [worktreePicked, setWorktreePicked] = useState<boolean | null>(saved?.worktree ?? null);
+  const worktreeMode = worktreePicked ?? false;
   // 执行者方式（v0.10.1 需求4）：人没动之前是「统一执行者」（和以前一样），动过以人为准。
   const [executorModePicked, setExecutorMode] = useState<ExecutorMode | null>(saved?.executorMode ?? null);
   const executorMode: ExecutorMode = executorModePicked ?? "unified";
@@ -150,6 +153,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
       dispatcherAgentId: dispatcherAgentPicked ? dispatcherAgentId : null,
       executorAgentId: executorAgentPicked ? executorAgentId : null,
       autoRun: autoRunPicked,
+      worktree: worktreePicked,
       executorMode: executorModePicked,
       dispatcherModelValue: dispatcherModels.chosen === null ? "" : dispatcherModelValue,
       executorModelValue: executorModels.chosen === null ? "" : executorModelValue,
@@ -165,6 +169,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
     dispatcherAgentId,
     executorAgentId,
     autoRunPicked,
+    worktreePicked,
     executorModePicked,
     dispatcherModels.chosen,
     executorModels.chosen,
@@ -239,6 +244,7 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
       executorModel: executor.model,
       autoRun,
       executorMode,
+      worktreeMode,
     };
     // 看板发起在后台和「在会话里发起」走同一条路（v0.10.1「出方案改成一段」，用户 2026-12-11 裁决）：
     // 按界面语言把表单整理成一段话随建任务请求传过去，主智能体在那一轮里把方案交上来。验收标准
@@ -308,6 +314,16 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
               {t("commandCenter.stepExecutors.autoRunOffForPerStep")}
             </p>
           )}
+          {/* Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行，互不踩脚。 */}
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              data-create-worktree={worktreeMode ? "true" : "false"}
+              checked={worktreeMode}
+              onChange={(e) => setWorktreePicked(e.target.checked)}
+            />
+            {t("commandCenter.create.worktreeMode")}
+          </label>
         </div>
 
         <div className="flex flex-col gap-1.5 order-2 @4xl:order-none">

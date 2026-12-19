@@ -495,7 +495,7 @@ fn dispatcher_turn_kinds() {
 #[test]
 fn cross_boundary_structs_serialize_snake_case() {
     let value = serde_json::to_value(sample_task("t", TaskStatus::Active)).unwrap();
-    let keys: [&str; 22] = [
+    let keys: [&str; 24] = [
         "id",
         "title",
         "goal",
@@ -518,6 +518,9 @@ fn cross_boundary_structs_serialize_snake_case() {
         "plan_revision",
         // v0.10.2 需求15 批次02：上一次「调整方案没成功」还挂着才有（查询时从时间线算）。
         "last_plan_issue",
+        // v0.10.2 需求16：Worktree 模式与集成分支（建任务时定）。
+        "worktree_mode",
+        "integration_branch",
         "created_at",
         "updated_at",
         "finished_at",
@@ -532,7 +535,7 @@ fn cross_boundary_structs_serialize_snake_case() {
     assert_eq!(value["acceptance"], json!(null));
 
     let value = serde_json::to_value(sample_step("s", "t", StepStatus::Running)).unwrap();
-    let keys: [&str; 30] = [
+    let keys: [&str; 35] = [
         "id",
         "task_id",
         "position",
@@ -565,6 +568,12 @@ fn cross_boundary_structs_serialize_snake_case() {
         "model",
         // v0.10.2 需求15 批次02：当前没解决的「停下的说明」（没有就是 null）。
         "stop_note",
+        // v0.10.2 需求16：这一步的工作树（路径与基点第一次备树时写）与租约归属的实例。
+        "worktree_path",
+        "worktree_branch",
+        "base_commit",
+        "worktree_group",
+        "lease_owner",
     ];
     assert_eq!(value.as_object().map(|o| o.len()), Some(keys.len()));
     for key in keys {

@@ -132,6 +132,10 @@ export interface CommandCenterTask {
   plan_revision: number;
   /** 最近一次「主会话交的调整方案没成功」（v0.10.2 需求15）；之后有方案成功落地时后端清空。 */
   last_plan_issue: { text: string; at: number } | null;
+  /** Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行。建任务时定，之后不改。 */
+  worktree_mode: boolean;
+  /** 集成分支（Worktree 模式开着才有意义）：步骤的树从它拉、做完合回它；null = 第一次备树时才记下。 */
+  integration_branch: string | null;
   created_at: number;
   updated_at: number;
   finished_at: number | null;
@@ -242,6 +246,16 @@ export interface CommandCenterStep {
   model: string | null;
   /** 当前没解决的「停下的说明」（v0.10.2 需求15）；没有 → null。 */
   stop_note: StopNote | null;
+  /** 这一步的工作树（v0.10.2 需求16）：null = 不用树 / 还没备。 */
+  worktree_path: string | null;
+  /** 树的分支名（方案落地时定下）；null = 这一步不要树。 */
+  worktree_branch: string | null;
+  /** 备树那一刻树所在的提交（“从哪个提交拉的”）。 */
+  base_commit: string | null;
+  /** 共用组（share:<名字>）：同组同项目的步骤共用一棵树。 */
+  worktree_group: string | null;
+  /** 租约归属的实例（一个步骤一个执行者；界面不读，列出只为与后端字段集对齐）。 */
+  lease_owner: string | null;
 }
 
 /** 时间线上的一条记录；`text` 是直接给用户看的一句话。 */
@@ -443,6 +457,8 @@ export interface CreateTaskInput {
   autoRun: boolean;
   /** 执行者方式（v0.10.1 需求4）：统一（缺省）/ 分步指定。 */
   executorMode: ExecutorMode;
+  /** Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行（缺省不勾）。 */
+  worktreeMode: boolean;
 }
 
 // ── 方案修订记录（v0.10.2 需求15 批次01）───────────────────────────────

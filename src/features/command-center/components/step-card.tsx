@@ -127,6 +127,21 @@ export function StepCard({
               {t("commandCenter.step.project")}：{projectLabel ?? t("commandCenter.step.noProject")}
             </p>
           )}
+          {/* 这一步的工作树（v0.10.2 需求16）：备好了写树名（悬停看整棵树的路径），还没备只写「待备树」。 */}
+          {step.worktree_branch !== null && (
+            <p
+              className="mt-0.5 text-xs text-muted-foreground"
+              data-step-worktree={step.id}
+              title={step.worktree_path ?? undefined}
+            >
+              {t("commandCenter.step.worktree", {
+                branch:
+                  step.worktree_path !== null
+                    ? step.worktree_branch
+                    : t("commandCenter.step.worktreePending"),
+              })}
+            </p>
+          )}
           {showExecutor && (
             <p
               className="mt-0.5 text-xs text-muted-foreground"

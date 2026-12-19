@@ -14,10 +14,11 @@
 5. id 用 s1、s2、s3……本批内不能重复。depends_on 里只能写本批的 id，不能形成循环依赖。
 6. 每个步骤只在一个项目里进行；要跨项目就拆成多个步骤。
 
-{{projects}}【执行智能体】
+{{worktree}}{{projects}}【执行智能体】
 {{agents}}【输出格式】
-{"steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": ""}]}
-{{#corrective}}
+{{#worktree_format}}{"steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": "", "worktree": "own"}]}
+{{/worktree_format}}{{#plain_format}}{"steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": ""}]}
+{{/plain_format}}{{#corrective}}
 
 【注意】上一次的输出有问题：{{reason}}。请重新只输出一个符合上述格式的 JSON 对象。
 {{/corrective}}

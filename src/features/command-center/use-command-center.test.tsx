@@ -222,6 +222,7 @@ describe("useCommandCenterState", () => {
         executorModel: null,
         autoRun: false,
         executorMode: "unified",
+        worktreeMode: false,
       });
     });
 
@@ -239,6 +240,7 @@ describe("useCommandCenterState", () => {
         executorModel: null,
         autoRun: false,
         executorMode: "unified",
+        worktreeMode: false,
         // 看板表单发起走同一条路的那句整理话由表单给；钩子只透传，没给就是 null。
         firstMessage: null,
       },
@@ -269,6 +271,7 @@ describe("useCommandCenterState", () => {
       executorModel: null,
       autoRun: false,
       executorMode: "unified" as const,
+      worktreeMode: false,
     };
     const words = "请安排这个任务。\n要做成什么：给登录页加验证码\n验收标准：必须先过验证码";
     try {
@@ -301,6 +304,7 @@ describe("useCommandCenterState", () => {
           executorModel: null,
           autoRun: false,
           executorMode: "unified",
+          worktreeMode: false,
         },
         "请安排这个任务。",
       ),
@@ -333,6 +337,7 @@ describe("useCommandCenterState", () => {
       executorModel: null,
       autoRun: false,
       executorMode: "unified" as const,
+      worktreeMode: false,
       // 没另外给第一句话：下发空，后端拿目标当第一句（第八轮反馈第 3 条）。
       firstMessage: null,
     };
@@ -366,6 +371,7 @@ describe("useCommandCenterState", () => {
       executorModel: null,
       autoRun: false,
       executorMode: "unified" as const,
+      worktreeMode: false,
     };
     const first = "@[代码评审] 给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->\n图片1（批次 7）: D:\\hub\\uploads\\shot.png\n<!--JISHU_HUB_IMAGES_END-->";
     await act(async () => {
@@ -397,6 +403,7 @@ describe("useCommandCenterState", () => {
       executorModel: null,
       autoRun: false,
       executorMode: "unified" as const,
+      worktreeMode: false,
     };
     await act(async () => {
       await result.current.startTaskFromConversation(input);
@@ -425,6 +432,7 @@ describe("useCommandCenterState", () => {
       executorModel: null,
       autoRun: false,
       executorMode: "unified" as const,
+      worktreeMode: false,
       firstMessage: null,
     };
     await act(async () => {
@@ -455,6 +463,7 @@ describe("useCommandCenterState", () => {
         executorModel: null,
         autoRun: false,
         executorMode: "unified",
+        worktreeMode: false,
       }),
     ).rejects.toBe("所选的项目范围里没有可用的项目");
     expect(result.current.selectedTaskId).toBeNull();

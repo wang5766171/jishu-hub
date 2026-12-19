@@ -37,6 +37,34 @@ pub(super) fn plain_seg(prompt: &'static internal_prompts::VersionedPrompt) -> S
     render(prompt, &[], &[])
 }
 
+/// 【Worktree 模式】那一段（v0.10.2 需求16，02 第 2.4 节，E30）：任务开了 Worktree 模式时，
+/// 给主智能体的每一份话术（三种考卷、人在主会话里说话的说明块）都带；没开的一处都不带。
+pub(super) fn worktree_mode_seg(integration_branch: &str) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_WORKTREE,
+        &[],
+        &[("integration_branch", integration_branch)],
+    )
+}
+
+/// 【拆分要求】（v0.10.2 需求16 起带 `worktree` 裁剪片段：开了模式的任务多一条划树的规则）。
+pub(super) fn split_rules_seg(worktree: bool) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_SPLIT_RULES,
+        &[("worktree", worktree)],
+        &[],
+    )
+}
+
+/// 方案 JSON 样例那一行（v0.10.2 需求16 起：开了模式的任务，样例里多一个 `worktree` 字段）。
+pub(super) fn plan_format_seg(worktree: bool) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_PLAN_FORMAT,
+        &[("worktree", worktree), ("plain", !worktree)],
+        &[],
+    )
+}
+
 /// 补一句话的回执有三种结果，住同一份话术（`task-receipt-instruct`）、留一个裁剪片段。
 /// 渲染后去掉尾随空白——文件末尾的换行不是内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,21 +141,52 @@ pub(super) fn note_seg(kind: NoteKind) -> String {
 
 /// [`note_seg`] 的本体：`reason` 只有换人重做（用户说了不满意哪里）用得上。
 pub(super) fn note_seg_with(kind: NoteKind, reason: &str) -> String {
-    const ALL: [(&str, NoteKind); 6] = [
-        ("retry", NoteKind::Retry),
-        ("restart_session", NoteKind::RestartSession),
-        ("restart_fresh", NoteKind::RestartFresh),
-        ("resume", NoteKind::Resume),
-        ("redo", NoteKind::Redo),
-        ("redo_no_reason", NoteKind::RedoNoReason),
-    ];
     render(
         &internal_prompts::PROMPT_TASK_NOTES,
-        &ALL.map(|(name, kind_of)| (name, kind_of == kind)),
+        &[
+            ("retry", kind == NoteKind::Retry),
+            ("restart_session", kind == NoteKind::RestartSession),
+            ("restart_fresh", kind == NoteKind::RestartFresh),
+            ("resume", kind == NoteKind::Resume),
+            ("redo", kind == NoteKind::Redo),
+            ("redo_no_reason", kind == NoteKind::RedoNoReason),
+            // 树脏时另走 [`dirty_tree_seg`] 叠在附注后面：这里一律不带它。
+            ("dirty_tree", false),
+        ],
         &[("reason", reason)],
     )
     .trim_end()
     .to_string()
+}
+
+/// 工作树里有上一次留下的没提交的改动时多带的那一句（v0.10.2 需求16，02 第 2.2 节「重派复用」）：
+/// 和六种情形的附注**叠着用**（重派 / 恢复 / 重试的附注照旧，这句接在后面），所以单独渲染。
+pub(super) fn dirty_tree_seg() -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_NOTES,
+        &[
+            ("retry", false),
+            ("restart_session", false),
+            ("restart_fresh", false),
+            ("resume", false),
+            ("redo", false),
+            ("redo_no_reason", false),
+            ("dirty_tree", true),
+        ],
+        &[],
+    )
+    .trim()
+    .to_string()
+}
+
+/// 把「树是脏的」那一句接到附注后面（v0.10.2 需求16）：已有附注就换行接上，没有（第一次
+/// 派发就撞上复用的脏树）就只带这一句。引擎经这里组附注，对照样本也经这里，不各拼各的。
+pub(super) fn append_dirty_tree(note: &str) -> String {
+    if note.is_empty() {
+        dirty_tree_seg()
+    } else {
+        format!("{note}\n{}", dirty_tree_seg())
+    }
 }
 
 /// 「只输出一个 JSON 对象…」那一句（分派者各轮考卷的开头；处置考卷在 `handle.rs` 也用）。
@@ -316,6 +375,11 @@ pub struct ExamArgs<'a> {
     /// 【自你上次看过以后】渲染好的整段（v0.10.2 需求15 批次02，02 的 14.1）：调整方案 /
     /// 安排下一批的考卷带；空 = 不带（首次出方案还没有「上次」）。
     pub since_seen: &'a str,
+    /// 任务开了 Worktree 模式（v0.10.2 需求16，E30）：考卷带上【Worktree 模式】那一段、拆分要求
+    /// 多一条划树的规则、输出格式样例带 `worktree` 字段；没开的一处都不带（和从前逐字相同）。
+    pub worktree: bool,
+    /// 集成分支（Worktree 模式开着才有意义）：步骤的树从它拉、做完合回它。
+    pub integration_branch: &'a str,
 }
 
 /// 请分派者出考卷的提示词：按 [`ExamKind`] 选整卷模板（`task-dispatch` / `task-replan` /
@@ -326,18 +390,31 @@ pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
     let goal = goal_seg(args.goal, args.acceptance);
     let projects = projects_seg(args.projects, args.projects_omitted, args.projects_locked);
     let agents = agents_seg(args.default_executor, args.known_agents, args.mode);
-    let split_rules = plain_seg(&internal_prompts::PROMPT_TASK_SPLIT_RULES);
-    let plan_format = plain_seg(&internal_prompts::PROMPT_TASK_PLAN_FORMAT);
+    let split_rules = split_rules_seg(args.worktree);
+    let plan_format = plan_format_seg(args.worktree);
+    let worktree = if args.worktree {
+        worktree_mode_seg(args.integration_branch)
+    } else {
+        String::new()
+    };
     let instruction = args.instruction.trim();
     let current_plan = current_plan_lines(args.current, args.mode, args.default_executor);
     let history = super::batch_prompts::history_lines(args.history);
     let reason = args.corrective.unwrap_or_default();
-    let mut clips = vec![("corrective", args.corrective.is_some())];
+    // 裁剪顺序有讲究：输出格式的两个互斥片段先裁，`corrective` 最后——`{{/plain_format}}` 贴着
+    // `{{#corrective}}`，先裁 corrective 会把「空行 +【注意】」的那个换行挪到片段闭合标记后面，
+    // 触发「内容已以换行收尾、后面这个是多余的」被吃掉，与旧版对照少一个空行。
+    let mut clips = vec![
+        ("worktree_format", args.worktree),
+        ("plain_format", !args.worktree),
+        ("corrective", args.corrective.is_some()),
+    ];
     let mut fills: Vec<(&str, &str)> = vec![
         ("json_only", json_only.as_str()),
         ("goal", goal.as_str()),
         ("projects", projects.as_str()),
         ("agents", agents.as_str()),
+        ("worktree", worktree.as_str()),
     ];
     match kind {
         ExamKind::Initial => {
@@ -682,6 +759,15 @@ pub fn executor_step_prompt(
     } else {
         ""
     };
+    // 工作地点（v0.10.2 需求16，02 第 2.4 节）：开了 Worktree 模式、这一步也备好了树，指令前缀
+    // 告诉执行者在哪棵树、哪条分支、从哪拉的——从派发到收尾都在树里，不回主检出。
+    let in_worktree = task.worktree_mode && step.worktree_path.is_some();
+    let integration = task
+        .integration_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .unwrap_or("任务的集成分支");
     render(
         &internal_prompts::PROMPT_TASK_EXECUTOR,
         &[
@@ -692,6 +778,7 @@ pub fn executor_step_prompt(
                 "tier_review",
                 matches!(task.tier, Tier::SmartReview | Tier::ManualReview),
             ),
+            ("in_worktree", in_worktree),
         ],
         &[
             ("goal", goal.as_str()),
@@ -702,6 +789,15 @@ pub fn executor_step_prompt(
             ("note", note),
             ("tier_handoff", tier_handoff),
             ("completion", completion.as_str()),
+            (
+                "worktree_path",
+                step.worktree_path.as_deref().unwrap_or_default(),
+            ),
+            (
+                "worktree_branch",
+                step.worktree_branch.as_deref().unwrap_or_default(),
+            ),
+            ("integration_branch", integration),
         ],
     )
 }

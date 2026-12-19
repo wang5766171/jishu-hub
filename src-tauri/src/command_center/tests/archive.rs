@@ -493,6 +493,14 @@ fn upgrading_from_v8_adds_the_table_and_the_column_without_touching_existing_row
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+                 ALTER TABLE tasks DROP COLUMN worktree_mode;
+                 ALTER TABLE tasks DROP COLUMN integration_branch;
+                 ALTER TABLE steps DROP COLUMN worktree_path;
+                 ALTER TABLE steps DROP COLUMN worktree_branch;
+                 ALTER TABLE steps DROP COLUMN base_commit;
+                 ALTER TABLE steps DROP COLUMN worktree_group;
+                 ALTER TABLE steps DROP COLUMN lease_owner;
+                 DROP TABLE live_instances;
                  PRAGMA user_version = 8;",
             )
             .unwrap();
@@ -581,6 +589,14 @@ fn a_failed_v9_upgrade_leaves_nothing_behind_and_the_next_open_succeeds() {
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 8;",
         )
         .unwrap();

@@ -15,10 +15,11 @@
 5. id 不能重复；depends_on 只能引用输出里存在的 id，不能形成循环依赖。
 6. 用户要求把已经做完的某一步换成别的执行者重做：那一步在输出里写 "redo": true、agent 写用户指定的那个执行者（原样写它的 id），instruction 里带上用户不满意的地方（要它改什么）。其它步骤不动；用户没有要求重做的步骤不要写 redo。
 
-{{projects}}【执行智能体】
+{{worktree}}{{projects}}【执行智能体】
 {{agents}}【输出格式】
-{"title": "任务的简短标题", "steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": "", "redo": false}]}（没改的步骤可以只写 {"id": "s1"}；redo 只在用户要求重做已经做完的某一步时写 true）
-{{#corrective}}
+{{#worktree_format}}{"title": "任务的简短标题", "steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": "", "worktree": "own", "redo": false}]}（没改的步骤可以只写 {"id": "s1"}；redo 只在用户要求重做已经做完的某一步时写 true）
+{{/worktree_format}}{{#plain_format}}{"title": "任务的简短标题", "steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": "", "redo": false}]}（没改的步骤可以只写 {"id": "s1"}；redo 只在用户要求重做已经做完的某一步时写 true）
+{{/plain_format}}{{#corrective}}
 
 【注意】上一次的输出有问题：{{reason}}。请重新只输出一个符合上述格式的 JSON 对象。
 {{/corrective}}

@@ -336,6 +336,12 @@ const PlanCardStepTile = memo(function PlanCardStepTile({
         <span className="truncate" title={step.project_path}>
           {basename(step.project_path)}
         </span>
+        {/* 这一步的树（v0.10.2 需求16）：备好了写树名，悬停看整棵树的路径。 */}
+        {step.worktree_path !== null && (
+          <span className="truncate" title={step.worktree_path} data-plan-card-step-worktree={step.id}>
+            {t("commandCenter.planCard.worktree", { branch: step.worktree_branch ?? "" })}
+          </span>
+        )}
       </p>
       {/* v0.10.1 需求6：这一步换过执行者时写着之前是谁（没换过的不画）。 */}
       <StepPreviousExecutor stepId={step.id} version={`${step.status}:${step.updated_at ?? ""}`} />

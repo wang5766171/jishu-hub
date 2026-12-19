@@ -2744,7 +2744,9 @@
       "suggestion": "Suggestion",
       "byUserNote": " (by you)",
       "byLeadPrefix": "The lead agent reviewed it: ",
-      "activity": "This step's activity"
+      "activity": "This step's activity",
+      "worktree": "Worktree: {{branch}}",
+      "worktreePending": "tree not prepared yet"
     },
     "attention": {
       "title": "Needs your attention",
@@ -2813,7 +2815,8 @@
       "start": "Start task",
       "creating": "Starting…",
       "firstMessage": "Please set up this task.\nGoal: {{goal}}\nAcceptance criteria: {{acceptance}}",
-      "firstMessageNoAcceptance": "Please set up this task.\nGoal: {{goal}}\nAcceptance criteria: none — use your best judgement"
+      "firstMessageNoAcceptance": "Please set up this task.\nGoal: {{goal}}\nAcceptance criteria: none — use your best judgement",
+      "worktreeMode": "Worktree mode (each step runs in its own worktree)"
     },
     "settings": {
       "title": "Command Center settings"
@@ -2904,7 +2907,8 @@
           "skip": "step skipped by {{actor}}"
         },
         "planEmpty": "No steps were read for this revision"
-      }
+      },
+      "worktree": "tree {{branch}}"
     },
     "stepExecutors": {
       "executor": "Runs with: {{agent}}",
@@ -2936,7 +2940,11 @@
       "dispatcher": "Dispatcher and model",
       "readOnly": "To change the approval mode use the board; the executor or model of a step that has not started is changed on the step",
       "startedNow": "At start: {{from}} · Now: {{to}}",
-      "startedNote": "\"At start\" is what was set when execution was started; items changed since then show both"
+      "startedNote": "\"At start\" is what was set when execution was started; items changed since then show both",
+      "worktree": "Worktree mode",
+      "worktreeOn": "On (integration branch {{branch}})",
+      "worktreeOff": "Off",
+      "worktreeBranchPending": "recorded when the first tree is prepared"
     },
     "stepAdjust": {
       "append": "＋ Add step",
@@ -3033,7 +3041,16 @@
       "planIssueRetry": "Retry",
       "planQueueHint": "The lead agent is adjusting the plan; what you send will be delivered after it finishes",
       "planQueuedNote": "Queued — it will be sent after the lead agent finishes the plan"
-    }
+    },
+    "leadWorktree": {
+      "badge": "Worktree",
+      "title": "Worktree mode",
+      "intro": "Every step of this task runs in its own worktree, prepared by the engine. Step trees branch off {{branch}} and merge back into it.",
+      "branchPending": "(recorded when the first tree is prepared)",
+      "noTrees": "No step in the plan asks for a worktree yet",
+      "note": "Trees are prepared and swept by the engine (merged, clean trees are removed when the task settles). They live under .jishu-hub/worktrees/ of the project."
+    },
+    "archiveHeld": "This task archive is in use by another Jishu Hub process: tasks are not advanced here (no recovery, no polling) until it exits and this instance takes over."
   },
   "gitBranch": {
     "badgeTitle": "Current branch: {{name}}",

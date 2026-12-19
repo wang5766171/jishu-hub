@@ -117,6 +117,16 @@ impl CommandCenterService {
         // 主智能体上一轮没答完的那一轮还在跑的话（上一批没安排成、超时留下的），按人这次的决定先停下。
         self.supersede_stale_plan_turn(task_id).await;
         let batch_no = begun.batch.no;
+        // 前面批次的树收拾一遍（v0.10.2 需求16，02 第 2.2 节「任务完成、安排下一批」）：已合并、干净的
+        // 删掉，脏的 / 没合并的留着并在时间线里写明。不挡新一批的安排，后台做。
+        {
+            let me = Arc::clone(self);
+            let id = task_id.to_string();
+            self.spawn_job(async move {
+                super::step_worktree::sweep_task_worktrees(&me, &id, Some(batch_no), "安排下一批")
+                    .await;
+            });
+        }
         self.clone()
             .run_dispatch(task_id.to_string(), DispatchJob::Batch { batch_no }, None)
             .await

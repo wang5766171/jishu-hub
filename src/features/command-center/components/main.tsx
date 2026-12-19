@@ -28,6 +28,7 @@ import { InlineNotice } from "./inline-notice";
 import { BOARD_HUB_POSITION_CLASS, BoardHub, CommandCenterRightSidebar } from "./right-sidebar";
 import { TaskDetail } from "./task-detail";
 import { StartFromConversation } from "./start-from-conversation";
+import { ArchiveHeldBanner } from "./archive-held-banner";
 
 export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessionFn }) {
   const { t } = useTranslation();
@@ -119,6 +120,8 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
     <TaskArtifactsProvider detail={cc.detail} active={artifactsWanted}>
       <div className="flex min-h-0 min-w-0 flex-1 bg-background" data-command-center-main>
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* 档案被另一个机枢进程占着时顶部一行说明（v0.10.2 需求16）：这里只读不推进，接管自动发生。 */}
+          <ArchiveHeldBanner />
           {body}
           {boardHub && (
             <div className="pointer-events-none absolute inset-0 z-20" data-board-hub-layer="">

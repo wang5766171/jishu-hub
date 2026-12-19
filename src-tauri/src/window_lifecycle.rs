@@ -659,6 +659,8 @@ pub fn quit_now(app: &AppHandle) {
 pub async fn request_quit(app: AppHandle) -> Result<(), String> {
     let (items, steps) = collect_running_items(&app).await;
     if items.is_empty() {
+        // 退之前把自己从活实例表里删掉（v0.10.2 需求16）：下一个实例不用等心跳过期就能接管。
+        crate::commands::command_center::note_app_exiting(&app);
         app.exit(0);
         return Ok(());
     }
@@ -686,6 +688,7 @@ pub async fn request_quit(app: AppHandle) -> Result<(), String> {
 /// 前端「仍然退出」：令牌对上才退。
 pub fn confirm_quit(app: &AppHandle, token: &str) -> Result<(), String> {
     if take_quit_token(token) {
+        crate::commands::command_center::note_app_exiting(app);
         app.exit(0);
         Ok(())
     } else {

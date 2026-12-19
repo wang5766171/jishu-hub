@@ -165,6 +165,9 @@ pub(super) struct Runtime {
     /// 02 的 17.4 / E48）：那一轮收场时按「用户在主会话里说话」的正常路径送出去
     /// （[`CommandCenterService::flush_lead_pending`]）；任务取消时丢弃并记时间线。
     pub lead_pending_messages: HashMap<String, Vec<String>>,
+    /// 这一轮应用生命周期里已经收拾过工作树的任务（v0.10.2 需求16）：免得巡检每 2 秒对同一个
+    /// 已收场的任务再清一遍。重启后为空——剩下的（脏的 / 没合并的）树再看一次、再报一次。
+    pub swept_worktree_tasks: HashSet<String>,
 }
 
 /// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
@@ -242,6 +245,7 @@ impl Default for Runtime {
             last_tick_error: None,
             settings_problem: None,
             lead_pending_messages: HashMap::new(),
+            swept_worktree_tasks: HashSet::new(),
         }
     }
 }
@@ -480,6 +484,12 @@ pub struct CommandCenterService {
     /// 等待（超时、退避）用的计时器；与 `clock` 配套（测试里一起换成假的）。
     pub(super) timer: Arc<dyn Timer + Send + Sync>,
     pub(super) dispatcher_cwd: PathBuf,
+    /// 本进程的实例号（v0.10.2 需求16 的「一个步骤一个执行者」）：随机数，进程活着就不变；
+    /// 登记在档案库 `live_instances` 里（启动登记、巡检循环里心跳），它派发的每一步租约上都带着它。
+    pub(super) instance_id: String,
+    /// 档案此刻被哪个**别的**活实例占着（`None` = 没被占）：被占着时不恢复、不巡检，界面顶上提示
+    /// （`archive_held_by`）。只在 [`CommandCenterService::start`] 的循环里写。
+    archive_held: Mutex<Option<String>>,
     /// 「这家智能体当主智能体时，它的会话带不带 `jishu_action` 工具」——接入层建服务之后告诉引擎
     /// （[`Self::set_lead_action_tool_probe`]：能力位 + 随包扩展开没开）。引擎自己不认识任何一家智能体
     /// （v0.10.0 终审 Z-P1-7）；没告诉过 = 都不带，主智能体一律在回复末尾写动作块。
@@ -566,6 +576,8 @@ impl CommandCenterService {
             clock,
             timer,
             dispatcher_cwd,
+            instance_id: uuid::Uuid::new_v4().simple().to_string(),
+            archive_held: Mutex::new(None),
             lead_action_tool: Mutex::new(Arc::new(|_| false)),
             step_result_tool: Mutex::new(Arc::new(|_| false)),
             agent_labels: Mutex::new(Arc::new(|_| None)),
@@ -753,9 +765,13 @@ impl CommandCenterService {
         T: Send + 'static,
     {
         let store = self.store.clone();
-        tokio::task::spawn_blocking(move || f(&store))
-            .await
-            .map_err(|e| format!("后台操作异常结束：{e}"))?
+        let out = tokio::task::spawn_blocking(move || {
+            let r = f(&store);
+            r
+        })
+        .await
+        .map_err(|e| format!("后台操作异常结束：{e}"))?;
+        out
     }
 
     pub(super) fn emit_event(&self, ev: &TaskEvent) {
@@ -786,6 +802,13 @@ impl CommandCenterService {
     #[cfg(test)]
     pub fn active_jobs(&self) -> usize {
         self.jobs.load(Ordering::SeqCst)
+    }
+
+    /// 本实例的实例号（测试用：模拟「第二个实例打开同一份档案」时，把第一个实例的号当成
+    /// 别的活实例登记进心跳表）。
+    #[cfg(test)]
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
     }
 
     /// 测试用：这个任务此刻等着回音的那一次提问——它的号、是不是引擎已经不等的了；没有在等的 → `None`。
@@ -1344,19 +1367,86 @@ impl CommandCenterService {
 
     // ── 生命周期 ────────────────────────────────────────────────────────
 
+    /// 心跳多久没到就算这个实例死了（巡检循环每 2 秒一次心跳，10 次没到 = 进程已经不在）。
+    pub(crate) const INSTANCE_STALE_MS: i64 = 20_000;
+
+    /// 一次实例保活：登记（第一次）或心跳自己，顺手把过期了的实例清掉。返回此刻**别的**活实例——
+    /// 有它就说明这份档案正被另一个机枢进程使用（v0.10.2 需求16 的「一个步骤一个执行者」）。
+    async fn instance_keepalive(&self) -> Option<String> {
+        let now = self.now();
+        let me = self.instance_id.clone();
+        let others = self
+            .db(move |s| {
+                s.touch_instance(&me, now)?;
+                s.prune_dead_instances(now, Self::INSTANCE_STALE_MS)?;
+                Ok(s.list_instances()?)
+            })
+            .await
+            .ok()?;
+        others.into_iter().find(|id| id != &self.instance_id)
+    }
+
+    /// 档案此刻被哪个别的活实例占着（`None` = 没被占）。指挥台顶部的「档案被占用」提示读它
+    /// （`commands::command_center` 的 `command_center_archive_held`）。
+    pub fn archive_held_by(&self) -> Option<String> {
+        self.archive_held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 本实例要退出了：把自己从 `live_instances` 里删掉，不用等心跳过期——下一个实例保活的
+    /// 那一轮就能立刻接管。失败只记日志：删不掉也只是接管晚最多一个心跳过期（20 秒）。
+    /// `window_lifecycle` 的各个退出路径在 `app.exit(0)` 前调（`commands::command_center::note_app_exiting`）。
+    pub fn note_exiting(&self) {
+        if let Err(error) = self.store.remove_instance(&self.instance_id) {
+            log::warn!(
+                "[command-center] 退出时没能把自己从活实例表里删掉（接管最多晚 {} 秒）：{error}",
+                Self::INSTANCE_STALE_MS / 1000
+            );
+        }
+    }
+
+    fn note_archive_held(&self, held: &Option<String>) {
+        let mut slot = self.archive_held.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_deref() != held.as_deref() {
+            match &held {
+                Some(other) => log::info!(
+                    "[command-center] 这份任务档案正被另一个机枢进程（{other}）使用：不恢复、不巡检，等它退出"
+                ),
+                None => log::info!("[command-center] 档案空闲了，本实例接管调度"),
+            }
+        }
+        *slot = held.clone();
+    }
+
     /// 启动恢复 + 巡检循环（每 2 秒一次，事件门有新东西时立刻加一次）。
     /// 只能从接入层、在异步运行时里调用一次。
+    ///
+    /// 每一轮先做实例保活（v0.10.2 需求16）：还有**别的**活实例占着档案时不恢复、不巡检——两个进程
+    /// 对着同一份档案各跑各的巡检，正是那次事故的形态；那边退出（或心跳过期）以后才接管，接管的
+    /// 那一轮先做一次恢复。
     pub fn start(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
-            if let Err(e) = self.recover().await {
-                self.record_error(format!("启动恢复没有完成：{e}"));
-            }
+            let mut recovered = false;
             let mut interval = tokio::time::interval(Duration::from_secs(2));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tokio::select! {
                     _ = interval.tick() => {}
                     _ = self.wake.notified() => {}
+                }
+                let held = self.instance_keepalive().await;
+                self.note_archive_held(&held);
+                if held.is_some() {
+                    recovered = false; // 等那边退出以后重新接管：再做一次恢复
+                    continue;
+                }
+                if !recovered {
+                    if let Err(e) = self.recover_now().await {
+                        self.record_error(format!("启动恢复没有完成：{e}"));
+                    }
+                    recovered = true;
                 }
                 self.tick().await;
             }
@@ -1373,11 +1463,38 @@ impl CommandCenterService {
     /// - 停在「分派中」的任务：已有步骤的按步骤重算状态，没有步骤的转「需要处理」，等人重新分派；
     /// - 停在「方案待确认」的任务不动它的任务状态：它的步骤照上面处理，重新排队的要等人确认方案之后
     ///   才会执行（巡检不推进这种任务的步骤，R1）。
+    ///
+    /// 先登记本实例并看一眼档案有没有被**别的**活实例占着（v0.10.2 需求16）：被占着就什么都不动，
+    /// 记下占用提示（接管由 [`Self::start`] 的循环做）。
+    ///
+    /// 生产路径里恢复只在 [`Self::start`] 的循环里做（那边直接走本体），这里主要是测试里
+    /// 模拟「第二个实例打开同一份档案」用的一次性入口，非测试构建没人调。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn recover(self: &std::sync::Arc<Self>) -> Result<(), String> {
+        let held = self.instance_keepalive().await;
+        self.note_archive_held(&held);
+        if held.is_some() {
+            return Ok(());
+        }
+        self.recover_now().await
+    }
+
+    /// 恢复的本体（[`Self::recover`] 已经登记过实例、确认过档案没被占）。
+    async fn recover_now(self: &std::sync::Arc<Self>) -> Result<(), String> {
         let now = self.now();
         let auto_retry = self.settings().auto_retry_after_restart;
+        // 一个步骤一个执行者（v0.10.2 需求16）：租约还属于别的**活**实例的步骤不动——那边的进程
+        // 还在管它，这边重排就是第二个执行者。没归属的、归属已经不在了的照旧（B16-只有一个实例时照旧）。
+        let me = self.instance_id.clone();
+        let live_others: HashSet<String> = self
+            .db(move |s| s.list_instances())
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| id != &me)
+            .collect();
         let (requeued, interrupted) = self
-            .db(move |s| recover_in_store(s, now, auto_retry))
+            .db(move |s| recover_in_store(s, now, auto_retry, &live_others))
             .await?;
         {
             let mut rt = self.lock_rt();
@@ -1460,6 +1577,10 @@ impl CommandCenterService {
             .into_iter()
             .collect();
         let all = self.db(move |s| s.list_steps_of_tasks(&task_ids)).await?;
+        // 收场的任务收拾工作树（v0.10.2 需求16，02 第 2.2 节）：已合并、干净的删掉；脏的 / 没合并的
+        // 留着并在时间线里写明。一个任务一次应用生命周期只收拾一遍，后台做。放在「没有在跑的
+        // 步骤就到此为止」的早退**之前**——任务收场了往往正是什么都不在跑的时候。
+        self.sweep_settled_worktrees().await;
         if all.is_empty() {
             return Ok(());
         }
@@ -1468,9 +1589,28 @@ impl CommandCenterService {
         let settings = self.settings();
         // 「打断并继续」的宽限期到了还没收场的，先按已收场处理（下面的纯计算才会看到它）。
         self.expire_interrupts(self.now());
+        // 别的活实例（一个步骤一个执行者）：租约还归它们管的步骤不推进。正常只有一个实例，
+        // 这张表是空的；档案被整个占着时 [`Self::start`] 的循环根本不会走到这里。
+        let me = self.instance_id.clone();
+        let live_others: HashSet<String> = self
+            .db(move |s| s.list_instances())
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| id != &me)
+            .collect();
         // 5. 纯计算：回合结束、看护、依赖、租约。
         let infos = self.tracker_snapshot();
-        let plan = engine::plan_tick(&all, &settings, &infos, &open, &held, self.now());
+        let plan = engine::plan_tick(
+            &all,
+            &settings,
+            &infos,
+            &open,
+            &held,
+            &self.instance_id,
+            &live_others,
+            self.now(),
+        );
         // 6. 先落盘，再起副作用：落盘失败就什么都不做，下一轮重来。
         let events = self
             .db(move |s| {
@@ -1497,6 +1637,27 @@ impl CommandCenterService {
             self.spawn_job(self.clone().auto_handle(step_id, trigger));
         }
         Ok(())
+    }
+
+    /// 收场的任务收拾工作树（`tick_inner` 每轮调；活儿在 [`step_worktree::sweep_task_worktrees`]）。
+    async fn sweep_settled_worktrees(self: &Arc<Self>) {
+        let settled = self
+            .db(move |s| s.settled_tasks_with_step_worktrees())
+            .await
+            .unwrap_or_default();
+        let fresh: Vec<String> = {
+            let mut rt = self.lock_rt();
+            settled
+                .into_iter()
+                .filter(|id| rt.swept_worktree_tasks.insert(id.clone()))
+                .collect()
+        };
+        for task_id in fresh {
+            let me = self.clone();
+            self.spawn_job(async move {
+                super::step_worktree::sweep_task_worktrees(&me, &task_id, None, "任务已收场").await;
+            });
+        }
     }
 
     /// 把事件门留下的落盘工作做掉。

@@ -2733,7 +2733,9 @@
       "suggestion": "建议",
       "byUserNote": "（你操作的）",
       "byLeadPrefix": "主会话看过，",
-      "activity": "这一步的动态"
+      "activity": "这一步的动态",
+      "worktree": "工作树：{{branch}}",
+      "worktreePending": "树还没备好"
     },
     "attention": {
       "title": "需要你处理",
@@ -2802,7 +2804,8 @@
       "start": "开始任务",
       "creating": "正在创建…",
       "firstMessage": "请安排这个任务。\n要做成什么：{{goal}}\n验收标准：{{acceptance}}",
-      "firstMessageNoAcceptance": "请安排这个任务。\n要做成什么：{{goal}}\n验收标准：不填，由你来定"
+      "firstMessageNoAcceptance": "请安排这个任务。\n要做成什么：{{goal}}\n验收标准：不填，由你来定",
+      "worktreeMode": "Worktree 模式（每一步在自己的工作树里执行）"
     },
     "settings": {
       "title": "指挥台设置"
@@ -2893,7 +2896,8 @@
           "skip": "{{actor}}跳过的"
         },
         "planEmpty": "这一版没有读到步骤"
-      }
+      },
+      "worktree": "树 {{branch}}"
     },
     "stepExecutors": {
       "executor": "执行：{{agent}}",
@@ -2925,7 +2929,11 @@
       "dispatcher": "分派者和模型",
       "readOnly": "要改审批方式还在看板改；没开跑步骤的执行者或模型，在步骤上改",
       "startedNow": "开启时 {{from}} · 现在 {{to}}",
-      "startedNote": "「开启时」是点「开始执行」那一刻的设置；后来改过的项两个都写"
+      "startedNote": "「开启时」是点「开始执行」那一刻的设置；后来改过的项两个都写",
+      "worktree": "Worktree 模式",
+      "worktreeOn": "开（集成分支 {{branch}}）",
+      "worktreeOff": "关",
+      "worktreeBranchPending": "第一次备树时记下"
     },
     "stepAdjust": {
       "append": "＋ 追加步骤",
@@ -3022,7 +3030,16 @@
       "planIssueRetry": "重试",
       "planQueueHint": "主智能体正在调整方案，你说的话会在它出完以后送达",
       "planQueuedNote": "已排队，等主智能体出完方案再送"
-    }
+    },
+    "leadWorktree": {
+      "badge": "Worktree",
+      "title": "Worktree 模式",
+      "intro": "这个任务的每一步在自己的工作树里执行，树由引擎准备；步骤的树从集成分支 {{branch}} 拉起，做完合回它。",
+      "branchPending": "（第一次备树时记下）",
+      "noTrees": "方案里还没有要工作树的步骤",
+      "note": "树由引擎备、由引擎收（任务收场时清掉已合并的干净树）。树在项目的 .jishu-hub/worktrees/ 目录下。"
+    },
+    "archiveHeld": "这份任务档案正被另一个机枢进程使用：这里暂不自动推进任务（不恢复、不巡检），那边退出后自动接管。"
   },
   "gitBranch": {
     "badgeTitle": "当前分支：{{name}}",

@@ -6,6 +6,9 @@
 //!     做到哪了」，见 `engine.rs` 的 `restart_note`）；步骤还没有会话号的（重启发生在这一轮
 //!     刚发出、会话号还没记下来的时候）会开新会话、从头做（同一个函数按有没有会话选说明）；
 //!   - 关着：标「已打断」并进入处理面板，等人推进或重试（原先的做法）；
+//! - **租约还属于别的活实例的步骤不动**（v0.10.2 需求16 的「一个步骤一个执行者」）：那边的进程
+//!   还在管它，这边重排就是第二个执行者；它名下未完结的请求也不作废。没归属的、归属的实例已经
+//!   不在了的照旧（B16-只有一个实例时照旧）；
 //! - 没处理完的执行者请求作废（它们随进程一起没了）：所在步骤重新排队的，请求作废后随步骤
 //!   一起重来；步骤留给人的，标「需你答复」以便在处理面板里看到；
 //! - 停在「分派中」的任务按步骤重算状态——除非这个方案还没人确认过（调整方案调到一半应用就关了）：
@@ -22,12 +25,14 @@ use super::model::*;
 use super::store::Store;
 
 /// 启动恢复的落库部分。`auto_retry`：执行中的步骤是重新排队（真）还是标「已打断」（假）。
+/// `live_others`：此刻**别的**活实例（v0.10.2 需求16）——租约归它们的步骤不动、请求不作废。
 /// 返回（重新排队的步骤 id，标了「已打断」的步骤 id）——后者给引擎按「被系统中止」处置
 /// （v0.10.2 需求15 批次02：全托管、智能审核请主会话看一次，人工审核停给人）。
 pub(super) fn recover_in_store(
     store: &Store,
     now: i64,
     auto_retry: bool,
+    live_others: &HashSet<String>,
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let running = store.list_all_nonterminal_steps()?;
     // 方案还没被人确认的任务（R1）：巡检不推进它的步骤，重新排队的步骤要等人确认了方案才会执行。
@@ -43,15 +48,28 @@ pub(super) fn recover_in_store(
     let mut interrupted: Vec<String> = Vec::new();
     // 重新排队、但要等方案确认后才执行的步骤（它们名下的请求作废时另有说法）。
     let mut waiting: Vec<String> = Vec::new();
+    // 别的活实例正在管的步骤（它们的请求也不动）。
+    let mut foreign: HashSet<String> = HashSet::new();
     for mut step in running
         .into_iter()
         .filter(|s| s.status == StepStatus::Running)
     {
+        // 一个步骤一个执行者（v0.10.2 需求16）：租约还属于别的活实例 → 这一步不动（不重排、不标打断、
+        // 请求不作废）。那边退出了 / 心跳过期了再由接管的那一轮恢复处理。
+        if step
+            .lease_owner
+            .as_deref()
+            .is_some_and(|owner| live_others.contains(owner))
+        {
+            foreign.insert(step.id.clone());
+            continue;
+        }
         // 两种做法共同的收尾：进程没了，租约和卡住标记都不作数。
         step.suspected_stuck = false;
         step.stuck_since = None;
         step.lease_token = None;
         step.lease_at = None;
+        step.lease_owner = None;
         step.updated_at = now;
         if auto_retry {
             // 和人点「重试」落到同一个状态（`retry_step`）：回到就绪、尝试与返工计数清零；
@@ -128,6 +146,14 @@ pub(super) fn recover_in_store(
     }
     let open = store.list_open_requests(None)?;
     for mut rec in open {
+        // 别的活实例正在管的步骤：它的请求也归它（那边还答得上）。
+        if rec
+            .step_id
+            .as_deref()
+            .is_some_and(|id| foreign.contains(id))
+        {
+            continue;
+        }
         rec.state = RequestState::Failed.as_str().to_string();
         rec.final_answer = Some("应用重启时没能处理完，已作废".to_string());
         rec.resolved_at = Some(now);
