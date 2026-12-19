@@ -90,6 +90,12 @@ export function ModelManager({
   const [error, setError] = useState<string | null>(null);
   const [config, setConfig] = useState<PiModelsConfig>({ providers: {} });
   const [active, setActive] = useState<ActiveModel | null>(null);
+  // config 的「现在」读法：探测要几秒才回，回来合并/落盘必须基于最新状态，
+  // 不能用发起时闭包里的旧快照（真机 MD-1：晚回的探测转正把用户正编辑、
+  // 还没落盘的自定义渠道骨架整个冲掉）。只有带长异步（探测）的写路径换读法；
+  // 同步用户操作（删除等）仍读渲染闭包，行为不变。
+  const configRef = useRef(config);
+  configRef.current = config;
 
   // At most one form open at a time; either an edit / add provider
   // form, or an edit / add model form scoped to a single provider.
@@ -280,11 +286,13 @@ export function ModelManager({
    *  会把它们记进自建 origin（设置页可删）。 */
   const materializeProbed = async (name: string, ids: string[]) => {
     if (ids.length === 0) return;
-    const provider = config.providers[name];
+    // 探测发起后用户可能又建了渠道骨架/改了别处——转正合并进「现在」的清单。
+    const current = configRef.current;
+    const provider = current.providers[name];
     if (!provider) return;
     const merged = mergeProbedIntoModels(provider, ids);
     if (merged === provider) return;
-    const next: PiModelsConfig = { providers: { ...config.providers } };
+    const next: PiModelsConfig = { providers: { ...current.providers } };
     next.providers[name] = merged;
     await persistConfig(next);
   };
@@ -314,10 +322,11 @@ export function ModelManager({
           devLog("ipc", "channel_models_probe_and_store failed:", e);
         }
       }
-      // 探测成功：结果直接进清单（转正）。
+      // 探测成功：结果直接进清单（转正）。落盘底单用「现在」的清单——探测这几秒里
+      // 用户可能新建了渠道骨架，发起时的旧快照会把它冲掉。
       const toPersist =
         probe?.supported ? mergeProbedIntoModels(next, probe.models) : next;
-      await persistConfig({ providers: { ...config.providers, [name]: toPersist } });
+      await persistConfig({ providers: { ...configRef.current.providers, [name]: toPersist } });
       // 还没有默认：把清单里最新的一个记为默认——回会话页直接能发消息。
       if (!active) {
         const ids = (toPersist.models ?? []).map((m) => m.id);
@@ -654,7 +663,7 @@ function ProviderDetailPanel({
   }, [agentId, channelKey]);
 
   const probeNow = useCallback(
-    async (keyOverride?: string) => {
+    async (keyOverride?: string, opts?: { stale?: () => boolean }) => {
       const key = (keyOverride ?? (provider.apiKey as string) ?? "").trim();
       if (!baseUrl.trim() || !key) return null;
       setProbing(true);
@@ -665,6 +674,9 @@ function ProviderDetailPanel({
           baseUrl: baseUrl.trim(),
           apiKey: key,
         });
+        // 发起这趟探测的详情已切走：结果不进现在的面板、也不转正落盘
+        //（探测本身已存缓存库，下次进那个渠道的详情会照常读出来）。
+        if (opts?.stale?.()) return probe;
         if (probe.supported) {
           setProbedModels(probe.models);
           setProbeState("ok");
@@ -697,7 +709,9 @@ function ProviderDetailPanel({
       channelKey,
     })
       .then((stored) => {
-        if (!cancelled && !stored) void probeNow();
+        // stale 钩子：探测回来前用户切到别的渠道详情了，这趟结果就不再应用
+        //（否则旧闭包里的渠道键会把用户正在编辑的别的渠道冲掉——真机 MD-1）。
+        if (!cancelled && !stored) void probeNow(undefined, { stale: () => cancelled });
       })
       .catch(() => {});
     return () => {
