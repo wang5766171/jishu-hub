@@ -523,3 +523,9 @@ export interface LeadBusy {
   /** 排队等送的话的句数。 */
   queuedMessages: number;
 }
+
+/** 这条会话是不是任务会话（v0.10.2 需求15 批次04）：会话页的访问权限按钮问它——任务模式
+ *  （发起页 / 主会话 / 步骤会话）下选项里没有「只读模式」。字段按 camelCase（后端 rename_all）。 */
+export interface TaskContextInfo {
+  isTaskSession: boolean;
+}

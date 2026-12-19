@@ -300,6 +300,11 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     // 常规新会话页「+」右边那个是工具权限（完全访问 / 变更前审批 / 只读）：这页换成审批方式，不出现它。
     expect(document.body.textContent).not.toContain("完全访问");
     expect(document.body.textContent).not.toContain("变更前审批");
+    // 再点开核对一遍菜单（v0.10.2 需求15 批次04，D19）：这一屏选不到「只读模式」——选项只有三档审批方式。
+    fireEvent.click(chip());
+    const offered = (await screen.findAllByRole("menuitem")).map((item) => item.textContent ?? "");
+    expect(offered.some((label) => label.includes("只读模式"))).toBe(false);
+
 
     await typeAndSend("给登录页加验证码");
     await waitFor(() => expect(startArgs()).toHaveLength(1));

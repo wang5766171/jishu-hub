@@ -138,6 +138,7 @@ import {
 } from "@/features/chat-core/use-model-picker";
 import { startComposerThinkingLevels, useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
 import { useCompaction } from "@/features/chat-core/use-compaction";
+import { useTaskSessionContext } from "@/features/chat-core/use-task-session-context";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
 import type { StartComposerAdapter } from "@/features/chat-core/start-composer-adapter";
 import { ComposerContextFooter, ComposerFooterItem, COMPOSER_FOOTER_TRIGGER_CLASS } from "@/components/sessions/composer-context-footer";
@@ -284,23 +285,6 @@ export function ChatPage({
   // agent_config=agent 自己的配置文件。禁止按 agentId 分支。
   const permissionModes = active?.permission_modes ?? [];
   const permissionModeProvider = active?.permission_mode_provider ?? null;
-  // ── M3：访问/权限模式域迁 use-access-mode（三提供方加载/派生/变更保存/
-  // 刷新键；置于 modelPicker 之前——其刷新回调引用 refreshAccessMode）。 ──
-  const {
-    canSwitch: supportsAccessModeSwitch,
-    options: accessModeOptions,
-    value: accessModeValue,
-    status: accessModeStatus,
-    label: accessModeLabel,
-    approvalAlwaysHidden,
-    handleChange: handleAccessModeChange,
-    refresh: refreshAccessMode,
-  } = useAccessMode({
-    activeId,
-    permissionModes,
-    permissionModeProvider,
-    projectPath: projectPathForSettings,
-  });
   // 应用内确认/提示弹窗（替代系统原生 confirm/message，样式与应用统一）。
   // 注意：解构必须先于所有把 confirmDialog/alertDialog 写进 useCallback
   // 依赖数组的 handler——依赖数组在渲染期求值，靠后的 const 会触发 TDZ
@@ -359,6 +343,32 @@ export function ChatPage({
 
   // selectedSession: null or real backend UUID — never fake IDs
   const [selectedSession, setSelectedSession] = useState<string | null>(null);
+  // 这条会话是不是任务会话（v0.10.2 需求15 批次04，D19）：主会话 / 步骤会话问后台
+  // （command_center_task_context），没问回来之前按任务模式对待（宁可少给一个选项）。
+  const taskSessionContext = useTaskSessionContext(
+    startAdapter ? null : currentProject?.path ?? null,
+    selectedSession,
+  );
+  // ── M3：访问/权限模式域迁 use-access-mode（三提供方加载/派生/变更保存/
+  // 刷新键；置于 modelPicker 之前——其刷新回调引用 refreshAccessMode）。 ──
+  const {
+    canSwitch: supportsAccessModeSwitch,
+    options: accessModeOptions,
+    value: accessModeValue,
+    status: accessModeStatus,
+    label: accessModeLabel,
+    approvalAlwaysHidden,
+    handleChange: handleAccessModeChange,
+    refresh: refreshAccessMode,
+  } = useAccessMode({
+    activeId,
+    permissionModes,
+    permissionModeProvider,
+    projectPath: projectPathForSettings,
+    // 任务模式（v0.10.2 需求15 批次04，D19「任务模式下不提供只读模式」）：发起页按页面状态算
+    // （有发起适配就是）；主会话 / 步骤会话问后台，没问回来之前按任务模式对待（宁可少给一个选项）。
+    taskMode: Boolean(startAdapter) || taskSessionContext,
+  });
   // v0.9.8 需求24：正在查看的会话 = 已读。挂在选中态上而不是各条「打开会话」的路径上——
   // 判定点只有这一个。
   useUnreadClearedOnView(selectedSession);

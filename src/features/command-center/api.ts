@@ -23,6 +23,7 @@ import type {
   LeadInfo,
   LeadSessionInfo,
   LeadWorkspace,
+  TaskContextInfo,
   PlanRevisionSummary,
   PlanStep,
   StepInfo,
@@ -104,6 +105,11 @@ export function startCommandCenterTaskFromConversation(input: CreateTaskInput, f
 }
 
 /** 分派者的会话在哪个目录——任务还没建时发起页问它（常规会话页要有目录才画；v0.10.0 需求2 装包后第八轮反馈第 3 条）。 */
+/** 这条会话是不是任务会话（v0.10.2 需求15 批次04）：主会话 / 步骤会话的访问权限按钮问它。 */
+export function getTaskSessionContext(projectPath: string, sessionId: string): Promise<TaskContextInfo> {
+  return invokeCommand<TaskContextInfo>("command_center_task_context", { projectPath, sessionId });
+}
+
 export function getLeadWorkspace(): Promise<LeadWorkspace> {
   return invokeCommand<LeadWorkspace>("command_center_lead_workspace").then((next) => {
     lastLeadWorkspace = next;
