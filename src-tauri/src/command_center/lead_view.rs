@@ -47,10 +47,9 @@ const SINCE_SEEN_EVENT_KINDS: &[&str] = &[
     // 换执行者。
     "step_agent_changed",
     "step_redo_switched",
-    // 用户让人推进或跳过某一步；主会话自己做的调度动作。
+    // 用户让人推进或跳过某一步；主会话自己做的调度动作（含「补一句话」——与 continue 同一种记法）。
     "step_advanced",
     "step_skipped",
-    "step_talk_instructed",
     "step_resumed",
     "lead_action",
     "step_paused",

@@ -26,7 +26,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::engine::step_event;
 use super::launcher::Role;
 use super::model::*;
 use super::service::CommandCenterService;
@@ -1691,18 +1690,17 @@ impl CommandCenterService {
                 {
                     return;
                 }
+                // 收场那句话（`launcher.rs` 给主会话轮次的收尾）有一些**本身已是完整一句**的
+                // 错误（「分派者这一轮没有正常结束（出错）」「分派者这一轮被引擎中止」）——
+                // 再包一层就成了同一句套自己。只有不是这种成句的才补上前缀。
+                let trimmed = truncate_chars(e.trim(), 300);
+                let note = if trimmed.starts_with("分派者这一轮") {
+                    trimmed
+                } else {
+                    format!("分派者这一轮没有正常结束（{trimmed}）")
+                };
                 let _ = self
-                    .push_event(NewEvent::new(
-                        task_id,
-                        None,
-                        "talk_failed",
-                        format!(
-                            "分派者这一轮没有正常结束（{}）",
-                            truncate_chars(e.trim(), 300)
-                        ),
-                        None,
-                        now,
-                    ))
+                    .push_event(NewEvent::new(task_id, None, "talk_failed", note, None, now))
                     .await;
                 if tool_actions.is_empty() {
                     return;
@@ -2162,20 +2160,24 @@ impl CommandCenterService {
                 step: step.to_string(),
             });
         };
-        // 主会话给步骤补的话：执行者收到的第一行写「主会话」（B2-R3）。
+        // 主会话给步骤补的话：执行者收到的第一行写「主会话」（B2-R3）。时间线与九个调度动作里的
+        // `continue` 同一种记法（02 的 15.1：「现在的 instruct 走的就是这条路，把名字和说明摆出来」；
+        // 没动方案的记一条「主会话让步骤 5 接着做：……」）——同一件事不留第二种写法。
         match self
             .advance_step(&target.id, text, super::prompts::FollowUpSource::Lead)
             .await
         {
             Ok(next) => {
-                let event = step_event(
-                    &next,
-                    "step_talk_instructed",
+                let event = NewEvent::new(
+                    &next.task_id,
+                    Some(&next.id),
+                    super::lead_actions::LEAD_ACTION_EVENT,
                     format!(
-                        "{}分派者按你的意思补了一句话：{}",
+                        "主会话让{}接着做：{}",
                         next.label(),
-                        truncate_chars(text.trim(), 300)
+                        truncate_chars(text.trim(), 200)
                     ),
+                    None,
                     now,
                 );
                 let _ = self.push_event(event).await;

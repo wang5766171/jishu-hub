@@ -319,10 +319,10 @@ describe("会话页签", () => {
   it("lastHandInSeq：只认「引擎照主智能体的回复做了事」那几种记录，取最后一笔；详情不是这个任务 / 没有详情 → 0", () => {
     expect(lastHandInSeq(null, "task-1")).toBe(0);
     expect(lastHandInSeq({ task: { id: "other" }, events: [{ seq: 3, kind: "dispatch_requested" }] }, "task-1")).toBe(0);
-    for (const kind of ["dispatch_requested", "step_talk_instructed", "talk_replan_requested", "talk_batch_requested", "talk_action_failed", "talk_failed"]) {
+    for (const kind of ["dispatch_requested", "lead_action", "talk_replan_requested", "talk_batch_requested", "talk_action_failed", "talk_failed"]) {
       expect(lastHandInSeq({ task: { id: "task-1" }, events: [{ seq: 3, kind: "step_started" }, { seq: 8, kind }] }, "task-1"), kind).toBe(8);
     }
-    expect(lastHandInSeq({ task: { id: "task-1" }, events: [{ seq: 3, kind: "plan_adopted" }, { seq: 9, kind: "step_started" }, { seq: 7, kind: "step_talk_instructed" }] }, "task-1")).toBe(7);
+    expect(lastHandInSeq({ task: { id: "task-1" }, events: [{ seq: 3, kind: "plan_adopted" }, { seq: 9, kind: "step_started" }, { seq: 7, kind: "lead_action" }] }, "task-1")).toBe(7);
   });
 
   it("时间线里多了一笔「引擎照主智能体的回复做了事」→ 这条会话就地重读一次（会话页不重挂）；只换状态、多别的事件不重读", async () => {
@@ -353,7 +353,7 @@ describe("会话页签", () => {
     await act(async () => {});
     view.rerender(shell(stateOf("task-1", "dispatching", [], [{ seq: 5, kind: "dispatch_requested" }])));
     expect(reloads, "第一份详情不触发重读").toEqual([]);
-    view.rerender(shell(stateOf("task-1", "active", [], [{ seq: 5, kind: "dispatch_requested" }, { seq: 9, kind: "step_talk_instructed" }])));
+    view.rerender(shell(stateOf("task-1", "active", [], [{ seq: 5, kind: "dispatch_requested" }, { seq: 9, kind: "lead_action" }])));
     expect(reloads, "之后多了一笔才重读").toEqual(["sess-lead"]);
     expect(mounts.length).toBe(1);
   });
