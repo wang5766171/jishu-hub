@@ -80,7 +80,11 @@ export interface AgentEventPipelineDeps {
    * v0.9.8 需求23：把这个会话在会话列表里的消息换成给定的一份。侧栏搜索与摘要读的是列表，
    * 而列表只在读取时从磁盘读一次——回合结束时同步，列表里这一项才跟正文是同一份消息。
    */
-  syncSessionListMessagesRef: MutableRefObject<((sessionId: string, messages: Message[]) => void) | null>;
+  syncSessionListMessagesRef: MutableRefObject<((
+    sessionId: string,
+    messages: Message[],
+    options?: { touchLastActive?: boolean },
+  ) => void) | null>;
   /**
    * v0.9.8 评审修复轮 R2（裁决 4）：执行一条轮到了的排队压缩（引擎此刻空闲）。
    * 排队的压缩在待发送区里与普通消息同队——领到它时走这里，不是 send_message。
@@ -1081,7 +1085,9 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           // 侧栏搜索与摘要读的是列表，而列表只在读取时从磁盘读一次（此后只有新会话第一轮
           // 结束才重读）：同一个会话第二轮起再聊的内容侧栏搜不到，徽标数停在旧的一份上，
           // 和正文的黄底数对不上。不重读整个列表——重读要把项目里每个会话文件全量解析。
-          deps.syncSessionListMessagesRef.current?.(finalKey, updated);
+          // v0.10.2 需求10：同时把这一行的最后活跃时间补成现在（回合结束了，行要跟着动：
+          // 分组归「今天」、行尾时间更新）——后台聊完的会话也走这里，一并归位。
+          deps.syncSessionListMessagesRef.current?.(finalKey, updated, { touchLastActive: true });
 
           // Persist interaction blocks to JSONL (best-effort). The session's
           // `path` field is the JSONL file location for existing sessions; new
