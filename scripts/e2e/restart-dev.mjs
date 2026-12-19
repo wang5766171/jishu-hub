@@ -539,9 +539,10 @@ async function main() {
   const defaultProfileName = devPort === 1420 ? "webview-profile" : `webview-profile-${devPort}`;
   const profile = args["no-profile"] ? "" : path.resolve(String(args.profile && args.profile !== true ? args.profile : path.join(resultsDir, defaultProfileName)));
   const timeoutMs = Number(args.timeout || 600000);
-  // 日志按前端端口分文件：两个实例共用一个文件时，先起的那个的重定向句柄会一直锁着它，
-  // 后起的追加写入 EBUSY 直接崩（启动日志是 cmd 的 >> 重定向，实例活着句柄就在）
-  const logPath = path.join(resultsDir, devPort === 1420 ? "dev-instance.log" : `dev-instance-${devPort}.log`);
+  // 日志按前端端口分文件：每个实例一份，谁也不锁谁的（两个实例共用一个文件时，先起的那个的
+  // 重定向句柄会一直锁着它，后起的追加写入 EBUSY 直接崩——启动日志是 cmd 的 >> 重定向，
+  // 实例活着句柄就在；旧的无端口名 dev-instance.log 留给历史实例）
+  const logPath = path.join(resultsDir, `dev-instance-${devPort}.log`);
   fs.mkdirSync(resultsDir, { recursive: true });
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: webview.value };
   if (hubHome) env.JISHU_HUB_HOME = hubHome;
