@@ -12,7 +12,9 @@ import { createServer } from "net";
 import { fileURLToPath } from "url";
 import path from "path";
 
-const PORT = 1420;
+// 前端端口跟环境变量走（与 vite.config.ts 同一个变量，缺省 1420）：一台机器起多个开发实例时，
+// 每个实例的 dev-server 只清理自己那个端口的占用者——写死 1420 会把 1420 上别人实例的 vite 杀掉。
+const PORT = Number(process.env.JISHU_DEV_PORT || 1420);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
