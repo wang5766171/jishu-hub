@@ -759,7 +759,15 @@ impl CommandCenterService {
             }
             HandleAction::Instruct => {
                 let instruction = decision.instruction.clone();
-                match self.advance_step(&now_step.id, &instruction).await {
+                // 分派者补的话：执行者收到的第一行写「主会话」（B2-R3）。
+                match self
+                    .advance_step(
+                        &now_step.id,
+                        &instruction,
+                        super::prompts::FollowUpSource::Lead,
+                    )
+                    .await
+                {
                     Ok(_) => {
                         let _ = self
                             .push_event(event(
@@ -821,7 +829,15 @@ impl CommandCenterService {
                 } else {
                     decision.instruction.clone()
                 };
-                match self.advance_step(&now_step.id, &instruction).await {
+                // 分派者让停着的这一步接着做：执行者收到的第一行写「主会话」（B2-R3）。
+                match self
+                    .advance_step(
+                        &now_step.id,
+                        &instruction,
+                        super::prompts::FollowUpSource::Lead,
+                    )
+                    .await
+                {
                     Ok(_) => {
                         let _ = self
                             .push_event(event(

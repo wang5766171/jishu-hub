@@ -651,7 +651,20 @@ fn cases() -> Vec<(&'static str, String)> {
         out.push((
             Box::leak(format!("followup-{report_name}").into_boxed_str()),
             prompts::executor_turn_prompt(
-                TurnKind::FollowUp,
+                TurnKind::FollowUp { who: "用户" },
+                &step,
+                "",
+                "先别动数据库，只改接口",
+                0,
+                "",
+                report,
+            ),
+        ));
+        // B2-R3：主会话让接着做 / 给步骤补话的第一行写「主会话」；人在界面上点「推进」的写「用户」。
+        out.push((
+            Box::leak(format!("followup-{report_name}-lead").into_boxed_str()),
+            prompts::executor_turn_prompt(
+                TurnKind::FollowUp { who: "主会话" },
                 &step,
                 "",
                 "先别动数据库，只改接口",

@@ -444,7 +444,15 @@ pub(crate) async fn command_center_advance_step(
     message: String,
 ) -> Result<(), String> {
     let service = service(&cc)?;
-    service.advance_step(&step_id, &message).await.map(|_| ())
+    // 人在界面上点的「推进」（B2-R3）：执行者收到的第一行写「用户」。
+    service
+        .advance_step(
+            &step_id,
+            &message,
+            crate::command_center::prompts::FollowUpSource::User,
+        )
+        .await
+        .map(|_| ())
 }
 
 #[tauri::command]

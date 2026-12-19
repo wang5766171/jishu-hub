@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use super::support::*;
 use crate::command_center::model::*;
+use crate::command_center::prompts::FollowUpSource;
 
 const DONE: &str = r#"{"verdict": "done", "note": "做得不错"}"#;
 
@@ -821,7 +822,7 @@ async fn advance_on_an_interrupted_step_starts_a_new_turn_in_the_same_session() 
 
     let advanced = h
         .svc
-        .advance_step(&step.id, "  继续，先补上测试  ")
+        .advance_step(&step.id, "  继续，先补上测试  ", FollowUpSource::User)
         .await
         .unwrap();
     assert_eq!(advanced.status, StepStatus::Running);
@@ -837,6 +838,10 @@ async fn advance_on_an_interrupted_step_starts_a_new_turn_in_the_same_session() 
     );
     assert_eq!(resent.agent_id, EXECUTOR);
     assert!(resent.message.contains("继续，先补上测试"));
+    // 人在界面上点的「推进」：第一行照旧写「用户」（B2-R3）。
+    assert!(resent
+        .message
+        .contains("用户对「干活」这一步补充了下面的话"));
     assert!(resent.message.contains("STEP_RESULT"));
     assert!(h.has_event("已推进步骤 1「干活」：继续，先补上测试"));
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
@@ -873,7 +878,11 @@ async fn a_turn_cut_by_a_shutdown_settles_and_advancing_no_longer_steers() {
         "这一步的回合已经收场，指挥台不再认为它在跑"
     );
 
-    let advanced = h.svc.advance_step(&step.id, "接着做").await.unwrap();
+    let advanced = h
+        .svc
+        .advance_step(&step.id, "接着做", FollowUpSource::User)
+        .await
+        .unwrap();
     assert_eq!(advanced.status, StepStatus::Running);
     assert!(
         h.launcher.steers().is_empty(),
@@ -974,7 +983,11 @@ async fn advance_during_a_running_turn_steers() {
     let h = Harness::new();
     let (task, step, key) = h.start_single(Tier::FullAuto).await;
     h.clock.advance_secs(120);
-    let advanced = h.svc.advance_step(&step.id, "别动数据库").await.unwrap();
+    let advanced = h
+        .svc
+        .advance_step(&step.id, "别动数据库", FollowUpSource::User)
+        .await
+        .unwrap();
     assert_eq!(advanced.status, StepStatus::Running);
     assert_eq!(
         h.launcher.steers(),
@@ -987,10 +1000,18 @@ async fn advance_during_a_running_turn_steers() {
         Some(h.clock.now())
     );
 
-    let err = h.svc.advance_step(&step.id, "   ").await.unwrap_err();
+    let err = h
+        .svc
+        .advance_step(&step.id, "   ", FollowUpSource::User)
+        .await
+        .unwrap_err();
     assert_eq!(err, "推进时要写一句话");
     h.launcher.fail_steer("会话已关闭");
-    assert!(h.svc.advance_step(&step.id, "再来一句").await.is_err());
+    assert!(h
+        .svc
+        .advance_step(&step.id, "再来一句", FollowUpSource::User)
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -1008,7 +1029,7 @@ async fn advance_is_rejected_for_steps_that_never_ran_and_re_runs_a_finished_one
     let queued = h.step(&task.id, "后一步");
     assert!(h
         .svc
-        .advance_step(&queued.id, "快点")
+        .advance_step(&queued.id, "快点", FollowUpSource::User)
         .await
         .unwrap_err()
         .contains("还没开始执行"));
@@ -1027,7 +1048,7 @@ async fn advance_is_rejected_for_steps_that_never_ran_and_re_runs_a_finished_one
     let sends_before = h.executor_sends().len();
     let again = h
         .svc
-        .advance_step(&step.id, "再来")
+        .advance_step(&step.id, "再来", FollowUpSource::User)
         .await
         .expect("做完的步骤也能推进");
     assert_eq!(again.status, StepStatus::Running);
@@ -1618,7 +1639,10 @@ async fn new_sessions_carry_the_engine_assigned_pending_key() {
     resolve(&h, &task.id, &key, "native-1").await;
 
     h.svc.interrupt_step(&step.id).await.unwrap();
-    h.svc.advance_step(&step.id, "接着做").await.unwrap();
+    h.svc
+        .advance_step(&step.id, "接着做", FollowUpSource::User)
+        .await
+        .unwrap();
     h.settle().await;
     let again = h.executor_sends()[1].clone();
     assert_eq!(

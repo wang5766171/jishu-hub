@@ -265,7 +265,9 @@ impl CommandCenterService {
                     Some(text) => text.trim().to_string(),
                     None => "请继续完成这一步。".to_string(),
                 };
-                self.advance_step(&target.id, &message).await?;
+                // 主会话让停着的步骤接着做：执行者收到的第一行写「主会话」（B2-R3）。
+                self.advance_step(&target.id, &message, super::prompts::FollowUpSource::Lead)
+                    .await?;
                 self.note_lead_action(&task.id, Some(&target.id), say(target, action))
                     .await;
                 Ok(format!("已让{}接着做。", label(target)))

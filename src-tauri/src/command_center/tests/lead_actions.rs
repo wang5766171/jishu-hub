@@ -379,6 +379,13 @@ async fn a_step_the_user_stopped_can_be_continued_by_the_lead_in_the_talk_round(
         .await
         .expect("用户在会话里让它继续：做成了");
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
+    // 执行者收到的第一行写明是主会话补的话（B2-R3），不是用户。
+    assert!(
+        h.executor_sends()
+            .iter()
+            .any(|r| r.message.contains("主会话对「干活」这一步补充了下面的话")),
+        "第一行照实写是主会话补的话"
+    );
 }
 
 #[tokio::test]
@@ -702,7 +709,11 @@ async fn look_separates_the_current_round_from_the_previous_day() {
     let day2 = BASE_MS + 24 * 3600 * 1000;
     h.clock.advance_secs(24 * 3600);
     h.svc
-        .advance_step(&first.id, "补一遍收尾核查")
+        .advance_step(
+            &first.id,
+            "补一遍收尾核查",
+            crate::command_center::prompts::FollowUpSource::User,
+        )
         .await
         .expect("推进");
     until(|| h.step(&task.id, "干活").status == StepStatus::Running);

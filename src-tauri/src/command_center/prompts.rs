@@ -711,10 +711,30 @@ pub fn executor_step_prompt(
 pub enum TurnKind {
     /// 复核要求返工：把返工指令发回同一个执行者会话。
     Rework,
-    /// 推进：用户补一句话，作为新一轮发给执行者。
-    FollowUp,
+    /// 推进：给执行者补一句话，作为新一轮发给执行者。`who` 是补话的来源（B2-R3）：人在
+    /// 界面上点「推进」的写「用户」，主会话让接着做 / 给步骤补话的写「主会话」——执行者收到
+    /// 的第一行照实写是谁补充的话。
+    FollowUp { who: &'static str },
     /// 分派者「打断并继续」：卡住的那一轮已被打断，分派者的话作为新一轮发到同一会话。
     Resume,
+}
+
+/// 推进补话的来源（B2-R3）。[`TurnKind::FollowUp`] 的 `who` 从这里取。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowUpSource {
+    /// 人在界面上点的「推进」。
+    User,
+    /// 主会话让停着的步骤接着做、或给步骤补话（含处置里的「让这一步继续」）。
+    Lead,
+}
+
+impl FollowUpSource {
+    pub fn who(self) -> &'static str {
+        match self {
+            FollowUpSource::User => "用户",
+            FollowUpSource::Lead => "主会话",
+        }
+    }
 }
 
 /// 执行者短轮（返工 / 推进 / 续跑）一个入口：都是「开场（含步骤名）+ 一段正文 + 收尾提醒」，
@@ -748,10 +768,11 @@ pub fn executor_turn_prompt(
                 ("reminder", reminder.as_str()),
             ],
         ),
-        TurnKind::FollowUp => (
+        TurnKind::FollowUp { who } => (
             &internal_prompts::PROMPT_TASK_FOLLOW_UP,
             &[],
             vec![
+                ("who", who),
                 ("title", step.title.as_str()),
                 ("message", message.trim()),
                 ("reminder", reminder.as_str()),

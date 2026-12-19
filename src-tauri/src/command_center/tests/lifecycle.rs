@@ -2,6 +2,7 @@
 
 use super::support::*;
 use crate::command_center::model::*;
+use crate::command_center::prompts::FollowUpSource;
 
 /// 在后台发起重新分派（它要等分派者回话），返回可等待的句柄。
 fn spawn_replan(
@@ -271,7 +272,11 @@ async fn with_automatic_retry_switched_off_running_steps_stay_interrupted() {
     );
     let advanced = second
         .svc
-        .advance_step(&second.step(&task.id, "干活").id, "接着做")
+        .advance_step(
+            &second.step(&task.id, "干活").id,
+            "接着做",
+            FollowUpSource::User,
+        )
         .await
         .unwrap();
     assert_eq!(advanced.status, StepStatus::Running);
@@ -801,7 +806,11 @@ async fn start_runs_recovery_before_ticking() {
     // 巡检循环在跑：推进这一步后，它会在下一轮被领取。
     second
         .svc
-        .advance_step(&second.step(&task.id, "干活").id, "接着做")
+        .advance_step(
+            &second.step(&task.id, "干活").id,
+            "接着做",
+            FollowUpSource::User,
+        )
         .await
         .unwrap();
     assert_eq!(second.executor_sends().len(), 1, "推进本身立刻发出");

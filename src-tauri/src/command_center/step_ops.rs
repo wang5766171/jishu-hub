@@ -187,6 +187,7 @@ impl CommandCenterService {
         self: &Arc<Self>,
         step_id: &str,
         message: &str,
+        source: prompts::FollowUpSource,
     ) -> Result<Step, String> {
         let message = message.trim();
         if message.is_empty() {
@@ -209,7 +210,7 @@ impl CommandCenterService {
                             &step,
                             &agent_id,
                             prompts::executor_turn_prompt(
-                                prompts::TurnKind::FollowUp,
+                                prompts::TurnKind::FollowUp { who: source.who() },
                                 &step,
                                 "",
                                 message,
@@ -291,7 +292,7 @@ impl CommandCenterService {
                 self.set_retrying(&step.id, false);
                 let agent_id = executor_agent(&next, &task);
                 let prompt = prompts::executor_turn_prompt(
-                    prompts::TurnKind::FollowUp,
+                    prompts::TurnKind::FollowUp { who: source.who() },
                     &next,
                     "",
                     message,

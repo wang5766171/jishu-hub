@@ -3,6 +3,7 @@
 
 use super::support::*;
 use crate::command_center::model::*;
+use crate::command_center::prompts::FollowUpSource;
 
 const BLOCKED_VERDICT: &str = r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#;
 const INSTRUCT: &str = r#"{"action": "instruct", "instruction": "直接新建一个示例配置文件，不需要真实口令", "reason": "测试环境不需要真实凭据"}"#;
@@ -842,7 +843,7 @@ async fn a_stale_pending_interrupt_is_dropped_when_the_next_turn_ends_normally()
     h.tick().await;
     h.settle().await;
     h.svc
-        .advance_step(&step.id, "按原来的做，不用检查")
+        .advance_step(&step.id, "按原来的做，不用检查", FollowUpSource::User)
         .await
         .unwrap();
     until(|| step_of(&h, &task).status == StepStatus::Running).await;
@@ -1003,13 +1004,20 @@ async fn the_lead_can_continue_a_stopped_step_without_a_message() {
     h.tick().await;
     until(|| h.handle_sends().len() == 1).await;
     h.settle().await;
-    // 没带话：引擎补一句「请继续完成这一步」，接着原来的会话重开一轮。
+    // 没带话：引擎补一句「请继续完成这一步」，接着原来的会话重开一轮。第一行写明是主会话
+    // 补的话（B2-R3），不是用户。
     until(|| {
         h.executor_sends()
             .iter()
             .any(|r| r.message.contains("请继续完成这一步"))
     })
     .await;
+    assert!(
+        h.executor_sends()
+            .iter()
+            .any(|r| r.message.contains("主会话对「干活」这一步补充了下面的话")),
+        "第一行照实写是主会话补的话"
+    );
     until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
     assert!(h.has_event("被系统中止后分派者让这一步接着做（第 1/10 次自动处置）"));
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
@@ -1202,7 +1210,11 @@ async fn an_advance_is_refused_while_the_step_still_has_a_round_running() {
     h.svc.interrupt_step(&step.id).await.unwrap();
     assert_eq!(step_of(&h, &task).status, StepStatus::Interrupted);
 
-    let err = h.svc.advance_step(&step.id, "接着做").await.unwrap_err();
+    let err = h
+        .svc
+        .advance_step(&step.id, "接着做", FollowUpSource::User)
+        .await
+        .unwrap_err();
     assert_eq!(err, "这一步还有一轮没停下来，等它收场再推进");
     assert_eq!(h.executor_sends().len(), 1, "运行时没收到第二条 prompt");
     until(|| h.has_event("步骤 1「干活」还有一轮没停下来，这句话没有发出去"));
@@ -1222,7 +1234,10 @@ async fn an_advance_is_refused_while_the_step_still_has_a_round_running() {
     );
     h.tick().await;
     h.settle().await;
-    h.svc.advance_step(&step.id, "接着做").await.unwrap();
+    h.svc
+        .advance_step(&step.id, "接着做", FollowUpSource::User)
+        .await
+        .unwrap();
     assert_eq!(step_of(&h, &task).status, StepStatus::Running);
     assert_eq!(h.executor_sends().len(), 2, "收场之后照常发新一轮");
 }
