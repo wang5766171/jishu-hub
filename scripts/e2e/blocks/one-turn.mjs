@@ -51,7 +51,7 @@ const LEAKS = ["JISHU-", EXAM_PROMPT, "```jishu-plan"];
 
 const latestCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
 
-/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+/** 主会话的方案卡收进了输入框上方的胶囊：默认折叠，点胶囊居中展开面板。
  *  返回面板里的那张卡；面板已开着就直接给。 */
 async function openLeadPlan(ctx) {
   const capsule = ctx.page.locator("[data-lead-plan-capsule]");

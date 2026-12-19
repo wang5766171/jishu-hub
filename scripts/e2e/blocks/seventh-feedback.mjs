@@ -325,7 +325,7 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
   return { detail, sawDivider, problems: [...new Set(problems)], shots, pendingSeen };
 }
 
-/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+/** 主会话的方案卡收进了输入框上方的胶囊：默认折叠，点胶囊居中展开面板。
  *  返回面板里的那张卡；面板已开着就直接给。 */
 async function openLeadPlan(ctx) {
   const capsule = ctx.page.locator("[data-lead-plan-capsule]");
@@ -734,7 +734,7 @@ export const seventhFeedbackCases = [
       await expect(latest).toHaveCount(1);
       await expect(latest.locator("[data-plan-card-step]")).toHaveCount(picked.steps.length);
       for (const step of picked.steps) await expect(latest.locator(`[data-plan-card-step="${step.id}"]`)).toContainText(step.title);
-      // 卡片收进胶囊的面板后（v0.10.2 需求15 批次03）宽度上限来自居中的面板（约 960px 封顶），
+      // 卡片收进胶囊的面板后宽度上限来自居中的面板（约 960px 封顶），
       // 不再跟着消息内容列走；右侧栏开不开都不影响它。
       const attentionOpen = (await page.locator('[data-right-sidebar][data-command-center-sidebar="attention"]').count()) > 0;
       if (attentionOpen) {
