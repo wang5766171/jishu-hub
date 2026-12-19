@@ -15,6 +15,7 @@
 
 mod v0_10_1_equipment_downloads;
 mod v0_10_1_project_profiles;
+mod v0_10_2_clear_default_model;
 mod v0_9_8_equipment_db;
 mod v0_9_8_extensions_db;
 
@@ -41,6 +42,7 @@ const MIGRATIONS: &[&Migration] = &[
     &v0_9_8_equipment_db::MIGRATION,
     &v0_10_1_project_profiles::MIGRATION,
     &v0_10_1_equipment_downloads::MIGRATION,
+    &v0_10_2_clear_default_model::MIGRATION,
 ];
 
 /// 已应用记录（applied.json 数组元素）。
@@ -314,12 +316,13 @@ mod tests {
         }])
         .unwrap();
         assert_eq!(load_applied().len(), 1);
-        // 注册表已追加 M-2（v0.9.8-equipment-db）、M-3（v0.10.1-project-profiles）与
-        // v0.10.1-equipment-downloads——仅应用 M-1 → 差集 3（真实注册表未来追加时本断言随版本更新）。
+        // 注册表已追加 M-2（v0.9.8-equipment-db）、M-3（v0.10.1-project-profiles）、
+        // v0.10.1-equipment-downloads 与 v0.10.2-clear-default-model——仅应用 M-1 →
+        // 差集 4（真实注册表未来追加时本断言随版本更新）。
         let st = status();
         assert_eq!(
             st.get("pending").and_then(|p| p.as_array()).map(Vec::len),
-            Some(3)
+            Some(4)
         );
         std::env::remove_var("JISHU_MIGRATIONS_DIR");
     }
@@ -340,15 +343,22 @@ mod tests {
     /// 一台已经在这个版本的开发版上跑过的机器：旧的迁移都应用过，标签库还是加「下载量」两列之前的样子。
     /// 启动时待执行的迁移要把两列补上、标签库读得出来——补不上的话货架整张读不出来，建议条上一个可装的件都不出。
     /// 库和迁移记录都落在临时目录里，不碰用户的 equipment.db 和 applied.json。
+    /// v0.10.2 起注册表里有动 agent 设置文件的迁移（清旧默认模型）——run_pending
+    /// 会走到它，agent 主目录也一并换上一次性的临时目录，不碰用户真实的
+    /// ~/.jishu-agent。
     #[test]
     fn a_machine_already_on_this_version_gets_the_new_columns_on_startup() {
         let _guard = crate::agent::manifest::env_test_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        let _agent_home = crate::agent::jishu_self::paths::use_temp_home_for_test();
         let tmp = tempfile::tempdir().unwrap();
         let _restore = EnvRestore(vec![
             ("JISHU_HUB_HOME", std::env::var_os("JISHU_HUB_HOME")),
-            ("JISHU_MIGRATIONS_DIR", std::env::var_os("JISHU_MIGRATIONS_DIR")),
+            (
+                "JISHU_MIGRATIONS_DIR",
+                std::env::var_os("JISHU_MIGRATIONS_DIR"),
+            ),
             ("JISHU_EQUIPMENT_DB", std::env::var_os("JISHU_EQUIPMENT_DB")),
         ]);
         std::env::set_var("JISHU_HUB_HOME", tmp.path());
@@ -373,15 +383,19 @@ mod tests {
         }
         // 加两列之前的迁移都已经应用过。
         save_applied(
-            &["v0.9.8-extensions-db", "v0.9.8-equipment-db", "v0.10.1-project-profiles"]
-                .iter()
-                .map(|id| AppliedRecord {
-                    id: (*id).to_string(),
-                    version: String::new(),
-                    applied_at: 1,
-                    duration_ms: 2,
-                })
-                .collect::<Vec<_>>(),
+            &[
+                "v0.9.8-extensions-db",
+                "v0.9.8-equipment-db",
+                "v0.10.1-project-profiles",
+            ]
+            .iter()
+            .map(|id| AppliedRecord {
+                id: (*id).to_string(),
+                version: String::new(),
+                applied_at: 1,
+                duration_ms: 2,
+            })
+            .collect::<Vec<_>>(),
         )
         .unwrap();
 
@@ -401,12 +415,16 @@ mod tests {
                 .collect::<Result<_, _>>()
                 .unwrap();
             assert!(
-                columns.iter().any(|c| c == "downloads") && columns.iter().any(|c| c == "downloads_at"),
+                columns.iter().any(|c| c == "downloads")
+                    && columns.iter().any(|c| c == "downloads_at"),
                 "两列没补上：{columns:?}"
             );
         }
         assert_eq!(
-            status().get("pending").and_then(|p| p.as_array()).map(Vec::len),
+            status()
+                .get("pending")
+                .and_then(|p| p.as_array())
+                .map(Vec::len),
             Some(0),
             "跑完以后没有待执行的迁移"
         );
