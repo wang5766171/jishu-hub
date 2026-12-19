@@ -24,6 +24,7 @@ node scripts/e2e/run.mjs --suite session-waiting # 审批请求醒目化：要�
 node scripts/e2e/run.mjs --suite engine-name   # 引擎进程防误杀：EN-1 / EN-2 / EN-3a / EN-3b 不要模型，EN-3c 要模型，EN-4 要正式构建；EN-3a 会动真实的引擎目录，EN-3a 与 EN-3b 之间要重启应用
 node scripts/e2e/run.mjs --suite info-architecture   # 信息架构与键盘：不需要模型与网络；IA-1 会临时切英文，IA-3 会置顶一条会话、收起一个分区并整页重载两次（收尾原路还回来）
 node scripts/e2e/run.mjs --suite git-worktree   # git 浮层的「Worktree」一栏：GW-1 / GW-5 不要模型；GW-2 / GW-3 / GW-4 / GW-6 要模型和已构建的 jishu-cli（一次性 git 项目，只在里面建 / 删工作树）
+node scripts/e2e/run.mjs --suite worktree-mode-live   # 任务指挥台 Worktree 模式（v0.10.2 需求16）：三条都要模型和已构建的 jishu-cli（一次性 git 项目）——勾模式建任务、步骤备树、收场清树；双实例 / 脏树附注 / 退出接管三条人工核对，先不跑
 node scripts/e2e/run.mjs --suite handoff        # 跨智能体会话共享：HO-1 不要模型；HO-2 / HO-3 / HO-4 要模型和另一个装好且配好模型的智能体；HO-5 还要已构建的 jishu-cli
 node scripts/e2e/run.mjs --suite equip-recommend   # 插件推荐逻辑优化：五条都不要模型与联网；EQ-1 / EQ-3 会临时改「插件推荐」总开关再调回，EQ-2 只在一个一次性目录上认技术栈，EQ-5 真装一件官方件再卸掉；EQ-3 要当前项目有项目标签（没有就 --project 指一个代码项目）
 node scripts/e2e/run.mjs --suite search         # 搜索体验与工具标签：八块不需要模型；其余要模型（新建两个测试会话）

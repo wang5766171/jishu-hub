@@ -31,8 +31,8 @@ import { prepareProjects } from "./command-center.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 在测试自己的一次性项目里跑 git（只读查询 + 建这个仓库）。 */
-const git = (dir, args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+/** 在测试自己的一次性项目里跑 git（只读查询 + 建这个仓库）。别的块要在一次性仓库上核对分支 / 工作树也用它。 */
+export const git = (dir, args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 /** 提交用的身份：只挂在这一次 git 命令上（-c），不写任何配置文件。 */
 const GIT_IDENTITY = ["-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid"];
@@ -88,10 +88,11 @@ async function closeGitPopover(ctx) {
 /**
  * 建一个一次性的 git 项目：真实命令登记进项目列表（要模型、要已构建的 jishu-cli——缺一则 ctx.skip），
  * 再在里面建仓库（一次提交；`branches` 各建一条，不切过去）。返回 { name, dir, mainBranch, status }：
- * status 是登记完、还没碰工作树时主目录的 `git status --porcelain`。
+ * status 是登记完、还没碰工作树时主目录的 `git status --porcelain`。别的块（worktree-mode）也要
+ * 一次性 git 项目，经 `prefix` 各用各的目录名前缀。
  */
-async function disposableGitProject(ctx, { branches = [] } = {}) {
-  const [proj] = await prepareProjects(ctx, "e2e-wt-");
+export async function disposableGitProject(ctx, { branches = [], prefix = "e2e-wt-" } = {}) {
+  const [proj] = await prepareProjects(ctx, prefix);
   const dir = proj.dir;
   git(dir, ["init", "--quiet"]);
   fs.writeFileSync(path.join(dir, "a.txt"), "hello\n");
