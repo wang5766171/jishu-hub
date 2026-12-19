@@ -789,12 +789,17 @@ describe("L2：直播里的动作块", () => {
     expect(view.container.querySelector("pre")).toBeNull();
   });
 
-  it("包着这一层之外的会话照旧：没闭合的动作块还是普通代码块；普通代码块在两种情况下都不受影响", () => {
+  it("包着这一层之外的会话照旧：没闭合的动作块也交给插件（和回放同一个判法，不露围栏里的 JSON）；普通代码块在两种情况下都不受影响", () => {
     const plain = mount(false);
     push(`${FENCE}jishu-action\n{"type": "replan"`);
+    // 没包 shield：没有占位。v0.10.2 需求15 起直播也先问插件（与回放同构——见 plan-card-render-paths.test.tsx）：
+    // 认不出类型的动作块按插件自己的规矩画成「附带了一个决定」，不再按普通代码块把围栏里的 JSON 露出来
+    //（回放一直是这个画法）。
     expect(plain.container.querySelector('[data-lead-action="pending"]')).toBeNull();
-    expect(plain.container.querySelector("pre")).not.toBeNull();
-    expect(plain.container.querySelector("pre")).toHaveTextContent('{"type": "replan"');
+    expect(plain.container.querySelector('[data-lead-action="unknown"]')).toHaveTextContent(
+      "主智能体附带了一个决定",
+    );
+    expect(plain.container.querySelector("pre")).toBeNull();
     plain.unmount();
 
     // 另起一轮（同一条会话的新一轮）：普通代码块在包着这一层的会话里也不受影响（B01-CU-2）。
