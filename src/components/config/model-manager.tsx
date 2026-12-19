@@ -544,7 +544,12 @@ function mergeProbedIntoModels(
   ids: string[],
 ): PiProviderConfig {
   const existing = new Set((provider.models ?? []).map((m) => m.id));
-  const added = ids.filter((id) => !existing.has(id)).map((id) => probedModelToEntry(id));
+  // 探测列表内部也按 id 去重（同一 id 出现两次只转正第一条）：端点可能把同一
+  // 模型列两遍（真机见过），不去重会让渠道清单里同 id 两行、会话页模型菜单
+  // 跟着出现两个同名项。
+  const added = ids
+    .filter((id, i) => !existing.has(id) && ids.indexOf(id) === i)
+    .map((id) => probedModelToEntry(id));
   if (added.length === 0) return provider;
   return { ...provider, models: [...(provider.models ?? []), ...added] };
 }

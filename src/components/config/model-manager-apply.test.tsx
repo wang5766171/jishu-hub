@@ -148,6 +148,32 @@ describe("模型设置页「应用」一条龙（v0.10.2 需求8）", () => {
     expect(screen.queryByRole("button", { name: "启用此渠道" })).toBeNull();
     expect(screen.queryByTitle("设为激活")).toBeNull();
   });
+
+  it("探测列表里同一个模型 id 出现两次，转正只留一条", async () => {
+    // 真机调blk4 见过：端点把同一模型列两遍，转正后渠道清单里就有两行同 id，
+    // 会话页的模型菜单跟着出现两个同名项（点谁都会 strict 冲突）。
+    probeAnswer = Promise.resolve({
+      supported: true,
+      models: ["glm-5.2", "glm-5.2", "glm-5.3"],
+      endpoint: "https://open.bigmodel.cn/api/anthropic/models",
+      error: null,
+    });
+    await renderAndLoad();
+    fireEvent.click(screen.getByRole("button", { name: /智谱 AI/ }));
+    fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "sk-test-key" } });
+    await waitFor(() => expect(headerApply).toBeTruthy());
+    await headerApply?.();
+    await waitFor(() => expect(commandNames()).toContain("set_models_config"));
+    const persisted = callsOf("set_models_config").map(
+      (c) => c.args.config as {
+        providers: Record<string, { models?: Array<{ id: string }> }>;
+      },
+    );
+    expect(last(persisted)?.providers.zhipu?.models?.map((m) => m.id)).toEqual([
+      "glm-5.2",
+      "glm-5.3",
+    ]);
+  });
 });
 
 describe("应用一条龙的异步时序（真机 model-defaults-live MD-1 钉红）", () => {
