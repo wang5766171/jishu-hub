@@ -37,6 +37,7 @@
 //! 引导插话，否则另起一轮。
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Manager};
@@ -468,49 +469,53 @@ impl TurnLauncher for HubLauncher {
                 self.memo.remember_model_to_lock(key, pair.clone());
             }
         }
-        Box::pin(async move {
-            let memo = memo;
-            let explicit = match &delivery {
-                ModelDelivery::Explicit(pair) => Some(pair.clone()),
-                _ => None,
-            };
-            let model_override = match delivery {
-                ModelDelivery::Default => None,
-                ModelDelivery::Explicit(pair) => Some(pair),
-                ModelDelivery::LockToSession { session_id, model } => {
-                    lock_model_to_session(session_id, model, false).await
+        Box::pin(reclaim_remembered_model_on_failure(
+            memo.clone(),
+            req.pending_key.clone().unwrap_or_default(),
+            async move {
+                let memo = memo;
+                let explicit = match &delivery {
+                    ModelDelivery::Explicit(pair) => Some(pair.clone()),
+                    _ => None,
+                };
+                let model_override = match delivery {
+                    ModelDelivery::Default => None,
+                    ModelDelivery::Explicit(pair) => Some(pair),
+                    ModelDelivery::LockToSession { session_id, model } => {
+                        lock_model_to_session(session_id, model, false).await
+                    }
+                    ModelDelivery::LockIfUnlocked { session_id, model } => {
+                        lock_model_to_session(session_id, model, true).await
+                    }
+                };
+                let state = app_state(&app)?;
+                // 引擎自己发起的回合：不附任务现状块、不等发言权（引擎正拿着它；装包后第二轮补修）。
+                let session = chat::send_message_as(
+                    app.clone(),
+                    state,
+                    req.agent_id,
+                    project_path,
+                    session_id,
+                    req.message,
+                    model_override,
+                    None,
+                    "",
+                )
+                .await
+                .map_err(plain_error)?;
+                // 新会话的第一轮只能带着显式模型发（会话还没建起来，没处可锁）。会话号出来了就把模型
+                // 记到会话上：不记的话，发起时选的模型只管这一句，会话建起来以后输入框显示的、人后面
+                // 在这个会话里说的话，都回到智能体的默认模型。
+                if let Some(model) = lock_after_first_turn(explicit.as_ref(), &session.session_id) {
+                    let _ = lock_model_to_session(session.session_id.clone(), model, true).await;
+                    // 这条通道当场就拿到了真实会话号、已经记上了：留给事件门的那一份撤掉。
+                    let _ = memo.take_model_to_lock(req.pending_key.as_deref().unwrap_or_default());
                 }
-                ModelDelivery::LockIfUnlocked { session_id, model } => {
-                    lock_model_to_session(session_id, model, true).await
-                }
-            };
-            let state = app_state(&app)?;
-            // 引擎自己发起的回合：不附任务现状块、不等发言权（引擎正拿着它；装包后第二轮补修）。
-            let session = chat::send_message_as(
-                app.clone(),
-                state,
-                req.agent_id,
-                project_path,
-                session_id,
-                req.message,
-                model_override,
-                None,
-                "",
-            )
-            .await
-            .map_err(plain_error)?;
-            // 新会话的第一轮只能带着显式模型发（会话还没建起来，没处可锁）。会话号出来了就把模型
-            // 记到会话上：不记的话，发起时选的模型只管这一句，会话建起来以后输入框显示的、人后面
-            // 在这个会话里说的话，都回到智能体的默认模型。
-            if let Some(model) = lock_after_first_turn(explicit.as_ref(), &session.session_id) {
-                let _ = lock_model_to_session(session.session_id.clone(), model, true).await;
-                // 这条通道当场就拿到了真实会话号、已经记上了：留给事件门的那一份撤掉。
-                let _ = memo.take_model_to_lock(req.pending_key.as_deref().unwrap_or_default());
-            }
-            Ok(SendResult {
-                session_key: session.session_id,
-            })
-        })
+                Ok(SendResult {
+                    session_key: session.session_id,
+                })
+            },
+        ))
     }
 
     fn steer(&self, session_key: String, message: String) -> BoxFut<()> {
@@ -809,6 +814,24 @@ fn name_step_session(svc: Arc<CommandCenterService>, pending_key: String, native
     });
 }
 
+/// 发起没成：留给事件门的那份模型当场取走（评审遗留第 8 条）。这个临时键不会再有会话
+/// 解析出来，备忘不清的话它一直留到进程退出，每失败一次多一条。发起成功（哪怕返回的
+/// 还是临时键）不取——真实会话号解析出来那一刻由 [`lock_remembered_model`] 取走；发起
+/// 的超时放弃（future 被丢弃，说不准那一轮在不在）也走不到这里，同样留给事件门。
+async fn reclaim_remembered_model_on_failure(
+    memo: Memo,
+    pending_key: String,
+    launch: impl Future<Output = Result<SendResult, String>>,
+) -> Result<SendResult, String> {
+    match launch.await {
+        Ok(sent) => Ok(sent),
+        Err(error) => {
+            let _ = memo.take_model_to_lock(&pending_key);
+            Err(error)
+        }
+    }
+}
+
 /// 新会话第一轮带着显式模型发的：真实会话号一解析出来，就把模型记到会话上（和人在这个会话里选过一次
 /// 模型一样）。不记的话发起时选的模型只管第一句——会话建起来以后输入框显示的、人后面在这个会话里
 /// 说的话，都回到智能体的默认模型（2026-12-14 公司体验反馈第 4 条）。`send` 返回时拿到的还是临时键，
@@ -978,6 +1001,43 @@ mod tests {
             lock_after_first_turn(None, "01a2b-3c4d"),
             None,
             "没带显式模型（默认模型，或发送前已锁到会话上）：没什么可补"
+        );
+    }
+
+    /// 发起没成（`send` 的错误路径）：留给事件门的那份模型当场取走，备忘里不留（评审遗留
+    /// 第 8 条——以前只有成功路径取走，第一句没发出去的那条一直留到进程退出）。
+    #[tokio::test]
+    async fn a_failed_launch_takes_back_the_model_left_for_the_gate() {
+        let memo = Memo::default();
+        let pair = ("provider-x".to_string(), "model-x".to_string());
+        memo.remember_model_to_lock("pending-8", pair.clone());
+        let failed = reclaim_remembered_model_on_failure(
+            memo.clone(),
+            "pending-8".to_string(),
+            std::future::ready(Err("没能把这句话发给主智能体".to_string())),
+        )
+        .await;
+        assert!(failed.is_err());
+        assert_eq!(
+            memo.take_model_to_lock("pending-8"),
+            None,
+            "发起失败后备忘里没有它"
+        );
+
+        // 发起成功、返回的还是临时键：那份仍留给事件门（真实会话号解析出来那一刻取走）。
+        memo.remember_model_to_lock("pending-9", pair);
+        let ok = reclaim_remembered_model_on_failure(
+            memo.clone(),
+            "pending-9".to_string(),
+            std::future::ready(Ok(SendResult {
+                session_key: "pending-9".to_string(),
+            })),
+        )
+        .await;
+        assert!(ok.is_ok());
+        assert!(
+            memo.take_model_to_lock("pending-9").is_some(),
+            "成功路径的那份还留给事件门"
         );
     }
 
