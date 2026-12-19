@@ -103,6 +103,7 @@ import { memoryProjectCases } from "./blocks/memory-project-live.mjs";
 import { messageActionCases } from "./blocks/message-actions-live.mjs";
 import { req11Cases } from "./blocks/req11-tabs-drafts.mjs";
 import { cases as req17Cases } from "./blocks/req17-live.mjs";
+import { req10Cases } from "./blocks/req10-live.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
@@ -361,6 +362,11 @@ export const SUITES = {
     name: "切换项目时的体验·真实路径",
     desc: "不要模型（只打字不发送）。TD-1 标签右键菜单四项与置顶顺序（后置顶的更靠前、落盘）；TD-2 关闭其他/关闭右侧（当前被关落到幸存者左邻，确认36；名单快照还原）；TD-3 切项目落点与草稿（已有会话/新对话哨兵各一格、串字消失按后端真值逐字比）；TD-4 切管理页/从指挥台回来（三路落点与草稿）；重启实例行后 TD-5 跨重启（置顶序+TD-4 留下的那笔已知草稿）。只用 e2e 测试项目，标签名单/置顶序/测试草稿用例内还原",
     cases: req11Cases,
+  },
+  "req10-live": {
+    name: "会话列表局部刷新·真实路径",
+    desc: "会话列表行级更新的真实路径。RQ10-1（要模型，flash）：新建会话发一轮落盘、把落盘文件的修改时间拨到八天前构造「更早」的老会话，再发一句话——发出那一刻不点刷新就归「今天」、行尾时间「刚刚」、正在看的会话不被打扰（既有气泡一条不少）、回合结束后仍在「今天」；RQ10-2（不要模型）：右键「刷新会话」一条不是正在看的会话，该行留原分区、正在看的会话与清单分区先后都不变。只用 e2e 测试项目（改动时间的是测试自己新建的会话文件），测试会话留着不删。「别的行不重画」的渲染次数层面由组件单测钉住，这里验用户可感知的行为",
+    cases: req10Cases,
   },
   "message-actions-live": {
     name: "消息上的复制与改动清单行操作·真实路径",
