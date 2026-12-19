@@ -1194,7 +1194,7 @@ async fn a_late_settlement_of_the_interrupted_round_does_not_stop_the_new_round(
     );
     h.tick_now().await;
     h.dispatcher_reply(2, DONE).await;
-    until(|| step_of(&h, &task).status == StepStatus::Completed);
+    until(|| step_of(&h, &task).status == StepStatus::Completed).await;
     h.settle().await;
 }
 
@@ -1217,7 +1217,7 @@ async fn an_advance_is_refused_while_the_step_still_has_a_round_running() {
         .unwrap_err();
     assert_eq!(err, "这一步还有一轮没停下来，等它收场再推进");
     assert_eq!(h.executor_sends().len(), 1, "运行时没收到第二条 prompt");
-    until(|| h.has_event("步骤 1「干活」还有一轮没停下来，这句话没有发出去"));
+    until(|| h.has_event("步骤 1「干活」还有一轮没停下来，这句话没有发出去")).await;
     assert_eq!(
         step_of(&h, &task).status,
         StepStatus::Interrupted,
@@ -1279,6 +1279,6 @@ async fn a_settlement_of_a_superseded_round_is_discarded() {
         .clone()
         .handle_turn_end(step.id.clone(), lease, outcome(current))
         .await;
-    until(|| h.has_event("被系统中止：原因没有报上来"));
+    until(|| h.has_event("被系统中止：原因没有报上来")).await;
     h.settle().await;
 }

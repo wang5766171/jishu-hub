@@ -692,7 +692,7 @@ async fn look_separates_the_current_round_from_the_previous_day() {
     h.await_dispatcher(2).await;
     h.dispatcher_reply(2, r#"{"verdict": "done", "note": "做完了"}"#)
         .await;
-    until(|| h.step(&task.id, "干活").status == StepStatus::Completed);
+    until(|| h.step(&task.id, "干活").status == StepStatus::Completed).await;
     h.settle().await;
     // 昨天的时间线里还带着重排前的编号（当时排在第 40 位，重排后是第 1 步）。
     h.store
@@ -716,7 +716,7 @@ async fn look_separates_the_current_round_from_the_previous_day() {
         )
         .await
         .expect("推进");
-    until(|| h.step(&task.id, "干活").status == StepStatus::Running);
+    until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
     // 执行者的会话：昨天一句收尾报告，今天两句。
     let today_words = vec![
         crate::session::Message {

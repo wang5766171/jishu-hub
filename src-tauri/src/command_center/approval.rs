@@ -1043,7 +1043,7 @@ impl CommandCenterService {
         let agent_id = super::engine::executor_agent(&step, &task);
         let prompt = prompts::executor_turn_prompt(
             prompts::TurnKind::FollowUp {
-                who: prompts::FollowUpSource::User.who(),
+                who: prompts::FollowUpSource::Lead.who(),
             },
             &step,
             "",
