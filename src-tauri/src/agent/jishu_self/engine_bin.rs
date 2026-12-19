@@ -127,6 +127,21 @@ pub(crate) fn park_running(agent_root: &Path) -> Result<Vec<Parked>, String> {
     }
 }
 
+/// Windows 的 ERROR_SHARING_VIOLATION：文件被别的句柄占着（正在装载的进程
+/// 映像、杀毒扫描之类）时改名/读写被拒。
+#[cfg(target_os = "windows")]
+const ERROR_SHARING_VIOLATION: i32 = 32;
+
+/// 改名挪开对共享冲突的短重试：**刚起的进程还在装载映像的窗口里（实测十几
+/// 毫秒），Windows 会以共享冲突拒一次改名**；进程加载完成后改名本就允许
+/// （这正是「旧引擎运行中也能升级」的设计前提）。与复制步骤对杀毒/索引器
+/// 瞬时占用的重试（`agent_runtime_init` 的 INSTALL_ATTEMPTS）同一类现象，
+/// 同款处置：有界重试，超了按原样报错。
+#[cfg(target_os = "windows")]
+const RENAME_ATTEMPTS: u32 = 8;
+#[cfg(target_os = "windows")]
+const RENAME_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
 #[cfg(target_os = "windows")]
 fn rename_aside(file: &Path) -> std::io::Result<Parked> {
     let original = file
@@ -134,8 +149,19 @@ fn rename_aside(file: &Path) -> std::io::Result<Parked> {
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_default();
     let path = file.with_file_name(format!("{original}{PARKED_SUFFIX}{}", uuid::Uuid::new_v4()));
-    std::fs::rename(file, &path)?;
-    Ok(Parked { path, original })
+    for attempt in 0..RENAME_ATTEMPTS {
+        match std::fs::rename(file, &path) {
+            Ok(()) => return Ok(Parked { path, original }),
+            Err(e)
+                if attempt + 1 < RENAME_ATTEMPTS
+                    && e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) =>
+            {
+                std::thread::sleep(RENAME_RETRY_DELAY);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("重试循环最后一次必然返回");
 }
 
 /// 安装失败回滚：把挪开的文件放回原名（复制可能已经在原名上写了新文件，rename 直接盖掉）。尽力而为。
