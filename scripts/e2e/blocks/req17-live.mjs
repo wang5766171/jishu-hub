@@ -30,7 +30,8 @@ import { createTask, waitTask, ENDED, timeline } from "./command-center.mjs";
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
-const ROOT = path.resolve(HERE, "..", "..");
+// 本文件在 scripts/e2e/blocks/ 下：往上三级是仓库根
+const ROOT = path.resolve(HERE, "..", "..", "..");
 /** 安装版的数据目录（只读比对对象，绝不写入）。 */
 const INSTALL_HOME = path.join(os.homedir(), ".jishu-hub");
 /** 第二个开发实例：独立前端端口 / 调试口 / 数据目录。 */
