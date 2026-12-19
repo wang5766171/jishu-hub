@@ -223,11 +223,11 @@ pub(crate) fn broken_dirs(stderr: &str) -> Vec<String> {
 // ── 探针与装回（测试可换替身）──
 
 #[cfg(test)]
-type ProbeFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ProbeFailure>> + Send>>;
+type ProbeFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ProbeFailure>> + Send>>;
 #[cfg(test)]
-static PROBE_HOOK: std::sync::Mutex<
-    Option<std::sync::Arc<dyn Fn() -> ProbeFuture + Send + Sync>>,
-> = std::sync::Mutex::new(None);
+static PROBE_HOOK: std::sync::Mutex<Option<std::sync::Arc<dyn Fn() -> ProbeFuture + Send + Sync>>> =
+    std::sync::Mutex::new(None);
 #[cfg(test)]
 type ReinstallFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>;
@@ -240,10 +240,7 @@ static REINSTALL_HOOK: std::sync::Mutex<
 async fn probe() -> Result<(), ProbeFailure> {
     #[cfg(test)]
     {
-        let hook = PROBE_HOOK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let hook = PROBE_HOOK.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(hook) = hook {
             return hook().await;
         }
@@ -276,7 +273,11 @@ struct RepairAttempt {
 
 /// 修一步（持锁方调用）：取证日志 → 判「还修不修」→ 挪走 → 装回它自己的版本。
 /// 返回 None = 没动手（没目录 / 这个指纹修过了 / 定不出版本 / 挪不动），只记日志。
-async fn repair_step(dir: &str, record: &mut IntegrityRecord, failure_text: &str) -> Option<RepairAttempt> {
+async fn repair_step(
+    dir: &str,
+    record: &mut IntegrityRecord,
+    failure_text: &str,
+) -> Option<RepairAttempt> {
     let root = npm_root()?;
     let pkg_path = root.join(dir);
     if !pkg_path.is_dir() {
@@ -293,7 +294,10 @@ async fn repair_step(dir: &str, record: &mut IntegrityRecord, failure_text: &str
     }
     let version = previous_version_of(dir);
     // 取证（02 §4）：重装会把现场冲掉，先记那一条（时间在日志行上）。
-    let npm_dir = root.parent().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf());
+    let npm_dir = root
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root.to_path_buf());
     log::warn!(
         "[pi-integrity] 装载失败取证（重装之前）：\n{}",
         evidence_message(dir, version.as_deref(), failure_text, fp_before, &npm_dir)
@@ -490,7 +494,9 @@ pub(crate) async fn startup_check() {
     for (_, dir, _) in builtin_extensions() {
         let fp = fingerprint_of(&root.join(dir.as_str()));
         if record.fingerprints.get(dir.as_str()).copied() != fp {
-            log::info!("[pi-integrity] 内置包 {dir} 指纹与记录不一致（实际 {fp:?}）——真起一次引擎核对");
+            log::info!(
+                "[pi-integrity] 内置包 {dir} 指纹与记录不一致（实际 {fp:?}）——真起一次引擎核对"
+            );
             mismatch = true;
         }
     }
@@ -510,7 +516,8 @@ pub(crate) async fn startup_check() {
     let mut attempts = Vec::new();
     for dir in &pending {
         record.pending_repair.retain(|d| d != dir);
-        if let Some(a) = repair_step(dir, &mut record, "上次运行时装载失败（已停用，待修）").await {
+        if let Some(a) = repair_step(dir, &mut record, "上次运行时装载失败（已停用，待修）").await
+        {
             attempts.push(a);
         }
     }
@@ -608,8 +615,8 @@ mod tests {
             let reinstall_specs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let failures = std::sync::Arc::new(probe_failures);
             let calls = probe_calls.clone();
-            *PROBE_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(
-                move || {
+            *PROBE_HOOK.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(std::sync::Arc::new(move || {
                     let idx = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let verdict = failures.get(idx).cloned();
                     Box::pin(async move {
@@ -621,13 +628,15 @@ mod tests {
                             None => Ok(()),
                         }
                     })
-                },
-            ));
+                }));
             let specs = reinstall_specs.clone();
             let root = root.to_path_buf();
-            *REINSTALL_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(
-                move |spec| {
-                    specs.lock().unwrap_or_else(|e| e.into_inner()).push(spec.clone());
+            *REINSTALL_HOOK.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(std::sync::Arc::new(move |spec| {
+                    specs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(spec.clone());
                     let root = root.clone();
                     Box::pin(async move {
                         if reinstall_fails {
@@ -647,8 +656,7 @@ mod tests {
                         }
                         Ok(())
                     })
-                },
-            ));
+                }));
             Scripts {
                 probe_calls,
                 reinstall_specs,
@@ -696,7 +704,7 @@ mod tests {
     async fn matching_fingerprints_skip_the_probe() {
         let iso = Isolation::new();
         let root = iso.npm_root();
-        lay_package(&root, "pi-subagents", "0.72.0",);
+        lay_package(&root, "pi-subagents", "0.72.0");
         lay_package(&root, "pi-lens", "4.3.0");
         record_now(&root);
 
@@ -842,10 +850,7 @@ mod tests {
             vec!["pi-subagents@0.72.0".to_string()],
             "待修的包被装回它自己的版本"
         );
-        assert!(
-            pending_repair_dirs().is_empty(),
-            "修完清掉「待修」记号"
-        );
+        assert!(pending_repair_dirs().is_empty(), "修完清掉「待修」记号");
         assert_eq!(scripts.probe_count(), 0, "停用着的包复核无从谈起，不起引擎");
     }
 
@@ -858,7 +863,10 @@ mod tests {
         Scripts::install(&root, vec![], false);
         verify_after_install().await.expect("探针替身 Ok 应通过");
         let record = load_record();
-        assert!(record.fingerprints.contains_key("pi-subagents"), "装完记指纹");
+        assert!(
+            record.fingerprints.contains_key("pi-subagents"),
+            "装完记指纹"
+        );
     }
 
     /// 认包：冲突行（conflicts with）不是坏包，不认；多条 Error 去重；
@@ -934,4 +942,3 @@ mod tests {
         assert!(empty.contains("读不出") || empty.contains("不在"));
     }
 }
-

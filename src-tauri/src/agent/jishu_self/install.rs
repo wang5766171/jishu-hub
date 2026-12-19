@@ -35,7 +35,8 @@ impl JishuSelfAgent {
         action: &str,
         source: &str,
     ) -> Result<String, String> {
-        let _guard = super::install_gate::InstallGuard::acquire(&format!("{action} {source}")).await?;
+        let _guard =
+            super::install_gate::InstallGuard::acquire(&format!("{action} {source}")).await?;
         Self::run_pi_package_command_locked(action, source).await
     }
 

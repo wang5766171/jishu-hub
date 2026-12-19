@@ -86,7 +86,9 @@ mod tests {
     #[tokio::test]
     async fn second_acquire_waits_until_first_releases() {
         let _shared = lock_shared_state();
-        let first = InstallGuard::acquire("测试A").await.expect("第一个应直接拿到");
+        let first = InstallGuard::acquire("测试A")
+            .await
+            .expect("第一个应直接拿到");
         assert!(package_install_running(), "持锁期间装包标志应在");
 
         let second = tokio::time::timeout(
@@ -113,7 +115,9 @@ mod tests {
     #[tokio::test]
     async fn acquire_times_out_with_a_message() {
         let _shared = lock_shared_state();
-        let _first = InstallGuard::acquire("测试A").await.expect("第一个应直接拿到");
+        let _first = InstallGuard::acquire("测试A")
+            .await
+            .expect("第一个应直接拿到");
         let err = match InstallGuard::acquire_with_wait(
             "安装 假的包",
             std::time::Duration::from_millis(50),

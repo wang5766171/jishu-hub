@@ -225,7 +225,8 @@ pub async fn market_install(id: &str) -> Result<String, String> {
                 }
                 // v0.10.2 需求3（02 §3「装完」时机）：市场安装装完也试装载一次；
                 // 报装载失败 → 认包、修一次；修不好按原失败处理（回滚 toml）。
-                if let Err(err) = super::super::jishu_self::integrity::verify_after_install().await {
+                if let Err(err) = super::super::jishu_self::integrity::verify_after_install().await
+                {
                     let _ = remove_agent_toml(id);
                     return Err(err);
                 }
