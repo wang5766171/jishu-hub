@@ -135,6 +135,67 @@ fn record_builtin_fingerprints(record: &mut IntegrityRecord, root: &Path) {
     }
 }
 
+// ── 取证那一条（02 §4）──
+
+/// 取证日志的正文（纯函数，字段由测试钉住）。记：包与版本、试装载的报错
+/// 原文、包目录的文件数与总大小、npm 的 package.json / package-lock.json
+/// 里这个包的条目（版本、来源、校验值）。**不留口令**：lock 条目只取
+/// version / resolved / integrity 三个键，其余（`_authToken` 之类）根本
+/// 不读；`.npmrc` 不碰。
+pub(crate) fn evidence_message(
+    dir: &str,
+    version: Option<&str>,
+    failure_text: &str,
+    fp: Option<Fingerprint>,
+    npm_dir: &Path,
+) -> String {
+    let fp_text = match fp {
+        Some(fp) => format!("包目录文件数 {}，总大小 {} 字节", fp.files, fp.bytes),
+        None => "包目录已不在（读不出文件数与总大小）".to_string(),
+    };
+    // package.json 里这个包的条目（dependencies 的值，如 "^1.2.3"）。
+    let dep_entry = std::fs::read_to_string(npm_dir.join("package.json"))
+        .ok()
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+        .and_then(|pj| {
+            pj.get("dependencies")
+                .and_then(|d| d.get(dir))
+                .map(|v| v.to_string())
+        })
+        .unwrap_or_else(|| "（无）".to_string());
+    // package-lock.json 里这个包的条目：lock v3 的 packages 键优先，legacy 的
+    // dependencies 键兜底；只取 version / resolved / integrity 三个键。
+    let lock_entry = std::fs::read_to_string(npm_dir.join("package-lock.json"))
+        .ok()
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+        .and_then(|lock| {
+            let entry = lock
+                .get("packages")
+                .and_then(|p| p.get(format!("node_modules/{dir}")))
+                .or_else(|| lock.get("dependencies").and_then(|d| d.get(dir)));
+            entry.map(|e| {
+                ["version", "resolved", "integrity"]
+                    .iter()
+                    .filter_map(|k| {
+                        e.get(k)
+                            .and_then(|v| v.as_str())
+                            .map(|v| format!("{k}={v}"))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+        })
+        .unwrap_or_else(|| "（无）".to_string());
+    [
+        format!("包 {dir}，版本 {}", version.unwrap_or("（读不出）")),
+        format!("试装载报错原文：{failure_text}"),
+        fp_text,
+        format!("package.json 条目：{dep_entry}"),
+        format!("package-lock.json 条目：{lock_entry}"),
+    ]
+    .join("\n")
+}
+
 // ── 从试装载的报错认坏包（02 §6 第 3 件）──
 
 /// stderr 里认坏包：复用 [`pi_health::failed_extension_paths`] 的诊断行解析 +
@@ -231,11 +292,11 @@ async fn repair_step(dir: &str, record: &mut IntegrityRecord, failure_text: &str
         return None;
     }
     let version = previous_version_of(dir);
-    // 取证（02 §4）：重装会把现场冲掉，先记。完整字段见 evidence_message。
+    // 取证（02 §4）：重装会把现场冲掉，先记那一条（时间在日志行上）。
+    let npm_dir = root.parent().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf());
     log::warn!(
-        "[pi-integrity] 装载失败取证：包 {dir} 版本 {} 指纹 {:?}，报错：{failure_text}",
-        version.as_deref().unwrap_or("（读不出）"),
-        fp_before
+        "[pi-integrity] 装载失败取证（重装之前）：\n{}",
+        evidence_message(dir, version.as_deref(), failure_text, fp_before, &npm_dir)
     );
     let Some(version) = version else {
         log::warn!(
@@ -816,6 +877,61 @@ mod tests {
         );
         assert_eq!(broken_dirs(SUBAGENTS_ERR), vec!["pi-subagents".to_string()]);
         assert!(broken_dirs("Warning: something").is_empty());
+    }
+
+    /// 日志-1（02 §4）：取证那一条字段齐（包/版本/报错原文/文件数与总大小/
+    /// package.json 与 lock 里的条目），口令类字段不进日志。
+    #[test]
+    fn evidence_message_carries_fields_and_no_secrets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let npm_dir = tmp.path().join("npm");
+        std::fs::create_dir_all(&npm_dir).unwrap();
+        std::fs::write(
+            npm_dir.join("package.json"),
+            r#"{"dependencies": {"pi-subagents": "^0.72.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            npm_dir.join("package-lock.json"),
+            r#"{"packages": {"node_modules/pi-subagents": {
+                "version": "0.72.0",
+                "resolved": "https://registry.npmmirror.com/pi-subagents/-/pi-subagents-0.72.0.tgz",
+                "integrity": "sha512-K1indOfToken==",
+                "_authToken": "sk-secret-should-never-appear"
+            }}}"#,
+        )
+        .unwrap();
+        let msg = evidence_message(
+            "pi-subagents",
+            Some("0.72.0"),
+            "引擎启动即退出：Cannot find module '../../shared/atomic-json.js'",
+            Some(Fingerprint {
+                files: 1214,
+                bytes: 1_234_567,
+            }),
+            &npm_dir,
+        );
+        for expected in [
+            "pi-subagents",
+            "0.72.0",
+            "Cannot find module",
+            "1214",
+            "1234567",
+            "^0.72.0",
+            "sha512-K1indOfToken==",
+            "registry.npmmirror.com/pi-subagents/-/pi-subagents-0.72.0.tgz",
+        ] {
+            assert!(msg.contains(expected), "取证里要有「{expected}」：\n{msg}");
+        }
+        assert!(
+            !msg.contains("sk-secret") && !msg.contains("_authToken"),
+            "口令类字段不进日志：\n{msg}"
+        );
+
+        // 没有记录 / 文件缺失：如实写「无」，不 panic。
+        let empty = evidence_message("pi-lens", None, "报错", None, &tmp.path().join("nope"));
+        assert!(empty.contains("pi-lens") && empty.contains("报错"));
+        assert!(empty.contains("读不出") || empty.contains("不在"));
     }
 }
 
