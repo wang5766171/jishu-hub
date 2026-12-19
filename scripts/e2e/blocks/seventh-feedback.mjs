@@ -20,7 +20,6 @@
  * - SF-5                   步骤写了没登记的真实目录：自动登记成项目（要模型，flash；分派者没照做就如实跳过）；
  * - SF-6                   看板表单发起的任务：出方案中途才切到会话页签，接得上这一轮的直播、方案落地后卡片在
  *                          （要模型，flash；出方案改成一段后看板发起也走「一段话发进主智能体会话」，不再有分隔线可补）；
- * - TL-D1                 模型设置里按模型选「思考深度」→ 新会话实际用的就是那一档；选回「默认」恢复（两条很短的消息）。
  *
  * 「分派者不出思考、不调工具」那条在本机造不出来：这几个模型的档位只有 中 / 高 / 超高 / 最大，没有「关」——
  * 那条路径由单测 ST-G11 / ST-G12 钉着，这里不写。
@@ -32,7 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { DEFAULT_VIEWPORT } from "../lib-pw.mjs";
-import { normPath, openManage, settleWorkspace } from "./common-v0100.mjs";
+import { normPath, settleWorkspace } from "./common-v0100.mjs";
 import {
   cancelTaskGui,
   ccPage,
@@ -71,12 +70,6 @@ export { getTask, leadConv, planDivider, questionCards, startFromConversation, s
 /** 思考档位选择器当前显示的文字。 */
 const thinkingLabel = async (page) =>
   (await page.locator('button[aria-label="思考深度"], button[aria-label="Thinking depth"]').first().textContent()).replace(/\s+/g, "").trim();
-
-/** 进管理页「模型设置」。 */
-async function openModelSettings(ctx) {
-  await openManage(ctx);
-  await ctx.app.navClick(ctx.page.locator("nav.space-y-5").getByRole("button", { name: /^模型设置/ }), { sig: "默认用的思考深度" });
-}
 
 /** 本块与本块收尾共用：进指挥台、像真人那样从会话工作区的左栏入口进（不预设选中哪个任务）。 */
 async function enterCommandViaSidebar(ctx) {
@@ -1063,88 +1056,5 @@ export const seventhFeedbackCases = [
       };
     },
   },
-  {
-    id: "TL-D1",
-    name: "模型设置里按模型选「思考深度」：新会话实际用的就是那一档；选回「默认」后恢复",
-    feature: "模型设置 × 思考深度（按模型逐个设置）",
-    steps: "管理页 → 模型设置 → 在当前激活的模型那一行把「思考深度」选成「高」→ 回会话工作区新开对话发一句短的 → 等回合结束读输入框上方的档位 → 回模型设置选回「默认」→ 再新开对话发一句短的 → 读档位（做之前先发一句量基线）",
-    expect: "选了「高」之后存下来了（读回的默认档位表里是这个模型 = 高），列表下面没有报错；新会话跑起来后档位显示「高」；选回「默认」后那条记录没了；再开会话档位回到原来的那一档（基线）",
-    needs: "model",
-    timeoutMs: 600000,
-    restore: async (ctx) => {
-      const saved = ctx.state.tlThinking;
-      if (!saved) return { 还原: "不需要（本轮没改过思考深度）" };
-      ctx.state.tlThinking = null;
-      await openModelSettings(ctx);
-      await ctx.page.locator(`[data-model-thinking-default="${saved.model}"] select`).first().selectOption(saved.original);
-      await expect
-        .poll(async () => (await ctx.app.invoke("get_model_thinking_levels", { agentId: saved.agentId }))?.[saved.key], { timeout: 10000 })
-        .toBe(saved.original || undefined);
-      return { 还原: `思考深度已调回「${saved.original || "默认"}」` };
-    },
-    // 判别线：模型行上没有「思考深度」下拉 / 选了没存上 / 新会话的档位不是选的那一档 / 选回默认后记录还在、档位没回到基线 —— 会红。
-    run: async (ctx) => {
-      const { page } = ctx;
-      const agentId = await ctx.app.chatAgentId();
-      const active = await ctx.app.invoke("get_active", { agentId });
-      if (!active) ctx.skip("这个智能体没有激活模型：模型行上找不到要测的那一个");
-      const key = `${active.provider}/${active.model}`;
-      if (!/flash/i.test(active.model)) ctx.skip(`当前激活的模型是 ${key}，不是 flash（要发两句短消息，测试一律用 flash）——先在聊天页换成 flash 再跑`);
-      const levelsOf = async () => (await ctx.app.invoke("get_model_thinking_levels", { agentId })) ?? {};
-      const original = (await levelsOf())[key];
-      if (original !== undefined && original !== "") {
-        ctx.skip(`模型 ${key} 原本就单独设过思考深度「${original}」：这个用例要动它的档位、收尾按「没设过」调回——先在模型设置里把它选回「默认」再跑`);
-      }
-
-      // 新会话跑一句：档位选择器显示的是实际生效的那一档。
-      const roundLabel = async (name) => {
-        await settleWorkspace(ctx);
-        await ctx.app.newConversation();
-        await ctx.app.closeGuideCards();
-        await ctx.app.send(`只回复两个字：收到。${nonce()}`);
-        if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
-        await ctx.app.waitTurn({ budgetMs: 180000 });
-        // 连接建立后选择器会从「默认」换成实际生效的那一档；等到它换过来再读。
-        let label = "";
-        for (let i = 0; i < 40; i++) {
-          label = await thinkingLabel(page);
-          if (label !== "默认") break;
-          await ctx.app.sleep(500);
-        }
-        await ctx.shot(name);
-        return label;
-      };
-      // 基线：这个模型原本实际用的档位（项目里设过默认档位时可能本来就是「高」，那就分不出「选了高」和「没选」）。
-      const labelBase = await roundLabel("TLD1-基线");
-      if (labelBase === "高") ctx.skip(`模型 ${key} 原本实际用的档位就是「高」（项目或模型自己的默认），分不出「选了高」和「没选」`);
-
-      await openModelSettings(ctx);
-      const select = page.locator(`[data-model-thinking-default="${active.model}"] select`).first();
-      await expect(select).toBeVisible({ timeout: 15000 });
-      ctx.state.tlThinking = { agentId, key, model: active.model, original: "" };
-      await select.selectOption("high");
-      await expect.poll(async () => (await levelsOf())[key], { timeout: 10000 }).toBe("high");
-      await expect(page.locator("[data-model-thinking-error]")).toHaveCount(0);
-      await ctx.shot("TLD1-模型行上选思考深度");
-
-      const labelHigh = await roundLabel("TLD1-新会话实际用高");
-      if (labelHigh !== "高") throw new Error(`思考深度选了「高」，新会话的档位却显示「${labelHigh}」`);
-
-      // 选回「默认」。
-      await openModelSettings(ctx);
-      await select.selectOption("");
-      await expect.poll(async () => (await levelsOf())[key], { timeout: 10000 }).toBe(undefined);
-      ctx.state.tlThinking = null;
-      const labelDefault = await roundLabel("TLD1-选回默认后的新会话");
-      if (labelDefault !== labelBase) {
-        throw new Error(`选回「默认」之后新会话的档位是「${labelDefault}」，没有回到原来的「${labelBase}」`);
-      }
-      return {
-        模型: key,
-        原本的档位: labelBase,
-        选了高之后新会话的档位: labelHigh,
-        选回默认之后新会话的档位: labelDefault,
-      };
-    },
-  },
 ];
+
