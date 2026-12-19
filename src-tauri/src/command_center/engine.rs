@@ -293,6 +293,21 @@ fn find_step<'a>(current: &'a [Step], all: &'a [Step], id: &str) -> Option<&'a S
         .or_else(|| all.iter().find(|s| s.id == id))
 }
 
+/// share 组的占用判定（v0.10.2 需求16，02 第 6 条）：这一步要的树（同组同项目）此刻有没有
+/// 兄弟步骤占着——占着的判据是「还在执行中」。独立步骤和不同项目 / 不同组的兄弟不挡。
+fn tree_held_by_sibling(current: &[Step], step: &Step) -> bool {
+    let Some(group) = step.worktree_group.as_deref() else {
+        return false;
+    };
+    let project = normalize_path(&step.project_path);
+    current.iter().any(|s| {
+        s.id != step.id
+            && s.status == StepStatus::Running
+            && s.worktree_group.as_deref() == Some(group)
+            && normalize_path(&s.project_path) == project
+    })
+}
+
 /// 记下步骤的最新状态：同一步骤在一次巡检里改了几次，只留最后一条（少写
 /// 库，读结果时也只有一个答案）。
 fn push_update(plan: &mut TickPlan, step: Step) {
@@ -534,6 +549,12 @@ fn schedule_task(
             .as_deref()
             .is_some_and(|owner| live_others.contains(owner))
         {
+            continue;
+        }
+        // share 组的占用闸（v0.10.2 需求16，02 第 6 条「一棵树同一时刻只归一个执行者」）：同组同项目
+        // 有兄弟步骤还在执行中（含这一轮巡检里刚领了租约的——`current` 随领随更新），这一步先不派，
+        // 等它收场（完成 / 失败 / 跳过 / 取消 / 打断）。判定放在派发之前，不在备树那一步补救。
+        if tree_held_by_sibling(&current, &step) {
             continue;
         }
         let lease = new_token();

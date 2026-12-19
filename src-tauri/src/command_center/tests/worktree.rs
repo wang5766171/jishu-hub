@@ -288,7 +288,6 @@ async fn share_steps_reuse_one_tree_per_group() {
         ],
     )
     .await;
-    eprintln!("CHECKPOINT landed, calls={}", h.dispatcher_calls());
     let _ = steps;
     let s1 = h.step(&task.id, "铺样式");
     let s2 = h.step(&task.id, "接行为");
@@ -325,6 +324,48 @@ async fn share_steps_reuse_one_tree_per_group() {
         vec![format!("{short}-s3"), format!("{short}-ui")],
         "同组两步共用一棵，独占的另算"
     );
+}
+
+/// 一棵树同一时刻只归一个执行者（02 第 6 条，用户 2026-12-19 晚裁决）：share 组两步**同时就绪**
+/// （互不依赖、并行上限够）也只派一个——第一步占着树的时候第二步不派，等它收场（复核通过、
+/// 步骤完成）才派，派的还是同一棵树。占用判定在派发之前（巡检的纯计算里），不在备树那一步。
+#[tokio::test]
+async fn share_group_steps_launch_one_at_a_time() {
+    let Some(repo) = temp_repo() else { return };
+    let repo = repo_path(&repo);
+    let h = Harness::new();
+    let (task, _) = start_in_tree(
+        &h,
+        &repo,
+        &[
+            ("s1", "铺样式", "share:ui", &[]),
+            ("s2", "接行为", "share:ui", &[]),
+        ],
+    )
+    .await;
+    let s1 = h.step(&task.id, "铺样式");
+    let s2 = h.step(&task.id, "接行为");
+    assert_eq!(s1.status, StepStatus::Running);
+    assert_eq!(
+        s2.status,
+        StepStatus::Ready,
+        "第一步占着树：第二步就绪了也不派（停在就绪）"
+    );
+    assert_eq!(h.executor_sends().len(), 1, "只有一个执行者被派出去");
+    // 第一步收场（复核通过）：第二步才派，落的是同一棵树。
+    let key = h.step_key(&s1).await;
+    let n = h.dispatcher_calls() + 1;
+    h.push(
+        &key,
+        vec![text_event("干完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(n, DONE).await;
+    h.tick().await;
+    let s2 = h.step(&task.id, "接行为");
+    assert_eq!(s2.status, StepStatus::Running, "第一步收场后第二步才派");
+    assert_eq!(s2.worktree_path, s1.worktree_path, "还是同一棵树");
+    assert_eq!(h.executor_sends().len(), 2);
 }
 
 // ── 重派 / 重试复用 + 脏树附注（1.4） ──────────────────────────────────
