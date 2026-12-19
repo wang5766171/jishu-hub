@@ -51,7 +51,8 @@ impl InstallGuard {
             .await
             .map_err(|_| {
                 format!(
-                    "另一个安装正在进行，等了 {} 秒还没结束（{what}）——请稍后重试。",
+                    concat!("另一个安装在进行（{}）", "，已等 {} 秒未结束，请稍后重试"),
+                    what,
                     wait.as_secs().max(1)
                 )
             })?;

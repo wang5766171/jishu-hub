@@ -151,7 +151,7 @@ pub(crate) fn evidence_message(
 ) -> String {
     let fp_text = match fp {
         Some(fp) => format!("包目录文件数 {}，总大小 {} 字节", fp.files, fp.bytes),
-        None => "包目录已不在（读不出文件数与总大小）".to_string(),
+        None => "包目录不在，读不出指纹".to_string(),
     };
     // package.json 里这个包的条目（dependencies 的值，如 "^1.2.3"）。
     let dep_entry = std::fs::read_to_string(npm_dir.join("package.json"))
@@ -936,7 +936,7 @@ mod tests {
             "口令类字段不进日志：\n{msg}"
         );
 
-        // 没有记录 / 文件缺失：如实写「无」，不 panic。
+        // 缺文件时写「无」，不 panic
         let empty = evidence_message("pi-lens", None, "报错", None, &tmp.path().join("nope"));
         assert!(empty.contains("pi-lens") && empty.contains("报错"));
         assert!(empty.contains("读不出") || empty.contains("不在"));
