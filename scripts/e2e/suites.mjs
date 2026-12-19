@@ -102,6 +102,7 @@ import { panelPillsCases } from "./blocks/panel-pills-live.mjs";
 import { memoryProjectCases } from "./blocks/memory-project-live.mjs";
 import { messageActionCases } from "./blocks/message-actions-live.mjs";
 import { req11Cases } from "./blocks/req11-tabs-drafts.mjs";
+import { cases as req17Cases } from "./blocks/req17-live.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
@@ -373,4 +374,9 @@ export const SUITES = {
   },
   "install-progress": { name: "安装进度显示", desc: "需要联网；真实安装扩展核对装中进度（一秒内安装中、已用时、走到哪一步、在途跨页存活、冲突卡与失败横幅照旧；装完即卸；冲突卡一律取消，冲突取消留在共享池的包文件由用例内 npm 卸载清掉）", cases: installProgressCases },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含修复验证、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },
+  "req17-live": {
+    name: "开发实例隔离与重起安全·真实路径",
+    desc: "开发实例与安装版的隔离与重起安全（要开发实例带调试口在跑；R17-2 / R17-5 要模型，任务走分派模型默认挑 flash）。R17-1 运行器的锁：本运行器持锁时第二个 run.mjs 立刻被拒（不要模型）；R17-2 停前检查·拒绝腿：建一个 flash 测试任务等到步骤执行中，不带 --force 重起被拒并列出任务与步骤（要模型）；R17-3 不再重派：起第二个实例（前端口 1421 / 调试口 9223 / 全新数据目录 ~/.jishu-hub-dev-b，经界面走完开箱引导），安装版数据目录对照轮 / 实验轮快照比对、档案库时间窗内重派事件为 0（不要模型）；R17-4 两个实例并存：重起 B，A 全程不受影响，收尾停 B（不要模型）；R17-5 停前检查·force 腿：带 --force 重起、那一步被启动恢复接着跑（要模型）——本块会把运行器附着的实例停一次，必须最后跑，后面的组经计划的重起点重新附着。测试任务建在一次性目录（不碰仓库）；B 的数据目录按测试后不清理的规矩留着",
+    cases: req17Cases,
+  },
 };
