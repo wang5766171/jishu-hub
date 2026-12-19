@@ -10,9 +10,10 @@ import { devLog } from "@/lib/dev-log";
  * 模型表单与行为页同源消费。
  *
  * v0.9.7 需求14：**会话级模型**——`sessionKey`（当前会话真实 id）非空时，
- * 选择写入会话锁定（`session_model_set`，只影响本会话，不动全局 active）；
- * 新会话（sessionKey 空/"new"）仍写全局（新会话尚无 id 可锁定，且「新
- * 会话选模型」语义上就是设接下来的默认）。显示值：会话锁定 > 全局 active。
+ * 选择写入会话锁定（`session_model_set`，只影响本会话）。
+ * v0.10.2 需求8：输入框里选的即默认——已有会话里选的**同时**写一份全局
+ * active（新会话本来就写全局），以后的新会话默认用它；写默认失败不阻断
+ * 会话。显示值：会话锁定 > 全局 active。
  */
 
 export interface ModelPickerOption {
@@ -51,6 +52,19 @@ export function modelControlStateOf(options: readonly unknown[], status: ModelPi
 }
 
 const DEFAULT_LEVELS = ["off", "minimal", "low", "medium", "high"];
+
+/**
+ * 发送前模型护栏（v0.10.2 需求8）：清单读出来了、有候选，但这个会话没选过、
+ * 全局也没默认 → 发送拦在前端，提示先在输入框的模型菜单里选一个。其余情况
+ * 放行——后端按「显式选的 > 会话锁 > 全局默认」解析，轮不到这里管。
+ */
+export function modelSendNeedsPick(state: {
+  status: ModelPickerStatus;
+  options: readonly unknown[];
+  shownValue: string | null;
+}): boolean {
+  return state.status === "ready" && state.options.length > 0 && state.shownValue === null;
+}
 
 export function useModelPicker(
   agentId: string | null | undefined,
@@ -115,10 +129,16 @@ export function useModelPicker(
       if (!perSession) setActiveValue(value);
       try {
         if (perSession) {
-          // 需求14：只锁定当前会话（全局 active 不动——其他会话不受影响；
-          // 本会话进程按启动签名漂移在下次空闲发送时重拉）。
+          // 需求14：锁定当前会话（本会话进程按启动签名漂移在下次空闲发送时重拉）。
           (await import("@/lib/dev-log")).devLog("ipc", "模型切换（会话级）", { to: model, provider, session: sessionKey });
           await invokeCommand("session_model_set", { sessionId: sessionKey, provider, model });
+          // v0.10.2 需求8：输入框里选的即默认——已有会话里选的也写一份全局，
+          // 以后的新会话默认用它。写默认失败不阻断会话（显示值仍按会话锁）。
+          try {
+            await invokeCommand("set_active", { agentId, active: { provider, model } });
+          } catch (activeErr) {
+            devLog("ipc", "set_active failed:", activeErr);
+          }
         } else {
           // v0.9.4 需求12：模型切换语义埋点（下次 send 触发签名漂移回收重拉——
           // 后续 send_message 耗时会显著变长，此标记用于对齐时序）。

@@ -978,28 +978,6 @@ mod tests {
             .is_none());
     }
 
-    /// v0.10.0 需求6 装包后反馈第 4 条（评审修复补的守卫）：按模型的默认思考档位要进进程启动签名——
-    /// 改了档位签名就得变，按旧档位起好的预热进程才会被回收。撤掉签名里的这一段，这条会红。
-    #[test]
-    fn thinking_levels_are_part_of_the_process_signature() {
-        use std::collections::HashMap;
-        let mut levels = HashMap::new();
-        assert_eq!(thinking_signature_segment(&levels), "", "没设过：空段");
-        levels.insert("zhipu/glm-5.3".to_string(), "high".to_string());
-        levels.insert("zhipu/glm-5.3-flash".to_string(), "low".to_string());
-        let before = thinking_signature_segment(&levels);
-        assert_eq!(
-            before, "zhipu/glm-5.3-flash=low,zhipu/glm-5.3=high",
-            "排序后拼接，和条目顺序无关"
-        );
-        levels.insert("zhipu/glm-5.3".to_string(), "max".to_string());
-        assert_ne!(
-            thinking_signature_segment(&levels),
-            before,
-            "改一档，签名就变"
-        );
-    }
-
     /// v0.10.1 需求1 C-4：保温模式要进进程启动签名——Pi 启动时把它读进 cache warmer、之后不重读，
     /// 不进签名的话改完模式下已经起着的会话和预热进程还按旧模式保温。撤掉签名里的这一段，这条会红。
     #[test]
@@ -1008,7 +986,7 @@ mod tests {
         let idle = serde_json::json!({"cacheWarming": "idle"});
         let unset = serde_json::json!({});
         let odd = serde_json::json!({"cacheWarming": "sometimes"});
-        let tag = |cfg: &serde_json::Value| config_tag_text(Some(cfg), "ext", "");
+        let tag = |cfg: &serde_json::Value| config_tag_text(Some(cfg), "ext");
         assert!(tag(&off).ends_with(";cacheWarming=off"), "{}", tag(&off));
         assert_ne!(tag(&off), tag(&idle), "改了模式，签名就变");
         assert!(
@@ -1019,48 +997,13 @@ mod tests {
             tag(&odd).ends_with(";cacheWarming=streaming"),
             "不认识的值：按 hub 默认"
         );
-        assert!(config_tag_text(None, "ext", "").ends_with(";cacheWarming=streaming"));
+        assert!(config_tag_text(None, "ext").ends_with(";cacheWarming=streaming"));
         assert!(
-            tag(&off).contains("toolApproval=smart;bundledExt=ext;thinking=;"),
+            tag(&off).contains("toolApproval=smart;bundledExt=ext;"),
             "旧的那几段照旧"
         );
     }
 
-    /// 档位校验是唯一一道闸（Pi 读设置不做校验）：不认识的档位在写任何东西之前就被拦下。
-    #[test]
-    fn a_thinking_level_the_agent_does_not_know_is_refused() {
-        let known = JishuSelfAgent::new().thinking_levels();
-        assert_eq!(
-            known,
-            vec!["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-            "Pi 的七档"
-        );
-        assert!(check_thinking_level(Some("high"), &known).is_ok());
-        assert!(check_thinking_level(None, &known).is_ok(), "删条目不用校验");
-        assert_eq!(
-            check_thinking_level(Some("ultra"), &known).unwrap_err(),
-            "不认识的思考档位：ultra"
-        );
-        assert!(
-            check_thinking_level(Some("High"), &known).is_err(),
-            "大小写不同也不认：Pi 那边原样匹配"
-        );
-    }
-
-    /// 支不支持「按模型设默认思考深度」由智能体声明，前端按声明渲染（不靠调了报错来判断）。
-    #[test]
-    fn the_model_page_declares_whether_per_model_thinking_depth_is_supported() {
-        assert!(
-            matches!(
-                JishuSelfAgent::new().config_surface(),
-                crate::agent::ConfigSurface::ModelStore {
-                    supports_model_thinking_level: true,
-                    ..
-                }
-            ),
-            "没声明，前端就不出下拉、也不发读命令"
-        );
-    }
     /// v0.9.8 评审修复轮 R2：预检用的 npm 安装源——版本号/版本范围原样保留，
     /// 预检装的因此就是正式安装要装的那一个；包目录名与注册表寻址同口径。
     #[test]
@@ -1177,7 +1120,6 @@ impl ConfigAdapter for JishuSelfAgent {
         Some(config_tag_text(
             cfg.as_ref(),
             &crate::extension_deploy::bundled_extension_state_tag(),
-            &thinking_signature_segment(&config::load_model_thinking_levels().unwrap_or_default()),
         ))
     }
 
@@ -1186,8 +1128,6 @@ impl ConfigAdapter for JishuSelfAgent {
             provider: "pi".to_string(),
             supports_picker: true,
             supports_mcp: true,
-            // v0.10.0 需求6 装包后反馈第 4 条：默认思考档位按模型设（模型行上的下拉）。
-            supports_model_thinking_level: true,
         }
     }
 
@@ -1260,12 +1200,6 @@ impl ConfigAdapter for JishuSelfAgent {
     }
 
     fn as_model_store(&self) -> Option<&dyn crate::agent::config_roles::ModelStore> {
-        Some(self)
-    }
-
-    fn as_thinking_level_config(
-        &self,
-    ) -> Option<&dyn crate::agent::config_roles::ModelThinkingLevelConfig> {
         Some(self)
     }
 
@@ -1352,68 +1286,21 @@ impl crate::agent::config_roles::ModelStore for JishuSelfAgent {
     }
 }
 
-impl crate::agent::config_roles::ModelThinkingLevelConfig for JishuSelfAgent {
-    fn load_model_thinking_levels(
-        &self,
-    ) -> Result<std::collections::HashMap<String, String>, String> {
-        config::load_model_thinking_levels().map_err(|e| e.to_string())
-    }
-
-    fn set_model_thinking_level(
-        &self,
-        provider: &str,
-        model: &str,
-        level: Option<&str>,
-    ) -> Result<(), String> {
-        check_thinking_level(level, &AgentManifest::thinking_levels(self))?;
-        config::set_model_thinking_level(provider, model, level).map_err(|e| e.to_string())
-    }
-}
-
-/// 进程启动签名里「按模型的默认思考档位」那一段（v0.10.0 需求6 装包后反馈第 4 条）：`模型=档位` 排序后
-/// 用逗号连接，空表是空串。Pi 启动时按这张表定这一进程的档位、之后不重读；不进签名的话，改完档位下一个
-/// 新会话接管到的还是按旧档位起好的预热进程。纯函数（单测直接测它，不读真实文件）。
-pub(super) fn thinking_signature_segment(
-    levels: &std::collections::HashMap<String, String>,
-) -> String {
-    let mut parts: Vec<String> = levels
-        .iter()
-        .map(|(model, level)| format!("{model}={level}"))
-        .collect();
-    parts.sort();
-    parts.join(",")
-}
-
 /// 进程启动签名里「不在命令行上、Pi 启动时读进去就不重读」的那一段配置（纯函数，`process_config_tag` 的芯）：
-/// 审批档、随包扩展的启用集、按模型的默认思考档位、保温模式。
+/// 审批档、随包扩展的启用集、保温模式。
 /// - 随包扩展（v0.10.0 收口批评审 P0）：关 / 开之后旧进程（含预热池里的）要在下次发送时按漂移回收重拉。
-/// - 按模型的默认思考档位（v0.10.0 需求6 装包后反馈第 4 条）：理由见上一个函数。
 /// - 保温模式（v0.10.1 需求1 C-4）：Pi 启动时从设置里读进 cache warmer、之后不重读；不进签名的话，
 ///   改完模式下已经起着的会话和预热进程还按旧模式保温。
 static NO_CONFIG: serde_json::Value = serde_json::Value::Null;
 
-pub(super) fn config_tag_text(
-    cfg: Option<&serde_json::Value>,
-    bundled_ext: &str,
-    thinking: &str,
-) -> String {
+pub(super) fn config_tag_text(cfg: Option<&serde_json::Value>, bundled_ext: &str) -> String {
     let cfg = cfg.unwrap_or(&NO_CONFIG);
     let approval = cfg
         .get("toolApproval")
         .and_then(|v| v.as_str())
         .unwrap_or("smart");
     let warming = config::effective_cache_warming_in(cfg);
-    format!("toolApproval={approval};bundledExt={bundled_ext};thinking={thinking};cacheWarming={warming}")
-}
-
-/// 设一个模型的默认思考档位之前的校验（纯函数）：档位只认这个智能体声明的那几档——写了别的值，Pi 读设置
-/// 时这一项就不成立，而 Pi 那边不做校验，这里是唯一一道闸。删掉条目（`None`）不用校验。
-pub(super) fn check_thinking_level(level: Option<&str>, known: &[String]) -> Result<(), String> {
-    match level {
-        None => Ok(()),
-        Some(level) if known.iter().any(|k| k == level) => Ok(()),
-        Some(level) => Err(format!("不认识的思考档位：{level}")),
-    }
+    format!("toolApproval={approval};bundledExt={bundled_ext};cacheWarming={warming}")
 }
 
 impl crate::agent::config_roles::McpIntegration for JishuSelfAgent {

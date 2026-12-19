@@ -4,11 +4,15 @@
 // `~/.jishu-hub/settings.json`.
 //
 // Two-column UX (v0.7.4 需求2 R6/R8，参考用户截图，与 claude 页同构):
-//   - 左列「渠道设置」：provider 列表（当前激活渠道带绿点），可添加。
-//   - 右列「模型设置」：当前模型大卡（跨渠道扁平单选）+ 选中渠道的
-//     配置卡（字段行内直接编辑并保存，密钥眼睛切换——R8 对齐 claude
-//     交互，不再经 ProviderForm 编辑）+ 模型列表（设为激活/测试/编辑/
-//     删除）。添加渠道走 ProviderForm，模型增改走 ModelForm，在右列展开。
+//   - 左列「渠道设置」：provider 列表（当前生效渠道带绿点），可添加。
+//   - 右列「模型设置」：选中渠道的配置卡（字段行内直接编辑并「应用」，
+//     密钥眼睛切换——R8 对齐 claude 交互）+ 模型列表（测试/编辑/删除）。
+//     添加渠道走 ProviderForm，模型增改走 ModelForm，在右列展开。
+//
+// v0.10.2 需求8：「用哪个模型」只在输入框里选，这里只管配渠道和模型——
+// 「当前模型」卡、「启用此渠道」「设为激活」按钮、按模型的默认思考档下拉
+// 都没有了；渠道面板的提交是「应用」一条龙（保存 → 探测 → 探测到的直接
+// 进清单 → 还没有默认时把清单里最新的一个记为默认）。
 //
 // ProviderForm/ModelForm 与共享类型已拆出至独立文件
 // （provider-form.tsx / model-form.tsx / model-types.ts，控制单文件规模），
@@ -28,7 +32,6 @@ import {
   Check,
   Loader2,
   Pencil,
-  Power,
   RefreshCw,
   Zap,
   Eye,
@@ -42,12 +45,6 @@ import type {
   PiProviderConfig,
   PiModelsConfig,
 } from "./model-types";
-import { supportedThinkingLevels } from "./model-types";
-import {
-  ModelThinkingDefaultSelect,
-  useModelThinkingDefaults,
-  type ModelThinkingDefaultsState,
-} from "./model-thinking-default";
 // v0.9.2 需求9：探测落库返回形状（与 Rust channel_models_store/channel_probe 对齐）。
 interface ChannelModelsProbe {
   supported: boolean;
@@ -64,7 +61,6 @@ interface StoredChannelModels {
 import { probedModelToEntry } from "./provider-form";
 import { byVersionDesc } from "./model-sort";
 import { ModelForm } from "./model-form";
-import { ActiveModelCard } from "./active-model-card";
 import { ChannelSidebar, type ChannelSidebarItem } from "./channel-sidebar";
 import {
   PROVIDER_PRESETS,
@@ -77,25 +73,18 @@ export function ModelManager({
   onActiveModelChange,
   /** 需求16 续三：保存统一页头——dirty/saving 状态上抛（页头按钮启停）。 */
   onSaveStateChange,
-  /** 需求16 续三：当前活动表单/详情的提交函数注册（页头保存按钮触发）。 */
+  /** 需求16 续三：当前活动表单/详情的提交函数注册（页头按钮触发）。 */
   registerSave,
-  /** 这个智能体在配置面上声明了「按模型的默认思考深度」（没声明：不出下拉、不发命令）。 */
-  supportsModelThinkingLevel = false,
 }: {
   onChanged?: () => void;
   onActiveModelChange?: (modelId: string | null) => void;
   onSaveStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
   registerSave?: (fn: (() => void) | null) => void;
-  /** 这个智能体在配置面上声明了「按模型的默认思考深度」（没声明：不出下拉、不发命令）。 */
-  supportsModelThinkingLevel?: boolean;
 }) {
   const { t } = useTranslation();
   const { confirm: confirmDialog, dialogNode: confirmDialogNode } = useConfirmDialog();
   const { manageAgentId } = useAgent();
   const agentId = manageAgentId ?? "";
-  // v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考深度（模型列表里一个模型一个下拉）。挂在管理器这一层：
-  // 删模型 / 删渠道后的清理也走它（和下拉同一份状态）。
-  const thinking = useModelThinkingDefaults(agentId, supportsModelThinkingLevel === true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -206,8 +195,6 @@ export function ModelManager({
           ? { provider: name, model: active.model }
           : undefined,
       );
-      // 渠道删掉了，它下面单独设过默认思考深度的模型一并清掉（删除成功之后才清；没设过的不发命令）。
-      for (const m of removed?.models ?? []) await thinking.forget(name, m.id);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -257,8 +244,6 @@ export function ModelManager({
           ? { provider: providerName, model: modelId }
           : undefined,
       );
-      // 模型删掉了，它单独设的默认思考深度也清掉（删除成功之后才清；没设过的不发命令）。
-      await thinking.forget(providerName, modelId);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -267,13 +252,16 @@ export function ModelManager({
   };
 
   // -------------------- Active --------------------
+  // v0.10.2 需求8：设置页没有「设为激活」按钮了，写默认只剩两个来路——「应用」
+  // 一条龙在无默认时自动记一个（applyProviderFields），输入框里选的那个经
+  // use-model-picker 写。这里只是共用的写入函数。
   const setActiveFromPicker = async (provider: string, model: string) => {
     const next: ActiveModel = { provider, model };
     setActive(next);
     try {
       await invokeCommand("set_active", { agentId, active: next });
-      // 需求13：激活即写可见（显式 visible 记录）——「激活过的模型在
-      // 会话中保持可选」；写失败不阻断激活主流程。
+      // 需求13：成为默认即写可见（显式 visible 记录）——「选过的模型在
+      // 会话中保持可选」；写失败不阻断主流程。
       void invokeCommand("model_visibility_set", {
         agentId,
         providerKey: provider,
@@ -287,32 +275,64 @@ export function ModelManager({
     }
   };
 
-  // 补丁二十五修复：取消激活写 null——原实现借道
-  // setActiveFromPicker(provider, "")，把 {provider, model: ""} 脏状态
-  // 写进 settings.json 的 active（会话页读到空 model 语义不明）。
-  const unsetActive = async () => {
-    try {
-      await invokeCommand("set_active", { agentId, active: null });
-    } catch (e) {
-      setError(String(e));
-      return;
-    }
-    setActive(null);
-    onActiveModelChange?.(null);
-    onChanged?.();
+  /** v0.10.2 需求8：探测到的模型转正——合并进该渠道的 models.json 模型清单
+   *  （同 id 去重）。探测物化的行是用户实际选用的（不是预置种子），调用方
+   *  会把它们记进自建 origin（设置页可删）。 */
+  const materializeProbed = async (name: string, ids: string[]) => {
+    if (ids.length === 0) return;
+    const provider = config.providers[name];
+    if (!provider) return;
+    const merged = mergeProbedIntoModels(provider, ids);
+    if (merged === provider) return;
+    const next: PiModelsConfig = { providers: { ...config.providers } };
+    next.providers[name] = merged;
+    await persistConfig(next);
   };
 
-  // 用户裁决的收口补丁：当前模型改为**只读静态卡**——渠道内行级激活取代跨渠道下拉切换，但全局「当前激活的是哪个模型」仍需
-  // 一眼可见（切到别的渠道时详情面板看不到激活行）。无下拉箭头、不可点。
-  const activeDisplay = active
-    ? {
-        value: `${active.provider}/${active.model}`,
-        label: active.model,
-        hint:
-          (config.providers[active.provider]?.name as string | undefined) ||
-          active.provider,
+  /** v0.10.2 需求8：「应用」一条龙（渠道面板提交）：写渠道字段 → 自动探测 →
+   *  探测结果转正 → 若还没有默认，把清单里最新的一个记为默认（探测不支持/失败
+   *  时取预置自带的推荐模型）；已有默认不抢不动。返回探测结果供面板展示。 */
+  const applyProviderFields = async (
+    name: string,
+    next: PiProviderConfig,
+  ): Promise<{ probe: ChannelModelsProbe | null }> => {
+    setError(null);
+    let probe: ChannelModelsProbe | null = null;
+    try {
+      const key = ((next.apiKey as string) ?? "").trim();
+      const base = (next.baseUrl ?? "").trim();
+      if (base && key) {
+        try {
+          probe = await invokeCommand<ChannelModelsProbe>("channel_models_probe_and_store", {
+            agentId,
+            channelKey: `${agentId}::${name}`,
+            baseUrl: base,
+            apiKey: key,
+          });
+        } catch (e) {
+          // 探测失败：渠道照常保存、已转正的清单不受影响，面板给出失败态、可手动刷新重试。
+          devLog("ipc", "channel_models_probe_and_store failed:", e);
+        }
       }
-    : null;
+      // 探测成功：结果直接进清单（转正）。
+      const toPersist =
+        probe?.supported ? mergeProbedIntoModels(next, probe.models) : next;
+      await persistConfig({ providers: { ...config.providers, [name]: toPersist } });
+      // 还没有默认：把清单里最新的一个记为默认——回会话页直接能发消息。
+      if (!active) {
+        const ids = (toPersist.models ?? []).map((m) => m.id);
+        const candidates =
+          ids.length > 0
+            ? ids
+            : (matchPresetByBaseUrl(next.baseUrl ?? "")?.models ?? []).map((m) => m.id);
+        const newest = [...candidates].sort(byVersionDesc)[0];
+        if (newest) await setActiveFromPicker(name, newest);
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+    return { probe };
+  };
 
   // 选中项失效（删除/改名/首次加载）时回退到当前激活渠道或首个渠道。
   const providerKey = providerNames.join("\n");
@@ -460,7 +480,8 @@ export function ModelManager({
           }}
         />
 
-        {/* 右：模型设置（当前模型 + 渠道配置 + 模型列表） */}
+        {/* 右：模型设置（渠道配置 + 模型列表）。「当前用的是哪个」在输入框里看得到
+            （v0.10.2 需求8），这里只管配渠道和模型；渠道上的「当前使用」徽标保留。 */}
         <div className="space-y-3">
           {error && (
             <div className="rounded-md border border-l3 bg-fill px-3 py-2 text-xs text-(--state-err-ink)">
@@ -470,12 +491,10 @@ export function ModelManager({
           <div className="text-xs font-medium text-muted-foreground">
             {t("config.colModels")}
           </div>
-          <ActiveModelCard current={activeDisplay} readOnly />
 
           {selectedProvider && config.providers[selectedProvider] ? (
             <ProviderDetailPanel
               agentId={agentId}
-              thinking={thinking}
               name={selectedProvider}
               provider={config.providers[selectedProvider]}
               models={config.providers[selectedProvider].models ?? []}
@@ -483,58 +502,12 @@ export function ModelManager({
               activeModelId={
                 active?.provider === selectedProvider ? active.model : null
               }
-              /* 需求11：骨架渠道（未保存）不显示「启用此渠道」——保存后启用。 */
-              fieldsSaved={!skeletonKeys.has(selectedProvider)}
-              onEnableProvider={() => {
-                // v0.7.6 需求3 迭代三：启用渠道 = 激活该渠道第一个模型
-                //（切换渠道的明确操作方式；后续可在模型列表改选其他模型）。
-                const first = config.providers[selectedProvider]?.models?.[0]?.id;
-                if (first) void setActiveFromPicker(selectedProvider, first);
-              }}
-              onSaveProvider={async (next) => {
-                await saveProviderFields(selectedProvider, next);
-                // 需求11（用户裁决）：字段保存即启用该渠道——未激活时激活
-                // 首个模型（保存前启用按钮不可见，启用统一经保存/行级激活）。
-                if (active?.provider !== selectedProvider) {
-                  const first = (next.models ?? [])[0]?.id;
-                  if (first) void setActiveFromPicker(selectedProvider, first);
-                }
-              }}
+              onApplyProvider={(next) => applyProviderFields(selectedProvider, next)}
+              onSaveProvider={(next) => saveProviderFields(selectedProvider, next)}
+              onProbedMaterialize={(ids) => materializeProbed(selectedProvider, ids)}
               registerSave={registerDetailSave}
               onDirtyChange={setDetailDirty}
               onDeleteModel={(modelId) => deleteModel(selectedProvider, modelId)}
-              onSetActive={(modelId) =>
-                void setActiveFromPicker(selectedProvider, modelId)
-              }
-              onUnsetActive={() => void unsetActive()}
-              onAddProbedModel={(modelId) => {
-                // 探测-only 模型点击 = 完整合法条目落配置并设为当前（详情
-                // 面板随后可编辑 ctx/maxTokens 等参数）。
-                const entry = probedModelToEntry(modelId);
-                const p = config.providers[selectedProvider];
-                const next: PiProviderConfig = {
-                  ...p,
-                  models: [...(p?.models ?? []).filter((m) => m.id !== modelId), entry],
-                };
-                void saveProviderFields(selectedProvider, next);
-                void setActiveFromPicker(selectedProvider, modelId);
-              }}
-              /* 需求13 返工：探测行闭眼点击 = 落配置 + 显式可见，不激活。 */
-              onMakeProbedVisible={(modelId) => {
-                const entry = probedModelToEntry(modelId);
-                const p = config.providers[selectedProvider];
-                const next: PiProviderConfig = {
-                  ...p,
-                  models: [...(p?.models ?? []).filter((m) => m.id !== modelId), entry],
-                };
-                void saveProviderFields(selectedProvider, next);
-                void invokeCommand("model_visibility_set", {
-                  agentId,
-                  providerKey: selectedProvider,
-                  modelId,
-                  hidden: false,
-                }).catch((e) => devLog("ipc", "model_visibility_set failed:", e));
-              }}
             />
           ) : (
             <p className="py-8 text-center text-sm text-muted-foreground">
@@ -556,56 +529,55 @@ const API_OPTIONS = [
   "openai-responses",
 ];
 
+/** 探测结果并进渠道模型清单（同 id 去重；无新增返回原对象——调用方据此免写）。 */
+function mergeProbedIntoModels(
+  provider: PiProviderConfig,
+  ids: string[],
+): PiProviderConfig {
+  const existing = new Set((provider.models ?? []).map((m) => m.id));
+  const added = ids.filter((id) => !existing.has(id)).map((id) => probedModelToEntry(id));
+  if (added.length === 0) return provider;
+  return { ...provider, models: [...(provider.models ?? []), ...added] };
+}
+
 /**
  * R8：选中渠道的配置卡 + 模型列表，与 claude 模型设置页的渠道卡同构——
- * 字段行内直接编辑（显示名 / API 地址 / 协议 / 密钥眼睛切换 + 保存按钮 /
- * 「当前使用」徽标），保存即时写入 models.json；不再经 ProviderForm 弹层。
+ * 字段行内直接编辑（显示名 / API 地址 / 协议 / 密钥眼睛切换 + 页头「应用」 /
+ * 「当前使用」徽标）。v0.10.2 需求8：字段提交走「应用」一条龙（onApplyProvider，
+ * 保存 → 探测 → 转正 → 无默认时记默认）；模型增改（内嵌表单）仍只落库
+ * （onSaveProvider）。
  */
 function ProviderDetailPanel({
   agentId,
-  thinking,
   name,
   provider,
   models,
   isActive,
   activeModelId,
-  /** v0.9.2 需求11：渠道已保存（非骨架）——未保存渠道不显示「启用此渠道」。 */
-  fieldsSaved,
-  onEnableProvider,
+  onApplyProvider,
   onSaveProvider,
-  /** 需求16 续三：保存上抛页头（dirty 时注册提交函数）。 */
+  onProbedMaterialize,
+  /** 需求16 续三：提交上抛页头（dirty 时注册提交函数）。 */
   registerSave,
   onDirtyChange,
   onDeleteModel,
-  onSetActive,
-  onUnsetActive,
-  onAddProbedModel,
-  onMakeProbedVisible,
 }: {
   /** v0.9.2 需求9：探测落库作用域（管理作用域 agent）。 */
   agentId: string;
-  /** v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考深度（管理器那一层的状态，删模型后的清理和它同源）。 */
-  thinking: ModelThinkingDefaultsState;
   name: string;
   provider: PiProviderConfig;
   models: PiModelEntry[];
   isActive: boolean;
   activeModelId: string | null;
-  /** v0.9.2 需求11：渠道已保存（非骨架）——未保存渠道不显示「启用此渠道」。 */
-  fieldsSaved: boolean;
-  /** 启用此渠道（激活该渠道第一个模型；v0.7.6 需求3 迭代三）。 */
-  onEnableProvider: () => void;
+  /** 「应用」一条龙（渠道字段提交）：保存 → 探测 → 转正 → 无默认时记默认。 */
+  onApplyProvider: (next: PiProviderConfig) => Promise<{ probe: ChannelModelsProbe | null }>;
+  /** 只落库（内嵌模型表单的增改提交，不探测不设默认）。 */
   onSaveProvider: (next: PiProviderConfig) => Promise<void>;
+  /** 探测结果转正（自动/手动刷新那条路）。 */
+  onProbedMaterialize: (ids: string[]) => Promise<void>;
   registerSave?: (fn: (() => void) | null) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onDeleteModel: (modelId: string) => void;
-  onSetActive: (modelId: string) => void;
-  /** 取消激活（当前模型再点激活钮）。 */
-  onUnsetActive: () => void;
-  /** v0.9.2 需求9：点击探测-only 模型 = 直接添加为渠道模型并设为当前。 */
-  onAddProbedModel: (modelId: string) => void;
-  /** 需求13 返工：探测-only 行点闭眼 = 落配置 + 标记会话可见（不激活）。 */
-  onMakeProbedVisible: (modelId: string) => void;
 }) {
   const { t } = useTranslation();
   // 行内编辑草稿：渠道切换（name 变化）时重置为已保存值。
@@ -631,11 +603,13 @@ function ProviderDetailPanel({
   // 查（配置密钥后），结果**落库**（~/.jishu-hub/channel-models.db，跨重启）；
   // 手动刷新更新；无接口（探测 unsupported）→ 静态预设列表现状、无刷新钮；
   // 未填密钥 → 列表空 + 引导文案。
+  // v0.10.2 需求8（确认29）：探测成功的模型**直接进清单**（onProbedMaterialize
+  // 转正进 models.json），不用点一下才变正式。
   const savedKeyInitial = ((provider.apiKey as string) ?? "").trim();
   const [probedModels, setProbedModels] = useState<string[] | null>(null);
   // v0.9.2 需求9 补丁二十五：自建模型 origin 追踪——共用库记录表单保存的
-  // id（探测行点击/addProbedModel 落库不记）。此前按预设静态表判定，
-  // 跨渠道模型（deepseek 上的 glm-4.5）恒误判自建 → 误显删除钮。
+  // id 与探测转正的 id（都可删）。此前按预设静态表判定，跨渠道模型
+  // （deepseek 上的 glm-4.5）恒误判自建 → 误显删除钮。
   const [userAddedIds, setUserAddedIds] = useState<Set<string>>(new Set());
   // v0.9.2 需求13：会话可选可见性——显式记录（model_id → hidden）；
   // 无记录走默认规则（渠道配置模型版本倒序前 3 可见，与后端
@@ -644,11 +618,6 @@ function ProviderDetailPanel({
   const [probing, setProbing] = useState(false);
   const [probeState, setProbeState] = useState<"none" | "unsupported" | "failed" | "ok">("none");
   const channelKey = `${agentId}::${name}`;
-  // 换了渠道：上一个渠道留下的「没保存上」不带过来（报错跟着出事的那一批模型走）。
-  const clearThinkingError = thinking.clearError;
-  useEffect(() => {
-    clearThinkingError();
-  }, [name, clearThinkingError]);
 
   // 读显式可见性记录（进详情页即展示）。
   useEffect(() => {
@@ -687,7 +656,7 @@ function ProviderDetailPanel({
   const probeNow = useCallback(
     async (keyOverride?: string) => {
       const key = (keyOverride ?? (provider.apiKey as string) ?? "").trim();
-      if (!baseUrl.trim() || !key) return;
+      if (!baseUrl.trim() || !key) return null;
       setProbing(true);
       try {
         const probe = await invokeCommand<ChannelModelsProbe>("channel_models_probe_and_store", {
@@ -699,16 +668,23 @@ function ProviderDetailPanel({
         if (probe.supported) {
           setProbedModels(probe.models);
           setProbeState("ok");
+          // v0.10.2 需求8（确认29）：探测到的直接进清单（转正；新转正的记自建可删）。
+          await onProbedMaterialize(probe.models);
+          for (const id of probe.models) {
+            if (!models.some((m) => m.id === id)) trackUserAdded(id);
+          }
         } else {
           setProbeState("unsupported");
         }
+        return probe;
       } catch {
         setProbeState("failed");
+        return null;
       } finally {
         setProbing(false);
       }
     },
-    [agentId, baseUrl, channelKey, provider.apiKey],
+    [agentId, baseUrl, channelKey, models, onProbedMaterialize, provider.apiKey],
   );
 
   // 首查：渠道已配置密钥（落库配置）且无已存列表 → 首次进详情自动探测。
@@ -748,7 +724,7 @@ function ProviderDetailPanel({
     authHeader !== (provider.authHeader ?? false) ||
     apiKey.trim() !== "";
 
-  // 需求16 续三：dirty 上抛 + 提交函数注册到页头（保存统一右上角）。
+  // 需求16 续三：dirty 上抛 + 提交函数注册到页头（应用统一右上角）。
   useEffect(() => {
     onDirtyChange?.(dirty);
     registerSave?.(dirty ? () => void save() : null);
@@ -758,9 +734,12 @@ function ProviderDetailPanel({
     };
   });
 
+  // v0.10.2 需求8：页头「应用」一条龙——保存渠道字段 → 自动探测 → 探测到的
+  // 直接进清单 → 还没有默认时把最新的一个记为默认（编排都在 onApplyProvider
+  // 里，这里只补齐面板自己的探测展示态）。
   const save = async () => {
     if (!dirty || saving) return;
-    // v0.9.2 需求9（用户裁决）：不填密钥点击保存 → 密钥位红警示（阻断保存）。
+    // v0.9.2 需求9（用户裁决）：不填密钥点击应用 → 密钥位红警示（阻断应用）。
     if (!savedKey && !apiKey.trim()) {
       setKeyMissing(true);
       return;
@@ -777,7 +756,16 @@ function ProviderDetailPanel({
         models,
       };
       if (apiKey.trim()) next.apiKey = apiKey.trim();
-      await onSaveProvider(next);
+      const { probe } = await onApplyProvider(next);
+      if (probe?.supported) {
+        setProbedModels(probe.models);
+        setProbeState("ok");
+      } else if (probe) {
+        setProbeState("unsupported");
+      } else if (baseUrl.trim()) {
+        // 有地址有密钥却没探测结果 = 探测没成（网络/接口报错）。
+        setProbeState("failed");
+      }
       setApiKey("");
     } finally {
       setSaving(false);
@@ -864,10 +852,6 @@ function ProviderDetailPanel({
       modelId: id,
       hidden: nextHidden,
     }).catch((e) => devLog("ipc", "model_visibility_set failed:", e));
-  };
-
-  const addProbedModel = (id: string) => {
-    onAddProbedModel(id);
   };
 
   const originKey = `jishu-models:${name}`;
@@ -1000,37 +984,14 @@ function ProviderDetailPanel({
             </span>
           )}
         </div>
-        {/* 补丁十四（用户裁决）：启用按钮/当前使用徽章移到右侧（原删除按钮位）；
-            渠道级删除按钮移除——激活=当前使用，切换即换，删除无意义。 */}
+        {/* v0.10.2 需求8：「启用此渠道」按钮没有了——默认由「应用」一条龙在
+            没有时自动记一个，或输入框里选；「当前使用」徽标保留（看一眼知道
+            默认落在哪一家）。 */}
         {isActive ? (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-2xs text-primary-ink">
             <Check className="h-3 w-3" />
             {t("config.channelActive")}
           </span>
-        ) : fieldsSaved ? (
-          <Button
-            size="sm"
-            className="h-7 shrink-0 text-xs"
-            disabled={models.length === 0 && (probedModels?.length ?? 0) === 0}
-            title={
-              models.length === 0 && (probedModels?.length ?? 0) === 0
-                ? t("config.noModelsHint")
-                : undefined
-            }
-            onClick={() => {
-              if (models.length > 0) {
-                onEnableProvider();
-                return;
-              }
-              const first = probedModels?.[0];
-              if (first) {
-                void addProbedModel(first);
-              }
-            }}
-          >
-            <Power className="mr-1 h-3 w-3" />
-            {t("config.channelEnable")}
-          </Button>
         ) : null}
       </div>
 
@@ -1144,8 +1105,9 @@ function ProviderDetailPanel({
         </p>
       )}
 
-      {/* 模型列表。v0.9.2 需求9：探测列表（落库持久）与已配置列表合并——
-          探测出的未配置模型以弱化样式呈现（点击直接添加为该渠道模型并激活）。 */}
+      {/* 模型列表。v0.9.2 需求9：探测列表（落库持久）与已配置列表合并；
+          v0.10.2 需求8（确认29）：探测成功的模型直接转正进清单，弱化行只剩
+          旧缓存里还没刷新过的那一撮（点「刷新」即转正）。 */}
       <div className="space-y-1.5 border-t border-l1 pt-3">
         <div className="flex items-center justify-between">
           <Label className="text-2xs text-muted-foreground/80">
@@ -1182,12 +1144,6 @@ function ProviderDetailPanel({
             </Button>
           </div>
         </div>
-        {thinking.defaults !== null &&
-          mergedModels.some((entry) => !entry.probeOnly && entry.model.reasoning) && (
-            <p className="px-1 text-2xs leading-relaxed text-muted-foreground/70">
-              {t("config.modelDefaultThinkingHint")}
-            </p>
-          )}
 
         {renderInlineForm("add")}
         {mergedModels.length === 0 && !inlineAddOpen ? (
@@ -1238,17 +1194,6 @@ function ProviderDetailPanel({
                             {t("config.reasoning")}
                           </span>
                         )}
-                        {/* 已配置的推理模型：默认思考等级在这里按模型设（v0.10.0 需求6 装包后反馈第 4 条）。 */}
-                        {!probeOnly && m.reasoning && thinking.defaults !== null && (
-                          <ModelThinkingDefaultSelect
-                            modelId={m.id}
-                            value={thinking.defaults[`${name}/${m.id}`]}
-                            supported={supportedThinkingLevels(
-                              m.thinkingLevelMap as Record<string, unknown> | undefined,
-                            )}
-                            onChange={(level) => void thinking.set(name, m.id, level)}
-                          />
-                        )}
                       </div>
                       {m.baseUrl && (
                         <div className="text-2xs text-muted-foreground/60 font-mono truncate">
@@ -1258,40 +1203,14 @@ function ProviderDetailPanel({
                     </div>
                     {inlineEditId === m.id || inlineAddOpen ? null : (
                       <>
-                        <Button
-                          size="sm"
-                          variant={isCurrent ? "default" : "outline"}
-                          className="h-6 text-xs"
-                          /* 补丁十一：probe-only 激活 = 落配置+设当前（addProbedModel）；
-                              已配置行走原 setActive。 */
-                          /* 补丁二十五（用户裁决）：激活按钮 toggle——当前模型再点取消激活。 */
-                          onClick={() => {
-                            if (probeOnly) {
-                              addProbedModel(m.id);
-                            } else if (isCurrent) {
-                              onUnsetActive();
-                            } else {
-                              onSetActive(m.id);
-                            }
-                          }}
-                          title={t("config.setActive")}
-                        >
-                          {isCurrent ? <Check className="h-3 w-3" /> : <Power className="h-3 w-3" />}
-                        </Button>
                         {/* 需求13 返工（用户裁决）：会话可见性开关全行可用——
-                            睁眼=会话可见/闭眼=不可见；探测-only 行闭眼（未落
-                            配置不在会话候选），点击=落配置+标记可见（不激活）；
-                            当前激活模型禁用（不可可见→不可见）。 */}
+                            睁眼=会话可见/闭眼=不可见；当前默认模型禁用。 */}
                         <Button
                           variant="ghost"
                           size="sm"
                           className="h-6 px-1.5"
                           disabled={isCurrent}
                           onClick={() => {
-                            if (probeOnly) {
-                              if (!sessionVisible(m.id)) onMakeProbedVisible(m.id);
-                              return;
-                            }
                             toggleSessionVisible(m.id);
                           }}
                           title={
@@ -1373,20 +1292,6 @@ function ProviderDetailPanel({
             })}
           </ul>
         )}
-        {thinking.loadError !== null && (
-          <p className="px-1 text-2xs text-(--state-err-ink)" data-model-thinking-load-error>
-            {t("config.modelDefaultThinkingLoadFailed", { reason: thinking.loadError })}{" "}
-            <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={thinking.retry}>
-              {t("common.retry")}
-            </button>
-          </p>
-        )}
-        {thinking.error !== null && (
-          <p className="px-1 text-2xs text-(--state-err-ink)" data-model-thinking-error>
-            {t("config.modelDefaultThinkingSaveFailedDetail", { reason: thinking.error })}
-          </p>
-        )}
-
       </div>
     </div>
   );

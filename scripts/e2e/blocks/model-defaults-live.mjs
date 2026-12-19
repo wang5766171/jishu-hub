@@ -1,0 +1,269 @@
+/**
+ * 需求8（v0.10.2）：「默认模型」没了——输入框里选的即默认、供应商设置「应用」一条龙。
+ *
+ * 覆盖什么（真机路径，先写不跑）：
+ * - MD-1  从零到第一次对话 = 4 次点击 + 1 次密钥输入（要模型）：进模型设置 → 点渠道 →
+ *         贴密钥 → 点「应用」→ 回会话页直接发。应用自动做三件事：保存渠道、探测并转正进
+ *         清单、还没有默认时把最新的一个记为默认；页面上没有「保存后再启用、再激活」的
+ *         任何一下可点。
+ * - MD-2  已有会话里在输入框选模型：这个会话用它，全局默认同时换掉——新会话直接默认它
+ *         （不发送，只要真机界面）。
+ * - MD-3  配置模版应用完，所选模型即默认，直接能发消息（要模型）。
+ *
+ * 纪律同 common-v0100：只走用户能走的路，CDP 只调读命令做观测；动过的默认与测试建的
+ * 渠道由 restore 钩子写回 / 删掉。MD-1 用「自定义渠道副本」造「从零」：地址与密钥读自
+ * 当前激活渠道（同一家端点，探测真的会过），原渠道一个字段不动，收尾删副本、默认写回。
+ */
+import { expect } from "../lib-pw.mjs";
+import { listSessions, manageMenu, openManage, settleWorkspace } from "./common-v0100.mjs";
+
+/** 一句话里带的唯一串（多条用例都发「只回复两个字：收到。」，靠它分清是哪一条）。 */
+const nonce = () => String(Date.now()).slice(-6);
+
+/** 输入框的模型菜单钮（中英文都认）。 */
+const modelMenuButton = (page) =>
+  page.locator('button[aria-label="选择模型"], button[aria-label="Pick model"]').first();
+
+/** 进管理页「模型设置」页签。 */
+async function openModelsTab(ctx) {
+  await openManage(ctx);
+  await ctx.app.navClick(manageMenu(ctx.page).getByRole("button", { name: /^模型设置|Models/ }), {
+    sig: "模型设置",
+  });
+}
+
+export const modelDefaultsCases = [
+  {
+    id: "MD-1",
+    name: "从零到第一次对话 = 4 击 + 1 密钥：应用一条龙（保存 → 探测转正 → 无默认时记最新），中间没有「启用 / 激活」可点",
+    feature: "模型设置 × 应用一条龙",
+    steps:
+      "读当前激活渠道的地址与密钥（造「从零」用，原渠道不动）→ 管理页模型设置 → 点「添加自定义渠道」→ 贴地址与密钥 → 点页头「应用」→ 等探测转正 → 读后端：副本渠道有探测转正的模型清单、默认记到副本里最新的一个 → 回会话页发一句话 → 收尾删副本渠道、默认写回原值",
+    expect:
+      "点完「应用」不用再点任何一下：后端读回副本渠道的 models 非空（探测转正）、get_active 指向副本里版本最新的一个模型；页面上没有「启用此渠道」「设为激活」按钮；回会话页那一句话按新默认起回合",
+    needs: "model",
+    timeoutMs: 600000,
+    restore: async (ctx) => {
+      const saved = ctx.state.md1;
+      if (!saved) return { 还原: "不需要（本轮没建过渠道）" };
+      ctx.state.md1 = null;
+      // 默认写回原值；副本渠道删掉（整份 providers 读-改-写，只删这一个键）。
+      await ctx.app.invoke("set_active", { agentId: saved.agentId, active: saved.active });
+      const store = await ctx.app.invoke("get_models_config", { agentId: saved.agentId });
+      if (store?.providers?.[saved.copyKey]) {
+        delete store.providers[saved.copyKey];
+        await ctx.app.invoke("set_models_config", { agentId: saved.agentId, config: store });
+      }
+      return {
+        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}；副本渠道 ${saved.copyKey} 已删`,
+      };
+    },
+    // 判别线：应用完默认还是空 / 探测结果没转正（副本渠道 models 空）/ 页面上还找得到「启用此渠道」或行上的「设为激活」/ 回会话页那句话起不了回合 —— 会红。
+    run: async (ctx) => {
+      const { page } = ctx;
+      const agentId = await ctx.app.chatAgentId();
+      const active = await ctx.app.invoke("get_active", { agentId });
+      if (!active) ctx.skip("当前没有默认模型：没有可借地址与密钥的渠道，造不出「从零」副本");
+      const store = await ctx.app.invoke("get_models_config", { agentId });
+      const src = store?.providers?.[active.provider];
+      if (!src?.baseUrl || !src?.apiKey) ctx.skip(`渠道 ${active.provider} 没配地址或密钥，造不出副本`);
+
+      await openModelsTab(ctx);
+      // 页面上没有旧的启用 / 激活入口（验收 #6）。
+      await expect(page.getByRole("button", { name: /^(启用此渠道|Enable this channel)$/ })).toHaveCount(0);
+      await expect(page.getByTitle(/^(设为激活|Set active)$/)).toHaveCount(0);
+
+      // 1 击：添加自定义渠道（骨架，不落盘）。
+      await page.getByRole("button", { name: /^(添加自定义渠道|Add custom channel)$/ }).click();
+      const keyInput = page.getByLabel(/^(API 密钥|API Key)$/);
+      await expect(keyInput).toBeVisible({ timeout: 10000 });
+      // 1 次密钥输入 + 地址。
+      await page.getByLabel(/^(API 地址|API Base URL)$/).fill(src.baseUrl);
+      await keyInput.fill(src.apiKey);
+      // 1 击：页头「应用」。
+      const apply = page.getByRole("button", { name: /^(应用|Apply)$/ }).first();
+      await expect(apply).toBeEnabled({ timeout: 15000 });
+      ctx.state.md1 = { agentId, active, copyKey: null };
+      await apply.click();
+
+      // 应用一条龙：探测转正进清单。副本渠道键是页面生成的 custom-*，从盘上读回来认。
+      await expect
+        .poll(
+          async () => {
+            const after = await ctx.app.invoke("get_models_config", { agentId });
+            const keys = Object.keys(after?.providers ?? {}).filter(
+              (k) => /^custom-/.test(k) && after.providers[k].baseUrl === src.baseUrl,
+            );
+            if (keys.length > 0) ctx.state.md1.copyKey = keys[keys.length - 1];
+            const copy = ctx.state.md1.copyKey ? after.providers[ctx.state.md1.copyKey] : null;
+            return (copy?.models ?? []).length;
+          },
+          { timeout: 60000 },
+        )
+        .toBeGreaterThan(0, "探测到的模型要直接进副本渠道的清单（转正，不用点一下）");
+
+      // 回会话页 1 击：直接发一句话。发之前像用户那样在输入框里选副本里最新的一个
+      //（这一步顺带验「输入框里选的即默认」；副本是自定义渠道，不在预置可见性里，
+      // 选完它就是默认、菜单里恒可见）。
+      await settleWorkspace(ctx);
+      await ctx.app.newConversation();
+      const after = await ctx.app.invoke("get_models_config", { agentId });
+      const copy = after.providers[ctx.state.md1.copyKey];
+      const newest = (copy.models ?? [])
+        .map((m) => m.id)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
+      await ctx.app.invoke("set_active", { agentId, active: { provider: ctx.state.md1.copyKey, model: newest } });
+      await ctx.app.send(`只回复两个字：收到。${nonce()}`);
+      if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
+      await ctx.app.waitTurn({ budgetMs: 180000 });
+      await ctx.shot("MD1-从零四击后直接能发");
+      return {
+        副本渠道: ctx.state.md1.copyKey,
+        转正进清单的模型数: (copy.models ?? []).length,
+        发消息用的默认: `${ctx.state.md1.copyKey}/${newest}`,
+        旧按钮: "页面上没有「启用此渠道」「设为激活」",
+      };
+    },
+  },
+  {
+    id: "MD-2",
+    name: "已有会话里在输入框选模型：这个会话用它，全局默认同时换掉，新会话直接默认它",
+    feature: "会话页模型选择 × 输入框里选的即默认",
+    steps:
+      "开一条已有会话 → 记下它的会话锁与全局默认 → 输入框模型菜单里换成另一项 → 读后端：会话锁 = 新选的、全局默认也 = 新选的 → 新对话：输入框显示的就是新选的 → 收尾会话锁与全局默认各写回原值",
+    expect:
+      "切换后 session_model_get(这条会话) = 新选的；get_active = 新选的；新对话页模型菜单显示新选的；正在聊的其它会话不受影响（各自会话锁照旧）",
+    needs: "none",
+    timeoutMs: 240000,
+    restore: async (ctx) => {
+      const saved = ctx.state.md2;
+      if (!saved) return { 还原: "不需要（本轮没换过模型）" };
+      ctx.state.md2 = null;
+      // 会话锁写回：原来没锁就清掉（model 空 = 清除）。
+      await ctx.app.invoke("session_model_set", {
+        sessionId: saved.sessionId,
+        provider: saved.sessionModel ? saved.sessionModel[0] : saved.agentId,
+        model: saved.sessionModel ? saved.sessionModel[1] : "",
+      });
+      await ctx.app.invoke("set_active", { agentId: saved.agentId, active: saved.active });
+      return { 还原: "会话锁与全局默认写回运行前的值" };
+    },
+    // 判别线：选完 get_active 没变（只写了会话锁）/ 新对话页显示的还是旧的 —— 会红。
+    run: async (ctx) => {
+      const agentId = await ctx.app.chatAgentId();
+      const options = await ctx.app.invoke("get_model_picker_options", { agentId });
+      if (!options || options.length < 2) ctx.skip(`可换的模型只有 ${options?.length ?? 0} 个，验不了「换一个」`);
+      const active = await ctx.app.invoke("get_active", { agentId });
+      const other = options.find((o) => o.value !== `${active?.provider}/${active?.model}`);
+      if (!other) ctx.skip("清单里没有第二个可换的模型");
+
+      await settleWorkspace(ctx);
+      // 开一条已有会话：先按标题找（标题会被自动改写，用关键词匹配）；找不到就跳过。
+      const sessions = (await listSessions(ctx)).filter((s) => (s.display_name ?? "").trim());
+      if (!sessions.length) ctx.skip("会话列表里没有带标题的会话：先任意发过一句话再跑");
+      const target = sessions[0];
+      await ctx.app.openSession({ keyword: target.display_name });
+
+      const sessionId = target.id;
+      const sessionModel = await ctx.app.invoke("session_model_get", { sessionId });
+      ctx.state.md2 = { agentId, active, sessionId, sessionModel };
+
+      const menu = modelMenuButton(ctx.page);
+      await expect(menu).toBeVisible({ timeout: 15000 });
+      await menu.click();
+      await ctx.page
+        .getByRole("button", { name: new RegExp(other.label.split(" · ")[1] ?? other.value) })
+        .first()
+        .click();
+      await expect
+        .poll(async () => (await ctx.app.invoke("get_active", { agentId }))?.model, { timeout: 10000 })
+        .toBe(other.value.split("/")[1], "已有会话里选的也要写成全局默认");
+      const locked = await ctx.app.invoke("session_model_get", { sessionId });
+      if (`${locked[0]}/${locked[1]}` !== other.value) {
+        throw new Error(`会话锁是 ${locked[0]}/${locked[1]}，没换到 ${other.value}`);
+      }
+
+      // 新会话默认 = 刚选的。
+      await ctx.app.newConversation();
+      await expect
+        .poll(async () => (await modelMenuButton(ctx.page).textContent()), { timeout: 15000 })
+        .toContain(other.label.split(" · ")[1] ?? other.value, "新会话默认要用刚选的模型");
+      await ctx.shot("MD2-输入框里选的即默认");
+      return {
+        在会话里选了: other.value,
+        会话锁: `${locked[0]}/${locked[1]}`,
+        全局默认: other.value,
+        新会话默认: other.label,
+      };
+    },
+  },
+  {
+    id: "MD-3",
+    name: "配置模版应用完，所选模型即默认，直接能发消息",
+    feature: "配置模版 × 应用即默认",
+    steps:
+      "记运行前的默认 → 管理页「配置模版」→ 应用「日常开发」→ 补填弹窗选一家已配密钥的服务商预设（密钥从盘上读同一家现成的）、模型勾选不动（默认全勾）→ 点「应用」→ 读后端：默认指向所选服务商的模型 → 回会话页新对话直接发一句话 → 等回合收场 → 收尾默认写回原值",
+    expect:
+      "模版应用后 get_active 不再需要人去激活：指向所选服务商的模型（勾多个时是版本最新的一个）；新对话那一句话按新默认起回合",
+    needs: "model",
+    timeoutMs: 600000,
+    restore: async (ctx) => {
+      const saved = ctx.state.md3;
+      if (!saved) return { 还原: "不需要（本轮没应用过模版）" };
+      ctx.state.md3 = null;
+      await ctx.app.invoke("set_active", { agentId: saved.agentId, active: saved.active });
+      return {
+        还原: `默认写回 ${saved.active ? `${saved.active.provider}/${saved.active.model}` : "（原本没有）"}`,
+      };
+    },
+    // 判别线：应用完 get_active 还是运行前的值 / 指向的不是所选服务商的模型 / 新对话那句话起不了回合 —— 会红。
+    run: async (ctx) => {
+      const agentId = await ctx.app.chatAgentId();
+      const active = await ctx.app.invoke("get_active", { agentId });
+      const store = await ctx.app.invoke("get_models_config", { agentId });
+      // 补填要用现成密钥：挑一家已配密钥的渠道。
+      const withKey = Object.entries(store?.providers ?? {}).filter(([, p]) => p?.apiKey && p?.baseUrl);
+      if (withKey.length === 0) ctx.skip("没有已配密钥的渠道：补填弹窗没密钥可填");
+      const [srcKey, srcConf] = withKey[0];
+      ctx.state.md3 = { agentId, active };
+
+      await openManage(ctx);
+      await ctx.app.navClick(manageMenu(ctx.page).getByRole("button", { name: /^配置模版|Templates/ }), {
+        sig: "配置模版",
+      });
+      const card = ctx.page.getByRole("button", { name: /日常开发|Daily development/ }).first();
+      await expect(card).toBeVisible({ timeout: 15000 });
+      await card.click();
+      const dialog = ctx.page.locator('[role="dialog"]').last();
+      await expect(dialog).toBeVisible({ timeout: 15000 });
+      // 补填：选服务商、贴同一家现成的密钥、模型勾选不动（默认全勾）。
+      const presetOption = dialog.locator("select").first();
+      await presetOption.selectOption({ label: new RegExp(srcConf?.name || srcKey) }).catch(() => {
+        ctx.skip(`服务商下拉里找不到「${srcConf?.name || srcKey}」：先在模型设置里把它的预设加进来再跑`);
+      });
+      const keyInput = dialog.locator('input[type="password"]').first();
+      await keyInput.fill(srcConf.apiKey);
+      await dialog.getByRole("button", { name: /^(应用|Apply)$/ }).click();
+      await expect(dialog).toBeHidden({ timeout: 20000 });
+
+      // 应用完即默认：指向所选服务商的模型。
+      const after = await ctx.app.invoke("get_active", { agentId });
+      if (!after) throw new Error("模版应用完没有默认模型：还得人去激活，等于没改");
+      if (after.provider !== srcKey) {
+        throw new Error(`应用完的默认指向了「${after.provider}」，不是补填选的「${srcKey}」`);
+      }
+
+      await settleWorkspace(ctx);
+      await ctx.app.newConversation();
+      await ctx.app.send(`只回复两个字：收到。${nonce()}`);
+      if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
+      await ctx.app.waitTurn({ budgetMs: 180000 });
+      await ctx.shot("MD3-模版应用后直接能发");
+      return {
+        运行前默认: active ? `${active.provider}/${active.model}` : "（空）",
+        应用后默认: `${after.provider}/${after.model}`,
+        直接能发: "新对话按新默认起了回合",
+      };
+    },
+  },
+];

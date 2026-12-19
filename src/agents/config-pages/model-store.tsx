@@ -46,8 +46,6 @@ export function ModelStoreConfigPage({
   const agentConfigState = agentConfig ? "ready" : agentConfigError ? "failed" : "loading";
 
   const supportsMcp = configSurface.kind === "model_store" && configSurface.supports_mcp;
-  // v0.10.0 需求6 装包后反馈第 4 条：按模型的默认思考深度——智能体在配置面上声明了才出（按声明渲染，不靠调用后看报不报错）。
-  const supportsModelThinkingLevel = configSurface.kind === "model_store" && configSurface.supports_model_thinking_level === true;
   // v0.8.0 需求9 收尾：保存按钮上移至页头（与大标题同行）。行为块经
   // onSaveStateChange/registerSave 上报；MCP 编辑器经 onStateChange 上报。
   const [behaviorSaveState, setBehaviorSaveState] = useState({ dirty: false, saving: false });
@@ -100,9 +98,11 @@ export function ModelStoreConfigPage({
       description={t(meta.descKey)}
       actionsSlot={
         configTab === "models" ? (
+          /* v0.10.2 需求8：模型设置的提交叫「应用」——做的不再只是保存
+             （保存 → 探测 → 探测到的直接进清单 → 无默认时记一个）。 */
           <Button size="sm" disabled={!modelsSaveState.dirty || modelsSaveState.saving} onClick={() => modelsSaveRef.current()}>
             <Save className="h-3.5 w-3.5" />
-            {modelsSaveState.saving ? t("common.saving") : t("common.save")}
+            {modelsSaveState.saving ? t("common.saving") : t("config.apply")}
           </Button>
         ) : configTab === "behavior" ? (
           <Button size="sm" disabled={!behaviorSaveState.dirty || behaviorSaveState.saving} onClick={() => behaviorSaveRef.current()}>
@@ -112,12 +112,11 @@ export function ModelStoreConfigPage({
         ) : undefined
       }
     >
-      {/* 模型设置：当前模型大卡 + 服务商管理（ModelManager，即时保存） */}
+      {/* 模型设置：服务商管理（ModelManager，应用一条龙） */}
       {configTab === "models" && (
         <ModelManager
           onSaveStateChange={setModelsSaveState}
           registerSave={registerModelsSave}
-          supportsModelThinkingLevel={supportsModelThinkingLevel}
         />
       )}
 

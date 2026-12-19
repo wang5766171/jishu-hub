@@ -31,10 +31,10 @@ pub struct PiRetrySettings {
 /// 移除死字段 contextCompaction 与 env/systemInstructions/globalMemory
 ///（v0.7.4 审查 C1：经 Pi settings schema 复核确认均不存在，历史键
 /// 原样保留、Pi 忽略）。
-/// v0.10.0 需求6 装包后反馈第 4 条：全局的 defaultThinkingLevel 退役——默认思考
-/// 档位按模型设（`modelThinkingLevels`，见 `set_model_thinking_level`），
-/// 落盘里的旧值经 [`RETIRED_KEYS`] 剔除。按模型的那张表不设成这里的字段：
-/// 它是模型的配置，只在原始 JSON 里读写（通用配置视图不带它，见 [`config_view`]）。
+/// v0.10.0 需求6 装包后反馈第 4 条：全局的 defaultThinkingLevel 退役；v0.10.2
+/// 需求8：按模型的 `modelThinkingLevels` 一并退役——思考等级是每模型自己的
+/// 能力，缺省档由引擎按模型定，设置里无处可设。落盘里的旧值经 [`RETIRED_KEYS`]
+/// 剔除。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct JishuConfig {
@@ -350,7 +350,7 @@ fn ensure_default_cache_warming_in_value(v: &mut serde_json::Value) -> bool {
     true
 }
 
-/// 设置文件本身的内容，没做任何剔除（文件不存在 = 空对象）。通用配置视图、按模型的默认思考档位、
+/// 设置文件本身的内容，没做任何剔除（文件不存在 = 空对象）。通用配置视图、
 /// 进程启动签名都从它出发。
 fn read_jishu_config_file() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let path = jishu_config_path()?;
@@ -370,17 +370,10 @@ fn read_jishu_config_file() -> Result<serde_json::Value, Box<dyn std::error::Err
     Ok(value)
 }
 
-/// 「通用配置视图」：行为页、高级设置、模版快照看到的字段 = 文件内容 − 死键 − 退役键 − 按模型的默认
-/// 思考档位。最后这一项是模型的配置（v0.10.0 需求6 装包后反馈第 4 条，用户：「不应该在agent统一的
-/// 设置中，应该在添加模型的位置按不同模型进行设置」）：用户预设是整视图的快照，视图里带着它，应用预设
-/// 就等于把各模型的档位整表回滚。它只经专用命令读写（[`load_model_thinking_levels`] /
-/// [`set_model_thinking_level`]）。纯函数。
+/// 「通用配置视图」：行为页、高级设置、模版快照看到的字段 = 文件内容 − 死键 − 退役键。纯函数。
 pub(super) fn config_view(raw: &serde_json::Value) -> serde_json::Value {
     let mut value = raw.clone();
     strip_dead_keys(&mut value);
-    if let Some(obj) = value.as_object_mut() {
-        obj.remove(MODEL_THINKING_LEVELS_KEY);
-    }
     value
 }
 
@@ -411,12 +404,12 @@ const KNOWN_DEAD_KEYS: &[&str] = &[
     "contextCompaction",
 ];
 
-/// 全局设置里退役的键（v0.10.0 需求6 装包后反馈第 4 条，用户：「模型默认思考等级设置，不应该在
-/// agent 统一的设置中，应该在添加模型的位置按不同模型进行设置」）。全局的默认思考档位不再有设置
-/// 入口，落盘里的旧值、旧模版带进来的值一并剔除——留着它，它会继续对所有没单独设的模型生效，
-/// 而界面上既看不到也改不了。Pi 的这个字段本身没死：项目级 `.jishu-agent/settings.json`
-/// 里的照旧有效（项目设置那一页）。
-const RETIRED_KEYS: &[&str] = &["defaultThinkingLevel"];
+/// 设置里退役的键：界面上已经没有设置入口，落盘里的旧值、旧模版带进来的值一并剔除——留着只会继续
+/// 生效而用户看不见也改不了。`defaultThinkingLevel` 是全局的默认思考档位（v0.10.0 需求6 装包后反馈
+/// 第 4 条退役）；`modelThinkingLevels` 是按模型的那张表（v0.10.2 需求8 退役：思考等级是每模型自己
+/// 的能力，缺省档由引擎按模型定，设置里无处可设）。Pi 的 `defaultThinkingLevel` 字段本身没死：
+/// 项目级 `.jishu-agent/settings.json` 里的照旧有效（项目设置那一页）。
+const RETIRED_KEYS: &[&str] = &["defaultThinkingLevel", "modelThinkingLevels"];
 
 /// 读「有效配置视图」和保存时都要剔除的键：Pi 从不读的死键 + 已退役的键。
 fn is_dropped_key(key: &str) -> bool {
@@ -437,20 +430,14 @@ fn strip_dead_keys(value: &mut serde_json::Value) {
 /// 「未提及」从 existing 恢复旧值，导致行为页选「默认」永远存不上。
 /// 合并前后均剔除死键与退役键（含 patch 中出现的——应用带死键 / 全局默认
 /// 思考档位的旧模版同样免疫）。
-///
-/// `model_levels_in_patch`：这份补丁是不是「写按模型的默认思考档位」的专用补丁。通用通道（行为页保存、
-/// 应用预设、启动固化）传 `false`——补丁里即使带着 `modelThinkingLevels`（旧版本存的预设快照里会有）也
-/// 不理，文件里那张表原样保留：它是模型的配置，只从模型页那一个入口写（[`set_model_thinking_level`]）。
 fn merge_config_patch(
     existing: Option<serde_json::Map<String, serde_json::Value>>,
     patch: &serde_json::Map<String, serde_json::Value>,
-    model_levels_in_patch: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut merged = existing.unwrap_or_default();
     merged.retain(|key, _| !is_dropped_key(key));
     for (key, value) in patch {
-        let guarded = !model_levels_in_patch && key == MODEL_THINKING_LEVELS_KEY;
-        if is_dropped_key(key) || guarded {
+        if is_dropped_key(key) {
             continue;
         }
         if value.is_null() {
@@ -462,82 +449,9 @@ fn merge_config_patch(
     merged
 }
 
-/// 按模型的默认思考等级：Pi 原生设置字段 `modelThinkingLevels`（「渠道/模型 id」→ 档位）。
-/// 新会话启动时 Pi 自己按它定档位：这个模型单独设过的 → 这个项目设过的（项目级
-/// `defaultThinkingLevel`）→ 内置默认（中）。续聊的会话按自己的会话记录恢复，不受影响。
-const MODEL_THINKING_LEVELS_KEY: &str = "modelThinkingLevels";
-
-fn model_thinking_level_entry(
-    provider: &str,
-    model: &str,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let (provider, model) = (provider.trim(), model.trim());
-    if provider.is_empty() || model.is_empty() {
-        return Err("渠道和模型都不能为空".into());
-    }
-    Ok(format!("{provider}/{model}"))
-}
-
-/// 设置里的整张表（没有 / 形状不对 = 空表）。进程启动签名也按它算（mod.rs `process_config_tag`）。
-pub(super) fn model_thinking_levels_in(value: &serde_json::Value) -> HashMap<String, String> {
-    value
-        .get(MODEL_THINKING_LEVELS_KEY)
-        .and_then(|v| v.as_object())
-        .map(|map| {
-            map.iter()
-                .filter_map(|(key, level)| {
-                    level.as_str().map(|level| (key.clone(), level.to_string()))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// 纯函数（单测）：把一个模型的档位并进整张表，返回要交给键级保存的 patch。
-/// 删到表空了连键一起删——和 Pi 自己 `removeModelThinkingLevel` 的写法一致，不留空对象。
-fn model_thinking_level_patch(
-    current: &HashMap<String, String>,
-    provider: &str,
-    model: &str,
-    level: Option<&str>,
-) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let entry = model_thinking_level_entry(provider, model)?;
-    let mut map = current.clone();
-    match level {
-        Some(level) => {
-            map.insert(entry, level.to_string());
-        }
-        None => {
-            map.remove(&entry);
-        }
-    }
-    if map.is_empty() {
-        return Ok(serde_json::json!({ MODEL_THINKING_LEVELS_KEY: null }));
-    }
-    Ok(serde_json::json!({ MODEL_THINKING_LEVELS_KEY: map }))
-}
-
-/// 按模型的默认思考等级整张表（「渠道/模型 id」→ 档位）。读的是设置文件本身——这张表不在通用配置视图里。
-pub fn load_model_thinking_levels() -> Result<HashMap<String, String>, Box<dyn std::error::Error>> {
-    Ok(model_thinking_levels_in(&read_jishu_config_file()?))
-}
-
-/// 写一个模型的默认思考等级；None = 删掉它的条目。整张表 read-modify-write 在这里一次做完
-/// （键级合并对非 null 值是整组替换，调用方不能各自拼半张表）。
-pub fn set_model_thinking_level(
-    provider: &str,
-    model: &str,
-    level: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let current = model_thinking_levels_in(&read_jishu_config_file()?);
-    let patch = model_thinking_level_patch(&current, provider, model, level)?;
-    write_config_patch(&patch, true)
-}
-
-/// 键级保存（通用通道）：补丁里只带变更键，未提及的键保留文件里的原值。按模型的默认思考档位不从这个
-/// 通道写（见 [`merge_config_patch`]）。
+/// 键级保存（通用通道）：补丁里只带变更键，未提及的键保留文件里的原值。
 pub fn save_jishu_config(config: &serde_json::Value) -> Result<(), Box<dyn std::error::Error>> {
-    write_config_patch(config, false)
+    write_config_patch(config)
 }
 
 /// v0.10.1 评审 B2-11：保温模式和四类提示开关的校验——键级补丁和整文件写入**同一个标准**
@@ -567,7 +481,6 @@ fn validate_cache_warming_and_notices(
 
 fn write_config_patch(
     config: &serde_json::Value,
-    model_levels_in_patch: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let patch = config
         .as_object()
@@ -589,7 +502,7 @@ fn write_config_patch(
         None
     };
 
-    let merged = merge_config_patch(existing, patch, model_levels_in_patch);
+    let merged = merge_config_patch(existing, patch);
 
     // 校验合并结果仍可解析为 JishuConfig（未知键忽略；类型错配在此暴露），
     // 并提取 typed 用于 mcp.json 同步。
@@ -861,17 +774,12 @@ mod tests {
 
         let obj = |v: serde_json::Value| v.as_object().cloned().unwrap();
         let existing = json!({"cacheWarming": "off", "retry": {"maxRetries": 3}});
-        let merged = merge_config_patch(
-            Some(obj(existing)),
-            &obj(json!({"cacheWarming": "idle"})),
-            false,
-        );
+        let merged = merge_config_patch(Some(obj(existing)), &obj(json!({"cacheWarming": "idle"})));
         assert_eq!(merged["cacheWarming"], json!("idle"));
         assert_eq!(merged["retry"]["maxRetries"], json!(3), "别的键不动");
         let merged = merge_config_patch(
             Some(obj(json!({"cacheWarming": "off"}))),
             &obj(json!({"cacheWarming": null})),
-            false,
         );
         assert!(
             merged.get("cacheWarming").is_none(),
@@ -937,7 +845,7 @@ mod tests {
         };
 
         // 不合法的值：拦住；这时任何文件都还没碰
-        let err = super::write_config_patch(&json!({"cacheWarming": "sometimes"}), false)
+        let err = super::write_config_patch(&json!({"cacheWarming": "sometimes"}))
             .expect_err("不合法的保温模式要拦住");
         assert!(
             err.to_string().contains("off / streaming / idle"),
@@ -957,16 +865,13 @@ mod tests {
         );
 
         // 合法的值：落盘，同一次补丁里的别的键照旧写进去
-        super::write_config_patch(
-            &json!({"retry": {"maxRetries": 3}, "cacheWarming": "idle"}),
-            false,
-        )
-        .unwrap();
+        super::write_config_patch(&json!({"retry": {"maxRetries": 3}, "cacheWarming": "idle"}))
+            .unwrap();
         assert_eq!(on_disk()["cacheWarming"], json!("idle"));
         assert_eq!(on_disk()["retry"]["maxRetries"], json!(3));
 
         // null = 删键：回到 hub 默认，别的键不动
-        super::write_config_patch(&json!({"cacheWarming": null}), false).unwrap();
+        super::write_config_patch(&json!({"cacheWarming": null})).unwrap();
         let saved = on_disk();
         assert!(saved.get("cacheWarming").is_none(), "null = 删键");
         assert_eq!(saved["retry"]["maxRetries"], json!(3), "别的键不动");
@@ -1004,7 +909,7 @@ mod tests {
             json!({"notices": {"cacheMisses": "yes"}}),
             json!({"notices": {"reasoningDrops": 1}}),
         ] {
-            let err = super::write_config_patch(&bad, false).expect_err("不合法的开关要拦住");
+            let err = super::write_config_patch(&bad).expect_err("不合法的开关要拦住");
             assert!(err.to_string().contains("notices"), "要说清是哪一组：{err}");
             assert!(
                 !super::jishu_config_path().unwrap().exists(),
@@ -1017,11 +922,8 @@ mod tests {
         }
 
         // 合法的值：落盘，读回来只有开着的开着
-        super::write_config_patch(
-            &json!({"notices": {"cacheMisses": true, "cacheWarming": false, "compactionCosts": true, "reasoningDrops": false}}),
-            false,
-        )
-        .unwrap();
+        super::write_config_patch(&json!({"notices": {"cacheMisses": true, "cacheWarming": false, "compactionCosts": true, "reasoningDrops": false}}))
+            .unwrap();
         assert_eq!(
             notice_switches_now(),
             NoticeSwitches {
@@ -1032,7 +934,7 @@ mod tests {
         );
 
         // null = 删键：回到全关
-        super::write_config_patch(&json!({"notices": null}), false).unwrap();
+        super::write_config_patch(&json!({"notices": null})).unwrap();
         assert_eq!(notice_switches_now(), NoticeSwitches::default());
 
         // 真实的文件一字未动
@@ -1275,7 +1177,6 @@ mod tests {
             serde_json::json!({ "theme": null, "compaction": { "enabled": true, "reserveTokens": 16384 }, "env": { "FOO": "bar" } })
                 .as_object()
                 .unwrap(),
-            false,
         );
         let merged = serde_json::Value::Object(merged);
         assert!(merged.get("theme").is_none(), "null deletes");
@@ -1321,95 +1222,40 @@ mod tests {
 
     #[test]
     fn retired_global_thinking_default_is_dropped_from_the_view_and_from_merged_patches() {
-        // v0.10.0 需求6 装包后反馈第 4 条：全局默认思考档位退役——落盘里的旧值、
-        // 旧模版经 patch 带进来的值都不留（留着它会继续对所有没单独设的模型生效，
-        // 界面上却看不到也改不了）。
+        // v0.10.0 需求6 装包后反馈第 4 条：全局默认思考档位退役；v0.10.2 需求8：
+        // 按模型的那张表一并退役——落盘里的旧值、旧模版经 patch 带进来的值都不留。
         let mut view = serde_json::json!({
             "defaultThinkingLevel": "medium",
+            "modelThinkingLevels": { "zhipu/glm-5.3": "high" },
             "theme": "dark"
         });
         strip_dead_keys(&mut view);
         assert!(view.get("defaultThinkingLevel").is_none());
+        assert!(view.get("modelThinkingLevels").is_none());
         assert_eq!(view["theme"], serde_json::json!("dark"));
 
-        let existing =
-            serde_json::json!({ "defaultThinkingLevel": "low", "retry": { "maxRetries": 10 } });
+        let existing = serde_json::json!({
+            "defaultThinkingLevel": "low",
+            "modelThinkingLevels": { "zhipu/glm-5.3": "high", "zhipu/glm-5.4": "low" },
+            "retry": { "maxRetries": 10 }
+        });
         let merged = merge_config_patch(
             existing.as_object().cloned(),
-            serde_json::json!({ "defaultThinkingLevel": "max", "compaction": { "enabled": false } })
+            serde_json::json!({ "defaultThinkingLevel": "max", "modelThinkingLevels": { "zhipu/glm-5.3": "max" }, "compaction": { "enabled": false } })
                 .as_object()
                 .unwrap(),
-            false,
         );
         let merged = serde_json::Value::Object(merged);
         assert!(
             merged.get("defaultThinkingLevel").is_none(),
             "existing 和 patch 里的都剔除"
         );
+        assert!(
+            merged.get("modelThinkingLevels").is_none(),
+            "按模型的那张表同样不留（设置里已无处可设，留着会继续生效而看不见）"
+        );
         assert_eq!(merged["retry"]["maxRetries"], serde_json::json!(10));
         assert_eq!(merged["compaction"]["enabled"], serde_json::json!(false));
-    }
-
-    /// 按模型的默认思考档位是模型的配置：通用配置视图（预设快照、模版从它取）不带它，通用保存通道也不
-    /// 理补丁里的它——旧版本存的预设快照里带着一张旧表，应用预设不能把各模型的档位整表回滚。
-    #[test]
-    fn per_model_thinking_levels_stay_out_of_the_generic_view_and_the_generic_save() {
-        let raw = serde_json::json!({
-            "modelThinkingLevels": { "zhipu/glm-5.3": "high" },
-            "retry": { "maxRetries": 10 },
-            "defaultThinkingLevel": "max"
-        });
-        let view = config_view(&raw);
-        assert!(
-            view.get("modelThinkingLevels").is_none(),
-            "视图里没有这张表"
-        );
-        assert!(view.get("defaultThinkingLevel").is_none());
-        assert_eq!(view["retry"]["maxRetries"], serde_json::json!(10));
-        assert_eq!(
-            model_thinking_levels_in(&raw)
-                .get("zhipu/glm-5.3")
-                .map(String::as_str),
-            Some("high"),
-            "专用读法照旧读得到"
-        );
-
-        let existing = serde_json::json!({ "modelThinkingLevels": { "zhipu/glm-5.3": "high", "zhipu/glm-5.4": "low" } });
-        // 通用通道：预设带着旧快照里的表（没有 glm-5.4）——不理，文件里的表原样。
-        let preset = serde_json::json!({ "modelThinkingLevels": { "zhipu/glm-5.3": "high" }, "theme": "dark" });
-        let merged = merge_config_patch(
-            existing.as_object().cloned(),
-            preset.as_object().unwrap(),
-            false,
-        );
-        let merged = serde_json::Value::Object(merged);
-        assert_eq!(
-            merged["modelThinkingLevels"],
-            serde_json::json!({ "zhipu/glm-5.3": "high", "zhipu/glm-5.4": "low" }),
-            "应用预设不回滚各模型的档位"
-        );
-        assert_eq!(
-            merged["theme"],
-            serde_json::json!("dark"),
-            "预设里别的键照常应用"
-        );
-        // 专用通道：整表替换。
-        let set = model_thinking_level_patch(
-            &model_thinking_levels_in(&existing),
-            "zhipu",
-            "glm-5.4",
-            None,
-        )
-        .unwrap();
-        let merged = merge_config_patch(
-            existing.as_object().cloned(),
-            set.as_object().unwrap(),
-            true,
-        );
-        assert_eq!(
-            serde_json::Value::Object(merged)["modelThinkingLevels"],
-            serde_json::json!({ "zhipu/glm-5.3": "high" })
-        );
     }
 
     /// 整文件写入（恢复备份 / 导入 / 原始编辑 / 启动清理）落盘前剔掉退役键；别的键、没动过的排版都原样。
@@ -1430,10 +1276,9 @@ mod tests {
             value.get("defaultThinkingLevel").is_none(),
             "升级前备份里的全局档位不回到磁盘"
         );
-        assert_eq!(
-            value["modelThinkingLevels"],
-            serde_json::json!({ "zhipu/glm-5.3": "high" }),
-            "按模型的那张表随备份恢复"
+        assert!(
+            value.get("modelThinkingLevels").is_none(),
+            "升级前备份里按模型的那张表也不回到磁盘（v0.10.2 需求8 退役）"
         );
         assert_eq!(value["theme"], serde_json::json!("dark"));
         assert!(
@@ -1441,72 +1286,10 @@ mod tests {
             "坏文件照旧报错，不会被改写"
         );
         assert_eq!(retire_in_raw("[1, 2]").unwrap(), "[1, 2]");
-        // 同一个规则对整文件内容和键级补丁是一回事：两边剔掉的是同一个键。
-        let retired = RETIRED_KEYS;
-        assert!(is_dropped_key(retired[0]));
-    }
-
-    #[test]
-    fn model_entry_trims_both_sides() {
-        assert_eq!(model_thinking_level_entry(" p ", "m ").unwrap(), "p/m");
-        assert!(model_thinking_level_entry("   ", "m").is_err());
-        assert!(model_thinking_level_entry("p", "\t").is_err());
-    }
-
-    #[test]
-    fn model_thinking_level_patch_sets_and_removes_one_entry() {
-        // 「渠道/模型 id」→ 档位；只动这一个模型的条目，别的模型原样。
-        let mut current = HashMap::new();
-        current.insert("zhipu/glm-5.3".to_string(), "high".to_string());
-        let patch = model_thinking_level_patch(&current, "zhipu", "glm-5.4", Some("low")).unwrap();
-        assert_eq!(
-            patch,
-            serde_json::json!({ "modelThinkingLevels": { "zhipu/glm-5.3": "high", "zhipu/glm-5.4": "low" } })
-        );
-        // 覆盖同一个模型。
-        let mut two = current.clone();
-        two.insert("zhipu/glm-5.4".to_string(), "low".to_string());
-        let patch = model_thinking_level_patch(&two, "zhipu", "glm-5.4", Some("max")).unwrap();
-        assert_eq!(
-            patch["modelThinkingLevels"]["zhipu/glm-5.4"],
-            serde_json::json!("max")
-        );
-        assert_eq!(
-            patch["modelThinkingLevels"]["zhipu/glm-5.3"],
-            serde_json::json!("high")
-        );
-        // 删掉一个：别的还在；删到最后一个：连键一起删（null = 删键）。
-        let patch = model_thinking_level_patch(&two, "zhipu", "glm-5.4", None).unwrap();
-        assert_eq!(
-            patch,
-            serde_json::json!({ "modelThinkingLevels": { "zhipu/glm-5.3": "high" } })
-        );
-        let patch = model_thinking_level_patch(&current, "zhipu", "glm-5.3", None).unwrap();
-        assert_eq!(patch, serde_json::json!({ "modelThinkingLevels": null }));
-        // 渠道名里带斜杠以外的字符照原样拼；渠道或模型为空 → 报错，不写。
-        let patch =
-            model_thinking_level_patch(&HashMap::new(), "my-channel", "m:1", Some("off")).unwrap();
-        assert_eq!(
-            patch["modelThinkingLevels"]["my-channel/m:1"],
-            serde_json::json!("off")
-        );
-        assert!(model_thinking_level_patch(&HashMap::new(), "", "m", Some("high")).is_err());
-        assert!(model_thinking_level_patch(&HashMap::new(), "p", "  ", Some("high")).is_err());
-    }
-
-    #[test]
-    fn model_thinking_levels_in_reads_only_well_formed_entries() {
-        let value = serde_json::json!({
-            "modelThinkingLevels": { "a/b": "high", "c/d": 3, "e/f": null }
-        });
-        let map = model_thinking_levels_in(&value);
-        assert_eq!(map.get("a/b").map(String::as_str), Some("high"));
-        assert_eq!(map.len(), 1);
-        assert!(model_thinking_levels_in(&serde_json::json!({ "theme": "dark" })).is_empty());
-        assert!(
-            model_thinking_levels_in(&serde_json::json!({ "modelThinkingLevels": "oops" }))
-                .is_empty()
-        );
+        // 同一个规则对整文件内容和键级补丁是一回事：两边剔掉的是同一批键。
+        for key in RETIRED_KEYS {
+            assert!(is_dropped_key(key));
+        }
     }
 }
 

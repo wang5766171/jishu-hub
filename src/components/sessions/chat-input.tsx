@@ -243,6 +243,11 @@ interface ChatInputProps {
   /** 这次发送没有成立（附件没存上，或发送调用被当场拒绝）：输入框里的原文还在，
    *  乐观流已收掉；交给页面把原因提示给用户。 */
   onSendFailed?: (error: unknown) => void;
+  /** 发送前模型护栏（v0.10.2 需求8）：返回一句文案 = 拦下这次发送（原文留在
+   *  输入框，经 onSendFailed 提示）；null / 未给 = 放行。清单里有候选但这个
+   *  会话没选、全局也没默认时页面用它提示「先在输入框选一个模型」，不让后端
+   *  那句报错露出来。 */
+  onModelGuard?: () => string | null;
   /** 这个会话刚从「回合在跑」翻回「不在跑」，待发送区里却还有话：这些话进队时页面以为回合还在跑，
    *  可回合其实早结束了（比如在别的页面上跑完的），不会再有「回合结束」事件来领它们——壳层按同一个出口领一条。 */
   onStagedStranded?: (sessionKey: string) => void;
@@ -342,6 +347,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   onSlashCommand,
   onSlashCommandUnavailable,
   onSendFailed,
+  onModelGuard,
   onStagedStranded,
   onDraftCarried,
   trailingControls,
@@ -1637,6 +1643,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
       setMessage("");
       onDraftChange?.("");
       setFiles([]);
+      return;
+    }
+
+    // v0.10.2 需求8：无默认也无会话锁时拦在前端——提示先在输入框选一个模型，
+    // 原文留在输入框里（与「没发成」同一条出路）。拦的是普通发送；正在输出的
+    // 会话早已定过模型，上面进待发送区的路不受影响。
+    const modelBlocked = onModelGuard?.() ?? null;
+    if (modelBlocked) {
+      onSendFailed?.(new Error(modelBlocked));
       return;
     }
 
