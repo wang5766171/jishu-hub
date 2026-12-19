@@ -4,7 +4,7 @@
  * 分派者和模型、审批方式）。任务执行中、需要你处理、已完成都一样挂着——它只随任务建好出现，不看状态。
  */
 import i18n from "@/i18n";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import { TaskSettingsChip } from "./task-settings-chip";
@@ -108,6 +108,7 @@ describe("「执行设置」胶囊：点开是只读面板", () => {
     // 快照除了审批档都和现在一样（执行模型都没定格）——只有审批档一项改过。
     const snapshot = {
       executorMode: "unified",
+      worktreeMode: false,
       executorAgentId: "jishu-self",
       executorProvider: null,
       executorModel: null,
@@ -173,5 +174,23 @@ describe("「执行设置」胶囊：点开是只读面板", () => {
     expect(panel).not.toBeNull();
     expect(panel.textContent).toContain("跟随聊天页的激活模型");
     expect(panel.textContent).toContain("智能体默认模型");
+  });
+
+  it("Worktree 模式（v0.10.2 需求16）：开着写「开」和集成分支，关着写「关」", () => {
+    mount(makeTask({ worktree_mode: true, integration_branch: "main" }));
+    fireEvent.click(screen.getByRole("button", { name: "执行设置" }));
+    const panel = document.querySelector("[data-task-settings-popover]") as HTMLElement;
+    expect(panel).not.toBeNull();
+    expect(panel.textContent).toContain("Worktree 模式");
+    expect(panel.textContent).toContain("开（集成分支 main）");
+
+    cleanup();
+    mount(makeTask({ worktree_mode: false, integration_branch: null }));
+    fireEvent.click(screen.getByRole("button", { name: "执行设置" }));
+    const plain = document.querySelector("[data-task-settings-popover]") as HTMLElement;
+    expect(plain).not.toBeNull();
+    expect(plain.textContent).toContain("Worktree 模式");
+    expect(plain.textContent).toContain("关");
+    expect(plain.textContent).not.toContain("集成分支");
   });
 });

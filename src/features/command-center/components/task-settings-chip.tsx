@@ -181,6 +181,15 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
               started ? t(started.autoRun ? "commandCenter.taskSettings.autoRunOn" : "commandCenter.taskSettings.autoRunOff") : null,
             )}
           </Section>
+          {/* Worktree 模式（v0.10.2 需求16）：建任务时定、之后不改，只有现在的一份。 */}
+          <Section title={t("commandCenter.taskSettings.worktree")}>
+            {task.worktree_mode
+              ? t("commandCenter.taskSettings.worktreeOn", {
+                  branch:
+                    task.integration_branch ?? t("commandCenter.taskSettings.worktreeBranchPending"),
+                })
+              : t("commandCenter.taskSettings.worktreeOff")}
+          </Section>
           <Section title={t("commandCenter.detail.projectScope")}>
             {line(
               scopeText(task.project_scope),

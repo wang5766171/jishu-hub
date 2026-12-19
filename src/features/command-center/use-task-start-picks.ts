@@ -62,6 +62,9 @@ export function useTaskStartPicks(): {
   setAutoRun: (on: boolean) => void;
   /** 这一刻下发用的值：分步指定的任务恒为否。 */
   autoRun: boolean;
+  /** Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行；人没动之前不勾。 */
+  worktreeMode: boolean;
+  setWorktreeMode: (on: boolean) => void;
   /** 建任务的入参；还没到齐时为 null。 */
   input: CreateTaskDefaults | null;
   /** 建成功后记「上次选的两组」，下次打开表单 / 发起页带出来。 */
@@ -97,6 +100,9 @@ export function useTaskStartPicks(): {
   // 禁用、按没勾下发；切回统一执行者时恢复人原来勾的样子（和新建任务表单同一条规矩）。
   const [autoRunPicked, setAutoRunState] = useState<boolean | null>(saved?.autoRun ?? null);
   const autoRun = !perStep && (autoRunPicked ?? commandCenterConfig.autoRunDefault === true);
+  // Worktree 模式（v0.10.2 需求16）：人没动之前不勾，动过以人为准。
+  const [worktreePicked, setWorktreeState] = useState<boolean | null>(saved?.worktree ?? null);
+  const worktreeMode = worktreePicked ?? false;
   // 项目范围：没有「动过」标记，初值一律从草稿带、改动时整份写回。
   const [scope, setScopeState] = useState<string[]>(saved?.scope ?? []);
   // 写回草稿：只动发起页管的四项，其余字段（表单打的字等）以草稿里的现值为准。草稿还不存在时
@@ -112,6 +118,7 @@ export function useTaskStartPicks(): {
       dispatcherAgentId: null,
       executorAgentId: null,
       autoRun: null,
+      worktree: null,
       executorMode: null,
       dispatcherModelValue: "",
       executorModelValue: "",
@@ -147,6 +154,13 @@ export function useTaskStartPicks(): {
     },
     [persistPicks],
   );
+  const setWorktreeMode = useCallback(
+    (on: boolean) => {
+      setWorktreeState(on);
+      persistPicks({ worktree: on });
+    },
+    [persistPicks],
+  );
 
   // 候选到齐就能发：模型那两项空着不算没到齐——智能体没有可选模型（或读不到候选）时值为空，照表单的规矩
   // 下发 null（用智能体自己的默认模型）。以前把「值为空」当成「没到齐」，这种智能体当默认值时发送钮永远是灰的。
@@ -172,6 +186,7 @@ export function useTaskStartPicks(): {
       executorModel: executor.model,
       executorMode,
       autoRun,
+      worktreeMode,
     };
   }, [
     ready,
@@ -179,6 +194,7 @@ export function useTaskStartPicks(): {
     tier,
     executorMode,
     autoRun,
+    worktreeMode,
     dispatcherAgentId,
     executorAgentId,
     dispatcherModels.value,
@@ -211,6 +227,8 @@ export function useTaskStartPicks(): {
     autoRunPicked,
     setAutoRun,
     autoRun,
+    worktreeMode,
+    setWorktreeMode,
     input,
     remember,
   };

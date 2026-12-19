@@ -40,6 +40,8 @@ export const makeTask = (overrides: Partial<TaskListItem> = {}): TaskListItem =>
   auto_run: false,
   plan_revision: 1,
   last_plan_issue: null,
+  worktree_mode: false,
+  integration_branch: null,
   created_at: T0,
   updated_at: T0,
   finished_at: null,
@@ -83,6 +85,11 @@ export const makeStep = (overrides: Partial<CommandCenterStep> = {}): CommandCen
   stop_note: null,
   lease_token: null,
   lease_at: null,
+  worktree_path: null,
+  worktree_branch: null,
+  base_commit: null,
+  worktree_group: null,
+  lease_owner: null,
   ...overrides,
 });
 

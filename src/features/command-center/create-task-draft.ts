@@ -23,6 +23,8 @@ export interface CreateTaskDraft {
   executorAgentId: string | null;
   /** 人动过的「自动执行」；null = 还没动。 */
   autoRun: boolean | null;
+  /** 人动过的「Worktree 模式」（v0.10.2 需求16）；null = 还没动（不勾）。 */
+  worktree: boolean | null;
   /** 人动过的执行者方式（v0.10.1 需求4）；null = 还没动（统一执行者）。 */
   executorMode: ExecutorMode | null;
   /** 人亲手选的模型（「服务商/模型名」）；空串 = 没选过（按规则带）。 */
