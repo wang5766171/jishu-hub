@@ -10,7 +10,7 @@
  * 复制的内容就是框里的原文：取数用 `extractCodeText`（代码块咨询点的现成
  * 算子，hljs span 递归还原），与显示逐字一致。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -51,12 +51,25 @@ export function CodeBlockCopyButton({ code }: { code: string }) {
 }
 
 /**
- * 代码块外壳：`position: relative` 的容器 + 右下角复制按钮。children 是
- * 代码块本体（裸 `<pre>` 或插件接管的卡）。外壳不滚，按钮不随横向滚动走。
+ * 代码块外壳：`position: relative` 的容器 + 右下角复制按钮。children 是代码块本体
+ * （裸 `<pre>` 或插件接管的卡）。外壳不滚，按钮不随横向滚动走。
+ *
+ * children 一个元素都没画出来（插件渲染件返回了 null——如方案卡在主会话里收进输入框上方的胶囊，
+ * 02 的设计是「这块什么都不画」）：外壳自己也不画——不留下一颗孤零零的复制按钮（默认画法的
+ * `<pre>` 恒有内容，只有插件接管才可能画空）。
  */
 export function CodeBlockShell({ code, children }: { code: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [empty, setEmpty] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    // 除按钮外一个元素都没有 = children 画了空。同值不重渲染，常态零成本。
+    const painted = Boolean(el && [...el.children].some((node) => !node.hasAttribute("data-code-copy-button")));
+    setEmpty(!painted);
+  });
+  if (empty) return null;
   return (
-    <div className="group/code relative" data-code-block-shell="">
+    <div className="group/code relative" data-code-block-shell="" ref={ref}>
       {children}
       <CodeBlockCopyButton code={code} />
     </div>

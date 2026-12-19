@@ -19,6 +19,10 @@ import { extractCodeText } from "./code-block-text";
 // v0.10.2 需求12：代码框右下角的复制按钮——直播与回放共用同一副外壳
 //（默认画法带按钮；接管方拿到 fallback 时按钮已在内，自绘占位不带）。
 import { CodeBlockShell } from "./code-block-copy-button";
+// v0.10.2 需求15：插件接管的代码块（外壳 + 接管角标 + 渲染件）——与回放共用的单源组件。
+import { CodeBlockPluginHit } from "./code-block-plugin-hit";
+// 与回放（MarkdownPreWithRenderers）同一个块渲染器咨询点。
+import { matchBlockRenderer, useBlockRenderers } from "@/features/session-kernel/plugins/mounts/use-block-renderers";
 
 /** 直播里的一个代码块。 */
 export interface StreamingCodeBlock {
@@ -37,9 +41,14 @@ export interface StreamingCodeBlockOverride {
 
 export const StreamingCodeBlockOverrideContext = createContext<StreamingCodeBlockOverride | null>(null);
 
-/** 直播里 `pre` 的覆写：有人要换画法就问它，其余（以及没人要换时）照默认的 `<pre>`（带右下角复制按钮）。 */
+/** 直播里 `pre` 的覆写：先问块渲染器（和回放 `MarkdownPreWithRenderers` 同一个咨询点、同一句判法），
+ *  插件接管就按接管的画；没人接再问外面那层的换法；都没人要换（以及没人要换时）照默认的
+ *  `<pre>`（带右下角复制按钮）。 */
 export function StreamingPre({ children }: { children?: ReactNode }) {
   const override = useContext(StreamingCodeBlockOverrideContext);
+  // v0.10.2 需求15：直播与回放必须同构（文件头注释的既定约束）——回放一直在问插件，直播先前
+  // 只问换法：数据层合成的代码块（读会话时换出来的方案卡片）走直播就露了原始 JSON。
+  const renderers = useBlockRenderers();
   const child = Array.isArray(children) ? children[0] : children;
   const codeProps =
     child && typeof child === "object" && "props" in child
@@ -50,6 +59,10 @@ export function StreamingPre({ children }: { children?: ReactNode }) {
   // 取数算子与回放同一条（extractCodeText，与框里显示逐字一致）。
   const code = extractCodeText(codeProps?.children as React.ReactNode);
   const fallback = <CodeBlockShell code={code}><pre>{children}</pre></CodeBlockShell>;
+  // 判法与回放同一句（message-view.tsx 的 MarkdownPreWithRenderers）：空内容的块不问插件——
+  // 读回来补齐围栏的空动作块要留给外面那层的占位，插件接了会写成「附带了一个决定」。
+  const renderer = renderers.length > 0 && language && code ? matchBlockRenderer(renderers, language, code) : null;
+  if (renderer) return <CodeBlockPluginHit renderer={renderer} code={code} language={language} />;
   if (!override?.render) return fallback;
   // 内容还可能是空的（占位代码块就是空的）：换不换由外面定，这里不替它判。
   // 外面返回 null = 这一块它不接：照默认画。
