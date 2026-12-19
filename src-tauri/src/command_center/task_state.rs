@@ -153,10 +153,13 @@ impl Store {
     }
 
     /// 往任务的可用项目清单里加几项（方案里自动登记的目录，见 register_new_projects）：已有的（按归一化
-    /// 路径比）不重复加；只动这一列。任务不在了报「没有找到」。
+    /// 路径比）不重复加；只动这一列。任务不在了报「没有找到」。读、合并、写回在同一个拿写锁的
+    /// 事务里（评审遗留第 16 条）：两个任务同时登记时，后到的等锁、读到的是先到的写完之后的
+    /// 那份，只往上加，不会把人家那条覆盖掉。
     pub fn add_known_projects(&self, task_id: &str, extra: &[KnownProject]) -> Result<(), String> {
         let conn = self.connect()?;
-        let current: String = conn
+        let tx = immediate(&conn)?;
+        let current: String = tx
             .query_row(
                 "SELECT known_projects FROM tasks WHERE id = ?1",
                 params![task_id],
@@ -173,11 +176,12 @@ impl Store {
                 projects.push(item.clone());
             }
         }
-        conn.execute(
+        tx.execute(
             "UPDATE tasks SET known_projects = ?2 WHERE id = ?1",
             params![task_id, super::store::to_json(&projects)],
         )
         .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
 

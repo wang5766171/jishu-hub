@@ -177,6 +177,64 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
     assert_eq!(store.list_tasks().unwrap().len(), 1, "任务都在");
 }
 
+/// 评审遗留第 16 条：`add_known_projects` 的读、合并、写回要在同一个拿写锁的事务里——
+/// 两个任务同时把目录记成已知项目，后写的不能把先写的覆盖掉。钉法：另一条连接先拿住
+/// 写锁（BEGIN IMMEDIATE）改这一列但不提交；被测的那一路这时进来，修前它的读不等锁、
+/// 拿的是提交前的旧份，写回把人家那条吞了；修后它整个裹在拿写锁的事务里，先等锁、读到
+/// 的是提交后的新份，只往上加。
+#[test]
+fn concurrent_known_project_registrations_both_land() {
+    let (store, path, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+
+    // 另一路：拿住写锁，把 p2 记进去，先不提交。
+    let other = Connection::open(&path).unwrap();
+    other
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    let p2 = r#"[{"path":"D:/work/beta","name":"beta"}]"#;
+    other
+        .execute(
+            "UPDATE tasks SET known_projects = ?2 WHERE id = ?1",
+            rusqlite::params!["t1", p2],
+        )
+        .unwrap();
+
+    // 被测的那一路在写锁被占着时进来登记 p1（读到旧份也好、等锁也好，都在这一拍）。
+    let registrar = store.clone();
+    let in_flight = std::thread::spawn(move || {
+        registrar.add_known_projects(
+            "t1",
+            &[KnownProject {
+                path: "D:/work/alpha".into(),
+                name: "alpha".into(),
+            }],
+        )
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    other.execute_batch("COMMIT;").unwrap();
+    in_flight.join().unwrap().unwrap();
+
+    let landed: Vec<String> = store
+        .load_task_context("t1")
+        .unwrap()
+        .known_projects
+        .into_iter()
+        .map(|p| p.path)
+        .collect();
+    assert_eq!(
+        landed,
+        vec!["D:/work/beta".to_string(), "D:/work/alpha".to_string()],
+        "两条登记都在（修前后写的把先写的覆盖掉）"
+    );
+}
+
 #[test]
 fn task_roundtrip_keeps_context_across_updates() {
     let (store, _, _dir) = temp_db();
