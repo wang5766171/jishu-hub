@@ -136,7 +136,12 @@ async function countRedispatchEvents(sinceMs, untilMs) {
   }
 }
 
-/** 连一个调试口、找到应用页面，把开箱引导走完（新数据目录第一次启动会落在引导页）。 */
+/**
+ * 连一个调试口、找到应用页面，把开箱引导走完（新数据目录第一次启动会落在引导页）。
+ * 引导四页：环境检测（下一步）→ 选场景（选「自定义（跳过推荐）」——不触发推荐项的安装——下一步才可点）→
+ * 确认（下一步）→ 所选的安装（没有要装的，「开始使用」立刻可点）。和启动脚本同时跑：脚本在等输入框出来，
+ * 引导不走完它等不到。
+ */
 async function walkOnboarding(cdp, { timeoutMs = 180000 } = {}) {
   const t0 = Date.now();
   let lastWhy = "";
@@ -154,10 +159,11 @@ async function walkOnboarding(cdp, { timeoutMs = 180000 } = {}) {
         };
       });
       if (state.hasComposer) return { ok: true, why: "主界面" };
-      const target = state.btns.find((t) => /^下一步$|^开始使用$|^完成$/.test(t));
-      const scenario = state.btns.find((t) => t === "编程");
-      if (scenario) await page.getByRole("button", { name: "编程", exact: true }).click({ force: true }).catch(() => {});
-      else if (target) await page.getByRole("button", { name: target, exact: true }).click({ force: true }).catch(() => {});
+      const finish = state.btns.find((t) => /^开始使用$|^完成$/.test(t));
+      const next = state.btns.find((t) => t === "下一步");
+      const skip = state.btns.find((t) => t === "自定义（跳过推荐）");
+      const target = finish ?? next ?? skip;
+      if (target) await page.getByRole("button", { name: target, exact: true }).click({ force: true }).catch(() => {});
       lastWhy = `引导页按钮：${state.btns.filter((t) => t.length < 12).join("、").slice(0, 80) || "（没有可点的）"}`;
       await page.waitForTimeout(2500);
     } catch (e) {
@@ -255,12 +261,14 @@ export const cases = [
       fs.rmSync(B_HOME, { recursive: true, force: true });
       const e1 = snapshotHome();
       const t0 = Date.now() - 5000;
-      const started = await runScript(
+      // 启动脚本在等输入框出来；全新数据目录第一次启动落在开箱引导，引导不走完它等不到——走引导和启动脚本同时进行。
+      const starting = runScript(
         "scripts/e2e/restart-dev.mjs",
         ["--start", "--dev-port", String(B_DEV_PORT), "--port", String(B_CDP_PORT), "--hub-home", B_HOME, "--target-dir", B_TARGET_DIR, "--timeout", "600000"],
         { timeoutMs: 660000, envOverride: { CARGO_TARGET_DIR: B_TARGET_DIR } },
       );
-      const onboard = await walkOnboarding(B_CDP_PORT);
+      const onboard = await walkOnboarding(B_CDP_PORT, { timeoutMs: 540000 });
+      const started = await starting;
       must(onboard.ok, `第二实例没起来或引导没走完（启动退出码 ${started.code}）：${onboard.why}｜${started.out.slice(-200)}`);
       const e2 = snapshotHome();
       const experiment = diffSnapshots(e1, e2);
