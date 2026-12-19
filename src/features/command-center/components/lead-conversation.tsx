@@ -27,6 +27,7 @@ import { AgentContext } from "@/agents/AgentContext";
 import { CapabilitySet } from "@/agents/types";
 import { PLAN_CARD_LANGUAGE } from "@/features/session-kernel/plugins/builtin/command-center-plan-card";
 import { useIsSessionStreaming, useSessionStream } from "@/hooks/use-stream-store";
+import { invokeCommand } from "@/hooks/use-invoke";
 import { startsWithInternalMarker } from "@/lib/internal-markers";
 import { userFacingError } from "@/lib/user-facing-error";
 import type { Message, Project } from "@/types";
@@ -411,8 +412,30 @@ export function LeadConversation({
   // 引擎正让主智能体出方案 / 调整方案的那一轮（v0.10.2 需求15 批次02 17.4，E48）：人在主会话里发的
   // 话排在后面——输入框上方一句提示，发送进待发送区、标「已排队」，那一轮结束由 Route 2 自动送出。
   // 判定和方案卡「正在调整方案」同一个来源（`leadPlanTurnActiveOf`），再剔掉「主智能体在等用户接话」
-  // 的那一种（那时人说话不受阻）。
-  const planTurnQueuing = detailReady && leadPlanTurnActiveOf(cc?.detail);
+  // 的那一种（那时人说话不受阻）。状态只说明「任务在等方案」，不说明「这一轮还在跑」：出方案那一轮
+  // 被人点停以后时间线上什么都不记（v0.10.1 需求4 批次08）、任务也停在「待分派」，只看状态会一直以为
+  // 这一轮还在跑，人的话排在一个早已结束的回合后面永远等不到它结束（OT-4，2026-12-19 晚真机）。
+  // 「在不在跑」取事实，两条互相印证：这条会话在前端看得见的流（`leadStreaming`）；看不见时问一次
+  // 后端的回合表（`chat_turn_active`——出方案那一轮事件发界面、答得上来，点停 / 出错 / 正常结束都答
+  // 「不在跑」；引擎私下问它的复核 / 处置那一轮答「不在跑」，那本来也不该拦）。问的结果只用来**推翻**
+  // 排队（答「不在跑」才放行直发）：答「在跑」、还没答上来、问失败，都照旧排队——不知道的时候保持
+  // 现状，不把 IPC 毛刺当回合结束。
+  const statusSaysPlanTurn = detailReady && leadPlanTurnActiveOf(cc?.detail);
+  const [askedTurnRunning, setAskedTurnRunning] = useState<boolean | null>(null);
+  useEffect(() => {
+    setAskedTurnRunning(null);
+    if (!statusSaysPlanTurn || leadStreaming || !session_id) return;
+    let cancelled = false;
+    invokeCommand<boolean>("chat_turn_active", { sessionId: session_id })
+      .then((active) => {
+        if (!cancelled && typeof active === "boolean") setAskedTurnRunning(active);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [statusSaysPlanTurn, leadStreaming, session_id]);
+  const planTurnQueuing = statusSaysPlanTurn && (leadStreaming || askedTurnRunning !== false);
   const queueBehindPlanTurn = useMemo(
     () =>
       planTurnQueuing

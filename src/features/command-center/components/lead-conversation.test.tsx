@@ -95,6 +95,18 @@ vi.mock("../api", () => ({
   fetchModelOptions: async () => [],
   fetchCommandCenterPlanRevisions: async () => [],
 }));
+// 「主会话这一轮在不在跑」问后端（chat_turn_active）的替身（OT-4）：answer 控制答复
+// （null = 问不通，按「不知道」处理）、asked 记问过几次。别的命令照实失败——vitest 里没有 Tauri，
+// 和不装替身时一个样。
+const { turnActiveAsk } = vi.hoisted(() => ({ turnActiveAsk: { answer: null as boolean | null, asked: 0 } }));
+vi.mock("@/hooks/use-invoke", () => ({
+  invokeCommand: async (command: string) => {
+    if (command !== "chat_turn_active") throw new Error(`这个替身只答 chat_turn_active：${command}`);
+    turnActiveAsk.asked += 1;
+    if (turnActiveAsk.answer === null) throw new Error("ipc down");
+    return turnActiveAsk.answer;
+  },
+}));
 
 type TimelineEvent = { seq: number; kind: string; text: string; data: unknown; step_id: string | null; at: number; task_id: string };
 
@@ -485,6 +497,99 @@ describe("直播中途方案落地：等这一轮结束再重读", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(reloads).toEqual([]);
+  });
+});
+
+/**
+ * OT-4（2026-12-19 晚 one-turn-live 真机，合并后回归）：从发起页发起任务、出方案途中点一次「停止」——
+ * 时间线上什么都不记（v0.10.1 需求4 批次08：和普通会话里点停止一样），任务停在「待分派」。之后人在
+ * 主会话里说的话照「引擎正让主智能体出方案」排在这一轮后面等它结束——这一轮早就结束了，永远等不到
+ * （输入框上方一直挂着「主智能体正在调整方案」，待发送区一直「已排队」，五分钟任务纹丝不动）。
+ * 「这一轮在不在跑」要看事实：前端看得见这条会话的流（leadStreaming）、或后端回合表答「在跑」
+ * （chat_turn_active——出方案那一轮发界面，答得上来；点停 / 出错 / 正常结束都答「不在跑」），才排队。
+ */
+describe("OT-4 出方案那一轮被点停：排不排队看事实，不只看任务状态", () => {
+  /** OT-4 的时间线：只有 task_created（点停那一笔按批次08 的规矩什么都不记）。 */
+  const ot4State = (
+    status: TaskStatus,
+    kinds: Array<{ seq: number; kind: string }> = [{ seq: 1, kind: "task_created" }],
+  ): CommandCenterState =>
+    ({
+      detail: {
+        task: makeTask({ id: "task-1", status }),
+        steps: [],
+        events: kinds.map((event) => ({ ...event, text: "", data: null, step_id: null, at: 0, task_id: "task-1" })),
+        open_requests: [],
+        batches: [],
+      },
+    }) as unknown as CommandCenterState;
+
+  const mountOt4 = (state: CommandCenterState) =>
+    render(
+      <CommandCenterContext.Provider value={state}>
+        <LeadConversation taskId="task-1" taskTitle="T" hasPlan focusNonce={0} />
+      </CommandCenterContext.Provider>,
+    );
+
+  const queueAttr = (view: { container: HTMLElement }) =>
+    view.container.querySelector("[data-chat-page]")?.getAttribute("data-queue-behind-plan") ?? null;
+
+  beforeEach(() => {
+    mounts.length = 0;
+    reloads.length = 0;
+    leadSession.session_id = "sess-lead";
+    leadSession.byTask = null;
+    leadWorkspace.current = null;
+    resetLeadFirstMessageForTests();
+    streamStore.forgetSession("sess-lead");
+    turnActiveAsk.answer = null;
+    turnActiveAsk.asked = 0;
+  });
+
+  it("任务停在「待分派」、时间线上只有 task_created、后端也答「这一轮不在跑」：不排队——人的话直接发，不再死等一个结束不了的回合", async () => {
+    turnActiveAsk.answer = false;
+    const view = mountOt4(ot4State("pending"));
+    await waitFor(() => expect(view.container.querySelector("[data-chat-page]")).not.toBeNull());
+    await waitFor(() => expect(queueAttr(view)).toBeNull());
+    expect(turnActiveAsk.asked).toBeGreaterThan(0);
+    view.unmount();
+  });
+
+  it("同一时序、后端答「在跑」（那一轮还在出方案，只是人没看着）：照旧排队", async () => {
+    turnActiveAsk.answer = true;
+    const view = mountOt4(ot4State("pending"));
+    await waitFor(() => expect(queueAttr(view)).toBe("已排队，等主智能体出完方案再送"));
+    view.unmount();
+  });
+
+  it("前端正看得见这条会话的流：流本身就是事实，不问后端也排队", async () => {
+    act(() => {
+      streamStore.start("sess-lead", "正在出方案");
+    });
+    const view = mountOt4(ot4State("pending"));
+    await waitFor(() => expect(queueAttr(view)).toBe("已排队，等主智能体出完方案再送"));
+    expect(turnActiveAsk.asked, "看得见流就不问").toBe(0);
+    view.unmount();
+  });
+
+  it("问不通（IPC 失败）：不知道就保持排队，不把毛刺当回合结束", async () => {
+    const view = mountOt4(ot4State("pending"));
+    await waitFor(() => expect(queueAttr(view)).toBe("已排队，等主智能体出完方案再送"));
+    view.unmount();
+  });
+
+  it("这一轮是主智能体在等用户接话（lead_no_plan）：照旧不拦——后端答「在跑」也不排队", async () => {
+    turnActiveAsk.answer = true;
+    const view = mountOt4(
+      ot4State("pending", [
+        { seq: 1, kind: "task_created" },
+        { seq: 2, kind: "lead_no_plan" },
+      ]),
+    );
+    await waitFor(() => expect(view.container.querySelector("[data-chat-page]")).not.toBeNull());
+    await act(async () => {});
+    expect(queueAttr(view)).toBeNull();
+    view.unmount();
   });
 });
 
