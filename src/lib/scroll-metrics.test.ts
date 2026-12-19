@@ -30,8 +30,9 @@ describe("经典滚动条占多宽", () => {
     expect(scroller).toContain("[scrollbar-gutter:stable]");
     const wrapper = page.split(/\r?\n/).find((l) => l.includes('"relative shrink-0 mr-[var(--classic-scrollbar-w,0px)]"')) ?? "";
     expect(wrapper).not.toBe("");
-    // 发起页（新对话）没有消息区，输入区外壳不让位
-    expect(page).toContain('"flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"');
+    // 发起页（新对话）没有消息区，输入区外壳不让位（v0.10.2 需求15 批次03 起带 relative：
+    // 输入框上方的悬浮位以它为定位基准）。
+    expect(page).toContain('"relative flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"');
   });
 
   it("启动时写了这个变量（和 hairline 一起装）", () => {

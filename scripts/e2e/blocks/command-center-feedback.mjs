@@ -49,6 +49,25 @@ import {
 const sideRows = (app) => app.sidebar().locator("button.flex-col.items-start").filter({ has: app.page.locator("span.truncate[title]") });
 /** 正文里含某段文字的用户气泡个数（已提交的与流式中的都算——两者都带 data-user-message）。 */
 const userBubblesWith = (ctx, text) => ctx.page.locator('[data-user-message="true"]').filter({ hasText: text }).count();
+
+/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+ *  返回面板里的那张卡；面板已开着就直接给。 */
+async function openLeadPlan(ctx) {
+  const capsule = ctx.page.locator("[data-lead-plan-capsule]");
+  await expect(capsule).toBeVisible({ timeout: 30000 });
+  const card = ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
+  if (!(await card.count())) {
+    await capsule.click();
+    await expect(card).toBeVisible({ timeout: 15000 });
+  }
+  return card;
+}
+
+/** 收起方案面板（Esc）。 */
+async function closeLeadPlan(ctx) {
+  await ctx.page.keyboard.press("Escape");
+  await expect(ctx.page.locator("[data-lead-plan-panel]")).toHaveCount(0, { timeout: 5000 });
+}
 /** 正文全文（摘掉侧栏、指挥台页与输入框，空白折叠）。 */
 const mainText = (ctx) =>
   ctx.page.evaluate(() => {
@@ -1816,9 +1835,7 @@ export const commandCenterFeedbackCases = [
       await expect(conv).toBeVisible({ timeout: 20000 });
       const input = conv.locator("textarea").first();
       await expect(input).toBeVisible({ timeout: 30000 });
-      const cards = page.locator("[data-plan-card]");
-      await expect(cards).toHaveCount(1, { timeout: 30000 });
-      const latest = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+      const latest = await openLeadPlan(ctx);
       await expect(latest).toHaveAttribute("data-plan-card-state", "awaiting");
       const cardText = (await latest.textContent()) || "";
       for (const title of first) {
@@ -1831,7 +1848,8 @@ export const commandCenterFeedbackCases = [
       await expect.poll(async () => page.evaluate(() => document.activeElement?.tagName ?? ""), { timeout: 8000 }).toBe("TEXTAREA");
       await ctx.shot("FB25-会话里的方案卡片");
 
-      // 说一句怎么改
+      // 说一句怎么改。先收起方案面板（点开的时候它浮在窗口正中，盖着输入框）。
+      await closeLeadPlan(ctx);
       const ask = `把方案改成两步：第一步在项目根目录新建 a.txt 写一行 a，第二步等第一步做完再新建 b.txt 写一行 b。（e2e ${nonce()}）`;
       await input.fill(ask);
       await input.press("Enter");
@@ -1839,8 +1857,7 @@ export const commandCenterFeedbackCases = [
       // 等主智能体把方案改完：任务回到「待确认方案」、步骤和原来不一样
       const changed = await waitTask(ctx, task.id, (d) => d.task.status === "confirming" && d.steps.map((s) => s.title).join("|") !== first.join("|"), { budgetMs: 300000, stepMs: 1000 });
       if (changed.timedOut) throw new Error(`等了 5 分钟，方案没有按你的要求改：${timeline(changed.detail)}`);
-      await expect(page.locator("[data-plan-card]")).toHaveCount(1, { timeout: 30000 });
-      const latest2 = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+      const latest2 = await openLeadPlan(ctx);
       await expect(latest2).toHaveCount(1);
       await expect(latest2).toHaveAttribute("data-plan-card-state", "awaiting");
       await expect(latest2).toContainText(/调整后的方案|Revised plan/);
@@ -1857,9 +1874,10 @@ export const commandCenterFeedbackCases = [
       await expect.poll(async () => (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.status, { timeout: 30000 }).not.toBe("confirming");
       const after = (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.status;
       await ctx.app.sleep(1500);
-      await expect(page.locator('[data-plan-card][data-plan-card-latest="true"]')).toHaveAttribute("data-plan-card-state", "running");
+      await expect(latest2).toHaveAttribute("data-plan-card-state", "running");
       await ctx.shot("FB25-卡片上点了开始执行");
-      // 省模型：验证完就取消，不让它真跑完
+      // 省模型：验证完就取消，不让它真跑完（先收起面板，它的浮层盖着顶上的任务条）
+      await closeLeadPlan(ctx);
       await page.locator("[data-task-bar]").getByRole("tab", { name: "看板" }).click().catch(() => {});
       await cancelTaskGui(ctx, task.id);
       return {

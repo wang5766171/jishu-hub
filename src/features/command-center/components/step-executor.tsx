@@ -46,12 +46,14 @@ export function StepExecutorText({ executorId }: { executorId: string | null }) 
   );
 }
 
-/** 换执行者的下拉（`picker` 是触发件上的标识，几处入口各不相同）。 */
+/** 换执行者的下拉（`picker` 是触发件上的标识，几处入口各不相同）。`locked` = 只读展示（v0.10.2 需求15
+ *  批次03 F2：方案卡上已经开始的步骤，两栏样子不变、不能点）。 */
 export function StepExecutorPicker({
   step,
   task,
   picker,
   className,
+  locked = false,
 }: {
   step: CommandCenterStep;
   /** 这一步所属的任务：「跟任务（模型名）」那一项写它定格的模型，执行者取它的默认。 */
@@ -59,6 +61,8 @@ export function StepExecutorPicker({
   picker: string;
   /** 触发件的额外定位（宽度等）。 */
   className?: string;
+  /** 只读：下拉照常显示选中的那一家，但不能点（开始了的步骤）。 */
+  locked?: boolean;
 }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
@@ -90,7 +94,7 @@ export function StepExecutorPicker({
         caption={t("commandCenter.detail.executor")}
         value={executorOptionOf(step)}
         options={options}
-        disabled={busy}
+        disabled={busy || locked}
         emptyText={t("commandCenter.detail.executor")}
         onChange={(value) =>
           void action.run("set-step-agent", async () => {
@@ -112,7 +116,8 @@ export function StepExecutorPicker({
             await cc.setStepAgent(step.id, executorOptionOf(step) || null, model);
           })
         }
-        disabled={busy}
+        disabled={busy || locked}
+        quiet={locked}
       />
       {action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
     </div>
@@ -137,6 +142,7 @@ export function StepModelPicker({
   picker,
   onPick,
   disabled = false,
+  quiet = false,
   className,
 }: {
   /** 这一步现在的执行者（下拉只对内置智能体出现）。 */
@@ -147,13 +153,16 @@ export function StepModelPicker({
   picker: string;
   onPick: (model: { provider: string | null; model: string | null }) => void;
   disabled?: boolean;
+  /** 只读展示（开始了的步骤）：不去读模型候选——方案卡上几十张卡都挂着这一个下拉，只读的那些不该各发一次请求；
+   *  「跟任务」那一项因此不带模型名，其余不受影响（选中的值还在）。 */
+  quiet?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   // 「跟任务（X）」里的 X：任务定格的那个；旧任务没定格就写这家此刻的激活模型。
   const taskModelLabel = useModelLabel(task.executor_agent_id, task.executor_provider, task.executor_model);
-  const models = useAgentModels(executorId);
+  const models = useAgentModels(quiet ? null : executorId);
   // 钩子都在早退之前（换了执行者时这里先空转一拍，下一拍候选到齐）。
   const builtin = executorId !== null && cc.agents.find((agent) => agent.id === executorId)?.builtin === true;
   if (!builtin) return null;

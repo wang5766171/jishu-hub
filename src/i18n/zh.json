@@ -2866,6 +2866,13 @@
       "startHint": "想调整就直接在下面说",
       "broken": "这张方案卡片的内容读不出来",
       "raw": "查看原文",
+      "capsule": {
+        "open": "展开当前方案",
+        "awaiting": "方案待确认 · 点开确认",
+        "progress": "{{done}}/{{total}}",
+        "running": "进行中 {{n}}",
+        "attention": "需要你处理 {{n}}"
+      },
       "revision": {
         "line": "第 {{revision}} 版 · {{time}} · {{who}}",
         "onlyLine": "第 {{revision}} 版",

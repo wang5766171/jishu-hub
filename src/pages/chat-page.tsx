@@ -200,6 +200,7 @@ export function ChatPage({
   listLeading,
   listTrailing,
   composerAfterChip,
+  composerAbove,
   queueBehindPlanTurn,
   launchPending,
 }: {
@@ -254,6 +255,9 @@ export function ChatPage({
   /** 「+」胶囊后面、输入框那一排里再挂的一颗（v0.10.2 需求15 第 9 条：主会话里只读的「执行设置」）。
    *  发起适配给了就是它的（发起页的「执行设置」）；都不给 = 那个位置什么都不画。 */
   composerAfterChip?: ReactNode;
+  /** 悬浮在输入框正上方、居中的一排东西（v0.10.2 需求15 批次03 F3：主会话的方案胶囊，浮在内容上、
+   *  不挤占消息区）。不给 = 那个位置什么都不画。 */
+  composerAbove?: ReactNode;
   /** v0.10.2 需求15 批次02（E48，17.4）：主会话视图给——引擎正让主智能体出方案 / 调整方案的那一轮，
    *  人在主会话里发的话不直达后端：进待发送区（输入框上方一句提示、条目标一句、引导收起），
    *  那一轮结束由 Route 2 送出。普通会话不给。原样交给输入框（chat-input.tsx）。 */
@@ -2304,10 +2308,17 @@ export function ChatPage({
         {projectId && (
           <div
             className={showStartComposer
-            ? "flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"
+            ? "relative flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"
             : // B2-3 补：右边让出消息区滚动条占的那一条（--classic-scrollbar-w，悬浮滚动条的机器上是 0），输入区和消息列同宽
               "relative shrink-0 mr-[var(--classic-scrollbar-w,0px)]"
           }>
+            {/* 输入框正上方、居中的悬浮位（v0.10.2 需求15 批次03：主会话的方案胶囊）：浮在消息区上、
+                不挤占它。本身不接指针（里头的东西自己接），免得挡住底下消息的点击。 */}
+            {composerAbove != null && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-2 flex flex-col items-center" data-composer-above="">
+                {composerAbove}
+              </div>
+            )}
             {showStartComposer ? (
               // 新会话那一屏顶上的标题。指挥台发起后「那句话画在顶上」的老做法没有了：发起页当场换成会话页的
               // 样子（launchPending），那句话在消息列第一行。
@@ -2315,7 +2326,11 @@ export function ChatPage({
             ) : isAwayFromBottom ? (
               <button
                 onClick={handleScrollToBottom}
-                className="absolute -top-10 left-1/2 -translate-x-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-l1 bg-background/80 text-muted-foreground shadow-sm backdrop-menu transition-all hover:bg-hover hover:text-foreground hover:border-l3 hover:shadow-md opacity-60 hover:opacity-100"
+                // 上方有悬浮的一排（方案胶囊）时让到右边，不和它叠在一起。
+                className={cn(
+                  "absolute -top-10 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-l1 bg-background/80 text-muted-foreground shadow-sm backdrop-menu transition-all hover:bg-hover hover:text-foreground hover:border-l3 hover:shadow-md opacity-60 hover:opacity-100",
+                  composerAbove != null ? "right-2" : "left-1/2 -translate-x-1/2",
+                )}
                 title={t("sessions.scrollToBottom", "滚动到底部")}
               >
                 <ChevronDown className="h-4 w-4" strokeWidth={2.5} />
