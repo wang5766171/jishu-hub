@@ -88,7 +88,11 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { budget: TIME_BUDGET, pause: PAUSE_BETWEEN_PROJECTS, max_failed_in_a_row: MAX_FAILED_PROJECTS_IN_A_ROW }
+        Limits {
+            budget: TIME_BUDGET,
+            pause: PAUSE_BETWEEN_PROJECTS,
+            max_failed_in_a_row: MAX_FAILED_PROJECTS_IN_A_ROW,
+        }
     }
 }
 
@@ -146,7 +150,12 @@ pub fn run_with<S: ProjectSearcher>(
 }
 
 /// 插件推荐的总开关和三个会用到货架的面：一个面都没开就不必问。
-pub fn switch_allows(enabled: bool, input_bar: bool, session_card: bool, market_zone: bool) -> bool {
+pub fn switch_allows(
+    enabled: bool,
+    input_bar: bool,
+    session_card: bool,
+    market_zone: bool,
+) -> bool {
     enabled && (input_bar || session_card || market_zone)
 }
 
@@ -170,7 +179,10 @@ pub fn write_last_done(today: NaiveDate) {
     if let Some(parent) = state_path().parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = crate::util::atomic_write(&state_path(), today.format("%Y-%m-%d").to_string().as_bytes());
+    let _ = crate::util::atomic_write(
+        &state_path(),
+        today.format("%Y-%m-%d").to_string().as_bytes(),
+    );
 }
 
 /// 真的去问：和首条消息的预检索同一条路（同一个标签 10 分钟内用缓存；刚失败过的短时间里不再联网；
@@ -196,8 +208,7 @@ impl MarketSearch {
 
 impl ProjectSearcher for MarketSearch {
     fn search(&mut self, tags: &[String]) -> ProjectOutcome {
-        let negative_key =
-            |tag: &str| format!("{}{tag}", equipment_db::SEARCH_NEGATIVE_KEY_PREFIX);
+        let negative_key = |tag: &str| format!("{}{tag}", equipment_db::SEARCH_NEGATIVE_KEY_PREFIX);
         // 刚失败过的标签短时间里不再联网（和首条消息那一路同一份负缓存）：当作没问成。
         let remembered: Vec<String> = tags
             .iter()
@@ -209,11 +220,17 @@ impl ProjectSearcher for MarketSearch {
             .filter(|tag| !remembered.contains(tag))
             .cloned()
             .collect();
-        let mut outcome = ProjectOutcome { items: 0, failed_tags: remembered };
+        let mut outcome = ProjectOutcome {
+            items: 0,
+            failed_tags: remembered,
+        };
         if live.is_empty() {
             return outcome;
         }
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
             outcome.failed_tags.extend(live);
             return outcome;
         };
@@ -234,7 +251,9 @@ impl ProjectSearcher for MarketSearch {
                 equipment_db::search_negative_put(&negative_key(tag));
             }
             outcome.items = report.items.len();
-            outcome.failed_tags.extend(report.failed_keywords.iter().cloned());
+            outcome
+                .failed_tags
+                .extend(report.failed_keywords.iter().cloned());
         });
         outcome
     }
@@ -243,12 +262,36 @@ impl ProjectSearcher for MarketSearch {
 /// 同一时刻只跑一轮：一轮从排上到跑完最长几分钟，这期间界面再叫一次不该再起一轮。
 static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
+/// 一轮的「正在做」守卫（评审遗留第 9 条，照 `window_lifecycle` 托盘刷新闸的写法）：
+/// `spawn` 排上一轮时把守卫交给任务持有，任务正常收场或内部 panic（栈展开）离开作用域
+/// 都会把标记放掉。以前复位写在任务最后一行：任务崩了标记永远占着，这次运行里预取不再
+/// 排轮，要重启应用才恢复。
+struct RoundGuard;
+
+impl RoundGuard {
+    /// 排上一轮：标记被占着（上一轮还没完）返回 `None`。
+    fn acquire() -> Option<Self> {
+        (!IN_FLIGHT.swap(true, Ordering::SeqCst)).then_some(RoundGuard)
+    }
+}
+
+impl Drop for RoundGuard {
+    fn drop(&mut self) {
+        IN_FLIGHT.store(false, Ordering::SeqCst);
+    }
+}
+
 /// 界面加载完项目清单以后调用：传最近活跃的项目路径（最近活跃在前）。要不要做在这里判，
 /// 做也在后台做——这个函数立刻返回「有没有排上一轮」。读每个项目的标签也放在后台：清单有多长，
 /// 调用线程上都不做数据库查询。
 pub fn spawn(paths: Vec<String>) -> bool {
     let cfg = crate::hub::equip_recommend_config();
-    if !switch_allows(cfg.enabled, cfg.input_bar, cfg.session_card, cfg.market_zone) {
+    if !switch_allows(
+        cfg.enabled,
+        cfg.input_bar,
+        cfg.session_card,
+        cfg.market_zone,
+    ) {
         log::info!("[equip-prefetch] 推荐关着，不问");
         return false;
     }
@@ -256,13 +299,13 @@ pub fn spawn(paths: Vec<String>) -> bool {
     if !should_run(read_last_done(), today) {
         return false;
     }
-    if IN_FLIGHT.swap(true, Ordering::SeqCst) {
+    let Some(round) = RoundGuard::acquire() else {
         log::info!("[equip-prefetch] 上一轮没完，不另起");
         return false;
-    }
+    };
     tauri::async_runtime::spawn(async move {
+        let _round = round;
         run_round(paths, today).await;
-        IN_FLIGHT.store(false, Ordering::SeqCst);
     });
     true
 }
@@ -272,7 +315,12 @@ async fn run_round(paths: Vec<String>, today: NaiveDate) {
     tokio::time::sleep(START_DELAY).await;
     // 这一会儿里用户可能把推荐关了：开始以前再看一眼
     let cfg = crate::hub::equip_recommend_config();
-    if !switch_allows(cfg.enabled, cfg.input_bar, cfg.session_card, cfg.market_zone) {
+    if !switch_allows(
+        cfg.enabled,
+        cfg.input_bar,
+        cfg.session_card,
+        cfg.market_zone,
+    ) {
         log::info!("[equip-prefetch] 推荐关着，不问");
         return;
     }
@@ -280,7 +328,10 @@ async fn run_round(paths: Vec<String>, today: NaiveDate) {
         // 标签只要存着的：启动后不再把每个项目的目录扫一遍
         let projects: Vec<RecentProject> = paths
             .iter()
-            .map(|path| RecentProject { path: path.clone(), tags: super::project_profile::profile_tags_stored(path) })
+            .map(|path| RecentProject {
+                path: path.clone(),
+                tags: super::project_profile::profile_tags_stored(path),
+            })
             .collect();
         let plan = plan(&projects);
         if plan.is_empty() {
@@ -305,7 +356,12 @@ async fn run_round(paths: Vec<String>, today: NaiveDate) {
         return;
     }
     write_last_done(today);
-    log::info!("[equip-prefetch] 项目 {} 标签 {} 没问全 {}", outcome.projects_asked, outcome.tags_asked, outcome.projects_failed);
+    log::info!(
+        "[equip-prefetch] 项目 {} 标签 {} 没问全 {}",
+        outcome.projects_asked,
+        outcome.tags_asked,
+        outcome.projects_failed
+    );
 }
 
 #[cfg(test)]
@@ -313,7 +369,10 @@ mod tests {
     use super::*;
 
     fn project(path: &str, tags: &[&str]) -> RecentProject {
-        RecentProject { path: path.to_string(), tags: tags.iter().map(|t| t.to_string()).collect() }
+        RecentProject {
+            path: path.to_string(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+        }
     }
 
     /// 假的市场：记住被问到的标签；名字以 bad 开头的标签算没问成。
@@ -325,7 +384,11 @@ mod tests {
             self.asked.extend(tags.iter().cloned());
             ProjectOutcome {
                 items: tags.iter().filter(|tag| !tag.starts_with("bad")).count(),
-                failed_tags: tags.iter().filter(|tag| tag.starts_with("bad")).cloned().collect(),
+                failed_tags: tags
+                    .iter()
+                    .filter(|tag| tag.starts_with("bad"))
+                    .cloned()
+                    .collect(),
             }
         }
     }
@@ -342,7 +405,11 @@ mod tests {
     }
 
     /// 把 hub 目录指到一个临时目录（记日子的文件落在那里，不碰用户的）。
-    fn temp_hub() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir, Restore) {
+    fn temp_hub() -> (
+        std::sync::MutexGuard<'static, ()>,
+        tempfile::TempDir,
+        Restore,
+    ) {
         let guard = crate::agent::manifest::env_test_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -350,6 +417,26 @@ mod tests {
         let restore = Restore(std::env::var_os("JISHU_HUB_HOME"));
         std::env::set_var("JISHU_HUB_HOME", dir.path());
         (guard, dir, restore)
+    }
+
+    /// 评审遗留第 9 条：拿着「正在做」标记的那一轮半路 panic，标记也要放掉——守卫随
+    /// panic 展开被丢下，Drop 把它复位，下一次还能排轮。修复前复位写在任务最后一行：
+    /// 崩了之后这次运行里预取永远排不上轮。这条是唯一动 IN_FLIGHT 的用例，收尾放干净。
+    #[test]
+    fn the_in_flight_flag_resets_even_when_the_round_panics() {
+        let round = RoundGuard::acquire().expect("没有别的轮在跑，拿得到");
+        assert!(RoundGuard::acquire().is_none(), "一轮在跑：再排只当没排上");
+        // 模拟排出去的那一轮内部 panic：守卫随展开被丢下。
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _round = round;
+            panic!("这一轮内部崩了");
+        }));
+        assert!(panicked.is_err(), "模拟的 panic 要真的炸出来");
+        assert!(
+            !IN_FLIGHT.load(Ordering::SeqCst),
+            "panic 之后标记已复位（修复前永远占着）"
+        );
+        assert!(RoundGuard::acquire().is_some(), "能再起一轮");
     }
 
     #[test]
@@ -384,9 +471,18 @@ mod tests {
     /// 只卡时间、不卡条目：时间够就一个不落地问完，项目再多也不截断。
     #[test]
     fn asks_every_project_when_time_allows() {
-        let plan: Vec<RecentProject> = (0..40).map(|n| project(&format!("p{n}"), &["rust"])).collect();
+        let plan: Vec<RecentProject> = (0..40)
+            .map(|n| project(&format!("p{n}"), &["rust"]))
+            .collect();
         let mut market = FakeMarket { asked: Vec::new() };
-        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
+        let outcome = run_with(
+            &mut market,
+            &plan,
+            Limits {
+                pause: Duration::ZERO,
+                ..Limits::default()
+            },
+        );
         assert_eq!(outcome.projects_asked, 40);
         assert!(!outcome.out_of_time);
     }
@@ -400,13 +496,29 @@ mod tests {
     /// 一个项目的标签放在同一次检索里问（彼此做交叉）；只问成一部分不算「问不到」。
     #[test]
     fn asks_project_by_project_and_counts_what_failed() {
-        let plan = vec![project("a", &["react", "bad-network"]), project("b", &["rust"])];
+        let plan = vec![
+            project("a", &["react", "bad-network"]),
+            project("b", &["rust"]),
+        ];
         let mut market = FakeMarket { asked: Vec::new() };
-        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
+        let outcome = run_with(
+            &mut market,
+            &plan,
+            Limits {
+                pause: Duration::ZERO,
+                ..Limits::default()
+            },
+        );
         assert_eq!(market.asked, vec!["react", "bad-network", "rust"]);
         assert_eq!(
             outcome,
-            Outcome { projects_asked: 2, tags_asked: 3, projects_failed: 1, gave_up: false, out_of_time: false }
+            Outcome {
+                projects_asked: 2,
+                tags_asked: 3,
+                projects_failed: 1,
+                gave_up: false,
+                out_of_time: false
+            }
         );
     }
 
@@ -420,9 +532,19 @@ mod tests {
             project("d", &["go"]),
         ];
         let mut market = FakeMarket { asked: Vec::new() };
-        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
+        let outcome = run_with(
+            &mut market,
+            &plan,
+            Limits {
+                pause: Duration::ZERO,
+                ..Limits::default()
+            },
+        );
         assert!(!outcome.gave_up, "每个项目都问成了一部分，不算断网");
-        assert_eq!(market.asked, vec!["bad-1", "react", "bad-2", "vue", "bad-3", "rust", "go"]);
+        assert_eq!(
+            market.asked,
+            vec!["bad-1", "react", "bad-2", "vue", "bad-3", "rust", "go"]
+        );
         assert_eq!(outcome.projects_asked, 4);
         assert_eq!(outcome.projects_failed, 3, "三个项目都有标签没问成");
     }
@@ -437,9 +559,29 @@ mod tests {
             project("e", &["rust"]),
         ];
         let mut market = FakeMarket { asked: Vec::new() };
-        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
-        assert_eq!(market.asked, vec!["bad-1", "bad-2", "bad-3"], "第四个不再问");
-        assert_eq!(outcome, Outcome { projects_asked: 3, tags_asked: 3, projects_failed: 3, gave_up: true, out_of_time: false });
+        let outcome = run_with(
+            &mut market,
+            &plan,
+            Limits {
+                pause: Duration::ZERO,
+                ..Limits::default()
+            },
+        );
+        assert_eq!(
+            market.asked,
+            vec!["bad-1", "bad-2", "bad-3"],
+            "第四个不再问"
+        );
+        assert_eq!(
+            outcome,
+            Outcome {
+                projects_asked: 3,
+                tags_asked: 3,
+                projects_failed: 3,
+                gave_up: true,
+                out_of_time: false
+            }
+        );
     }
 
     /// 中间有一个问成了，「连着」就从头数。
@@ -455,26 +597,61 @@ mod tests {
             project("g", &["bad-6"]),
         ];
         let mut market = FakeMarket { asked: Vec::new() };
-        let outcome = run_with(&mut market, &plan, Limits { pause: Duration::ZERO, ..Limits::default() });
-        assert_eq!(market.asked, vec!["bad-1", "bad-2", "rust", "bad-3", "bad-4", "bad-5"], "c 问成了，之后连着三个才停");
+        let outcome = run_with(
+            &mut market,
+            &plan,
+            Limits {
+                pause: Duration::ZERO,
+                ..Limits::default()
+            },
+        );
+        assert_eq!(
+            market.asked,
+            vec!["bad-1", "bad-2", "rust", "bad-3", "bad-4", "bad-5"],
+            "c 问成了，之后连着三个才停"
+        );
         assert!(outcome.gave_up);
         assert_eq!(outcome.projects_failed, 5);
     }
 
     #[test]
     fn stops_starting_new_projects_once_the_time_is_up() {
-        let plan = vec![project("a", &["react"]), project("b", &["rust"]), project("c", &["go"])];
+        let plan = vec![
+            project("a", &["react"]),
+            project("b", &["rust"]),
+            project("c", &["go"]),
+        ];
         let mut market = FakeMarket { asked: Vec::new() };
         // 时限是 0：至少问第一个，之后不再开新的项目
-        let outcome = run_with(&mut market, &plan, Limits { budget: Duration::ZERO, pause: Duration::ZERO, ..Limits::default() });
+        let outcome = run_with(
+            &mut market,
+            &plan,
+            Limits {
+                budget: Duration::ZERO,
+                pause: Duration::ZERO,
+                ..Limits::default()
+            },
+        );
         assert_eq!(market.asked, vec!["react"]);
-        assert_eq!(outcome, Outcome { projects_asked: 1, tags_asked: 1, projects_failed: 0, gave_up: false, out_of_time: true });
+        assert_eq!(
+            outcome,
+            Outcome {
+                projects_asked: 1,
+                tags_asked: 1,
+                projects_failed: 0,
+                gave_up: false,
+                out_of_time: true
+            }
+        );
     }
 
     #[test]
     fn the_switch_decides_whether_to_ask_at_all() {
         assert!(!switch_allows(false, true, true, true), "总开关关着：不问");
-        assert!(!switch_allows(true, false, false, false), "三个面都关着：货架上的件哪儿也不显示，不问");
+        assert!(
+            !switch_allows(true, false, false, false),
+            "三个面都关着：货架上的件哪儿也不显示，不问"
+        );
         assert!(switch_allows(true, true, false, false));
         assert!(switch_allows(true, false, true, false));
         assert!(switch_allows(true, false, false, true));
@@ -489,7 +666,10 @@ mod tests {
         write_last_done(today);
         assert_eq!(read_last_done(), Some(today));
         assert!(!should_run(read_last_done(), today), "今天做过了：不再做");
-        assert!(should_run(Some(yesterday), today), "上次是别的日子做的：今天要做");
+        assert!(
+            should_run(Some(yesterday), today),
+            "上次是别的日子做的：今天要做"
+        );
     }
 
     #[test]
