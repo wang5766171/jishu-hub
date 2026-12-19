@@ -10,7 +10,7 @@
  * 默认要人点一下才写）；第 3 步落地后转绿。
  */
 import i18n from "@/i18n";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/agents", () => ({
@@ -19,13 +19,18 @@ vi.mock("@/agents", () => ({
 
 /** invoke 调用记录：cmd → args[]。 */
 const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+/** 本轮盘上种子（个别用例改写；默认与「从零」一致）。 */
+let modelsSeed: Record<string, unknown> = { providers: {} };
+let activeSeed: Record<string, unknown> | null = null;
+/** 本轮的探测应答：设了就等它（造「探测在途、晚回」）；没设立即回。 */
+let probeAnswer: Promise<Record<string, unknown>> | null = null;
 const invokeCommandMock = vi.fn(async (cmd: string, args: Record<string, unknown>) => {
   calls.push({ cmd, args });
   switch (cmd) {
     case "get_models_config":
-      return { providers: {} };
+      return modelsSeed;
     case "get_active":
-      return null;
+      return activeSeed;
     case "set_models_config":
       return null;
     case "set_active":
@@ -37,12 +42,14 @@ const invokeCommandMock = vi.fn(async (cmd: string, args: Record<string, unknown
     case "channel_custom_models_get":
       return null;
     case "channel_models_probe_and_store":
-      return {
-        supported: true,
-        models: ["glm-5.2", "glm-5.3"],
-        endpoint: "https://open.bigmodel.cn/api/anthropic/models",
-        error: null,
-      };
+      return (
+        probeAnswer ?? {
+          supported: true,
+          models: ["glm-5.2", "glm-5.3"],
+          endpoint: "https://open.bigmodel.cn/api/anthropic/models",
+          error: null,
+        }
+      );
     default:
       return null;
   }
@@ -90,6 +97,9 @@ describe("模型设置页「应用」一条龙（v0.10.2 需求8）", () => {
   beforeEach(() => {
     calls.length = 0;
     headerApply = null;
+    modelsSeed = { providers: {} };
+    activeSeed = null;
+    probeAnswer = null;
   });
 
   it("从零：点供应商 → 贴密钥 → 点应用，探测转正进清单、无默认时把最新的一个记为默认", async () => {
@@ -137,5 +147,73 @@ describe("模型设置页「应用」一条龙（v0.10.2 需求8）", () => {
     expect(screen.queryByText("当前模型")).toBeNull();
     expect(screen.queryByRole("button", { name: "启用此渠道" })).toBeNull();
     expect(screen.queryByTitle("设为激活")).toBeNull();
+  });
+});
+
+describe("应用一条龙的异步时序（真机 model-defaults-live MD-1 钉红）", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("zh");
+  });
+  beforeEach(() => {
+    calls.length = 0;
+    headerApply = null;
+    modelsSeed = { providers: {} };
+    activeSeed = null;
+    probeAnswer = null;
+  });
+
+  /** 真机现场：智谱详情页的首次自动探测还在途，用户点了「添加自定义渠道」贴好
+   *  地址密钥（页头应用亮起）；晚回的探测带了个新模型要转正——转正必须合并进
+   *  「现在」的渠道清单，不能拿发起时的旧快照整个替换，把没落盘的骨架冲掉
+   * （冲掉 = 面板弹回原渠道、草稿清空、页头应用灭掉，真机上应用钮再也点不动）。 */
+  it("自动探测晚回不能冲掉正在编辑的自定义渠道骨架", async () => {
+    modelsSeed = {
+      providers: {
+        zhipu: {
+          name: "智谱 AI",
+          baseUrl: "https://open.bigmodel.cn/api/anthropic",
+          api: "anthropic-messages",
+          apiKey: "sk-saved",
+          models: [{ id: "glm-5.3" }],
+        },
+      },
+    };
+    activeSeed = { provider: "zhipu", model: "glm-5.3" };
+    let releaseProbe: ((v: Record<string, unknown>) => void) | undefined;
+    probeAnswer = new Promise((res) => {
+      releaseProbe = res;
+    });
+
+    await renderAndLoad();
+    // 打开智谱详情：已存密钥 + 库里没有已存列表 → 首次进详情自动探测（挂在途）。
+    fireEvent.click(screen.getByRole("button", { name: /智谱 AI/ }));
+    await waitFor(() => expect(commandNames()).toContain("channel_models_probe_and_store"));
+
+    // 探测在途时，像真机一样点「添加自定义渠道」并把地址密钥贴好（本地草稿，未落盘）。
+    fireEvent.click(screen.getByRole("button", { name: "添加自定义渠道" }));
+    fireEvent.change(screen.getByLabelText("API 地址"), {
+      target: { value: "https://open.bigmodel.cn/api/anthropic" },
+    });
+    fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "sk-copy" } });
+    await waitFor(() => expect(headerApply).toBeTruthy());
+
+    // 晚回的探测带了一个新模型（glm-5.4）。
+    await act(async () => {
+      releaseProbe?.({ supported: true, models: ["glm-5.4"], endpoint: "x", error: null });
+      // 微任务排空：让晚回的转正链走完（真机上是几秒的网络往返）。
+      for (let i = 0; i < 16; i++) await Promise.resolve();
+    });
+
+    expect(screen.getByLabelText("API 密钥"), "自定义渠道的草稿要原样").toHaveValue("sk-copy");
+    expect(headerApply, "草稿没丢：页头应用保持注册").toBeTruthy();
+    for (const c of callsOf("set_models_config")) {
+      const keys = Object.keys(
+        (c.args.config as { providers: Record<string, unknown> }).providers,
+      );
+      expect(
+        keys.some((k) => k.startsWith("custom-")),
+        "任何落盘都不能丢掉未保存的自定义渠道骨架",
+      ).toBe(true);
+    }
   });
 });

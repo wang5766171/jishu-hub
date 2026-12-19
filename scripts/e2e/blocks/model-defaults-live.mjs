@@ -158,11 +158,17 @@ export const modelDefaultsCases = [
       if (!other) ctx.skip("清单里没有第二个可换的模型");
 
       await settleWorkspace(ctx);
-      // 开一条已有会话：先按标题找（标题会被自动改写，用关键词匹配）；找不到就跳过。
+      // 开一条已有会话。标题会被自动改写、还会有重名（真机侧栏里一堆「收到」），
+      // keyword 模式会挑「文本最短」的那行——点开的可能不是认定的那条，会话锁
+      // 写进别的会话，回头读这条就是空。挑一条没有重名的，用 title（strict）模式
+      // 开：万一撞名它自己抛错，不悄悄点错。
       const sessions = (await listSessions(ctx)).filter((s) => (s.display_name ?? "").trim());
       if (!sessions.length) ctx.skip("会话列表里没有带标题的会话：先任意发过一句话再跑");
-      const target = sessions[0];
-      await ctx.app.openSession({ keyword: target.display_name });
+      const titleOf = (s) => (s.display_name ?? "").trim();
+      const titles = sessions.map(titleOf);
+      const target = sessions.find((s) => titles.filter((n) => n === titleOf(s)).length === 1);
+      if (!target) ctx.skip("带标题的会话全撞名，认不准要开哪一条：换个标题再跑");
+      await ctx.app.openSession({ title: titleOf(target) });
 
       const sessionId = target.id;
       const sessionModel = await ctx.app.invoke("session_model_get", { sessionId });
@@ -179,6 +185,11 @@ export const modelDefaultsCases = [
         .poll(async () => (await ctx.app.invoke("get_active", { agentId }))?.model, { timeout: 10000 })
         .toBe(other.value.split("/")[1], "已有会话里选的也要写成全局默认");
       const locked = await ctx.app.invoke("session_model_get", { sessionId });
+      // Rust Option<(String,String)>——没锁过就是 null（v0.10.2 第一轮真机红：
+      // 无空判直接下标炸「Cannot read properties of null」）。
+      if (!locked) {
+        throw new Error(`会话 ${sessionId} 没写上会话锁：选了 ${other.value}，session_model_get 还是空`);
+      }
       if (`${locked[0]}/${locked[1]}` !== other.value) {
         throw new Error(`会话锁是 ${locked[0]}/${locked[1]}，没换到 ${other.value}`);
       }
@@ -231,9 +242,13 @@ export const modelDefaultsCases = [
       await ctx.app.navClick(manageMenu(ctx.page).getByRole("button", { name: /^配置模版|Templates/ }), {
         sig: "配置模版",
       });
-      const card = ctx.page.getByRole("button", { name: /日常开发|Daily development/ }).first();
+      // 模版的名字是卡片标题（h4），不在任何按钮的可访问名里（第一轮真机红：
+      // 按「日常开发」找按钮 15 秒找不到）。按标题锚定到卡片，点卡上的「应用」。
+      const card = ctx.page
+        .getByRole("heading", { name: /^(日常开发|Daily development)$/ })
+        .locator("xpath=ancestor::*[contains(@class,'rounded-lg')][1]");
       await expect(card).toBeVisible({ timeout: 15000 });
-      await card.click();
+      await card.getByRole("button", { name: /^(应用|Apply)$/ }).click();
       const dialog = ctx.page.locator('[role="dialog"]').last();
       await expect(dialog).toBeVisible({ timeout: 15000 });
       // 补填：选服务商、贴同一家现成的密钥、模型勾选不动（默认全勾）。
