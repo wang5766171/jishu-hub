@@ -1,7 +1,11 @@
 // 默认空间的名字跟着界面语言走（v0.10.1）：显示名的取法只有这一处，卡片 / 标签 / 页头 / 新对话标题共用。
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import i18n from "@/i18n";
 import { DEFAULT_WORKSPACE_PRESET_NAME, projectDisplayName } from "./project-display-name";
+
+const repoRoot = join(__dirname, "..", "..");
 
 const t = i18n.t.bind(i18n);
 const plain = { name: "jishu-hub" };
@@ -43,5 +47,16 @@ describe("项目的显示名 projectDisplayName", () => {
       DEFAULT_WORKSPACE_PRESET_NAME,
     );
     await i18n.changeLanguage("zh");
+  });
+
+  // 评审遗留第 13 条：预置名两处（前端这里、后端 ensure_default_workspace）此前只有一句
+  // 注释约定一起改。照跨端契约测试的写法读后端源码对锚：后端把它提成了同名常量
+  // DEFAULT_WORKSPACE_PRESET_NAME，这里逐字比对——哪边改了名字没跟另一边，这条红。
+  it("预置名和后端 ensure_default_workspace 写进去的那一份逐字一致", () => {
+    const projectRs = readFileSync(join(repoRoot, "src-tauri", "src", "project.rs"), "utf-8");
+    const declared = projectRs.match(/pub const DEFAULT_WORKSPACE_PRESET_NAME: &str = "([^"]+)";/);
+    expect(declared, "后端应以同名常量单源预置名").not.toBeNull();
+    expect(projectRs).toContain("custom_name: Some(DEFAULT_WORKSPACE_PRESET_NAME.to_string())");
+    expect(declared![1]).toBe(DEFAULT_WORKSPACE_PRESET_NAME);
   });
 });
