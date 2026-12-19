@@ -33,6 +33,12 @@ const STEP_COMMAND = process.platform === "win32" ? "ping -n 60 127.0.0.1 > nul"
 const TREE_GOAL = (p) =>
   `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。用命令行工具【前台】执行这一条命令，等它自己跑完（大约 1 分钟；不要放后台、不要缩短时间、不要换成别的命令）：${STEP_COMMAND}。跑完之后报告它的退出码。`;
 
+/** 收场清树要的是「已合并、干净」的树（E20：合并由「集成」那一步的执行者做；有没提交改动的不删、列出来，E23）。
+ *  只跑一条命令的步骤用不着工作树，主智能体会给它标「不用」；写文件的步骤才有树，最后再由一步合并——
+ *  合并完两棵树就干净了，任务收场才会清。 */
+const MERGE_GOAL = (p) =>
+  `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。做三件事，分成三步、每步一件事：第一步新建 a.txt，写一行 A，提交；第二步新建 b.txt，写一行 B，提交（前两步互不依赖，各自在自己的工作树里做）；第三步在前两步都完成以后，把它们的分支都合并进主分支 master。合并完确认 master 上两个文件都在。`;
+
 /** 只读观测：读任务详情（task / steps / events 一起回来）。后端没接好时直接报出来，不悄悄当空。 */
 const getDetail = (ctx, id) =>
   ctx.app.invoke("command_center_get_task", { taskId: id }).catch((e) => {
@@ -128,9 +134,9 @@ export const worktreeModeCases = [
         start: true,
       });
       // 第一次派发前备树：等到有一步写上了路径（开始执行后树就备，不必等步骤做完）。
-      const dispatched = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.worktree_path !== null), { budgetMs: 300000 });
+      const dispatched = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.worktree_path != null), { budgetMs: 300000 });
       if (dispatched.timedOut) throw new Error(`开始执行后没有一步备到树：${timeline(dispatched.detail)}`);
-      const withPath = dispatched.detail.steps.filter((s) => s.worktree_path !== null);
+      const withPath = dispatched.detail.steps.filter((s) => s.worktree_path != null);
       if (!withPath.length) throw new Error("没有步骤写上 worktree_path");
       const listed = git(proj.dir, ["worktree", "list", "--porcelain"])
         .split(/\r?\n/)
@@ -181,9 +187,9 @@ export const worktreeModeCases = [
     name: "任务收场清树：已合并、干净的树目录被清掉（分支留着），时间线 worktrees_swept 写明",
     feature: "收场清树 · worktrees_swept",
     steps:
-      "登记一次性 git 项目 → 勾「Worktree 模式」建任务并开始执行（只跑一条命令、不写文件）→ 等任务做完 → 查磁盘、git 与时间线",
+      "登记一次性 git 项目 → 勾「Worktree 模式」建任务并开始执行（两步各在自己的树里建一个文件并提交，最后一步合并进 master）→ 等任务做完 → 查磁盘、git 与时间线",
     expect:
-      "任务完成后树目录不在了、`git worktree list` 不再列它、同名分支还在；时间线 worktrees_swept 写明「已清理 N 棵已合并的干净树（树名…）」",
+      "任务完成后已合并的树目录不在了、`git worktree list` 不再列它、同名分支还在；时间线 worktrees_swept 写明清了哪几棵",
     needs: "model",
     timeoutMs: 900000,
     // 判别线：任务做完了目录还在 / 分支没了 / 时间线没写或没提树名 —— 会红。执行者往树里写了没提交的东西时
@@ -191,8 +197,8 @@ export const worktreeModeCases = [
     run: async (ctx) => {
       const proj = await disposableGitProject(ctx, { prefix: "e2e-wtm3-" });
       const task = await createTask(ctx, {
-        goal: TREE_GOAL(proj),
-        acceptance: "命令完整跑完",
+        goal: MERGE_GOAL(proj),
+        acceptance: "master 上有 a.txt 和 b.txt，各一行",
         scope: [proj.name],
         tier: "全托管",
         worktree: true,
@@ -200,9 +206,9 @@ export const worktreeModeCases = [
         start: true,
       });
       // 等这一步备到树（收走它之前得先有它），再等任务做完。
-      const prepared = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.worktree_path !== null), { budgetMs: 300000 });
+      const prepared = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.worktree_path != null), { budgetMs: 300000 });
       if (prepared.timedOut) throw new Error(`开始执行后没有一步备到树：${timeline(prepared.detail)}`);
-      const trees = prepared.detail.steps.filter((s) => s.worktree_path !== null);
+      const trees = prepared.detail.steps.filter((s) => s.worktree_path != null);
       const done = await waitTask(ctx, task.id, (d) => d.task.status === "done", { budgetMs: 600000 });
       if (done.timedOut || done.detail.task.status !== "done") throw new Error(`任务没有完成（状态 ${done.detail.task.status}）：${timeline(done.detail)}`);
       // 收场之后巡检下一轮才清树（waitTask 见到「已完成」就返回，等不到那一拍）：等的是时间线上那一笔——
