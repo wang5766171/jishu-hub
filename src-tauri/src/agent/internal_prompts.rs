@@ -226,10 +226,12 @@ pub const PROMPT_TASK_TALK_OPENING: VersionedPrompt = VersionedPrompt {
 /// 【怎么回答】——动作怎么交有两种措辞，住在同一份里：裁剪片段 `{{#tool}}`（调用 jishu_action 工具）
 /// / `{{#text}}`（回复最后写动作块），由接入层的判定二选一。v0.10.2 需求15 批次02（02 的 15.1 ~ 15.3）
 /// 加了九个调度动作的写法和「什么情况用哪个」：小调度当场做、大调整照旧 replan、先看再动手；
-/// `look` 只有带工具的主会话能用，那一行包在 `{{#tool}}` 里。
+/// `look` 只有带工具的主会话能用，那一行包在 `{{#tool}}` 里。v0.10.2 需求15（决策清单 E59）：给某一步
+/// 带一句话 / 让它接着做统一指 `continue`——那句引导与随包扩展 `jishu-lead-action.ts` 的工具描述是
+/// 同一句，`command_center::tests::talk` 的对照用例钉着两处字面一致。
 pub const PROMPT_TASK_TALK_HOW_TO_ANSWER: VersionedPrompt = VersionedPrompt {
     id: "task-talk-how-to-answer",
-    version: 4,
+    version: 5,
     body: include_str!("../../resources/prompts/task-talk-how-to-answer.md"),
 };
 

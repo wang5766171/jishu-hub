@@ -50,7 +50,7 @@ export default function leadActionExtension(pi: ExtensionAPI): void {
       (scheduling
         ? "、" +
           "look（看一步或整个任务的现状：状态、最近在干什么、执行者最近说的话；先看再动手）" +
-          "、continue（让停着的这一步接着跑，可以带一句话）" +
+          "、continue（让停着的这一步接着跑，可以带一句话；想让某一步的执行者接着做，或者给它带一句话——包括这一步已经做完、要它再补一件事：用 continue，把那句话写进 text；这件事不需要新增步骤或批次）" +
           "、hold（先放一放：暂缓这一步，轮到它也不开跑）" +
           "、release（放出来：回到排队中）" +
           "、skip（不做这一步：跳过）" +
