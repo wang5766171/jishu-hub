@@ -19,6 +19,7 @@ import { PROVIDER_PRESETS } from "@/agents/config/presets/provider-presets";
 import { CODEX_PROXY_PRESETS } from "@/agents/config/presets/codex-presets";
 import { PERMISSION_MODE_LABEL_KEYS } from "@/agents/permissions";
 import { devLog } from "@/lib/dev-log";
+import { byVersionDesc } from "./model-sort";
 import type { ConfigTemplate, ClaudeConfig, Preset } from "@/types";
 
 interface TemplateManagerProps {
@@ -933,6 +934,23 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
           agentId: activeId ?? "",
           config: { ...store, providers },
         });
+        // v0.10.2 需求8（确认31）：应用完所选模型即默认——勾了多个时取版本最新的
+        // 一个，应用完直接能发消息，不用再去激活一次；写默认失败不阻断应用
+        //（渠道与行为已写好）。
+        const chosenIds =
+          (modelProvider.provider.models as Array<{ id: string }> | undefined)?.map((m) => m.id) ??
+          [];
+        const newest = [...chosenIds].sort(byVersionDesc)[0];
+        if (newest) {
+          try {
+            await invokeCommand("set_active", {
+              agentId: activeId ?? "",
+              active: { provider: modelProvider.id, model: newest },
+            });
+          } catch (activeErr) {
+            devLog("ipc", "set_active failed:", activeErr);
+          }
+        }
       }
       await invokeCommand("save_config", { agentId: activeId ?? "", config: finalConfig });
       onApplied();
