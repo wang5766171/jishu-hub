@@ -644,6 +644,13 @@ pub async fn extension_update(packages: Option<Vec<String>>) -> Result<BatchUpda
         }
         results.push((status.package.clone(), outcome));
     }
+    // v0.10.2 需求3（02 §3「装完」时机）：更新装完也试装载一次；报装载失败
+    // → 认包、修一次（核对自身失败只告警——不挡这条路的返回）。
+    if results.iter().any(|(_, r)| r.is_ok()) {
+        if let Err(e) = crate::agent::jishu_self::integrity::verify_after_install().await {
+            log::warn!("[piindex] 更新后核对未通过: {e}");
+        }
+    }
     Ok(batch_report(results))
 }
 

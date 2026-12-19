@@ -15,7 +15,7 @@ use super::JishuSelfAgent;
 static INSTALL_COMMAND_TIMEOUT_MS_FOR_TEST: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-fn install_command_timeout() -> std::time::Duration {
+pub(crate) fn install_command_timeout() -> std::time::Duration {
     #[cfg(test)]
     {
         let millis = INSTALL_COMMAND_TIMEOUT_MS_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed);
@@ -28,7 +28,21 @@ fn install_command_timeout() -> std::time::Duration {
 
 impl JishuSelfAgent {
     /// v0.9.7 需求3 C2-②：市场安装通道复用（原仅启动自愈用，改 pub(crate)）。
+    /// v0.10.2 需求3：四条安装路（启动自愈 / 检查更新→更新 / 市场安装 / 手动
+    /// 安装）经这里共拿安装互斥闸（02 §2 堵源头）——拿锁期间挡新引擎、清空
+    /// 预热池，装完（含失败、出错）放行。持锁方改调 [`Self::run_pi_package_command_locked`]。
     pub(crate) async fn run_pi_package_command(
+        action: &str,
+        source: &str,
+    ) -> Result<String, String> {
+        let _guard =
+            super::install_gate::InstallGuard::acquire(&format!("{action} {source}")).await?;
+        Self::run_pi_package_command_locked(action, source).await
+    }
+
+    /// [`Self::run_pi_package_command`] 的持锁形态：调用方已拿
+    /// [`super::install_gate::InstallGuard`]（自愈整轮、完整性修复链），不重复拿锁。
+    pub(crate) async fn run_pi_package_command_locked(
         action: &str,
         source: &str,
     ) -> Result<String, String> {
@@ -101,6 +115,19 @@ impl JishuSelfAgent {
             return Err("cannot resolve ~/.jishu-agent/agent directory".to_string());
         };
         let root = std::path::Path::new(&base).join("npm").join("node_modules");
+        // v0.10.2 需求3（02 §2）：先无锁快判——全都不少于钉定版本就不拿锁、
+        // 不清预热池（每次启动都过这里，健康路径必须零代价）。
+        let needs_install = |root: &std::path::Path| {
+            builtin_extensions()
+                .iter()
+                .any(|(source, dir_name, _)| !builtin_package_up_to_date(root, dir_name, source))
+        };
+        if !needs_install(&root) {
+            return Ok(PiExtensionsInstallOutcome::default());
+        }
+        // 拿安装锁（等到了再判一遍——可能等锁的前一个已经把它装好）、装期间
+        // 挡新引擎、清空预热池。锁不可重入：循环里用 `_locked` 形态。
+        let guard = super::install_gate::InstallGuard::acquire("内置扩展自愈").await?;
         let mut results: Vec<(&'static str, Result<String, String>)> = Vec::new();
         for (source, dir_name, _display) in builtin_extensions() {
             if builtin_package_up_to_date(&root, dir_name, source) {
@@ -108,10 +135,18 @@ impl JishuSelfAgent {
             }
             results.push((
                 source,
-                Self::run_pi_package_command("install", source).await,
+                Self::run_pi_package_command_locked("install", source).await,
             ));
         }
-        Ok(summarize_install_results(results))
+        let outcome = summarize_install_results(results);
+        // v0.10.2 需求3（02 §3「装完」时机）：装上了就真起一次引擎试装载；
+        // 报装载失败 → 认包、修一次（同一把锁内，现场不会被并发安装冲掉）。
+        if !outcome.installed.is_empty() {
+            if let Err(e) = super::integrity::verify_after_install_locked(&guard).await {
+                log::warn!("[pi-ext] 内置扩展装完核对未通过（已尝试修复一次）: {e}");
+            }
+        }
+        Ok(outcome)
     }
 
     /// 自愈结果的后处理：只要装上了任何包，就同步运行时配置与注册表；有

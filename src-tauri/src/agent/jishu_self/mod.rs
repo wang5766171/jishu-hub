@@ -3,6 +3,10 @@ pub(crate) mod config;
 pub(crate) mod engine_bin;
 // F3 拆分：引擎安装 / 版本对比 / 安装结果汇总搬进 install.rs（纯搬迁）。
 mod install;
+// v0.10.2 需求3：四条安装路共用的安装互斥闸（挡新引擎 + 清预热池）。
+pub(crate) mod install_gate;
+// v0.10.2 需求3：内置扩展包完整性核对（指纹 / 装完核对 / 修一次）。
+pub(crate) mod integrity;
 pub(crate) mod jishu_settings;
 pub(crate) mod paths;
 pub(crate) mod pi_health;
@@ -402,50 +406,10 @@ impl JishuSelfAgent {
         // 1) npm 装文件（不碰 settings）。参数对齐 pi installNpm（--prefix
         //    installRoot --legacy-peer-deps --no-audit --no-fund）；npm 程序
         //    裸调走 PATH——与 pi 自身解析同条件（pi 可装的环境此处亦可）。
-        let mut npm = crate::os_adapter::shell::shell_command(
-            "npm",
-            vec![
-                "install".to_string(),
-                spec.to_string(),
-                "--prefix".to_string(),
-                npm_root.to_string_lossy().to_string(),
-                "--legacy-peer-deps".to_string(),
-                "--no-audit".to_string(),
-                "--no-fund".to_string(),
-            ],
-        );
-        #[cfg(target_os = "windows")]
-        crate::process_command::tokio_no_window(&mut npm);
-        // 评审修复轮 R3：安装子进程有期限（见 INSTALL_COMMAND_TIMEOUT）。
-        // 需求14：装池开始/结束带耗时（安装链的时序锚点）。
-        let npm_started = std::time::Instant::now();
-        let npm_result = Self::run_install_command(npm, &format!("安装 {spec}"), |e| {
-            format!("npm 不可用（{e}）——与插件安装同环境要求")
-        })
-        .await;
-        match npm_result {
-            Ok(out) if out.status.success() => {
-                log::info!(
-                    "[pi-install] 装池 {spec} 完成，耗时 {}ms",
-                    npm_started.elapsed().as_millis()
-                );
-            }
-            Ok(out) => {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                log::warn!(
-                    "[pi-install] 装池 {spec} 失败，耗时 {}ms（{stderr}）",
-                    npm_started.elapsed().as_millis()
-                );
-                return Err(format!("安装失败：{stderr}"));
-            }
-            Err(e) => {
-                log::warn!(
-                    "[pi-install] 装池 {spec} 失败，耗时 {}ms（{e}）",
-                    npm_started.elapsed().as_millis()
-                );
-                return Err(e);
-            }
-        }
+        //    v0.10.2 需求3（02 §2）：改 node_modules 的操作都要拿安装锁。
+        let _install_guard =
+            install_gate::InstallGuard::acquire(&format!("预检装池 {spec}")).await?;
+        npm_install_to_pool(spec).await?;
 
         // 2) 自此文件已经在共享池里：之后无论哪一步失败——找不到入口、引擎
         //    拉不起来、读写出错、超时、装载失败且与冲突无关——都先把文件撤掉
@@ -618,6 +582,11 @@ impl JishuSelfAgent {
         let Some(agent_dir) = pi_config_dir() else {
             return;
         };
+        // v0.10.2 需求3（02 §2）：回滚卸载同样改 node_modules，拿安装锁。
+        let Ok(_guard) = install_gate::InstallGuard::acquire(&format!("回滚卸载 {pkg}")).await
+        else {
+            return;
+        };
         let mut npm = crate::os_adapter::shell::shell_command(
             "npm",
             vec![
@@ -649,6 +618,61 @@ impl JishuSelfAgent {
             .iter()
             .find(|(_, dir, _)| dir == name)
             .map(|(source, _, _)| source.as_str())
+    }
+}
+
+/// npm 直装文件进共享池（`--prefix <agentDir>/npm`，参数对齐 pi installNpm；
+/// 不写 settings 注册）。预检第一步与完整性修复（v0.10.2 需求3：装回它自己
+/// 的版本但不替你启用——pi install 会补注册，正是不能用的原因）共用。
+/// 不拿安装锁——调用方持锁调用。
+pub(crate) async fn npm_install_to_pool(spec: &str) -> Result<(), String> {
+    let Some(agent_dir) = pi_config_dir() else {
+        return Err("无法定位 pi 运行数据目录".to_string());
+    };
+    let npm_root = std::path::Path::new(&agent_dir).join("npm");
+    let mut npm = crate::os_adapter::shell::shell_command(
+        "npm",
+        vec![
+            "install".to_string(),
+            spec.to_string(),
+            "--prefix".to_string(),
+            npm_root.to_string_lossy().to_string(),
+            "--legacy-peer-deps".to_string(),
+            "--no-audit".to_string(),
+            "--no-fund".to_string(),
+        ],
+    );
+    #[cfg(target_os = "windows")]
+    crate::process_command::tokio_no_window(&mut npm);
+    // 期限与安装命令同口径（评审修复轮 R3）；起止带耗时（需求14 的时序锚点）。
+    let started = std::time::Instant::now();
+    let result = JishuSelfAgent::run_install_command(npm, &format!("安装 {spec}"), |e| {
+        format!("npm 不可用（{e}）——与插件安装同环境要求")
+    })
+    .await;
+    match result {
+        Ok(out) if out.status.success() => {
+            log::info!(
+                "[pi-install] 装池 {spec} 完成，耗时 {}ms",
+                started.elapsed().as_millis()
+            );
+            Ok(())
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            log::warn!(
+                "[pi-install] 装池 {spec} 失败，耗时 {}ms（{stderr}）",
+                started.elapsed().as_millis()
+            );
+            Err(format!("安装失败：{stderr}"))
+        }
+        Err(e) => {
+            log::warn!(
+                "[pi-install] 装池 {spec} 失败，耗时 {}ms（{e}）",
+                started.elapsed().as_millis()
+            );
+            Err(e)
+        }
     }
 }
 

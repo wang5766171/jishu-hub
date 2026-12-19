@@ -54,9 +54,13 @@ static LAST_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None
 const INSTALL_ATTEMPTS: u32 = 3;
 const INSTALL_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// pi 进程此刻能不能起：启动期钩子或任何安装序列在跑都不能。
+/// pi 进程此刻能不能起：启动期钩子、任何安装序列、扩展包安装互斥闸在跑都不能。
 pub(crate) fn pi_spawn_blocked() -> bool {
-    STARTUP_HOOK_RUNNING.load(Ordering::SeqCst) || INIT_IN_PROGRESS.load(Ordering::SeqCst)
+    STARTUP_HOOK_RUNNING.load(Ordering::SeqCst)
+        || INIT_IN_PROGRESS.load(Ordering::SeqCst)
+        // v0.10.2 需求3（02 §2 堵源头）：机枢装扩展包期间同样不起新引擎——
+        // 起来的引擎发现登记与实装对不上会自己去装同一个包（两个安装程序）。
+        || crate::agent::jishu_self::install_gate::package_install_running()
 }
 
 /// 等到可以起 pi 进程为止。`notified()` 先建后查标志：开闸发生在「查标志」与
@@ -73,6 +77,11 @@ pub(crate) async fn wait_pi_spawn_allowed() {
 
 fn open_spawn_gate() {
     SPAWN_GATE.notify_waiters();
+}
+
+/// 唤醒等闸的任务（装包互斥闸放行时经此通知；见 `jishu_self::install_gate`）。
+pub(crate) fn notify_spawn_gate_opened() {
+    open_spawn_gate();
 }
 
 /// 运行时文件替换窗口内（探活据此不起进程）。
@@ -456,6 +465,12 @@ pub(crate) async fn ensure_agent_runtime(
         if let Some(dir) = record_path.parent() {
             crate::agent::jishu_self::engine_bin::sweep_parked(dir);
         }
+        // v0.10.2 需求3（02 §3）：运行时「已是这一版」也比对 5 个内置包的
+        // 指纹——公司电脑的坏包（版本号对、文件缺 5 个）就是这么漏掉的。
+        // 指纹一致时零动作（不起引擎、不装）；不一致或有待修才后台真查。
+        tauri::async_runtime::spawn(async {
+            crate::agent::jishu_self::integrity::startup_check().await;
+        });
         return Ok(AgentRuntimeState::Ready);
     }
     if INIT_IN_PROGRESS.swap(true, Ordering::SeqCst) {
@@ -466,6 +481,11 @@ pub(crate) async fn ensure_agent_runtime(
     INIT_IN_PROGRESS.store(false, Ordering::SeqCst);
     // 等闸门的预热补池 / 新会话首连放行（启动期钩子的闸门另有守卫）。
     open_spawn_gate();
+    // v0.10.2 需求3：安装序列里的装完核对没跑（一个包也没装）或没过的，
+    // 由启动核对按指纹兜一遍（后台，不挡启动）。
+    tauri::async_runtime::spawn(async {
+        crate::agent::jishu_self::integrity::startup_check().await;
+    });
     // 需求8 装包后反馈：失败原因留给横幅——用户看得到为什么没装上。
     set_last_error(result.as_ref().err().cloned());
     // v0.10.1 需求3：这次没换成新的运行时（有会话在跑 / 开发态没有资源包）——盘上那份
