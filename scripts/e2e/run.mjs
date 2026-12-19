@@ -50,6 +50,7 @@ import { fileURLToPath } from "node:url";
 import { SUITES } from "./suites.mjs";
 import { Skip, ensureDemoPng } from "./kit.mjs";
 import { open, expect, readSessionUsers } from "./lib-pw.mjs";
+import { acquireInstanceLock, lockHeldMessage } from "./lock.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
@@ -336,6 +337,14 @@ async function main() {
     return 0;
   }
 
+  // 实例锁（需求17 第三件）：同一个实例同一时间只跑一个运行器——两个运行器同时附着会在同一个窗口里互相打断。
+  // 拿不到就报出是谁、几点开始的，立刻退出（不排队、不等待）；持锁的进程死了锁作废，下一个直接接手。
+  const instanceLock = await acquireInstanceLock({ label: `场景包 ${suiteName}` });
+  if (!instanceLock.ok) {
+    console.error(lockHeldMessage(instanceLock.holder, instanceLock.path));
+    return 2;
+  }
+
   const startedAt = Date.now();
   const out = path.resolve(String(args.out || path.join(ROOT, "scripts", "e2e", "results", stampOf(new Date()))));
   const outExisted = fs.existsSync(out);
@@ -346,6 +355,7 @@ async function main() {
     console.log(m);
   };
   log(`场景包：${suiteName}（${suite.desc}）｜输出：${out}`);
+  log(`实例锁：${instanceLock.path}${instanceLock.inherited ? "（继承自按计划跑的父进程，不另行释放）" : ""}`);
   if (outExisted) {
     const old = fs.readdirSync(out).filter((n) => n !== "screenshots").length;
     log(`⚠ 输出目录在运行前就已存在：同名文件（result.json、test-log.md、同名截图）会被本轮覆盖${old ? `，目录里还留着 ${old} 项以前的结果` : ""}——要把这一轮单独留痕，请换一个目录`);
@@ -653,6 +663,7 @@ async function main() {
 
   fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ ...meta, results, log: logLines, approvalLog: app.approvalLog }, null, 2));
   fs.writeFileSync(path.join(out, "test-log.md"), renderLog(meta, results, { state, approvalLog: app.approvalLog }));
+  await instanceLock.release();
   const passed = results.filter((r) => r.ok && !r.skipped).length;
   const skipped = results.filter((r) => r.ok && r.skipped).length;
   const failed = results.filter((r) => !r.ok).length;
