@@ -525,8 +525,6 @@ pub fn run() {
             commands::config::set_models_config,
             commands::config::get_active,
             commands::config::set_active,
-            commands::config::get_model_thinking_levels,
-            commands::config::set_model_thinking_level,
             commands::config::list_backups,
             commands::config::restore_backup,
             dialog_commands::export_config_dialog,
