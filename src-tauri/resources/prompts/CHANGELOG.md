@@ -217,6 +217,12 @@
   （pending-perstep-text / -tool：分步指定 + 可选执行智能体 codex、opencode）——【执行者方式】的
   per_step 措辞和【出方案的要求】里「原样写这些 id 之一」那一行原先只有「包含某句」的断言，
   现在整块逐字节钉住；「除默认的之外没有别的可用执行智能体」那一形没有对照样本，改为整句钉死。
+- 2026-12-19 v0.10.2 需求16（1.9 真机走查 WTM-1~3 全红：主智能体给每一步写了 `worktree: ""`，
+  模式整个被空转）：task-worktree v2——`""` 那一项写明只给确实该在主检出做的那一步用（如最后的
+  集成、合并与整体测试），不要因为目标里提到项目目录就给各步都选它；随包扩展
+  jishu-lead-action.ts 的 steps 参数表补上 `worktree` 字段（不写或 "own" 独占、"share:<名字>"
+  共用、"" 留给主检出做的那一步；旧 hub 的引擎对步骤里多出来的字段不报错，互配不炸）。
+  task-prompts 的 Worktree 对照样本照 `rewrite_snapshot_fixtures` 重出。
 
 ## 各话术占位符
 
@@ -243,7 +249,7 @@
 | agent-handoff-return | 2 | `{{from_agent}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；裁剪片段标记 `{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}` | 同上（切回之前用过的智能体：说的是它不在的这段时间里的事） |
 
 | task-dispatch | 2 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`；裁剪片段 `{{#corrective}}` | command_center::prompts::dispatcher_exam（分派者·首次出方案） |
-| task-worktree | 1 | `{{integration_branch}}` | command_center::prompts::worktree_mode_seg（【Worktree 模式】段，v0.10.2 需求16：开了模式的任务给主智能体的每一份话术都带；也填进说明块 `talk::talk_context_block_with`） |
+| task-worktree | 2 | `{{integration_branch}}` | command_center::prompts::worktree_mode_seg（【Worktree 模式】段，v0.10.2 需求16：开了模式的任务给主智能体的每一份话术都带；也填进说明块 `talk::talk_context_block_with`） |
 | task-replan | 4 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案） |
 | task-batch | 3 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批） |
 | task-review | 2 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步） |

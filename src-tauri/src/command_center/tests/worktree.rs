@@ -270,6 +270,92 @@ async fn a_step_marked_none_stays_in_the_project_directory() {
     assert!(!h.has_kind("step_worktree_ready"));
 }
 
+/// 1.9 真机走查 WTM-1~3 全红那一条路的回归钉（主智能体经 jishu_action 工具交方案）：表单建任务
+/// （Worktree 模式开着、没勾「自动执行」）→ 工具交方案 → 人点「开始执行」→ 巡检派发。方案里
+/// **没写** worktree 的步骤按独占落树名（D7 甲——工具参数表明说不写 = 独占），派发前备好树、
+/// 时间线说一声；明确写了 `""` 的那一步是例外，照旧在项目目录里做。真机上红的原因在话术与工具
+/// 参数表（模型被教成给每一步写 ""），不在引擎——这条钉住引擎这一侧从此不退。
+#[tokio::test]
+async fn a_tool_handed_plan_names_and_prepares_trees_on_the_form_path() {
+    let Some(repo_dir) = temp_repo() else { return };
+    let repo = repo_path(&repo_dir);
+    let h = Harness::new();
+    let mut req = worktree_request(&repo);
+    req.auto_run = false; // 真机那条路：建完停在「方案待确认」，人点「开始执行」
+                          // 真机的表单走「一段话发进主智能体会话」（需求15 一段式）：任务停在 Pending 等主智能体交方案，
+                          // 不请考卷——主智能体这才经 jishu_action 工具把方案交上来。
+    let task = h
+        .svc
+        .create_task_with_first_message(req, Some("把命令跑完并报告退出码"))
+        .await
+        .expect("建任务");
+    assert!(task.worktree_mode, "勾了 Worktree 模式建任务");
+    assert_eq!(task.status, TaskStatus::Pending, "等主智能体交方案");
+    // 工具参数的形状（1.9 真机交上来的那份）：s1 没写 worktree、s2 明确写了 ""。
+    let action = crate::command_center::talk::parse_lead_tool_action(&serde_json::json!({
+        "type": "plan",
+        "title": "跑一条命令",
+        "acceptance": "命令完整跑完",
+        "steps": [
+            { "id": "s1", "title": "跑命令", "instruction": "执行：跑命令", "project": repo },
+            { "id": "s2", "title": "在项目目录里收尾", "instruction": "执行：收尾", "project": repo, "worktree": "" }
+        ]
+    }))
+    .expect("动作认得出来");
+    let receipt = h
+        .svc
+        .clone()
+        .land_handed_plan_tool(
+            "01a22e2e-lead-4c6d-9f10-cccccccccccc",
+            &task.id,
+            action,
+            serde_json::json!({"tool_call_id": "call-wtm"}),
+        )
+        .await
+        .expect("合格：当场落地");
+    assert!(
+        receipt.starts_with(crate::command_center::talk::LEAD_ACTION_ACCEPTED),
+        "{receipt}"
+    );
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "停在方案待确认"
+    );
+    let short = short_of(&task.id);
+    let steps = h.steps(&task.id);
+    let s1 = steps.iter().find(|s| s.id.ends_with("-s1")).unwrap();
+    assert_eq!(
+        s1.worktree_branch.as_deref(),
+        Some(format!("{short}-s1").as_str()),
+        "没写 worktree 的步骤按独占落树名"
+    );
+    let s2 = steps.iter().find(|s| s.id.ends_with("-s2")).unwrap();
+    assert_eq!(
+        s2.worktree_branch, None,
+        "明确写了 \"\" 的步骤是例外，不开树"
+    );
+
+    // 人点「开始执行」→ 巡检派发：s1 的树备好、路径与时间线都在；s2 照旧在项目目录里跑。
+    h.svc.start_task(&task.id).await.expect("开始执行");
+    h.settle().await; // 状态先翻 Running、树在发出去之前才备——等后台的活儿做完再读
+    let branch = format!("{short}-s1");
+    let expected = format!("{repo}/.jishu-hub/worktrees/{branch}");
+    let ready = h.step(&task.id, "跑命令");
+    assert_eq!(ready.status, StepStatus::Running);
+    assert_eq!(
+        ready.worktree_path.as_deref().map(norm).as_deref(),
+        Some(expected.as_str()),
+        "派发前备好了树"
+    );
+    assert!(Path::new(&expected).is_dir(), "树建出来了");
+    assert!(h.has_kind("step_worktree_ready"));
+    let plain = h.step(&task.id, "在项目目录里收尾");
+    assert_eq!(plain.status, StepStatus::Running, "不开树的步骤照常派发");
+    assert_eq!(plain.worktree_path, None, "写 \"\" 的步骤没有树");
+    assert_eq!(h.task(&task.id).integration_branch.as_deref(), Some("main"));
+}
+
 // ── 共用组（1.2 / 1.3） ────────────────────────────────────────────────
 
 #[tokio::test]

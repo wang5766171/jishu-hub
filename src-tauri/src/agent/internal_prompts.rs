@@ -292,7 +292,7 @@ pub const PROMPT_TASK_DISPATCH: VersionedPrompt = VersionedPrompt {
 /// 给主智能体的每一份话术（三种考卷、人在主会话里说话的说明块）都带。占位符 `{{integration_branch}}`。
 pub const PROMPT_TASK_WORKTREE: VersionedPrompt = VersionedPrompt {
     id: "task-worktree",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-worktree.md"),
 };
 
