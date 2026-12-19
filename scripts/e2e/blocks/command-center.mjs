@@ -93,7 +93,7 @@ const attentionPanel = (ctx) => ccPage(ctx).locator('aside[aria-label="需要你
  *  点了直达插件中心「任务指挥台」卡的「设置」页（属性不随界面语言变）。左栏里和看板右上角都没有这一枚。 */
 const settingsTrigger = (ctx) => ctx.page.locator("[data-board-settings-button]");
 
-/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+/** 主会话的方案卡收进了输入框上方的胶囊：默认折叠，点胶囊居中展开面板。
  *  返回面板里的那张卡；面板已开着就直接给。 */
 async function openLeadPlan(ctx) {
   const capsule = ctx.page.locator("[data-lead-plan-capsule]");

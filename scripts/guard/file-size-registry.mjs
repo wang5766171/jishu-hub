@@ -93,4 +93,5 @@ export const FILE_SIZE_REGISTRY = [
   {"file": "src-tauri/src/hub.rs", "lines": 1023, "kind": "产品", "duty": "hub 状态文件族：state.json 串行更新入口 + sessions.json 名字表 + 各小设置读写", "verdict": "不拆", "reason": "§13「读-改-写必须经单一串行入口（hub 模块的更新函数）」所在文件——写入口权威，集中是纪律；职责问不过", "plan": ""},
   {"file": "src/hooks/use-stream-store.ts", "lines": 1018, "kind": "产品", "duty": "会话流式 store：StreamStore 单类（流式块归并、审批拆分、检查点）+ 订阅 hooks", "verdict": "不拆", "reason": "单一 store 类，流状态机整体（模块级单例经 hooks 暴露）；切开破坏封装，边界问不过", "plan": ""},
   {"file": "src/pages/command-center-start.test.tsx", "lines": 1017, "kind": "测试", "duty": "指挥台发起页测试：发起适配、两个页签的落点、执行设置与项目范围多选", "verdict": "不拆", "reason": "测试文件默认不拆", "plan": ""},
+  {"file": "src-tauri/src/command_center/launcher.rs", "lines": 1004, "kind": "产品", "duty": "指挥台引擎与会话运行时之间的唯一接缝：出站拉起/引导/中止/答复 + 入站事件换算与回合追踪 + 引擎问分派者的唯一出口", "verdict": "不拆", "reason": "接缝两侧刻意同文件：出站拉回合（TurnLauncher）、入站回合追踪（absorb_turn/TurnTracker）、问分派者的 ask_dispatcher_holding 三段共用同一套会话键与追踪状态（临时键对号、LiveTurn、drop_tracked），拆开要跨文件传这套私有状态；「引擎问分派者的每一条路都从一处出去」的纪律就落在这个文件上，挪走即散", "plan": ""},
 ];

@@ -879,7 +879,7 @@ export const handoffCases = [
       check(listText.includes("第 1 次") && listText.includes(executorA.label) && listText.includes("被替换"), `执行历史的清单里没有「第 1 次 · ${executorA.label} · …（被替换）」：${listText}`);
       await ctx.shot("HO5-执行历史");
 
-      // 方案卡（收进了输入框上方的胶囊，v0.10.2 需求15 批次03）：这一步的当前执行者后面写着「之前：A」。
+      // 方案卡（收进了输入框上方的胶囊）：这一步的当前执行者后面写着「之前：A」。
       await openCommand(ctx);
       await taskRow(ctx, task.id).click();
       await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });

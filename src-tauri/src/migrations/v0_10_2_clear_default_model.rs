@@ -5,7 +5,7 @@
 //! 默认思考档（agent settings.json 的 `modelThinkingLevels`）一并清空。清空后
 //! 等于一个从没设过默认模型的用户：第一次发消息前在输入框里选一个，选的即默认。
 //!
-//! 不清的（02 §5）：models.json（渠道、密钥、模型清单）、channel-models.db
+//! 不清的：models.json（渠道、密钥、模型清单）、channel-models.db
 //! （探测缓存、可见性、自建标记）、session-models.json（各会话自己选的模型——
 //! 那是会话的内容，留着正好保证老会话照常）。单向：清掉的不随代码回滚还原
 //! （用户裁决 D14 甲），动文件之前先备份到本版本备份目录兜住文件安全。

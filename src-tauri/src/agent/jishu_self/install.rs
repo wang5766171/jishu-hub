@@ -29,8 +29,9 @@ pub(crate) fn install_command_timeout() -> std::time::Duration {
 impl JishuSelfAgent {
     /// v0.9.7 需求3 C2-②：市场安装通道复用（原仅启动自愈用，改 pub(crate)）。
     /// v0.10.2 需求3：四条安装路（启动自愈 / 检查更新→更新 / 市场安装 / 手动
-    /// 安装）经这里共拿安装互斥闸（02 §2 堵源头）——拿锁期间挡新引擎、清空
-    /// 预热池，装完（含失败、出错）放行。持锁方改调 [`Self::run_pi_package_command_locked`]。
+    /// 安装）经这里共拿安装互斥闸——两个安装程序同时装同一个包会把包装坏，
+    /// 堵在拿锁这一层；拿锁期间挡新引擎、清空预热池，装完（含失败、出错）放
+    /// 行。持锁方改调 [`Self::run_pi_package_command_locked`]。
     pub(crate) async fn run_pi_package_command(
         action: &str,
         source: &str,
@@ -115,7 +116,7 @@ impl JishuSelfAgent {
             return Err("cannot resolve ~/.jishu-agent/agent directory".to_string());
         };
         let root = std::path::Path::new(&base).join("npm").join("node_modules");
-        // v0.10.2 需求3（02 §2）：先无锁快判——全都不少于钉定版本就不拿锁、
+        // v0.10.2 需求3：先无锁快判——全都不少于钉定版本就不拿锁、
         // 不清预热池（每次启动都过这里，健康路径必须零代价）。
         let needs_install = |root: &std::path::Path| {
             builtin_extensions()
@@ -139,7 +140,7 @@ impl JishuSelfAgent {
             ));
         }
         let outcome = summarize_install_results(results);
-        // v0.10.2 需求3（02 §3「装完」时机）：装上了就真起一次引擎试装载；
+        // v0.10.2 需求3：装上了就真起一次引擎试装载；
         // 报装载失败 → 认包、修一次（同一把锁内，现场不会被并发安装冲掉）。
         if !outcome.installed.is_empty() {
             if let Err(e) = super::integrity::verify_after_install_locked(&guard).await {

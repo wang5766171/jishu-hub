@@ -672,7 +672,7 @@ export const ninthFeedbackLiveCases = [
       const send = starter(ctx).getByRole("button", { name: /^(发送|Send)$/ });
       await expect(send).toBeEnabled({ timeout: 20000 });
       // 页内采样器（只读）：从按下回车那一刻起每 50 毫秒看一次这句话在屏幕上看不看得见。发起那一次和普通发送
-      // 同一条路（v0.10.2 需求2 第 3 件）：这句话是直播里的用户气泡，按发起的先后出现在三个位置——发起页
+      // 同一条路：这句话是直播里的用户气泡，按发起的先后出现在三个位置——发起页
       // （任务还没建出来）、主区（任务的会话页还没挂上来）、任务的会话页里——三处都算「看得见」。只数任务的
       // 会话页会把「后端建任务的那一两秒」记成「这句话要等几秒才出现」。
       await ctx.page.evaluate((needle) => {
@@ -803,7 +803,7 @@ export const ninthFeedbackLiveCases = [
         detail = await getTask(ctx, task.id);
       }
       if (!detail.steps.length) throw new Error(`等了 5 分钟方案没出来：${detail.task.status}`);
-      // 方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：看胶囊在不在、点开看得到那张卡。
+      // 方案卡收进了输入框上方的胶囊：看胶囊在不在、点开看得到那张卡。
       const capsule = ctx.page.locator("[data-lead-plan-capsule]");
       await expect(capsule).toBeVisible({ timeout: 15000 });
       await capsule.click();

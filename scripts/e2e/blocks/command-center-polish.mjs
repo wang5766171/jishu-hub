@@ -75,7 +75,7 @@ const planPanel = (ctx, id) => ctx.page.locator(`section[data-plan-confirm="${id
 const planFailedCard = (ctx) => ctx.page.locator("[data-plan-failed]");
 const taskPopup = (ctx) => ctx.page.locator('[data-panel="command-center-step"]');
 const latestPlanCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
-/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+/** 主会话的方案卡收进了输入框上方的胶囊：默认折叠，点胶囊居中展开面板。
  *  返回面板里的那张卡；面板已开着就直接给。 */
 async function openLeadPlan(ctx) {
   const capsule = ctx.page.locator("[data-lead-plan-capsule]");
@@ -758,7 +758,7 @@ export const commandCenterPolishModelCases = [
       const ordered = byPosition(landed.steps);
       const problems = [];
 
-      // 会话里的方案卡：点输入框上方的胶囊展开面板（v0.10.2 需求15 批次03）；每一步固定两栏。
+      // 会话里的方案卡：点输入框上方的胶囊展开面板；每一步固定两栏。
       await showChat(ctx);
       const card = await openLeadPlan(ctx);
       const tiles = card.locator("[data-plan-card-step]");
