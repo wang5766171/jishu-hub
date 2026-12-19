@@ -132,10 +132,9 @@ export const req10Cases = [
       const eightDaysAgo = new Date(Date.now() - 8 * 86_400_000);
       fs.utimesSync(created.path, eightDaysAgo, eightDaysAgo);
       await refreshList(ctx);
-      const sectionBefore = await sectionOfRow(ctx, created.id);
-      if (sectionBefore !== "earlier") {
-        throw new Error(`构造失败：拨到八天前并刷新后，这一行落在「${sectionBefore}」，不是「更早」`);
-      }
+      // 手动刷新是整表重读，但按钮先走 app 层那串重扫（scan_projects 在项目多的机器上
+      // 要一两秒）才轮到 list_sessions——等这一行真的落进「更早」，不按固定毫数量早了。
+      const sectionBefore = await waitRowInSection(ctx, created.id, "earlier", 20000);
 
       // 点开这条老会话，记正文基线
       await sessionRow(ctx, created.id).click();
@@ -270,10 +269,16 @@ export const req10Cases = [
       const before = await armListSessionCounter(ctx);
       await ctx.page.locator('button[title="刷新列表"], button[title="Refresh list"]').first().click({ timeout: 6000 });
       await waitSessionList(ctx);
-      await sleep(600);
-      const after = await listSessionCount(ctx);
+      // 刷新按钮先重扫项目清单（项目多的机器上一两秒）才发 list_sessions——轮询等计数
+      // 真的涨，不按固定毫数量早了。
+      const deadline = Date.now() + 15000;
+      let after = before;
+      while (Date.now() < deadline && after <= before) {
+        await sleep(300);
+        after = await listSessionCount(ctx);
+      }
       if (after <= before) {
-        throw new Error(`点「刷新列表」后 list_sessions 没有被调用（${before} → ${after}）——手动刷新的整表重读丢了`);
+        throw new Error(`点「刷新列表」后 15 秒内 list_sessions 没有被调用（${before} → ${after}）——手动刷新的整表重读丢了`);
       }
       await ctx.shot("RQ10-3-手动刷新整表");
       return { 刷新前计数: before, 刷新后计数: after };
