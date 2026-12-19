@@ -345,7 +345,15 @@ export function LeadConversation({
   // 发起中、主智能体的会话还没建出来（「待交接的第一句」还在、会话号还没有）：这一栏挂的就是常规会话页，
   // 当前会话给直播编号（在会话里发起的那条路——前端按普通发送起的直播接着画；v0.10.2 需求2 第 3 件）；
   // 看板表单发起的那条路没有前端直播，不给编号，会话号到了再挂真的会话页。
-  const launching = echo !== null && session_id === null && knownPath !== "" && knownAgentId !== "";
+  // 这一屏等到什么时候：等到主智能体的真实会话号出来。不能按「待交接的第一句」还在不在判——直播把这句话
+  // 画成本轮用户气泡的那一刻它就摘了（上面的「让位」），可真实会话号要到引擎起来才解析出来（开发实例上实测
+  // 5 秒上下）。按它判，摘掉的那一拍这一栏就换成了「主智能体还没有自己的会话」，这句话跟着消失到会话号出来
+  // 为止。所以头一回见到这份投影时把「哪个任务、哪条直播发起的」记下来，记下的那一刻起、会话号出来之前，
+  // 这一栏一直是按直播编号画着的那一页。
+  const [launch, setLaunch] = useState<{ taskId: string; liveId: string | null } | null>(null);
+  if (echo !== null && launch?.taskId !== taskId) setLaunch({ taskId, liveId: echoLiveId });
+  const launching =
+    (echo !== null || launch?.taskId === taskId) && session_id === null && knownPath !== "" && knownAgentId !== "";
   const projectName = t("commandCenter.lead.projectName");
   const project = useMemo<Project>(
     () => ({
@@ -434,7 +442,7 @@ export function LeadConversation({
                 key={taskId}
                 currentProject={project}
                 hideSidebar
-                navigateToSession={echoLiveId}
+                navigateToSession={launch?.taskId === taskId ? launch.liveId : echoLiveId}
                 launchPending={{ title: taskTitle }}
                 composerAbove={composerAbove}
                 composerAfterChip={composerAfterChip}

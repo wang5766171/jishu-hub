@@ -109,8 +109,10 @@ export const launchLiveCases = [
           st.samples += 1;
           const marks = '[data-user-message="true"]';
           const roots = [document.querySelector("[data-command-center-start]"), ccRoot(), document.querySelector('[data-task-view="chat"]')].filter(Boolean);
+          // 三个根互相包含（发起页在主区里、会话页也在主区里）：同一个气泡会从几个根里各查到一次，去重后再数。
           const nodes = roots
             .flatMap((root) => [...root.querySelectorAll(marks)])
+            .filter((n, i, all) => all.indexOf(n) === i)
             .filter(visible)
             .filter((n) => (n.textContent || "").includes(needle))
             .filter((n) => !n.parentElement?.closest(marks));
