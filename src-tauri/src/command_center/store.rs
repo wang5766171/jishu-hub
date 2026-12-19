@@ -573,6 +573,56 @@ impl Store {
         Ok(texts)
     }
 
+    /// 这一步这些种类的事件里最近一次发生的时刻（「看一步」定「这一轮」从哪算，B2-R1 / B2-R2；
+    /// 没有这类事件 → `None`）。
+    pub fn latest_step_event_at(
+        &self,
+        task_id: &str,
+        step_id: &str,
+        kinds: &[&str],
+    ) -> Result<Option<i64>, String> {
+        let conn = self.connect()?;
+        let placeholders = std::iter::repeat("?")
+            .take(kinds.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT MAX(at) FROM events WHERE task_id = ?1 AND step_id = ?2 AND kind IN ({placeholders})"
+        );
+        let mut params_vec: Vec<Box<dyn rusqlite::types::ToSql>> =
+            vec![Box::new(task_id.to_string()), Box::new(step_id.to_string())];
+        for kind in kinds {
+            params_vec.push(Box::new(kind.to_string()));
+        }
+        let at: Option<i64> = conn
+            .query_row(
+                &sql,
+                rusqlite::params_from_iter(params_vec.iter().map(|p| p.as_ref())),
+                |row| row.get(0),
+            )
+            .map_err(db_err)?;
+        Ok(at)
+    }
+
+    /// 这一步某种事件在给定时刻之后（含）发生过几次（「看一步」算这一轮被重派过几次）。
+    pub fn count_step_events_since(
+        &self,
+        task_id: &str,
+        step_id: &str,
+        kind: &str,
+        since: i64,
+    ) -> Result<usize, String> {
+        let conn = self.connect()?;
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE task_id = ?1 AND step_id = ?2 AND kind = ?3 AND at >= ?4",
+                params![task_id, step_id, kind, since],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        Ok(n.max(0) as usize)
+    }
+
     // ── 主会话上次看过（v0.10.2 需求15 批次02，02 的 14.1；列 `tasks.lead_seen_at` 档案库 v10 已建） ──
 
     /// 「主会话上次看过」的时刻，并把这一列推到现在：返回**旧值**（还没有过 → `None`）。

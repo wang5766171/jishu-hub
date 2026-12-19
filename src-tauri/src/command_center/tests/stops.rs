@@ -6,6 +6,7 @@
 use super::support::*;
 use crate::command_center::handle::HandleTrigger;
 use crate::command_center::model::*;
+use crate::command_center::prompts::FollowUpSource;
 
 const BLOCKED_VERDICT: &str = r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#;
 const REWORK: &str =
@@ -127,7 +128,10 @@ async fn a_user_stop_writes_a_note_and_advancing_resolves_it() {
     );
 
     // 推进：步骤回到执行中，说明解决。
-    h.svc.advance_step(&step.id, "接着做").await.unwrap();
+    h.svc
+        .advance_step(&step.id, "接着做", FollowUpSource::User)
+        .await
+        .unwrap();
     h.settle().await;
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
     assert_eq!(

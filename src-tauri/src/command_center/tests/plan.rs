@@ -44,6 +44,8 @@ fn completed(id: &str) -> Step {
 fn outcome(end: TurnEnd, text: &str, had_output: bool) -> TurnOutcome {
     TurnOutcome {
         end,
+        // 纯计算的用例不经过收场处理，轮号随便给一个。
+        turn_seq: 0,
         text: text.to_string(),
         had_output,
         errors: Vec::new(),

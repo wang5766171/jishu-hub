@@ -661,13 +661,17 @@ async fn manual_review_edits_go_back_to_awaiting_confirmation() {
     assert_eq!(h.step(&task.id, "写测试").status, StepStatus::Running);
 }
 
-/// 分步指定的任务直接调整之后也回「方案待确认」：新步骤要人在确认时逐步选执行者（E30）。
+/// 分步指定、方案已确认过的任务直接调整之后**不**回「方案待确认」（E30 更正，用户 2026-12-19
+/// 否了「任何调整都再确认」——只改 / 只加一步也该自动排进去）：新步骤没选执行者就用任务的
+/// 默认执行者和模型，落地就接着跑；要换人的在它开跑前从卡上换（`can_switch_executor`）。
 #[tokio::test]
-async fn per_step_tasks_confirm_again_after_a_direct_edit() {
+async fn per_step_tasks_run_on_after_a_direct_edit_with_the_default_executor() {
     let h = Harness::new();
     let mut req = request(Tier::FullAuto);
     req.executor_mode = ExecutorMode::PerStep;
     req.auto_run = false;
+    req.executor_provider = Some("provider-x".to_string());
+    req.executor_model = Some("model-x".to_string());
     let task = h.create_with(req).await;
     h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
         .await;
@@ -676,16 +680,45 @@ async fn per_step_tasks_confirm_again_after_a_direct_edit() {
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
     assert!(h.task(&task.id).plan_confirmed);
 
-    h.svc
+    // 追加一步：没选执行者、没选模型（默认接在最后一步后面，等 s1 做完）。
+    let appended = h
+        .svc
         .append_step(&task.id, &content("写测试", PROJECT_A), None)
         .await
         .unwrap();
+    assert_eq!(appended.status, StepStatus::Queued);
     assert_eq!(
         h.task(&task.id).status,
-        TaskStatus::Confirming,
-        "分步指定：新步骤等人确认时逐步选执行者"
+        TaskStatus::Active,
+        "方案确认过：不回「方案待确认」"
     );
-    assert!(!h.task(&task.id).plan_confirmed);
+    assert!(h.task(&task.id).plan_confirmed, "确认标记不动");
+    assert!(
+        !h.has_event("方案已调整，其中"),
+        "不再等确认：调整落地就接着跑"
+    );
+
+    // s1 做完（复核是分派者的第 2 次调用）：新步骤自动排进去——没选执行者 → 任务的默认执行者；
+    // 模型用任务定格的那副。
+    let k1 = h.step_key(&h.step(&task.id, "写接口")).await;
+    h.push(
+        &k1,
+        vec![text_event("写完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done"}"#).await;
+    h.tick().await;
+    assert_eq!(
+        h.step(&task.id, "写测试").status,
+        StepStatus::Running,
+        "新步骤自动排进去"
+    );
+    let sent = h.executor_sends().last().cloned().expect("新步骤的指令");
+    assert_eq!(sent.agent_id, EXECUTOR, "没选执行者：用任务默认");
+    assert_eq!(sent.provider.as_deref(), Some("provider-x"));
+    assert_eq!(sent.model.as_deref(), Some("model-x"));
+    h.settle().await;
 }
 
 /// 暂缓 / 取消暂缓（02 第 5 条，E39 / E47）：状态 `paused` ↔ `queued`，时间线各记一条

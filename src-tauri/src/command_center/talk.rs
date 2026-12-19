@@ -2162,7 +2162,11 @@ impl CommandCenterService {
                 step: step.to_string(),
             });
         };
-        match self.advance_step(&target.id, text).await {
+        // 主会话给步骤补的话：执行者收到的第一行写「主会话」（B2-R3）。
+        match self
+            .advance_step(&target.id, text, super::prompts::FollowUpSource::Lead)
+            .await
+        {
             Ok(next) => {
                 let event = step_event(
                     &next,

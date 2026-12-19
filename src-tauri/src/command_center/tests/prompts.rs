@@ -594,7 +594,7 @@ fn rework_and_follow_up_prompts_keep_the_completion_convention() {
     assert!(rework.contains("缺测试"));
     assert!(rework.contains("STEP_RESULT"));
     let follow = prompts::executor_turn_prompt(
-        prompts::TurnKind::FollowUp,
+        prompts::TurnKind::FollowUp { who: "用户" },
         &step,
         "",
         " 先别动数据库 ",
@@ -661,7 +661,7 @@ fn follow_up_family_reminder_follows_the_report_variant() {
     );
     assert!(resume.contains("jishu_step_result 工具上报结果"));
     let follow = prompts::executor_turn_prompt(
-        prompts::TurnKind::FollowUp,
+        prompts::TurnKind::FollowUp { who: "用户" },
         &step,
         "",
         "先别动数据库",
@@ -691,7 +691,7 @@ fn follow_up_family_reminder_follows_the_report_variant() {
             prompts::StepReport::Text,
         ),
         prompts::executor_turn_prompt(
-            prompts::TurnKind::FollowUp,
+            prompts::TurnKind::FollowUp { who: "用户" },
             &step,
             "",
             "先别动数据库",

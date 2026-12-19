@@ -1493,7 +1493,7 @@ mod tests {
                     .push(key.clone());
             }
             let gate = self.gate.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if let (Some(gate), Some(pending)) = (gate, req.pending_key.clone()) {
+            if let (Some(gate), Some(pending)) = (gate.clone(), req.pending_key.clone()) {
                 if req.agent_id == DISPATCHER {
                     let plan = format!(
                         r#"{{"title": "干活", "steps": [{{"id": "s1", "title": "干活", "instruction": "做", "project": "{PROJECT}", "depends_on": []}}]}}"#
@@ -1511,6 +1511,25 @@ mod tests {
                     ];
                     let kept = gate(&events, &pending);
                     *self.gui_batch.lock().unwrap_or_else(|e| e.into_inner()) = kinds(&kept);
+                }
+            }
+            // 续话那几轮（没有 pending_key，比如「被系统中止后请分派者处置」）：出方案那种自动答
+            // 盖不到，按提示词认出来各自答一句，不然这一轮永远等不到回音。处置轮开头那句和
+            // `command_center/tests/support.rs` 的 HANDLE_PROMPT_PREFIX 是同一个（那边的模块不外露）。
+            if req.agent_id == DISPATCHER && req.pending_key.is_none() {
+                if let Some(gate) = gate {
+                    const HANDLE_PREFIX: &str = "你是任务分派者。一个步骤出了状况";
+                    let close = crate::agent::internal_prompts::LEAD_TURN_CLOSE;
+                    let body = match req.message.find(close) {
+                        Some(end) => req.message[end + close.len()..].trim_start_matches('\n'),
+                        None => req.message.as_str(),
+                    };
+                    if body.starts_with(HANDLE_PREFIX) {
+                        // 处置轮：交给人（用例只想走完这一轮，不考它的裁决）。
+                        let reply = r#"{"action": "escalate", "reason": "（测试：交给人）"}"#;
+                        let kept = gate(&[text(reply), complete()], &key);
+                        assert_eq!(kinds(&kept), Vec::<&str>::new(), "处置轮不给界面看");
+                    }
                 }
             }
             Box::pin(async move { Ok(SendResult { session_key: key }) })

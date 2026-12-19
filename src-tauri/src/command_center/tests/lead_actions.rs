@@ -379,6 +379,13 @@ async fn a_step_the_user_stopped_can_be_continued_by_the_lead_in_the_talk_round(
         .await
         .expect("用户在会话里让它继续：做成了");
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Running);
+    // 执行者收到的第一行写明是主会话补的话（B2-R3），不是用户。
+    assert!(
+        h.executor_sends()
+            .iter()
+            .any(|r| r.message.contains("主会话对「干活」这一步补充了下面的话")),
+        "第一行照实写是主会话补的话"
+    );
 }
 
 #[tokio::test]
@@ -658,6 +665,158 @@ async fn look_shows_the_executors_recent_words_tool_calls_and_hanging_requests()
     assert!(one.contains("npm test"), "{one}");
     assert!(one.contains("【挂着的提问或审批】"), "{one}");
     assert!(one.contains("用哪个数据库？"), "{one}");
+}
+
+/// 看一步按轮次分开（B2-R1 / B2-R2）：「执行者最近说的」只留这一轮（最近一次开跑 / 被推进
+/// 之后）的话，每句带时刻；昨天收尾的报告只作「上一轮的结果」一行（带日期和时刻），不和这一
+/// 轮混在一起；开始时间、被重派次数都从这一轮算；旧事件文字里重排前的编号不再冒出来。
+#[tokio::test]
+async fn look_separates_the_current_round_from_the_previous_day() {
+    let h = Harness::new();
+    let (task, _second) = task_with_two_steps(&h, Tier::FullAuto).await;
+    let first = h.step(&task.id, "干活");
+    let key = h.step_key(&first).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "sess-rounds".into(),
+        }],
+    );
+    h.tick_now().await;
+    let first = h.step(&task.id, "干活");
+    // 昨天的收尾报告（会话里最后一句助理话）。
+    let closing_at = BASE_MS + 12 * 3600 * 1000;
+    let closing = "第 40 步收尾完成\nSTEP_RESULT: done";
+    h.push(&key, vec![text_event(closing), complete_event()]);
+    h.tick_now().await;
+    h.await_dispatcher(2).await;
+    h.dispatcher_reply(2, r#"{"verdict": "done", "note": "做完了"}"#)
+        .await;
+    until(|| h.step(&task.id, "干活").status == StepStatus::Completed).await;
+    h.settle().await;
+    // 昨天的时间线里还带着重排前的编号（当时排在第 40 位，重排后是第 1 步）。
+    h.store
+        .add_event(&NewEvent::new(
+            &task.id,
+            Some(&first.id),
+            "step_completed",
+            "步骤 40「干活」已完成：第 40 步收尾完成".into(),
+            None,
+            closing_at,
+        ))
+        .expect("补一条旧编号的时间线");
+    // 今天：接着做收尾核查（人推进 → 新一轮）。
+    let day2 = BASE_MS + 24 * 3600 * 1000;
+    h.clock.advance_secs(24 * 3600);
+    h.svc
+        .advance_step(
+            &first.id,
+            "补一遍收尾核查",
+            crate::command_center::prompts::FollowUpSource::User,
+        )
+        .await
+        .expect("推进");
+    until(|| h.step(&task.id, "干活").status == StepStatus::Running).await;
+    // 执行者的会话：昨天一句收尾报告，今天两句。
+    let today_words = vec![
+        crate::session::Message {
+            role: "assistant".into(),
+            content: vec![crate::session::ContentBlock::Text {
+                text: "先看一遍日志".into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: Some(day2 + 5 * 60 * 1000),
+            unsent: None,
+            provider: None,
+            model: None,
+        },
+        crate::session::Message {
+            role: "assistant".into(),
+            content: vec![crate::session::ContentBlock::Text {
+                text: "按分派者的话补了一遍核查".into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: Some(day2 + 14 * 60 * 1000),
+            unsent: None,
+            provider: None,
+            model: None,
+        },
+    ];
+    let yesterday = vec![crate::session::Message {
+        role: "assistant".into(),
+        content: vec![crate::session::ContentBlock::Text {
+            text: closing.into(),
+            tool_ids: Vec::new(),
+        }],
+        timestamp: Some(closing_at),
+        unsent: None,
+        provider: None,
+        model: None,
+    }];
+    let mut messages = yesterday.clone();
+    messages.extend(today_words.iter().cloned());
+    h.svc
+        .set_session_reader(Arc::new(move |_agent, _encoded, _session| {
+            Ok(messages.clone())
+        }));
+    // 时刻和日期按本机时区写（和引擎同一副表盘）。
+    let hm = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis(ms)
+            .expect("时刻")
+            .with_timezone(&chrono::Local)
+            .format("%H:%M")
+            .to_string()
+    };
+    let day_hm = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis(ms)
+            .expect("时刻")
+            .with_timezone(&chrono::Local)
+            .format("%m-%d %H:%M")
+            .to_string()
+    };
+    open_lead_turn(&h).await;
+    let one = hand(&h, serde_json::json!({"type": "look", "step": 1}))
+        .await
+        .expect("看一步");
+    // 昨天的收尾只在「上一轮的结果」一行里，带日期和时刻。
+    assert!(
+        one.contains(&format!("【上一轮的结果】（{}）", day_hm(closing_at))),
+        "{one}"
+    );
+    assert!(one.contains("STEP_RESULT: done"), "{one}");
+    // 这一轮的话每句带时刻，昨天的收尾不混在里面。
+    assert!(
+        one.contains(&format!("- {} 先看一遍日志", hm(day2 + 5 * 60 * 1000))),
+        "{one}"
+    );
+    assert!(
+        one.contains(&format!(
+            "- {} 按分派者的话补了一遍核查",
+            hm(day2 + 14 * 60 * 1000)
+        )),
+        "{one}"
+    );
+    assert!(
+        !one.contains(&format!("- {} 第 40 步收尾完成", hm(closing_at))),
+        "{one}"
+    );
+    // 开始时间、被重派次数从这一轮算。
+    assert!(one.contains("这一轮开始于"), "{one}");
+    assert!(!one.contains("开始于24 小时 前"), "{one}");
+    assert!(one.contains("这一轮被重派过 0 次"), "{one}");
+    // 旧事件文字里的旧编号不再冒出来。
+    assert!(!one.contains("步骤 40"), "{one}");
+    // 这一轮还没说过话就照实说（同一个主会话轮里 look 只做一次，第二次直调）。
+    h.svc
+        .set_session_reader(Arc::new(move |_agent, _encoded, _session| {
+            Ok(yesterday.clone())
+        }));
+    let two = h
+        .svc
+        .look_step(&task.id, Some("1"))
+        .await
+        .expect("再看一步");
+    assert!(two.contains("（这一轮还没说过话）"), "{two}");
 }
 
 #[tokio::test]
