@@ -83,7 +83,9 @@ fn save_record(record: &IntegrityRecord) {
     }
 }
 
-/// 待修清单（pi_health 记入；测试与排障读出）。
+/// 待修清单（pi_health 的用例读出来核「停用的同时记了待修」）。正式代码只往里记、
+/// 启动核对时整份取走，不从外面读。
+#[cfg(test)]
 pub(crate) fn pending_repair_dirs() -> Vec<String> {
     load_record().pending_repair
 }

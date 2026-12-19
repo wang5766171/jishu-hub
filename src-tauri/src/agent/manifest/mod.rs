@@ -128,7 +128,9 @@ pub fn default_hub_home() -> Option<PathBuf> {
 /// 缺省数据目录按构建类型取（需求17 D9 甲，2026-12-18 上午）：开发构建
 /// `~/.jishu-hub-dev`、正式构建照旧 `~/.jishu-hub`。只看主目录，不看
 /// `JISHU_HUB_HOME`（显式设了环境变量的在 [`hub_home`] 的判定里，不到这里）。
-pub fn default_hub_home_for(dev_build: bool) -> Option<PathBuf> {
+/// 只有用例在用：正式代码各走下面两个公开取值。
+#[cfg(test)]
+fn default_hub_home_for(dev_build: bool) -> Option<PathBuf> {
     default_hub_home_in(dirs::home_dir().as_deref(), dev_build)
 }
 
