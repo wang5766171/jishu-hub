@@ -447,6 +447,7 @@ export const commandCenterPolishCases = [
           await expect(card.locator("[data-plan-card-executor-picker]")).toHaveCount(0);
           await expect(card.locator('[data-picker="plan-card-agent"]')).toHaveCount(0);
           notes.方案卡片 = "没有两栏、没有下拉";
+          await closeLeadPlan(ctx);
         } else notes.方案卡片 = "这条会话里没有方案胶囊，没测到";
         if (!(await ctx.page.locator('[data-panel-id="session.command-center-step"]').count())) {
           await openFromSessionHub(ctx, "session.command-center-step");
@@ -774,7 +775,8 @@ export const commandCenterPolishModelCases = [
       if ((switched.steps.find((s) => s.id === last.id)?.agent_id ?? "") !== other.id) problems.push("在方案卡片上换了最后一步，档案里没变");
       if (!switched.events.some((e) => e.kind === "step_agent_changed" && e.step_id === last.id)) problems.push("在方案卡片上换了执行者，时间线里没有这一笔");
 
-      // 看板的方案确认面板：和卡片是同一份数据。
+      // 看板的方案确认面板：和卡片是同一份数据（先收起方案面板，它开着时接住整页的点击）。
+      await closeLeadPlan(ctx);
       await selectTask(ctx, task.id);
       await expandAttention(ctx);
       const panel = planPanel(ctx, task.id);
@@ -952,6 +954,7 @@ export const commandCenterPolishModelCases = [
         if (!sawDecision) ctx.warn("主智能体在回复里写了动作块，会话里却没有「主智能体的决定」小条");
       }
       await ctx.shot(`CQ6-方案落地-${nonce()}`);
+      await closeLeadPlan(ctx);
       await showBoard(ctx);
       await cancelTaskGui(ctx, task.id);
       return {
@@ -1210,6 +1213,7 @@ export const commandCenterPolishModelCases = [
       if (thirdFresh) await expect(card.locator(`[data-plan-card-step="${thirdFresh.id}"] [data-picker="plan-card-agent"]`)).toHaveAttribute("data-value", other.id);
       if (/；执行者：|【执行者方式】|你是任务分派者/.test(await convText(ctx))) problems.push("会话里露出了话术里的字样");
       await ctx.shot(`CQ11-新方案-${nonce()}`);
+      await closeLeadPlan(ctx);
       await showBoard(ctx);
       await cancelTaskGui(ctx, task.id);
       if (problems.length) throw new Error(problems.join("；"));
