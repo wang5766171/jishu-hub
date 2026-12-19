@@ -64,9 +64,11 @@ function readStepLib(root, rel) {
   return { version, steps: stepsDeclared, stepVersions };
 }
 
-/** 读推荐库：SCHEMA_VERSION 常量 + 建表语句（SCHEMA_SQL）的 sha256 签名。 */
+/** 读推荐库：SCHEMA_VERSION 常量 + 建表语句（SCHEMA_SQL）的 sha256 签名。
+ *  签名按换行归一（CRLF → LF）以后算：检出时 git 会按 autocrlf 改写换行，按原始字节算的话，
+ *  同一份建表语句在新检出里会报「建表语句变了」（2026-12-19 在新工作树里误报过一次）。 */
 function readEquipmentLib(root, rel) {
-  const text = readFileSync(path.join(root, rel), "utf8");
+  const text = readFileSync(path.join(root, rel), "utf8").replace(/\r\n/g, "\n");
   const version = Number(/SCHEMA_VERSION:\s*i64\s*=\s*(\d+)/.exec(text)?.[1]);
   const schema = /SCHEMA_SQL:\s*&str\s*=\s*r#"([\s\S]*?)"#/.exec(text)?.[1];
   return { version, sig: schema === undefined ? undefined : createHash("sha256").update(schema).digest("hex") };
