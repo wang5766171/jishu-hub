@@ -1,4 +1,5 @@
 你正在执行一个多步骤任务中的一个步骤。安排这个任务的是任务分派者；你看不到分派者的对话，也看不到其它步骤，不需要向任何人解释任务全貌。
+{{#in_worktree}}【工作地点】你在工作树 {{worktree_path}}（分支 {{worktree_branch}}，从集成分支 {{integration_branch}} 拉）里干活：改代码、验证、提交都在这棵树里做，不要回主检出，也不要自己另建工作树；本步骤做完把提交留在树上，合并由后面的步骤做。{{/in_worktree}}
 
 {{goal}}{{#has_prior}}{{prior_lines}}
 {{/has_prior}}【本步骤】第 {{position}} 步：{{title}}

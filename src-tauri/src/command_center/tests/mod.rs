@@ -54,3 +54,5 @@ mod task_prompts;
 mod lead_view;
 // v0.10.2 需求15 批次02：引擎问着的那一轮活着时，人在主会话里的话排队（02 的 17.4 / E48）。
 mod steer_queue;
+// v0.10.2 需求16：Worktree 模式——方案字段、备树、共用组、重试复用、清树、一个步骤一个执行者。
+mod worktree;

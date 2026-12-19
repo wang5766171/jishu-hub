@@ -277,29 +277,39 @@ pub const PROMPT_TASK_TALK_EXECUTORS: VersionedPrompt = VersionedPrompt {
 // `VersionedPrompt::body_raw`（不裁尾随空白，见 `prompt_render` 模块说明）。
 
 /// 分派者·首次出方案考卷。占位符 `{{json_only}}`、`{{goal}}`、`{{projects}}`、
-/// `{{agents}}`、`{{split_rules}}`、`{{plan_format}}`（公共段子模板的渲染结果）；
+/// `{{agents}}`、`{{worktree}}`（开了 Worktree 模式的任务带，v0.10.2 需求16；没开填空）、
+/// `{{split_rules}}`、`{{plan_format}}`（公共段子模板的渲染结果）；
 /// 裁剪片段 `{{#corrective}}`（上一次输出被退回时的纠正说明，内含 `{{reason}}`）。
 pub const PROMPT_TASK_DISPATCH: VersionedPrompt = VersionedPrompt {
     id: "task-dispatch",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-dispatch.md"),
+};
+
+/// 公共段：【Worktree 模式】那一段（v0.10.2 需求16，02 第 2.4 节，E30）——任务开了 Worktree 模式时
+/// 给主智能体的每一份话术（三种考卷、人在主会话里说话的说明块）都带。占位符 `{{integration_branch}}`。
+pub const PROMPT_TASK_WORKTREE: VersionedPrompt = VersionedPrompt {
+    id: "task-worktree",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-worktree.md"),
 };
 
 /// 分派者·调整方案考卷。占位符同上（`{{split_rules}}` 换成 `{{instruction}}` 与
 /// `{{current_plan}}`，输出格式样例含 redo 字段、内联在正文里）；裁剪片段
-/// `{{#corrective}}`、`{{#no_steps}}`（还没有任何步骤）。
+/// `{{#corrective}}`、`{{#no_steps}}`（还没有任何步骤）、`{{#worktree_format}}` /
+/// `{{#plain_format}}`（输出格式样例二选一：开了 Worktree 模式的任务带 `worktree` 字段）。
 pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     id: "task-replan",
-    version: 3,
+    version: 4,
     body: include_str!("../../resources/prompts/task-replan.md"),
 };
 
 /// 分派者·安排下一批考卷。占位符 `{{json_only}}`、`{{goal}}`、`{{instruction}}`、
-/// `{{history}}`（前面的批次，抬头句在正文里）、`{{projects}}`、`{{agents}}`；
-/// 裁剪片段 `{{#corrective}}`。
+/// `{{history}}`（前面的批次，抬头句在正文里）、`{{projects}}`、`{{agents}}`、`{{worktree}}`；
+/// 裁剪片段 `{{#corrective}}`、`{{#worktree_format}}` / `{{#plain_format}}`（同上）。
 pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
     id: "task-batch",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-batch.md"),
 };
 
@@ -368,12 +378,13 @@ pub const PROMPT_TASK_RELAY: VersionedPrompt = VersionedPrompt {
 };
 
 /// 执行者·步骤指令（第 1 批与后续批同一个模板）。占位符 `{{goal}}`、`{{prior_lines}}`、
-/// `{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{completion}}`；裁剪片段
-/// `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}` / `{{#tier_smart}}` / `{{#tier_manual}}`
-/// （审核档三选一）。
+/// `{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{completion}}`、
+/// `{{worktree_path}}` / `{{worktree_branch}}` / `{{integration_branch}}`（v0.10.2 需求16 的工作地点
+/// 前缀）；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}` / `{{#tier_smart}}` /
+/// `{{#tier_manual}}`（审核档三选一）、`{{#in_worktree}}`（这一步在自己的树里执行时的工作地点段）。
 pub const PROMPT_TASK_EXECUTOR: VersionedPrompt = VersionedPrompt {
     id: "task-executor",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-executor.md"),
 };
 
@@ -430,17 +441,20 @@ pub const PROMPT_TASK_AGENTS: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-agents.md"),
 };
 
-/// 公共段：【拆分要求】五条（考卷与对话里出方案的材料共用）。无占位符。
+/// 公共段：【拆分要求】（考卷与对话里出方案的材料共用）。裁剪片段 `{{#worktree}}`
+/// （v0.10.2 需求16：开了 Worktree 模式的任务多一条「划树」的规则；没开的一字不减）。
 pub const PROMPT_TASK_SPLIT_RULES: VersionedPrompt = VersionedPrompt {
     id: "task-split-rules",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-split-rules.md"),
 };
 
-/// 公共段：方案 JSON 样例那一行（考卷【输出格式】与材料【每一步怎么写】共用）。无占位符。
+/// 公共段：方案 JSON 样例那一行（考卷【输出格式】与材料【每一步怎么写】共用）。裁剪片段
+/// `{{#worktree}}` / `{{#plain}}`（v0.10.2 需求16：开了 Worktree 模式的任务，样例里多一个
+/// `worktree` 字段；没开的和从前逐字相同）。
 pub const PROMPT_TASK_PLAN_FORMAT: VersionedPrompt = VersionedPrompt {
     id: "task-plan-format",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-plan-format.md"),
 };
 
@@ -480,10 +494,11 @@ pub const PROMPT_TASK_PLAN_BRIEF: VersionedPrompt = VersionedPrompt {
 /// 执行者步骤指令的附注，六种情形住同一份、按情形留一个裁剪片段：`{{#retry}}`（发送失败自动重试）、
 /// `{{#restart_session}}` / `{{#restart_fresh}}`（应用重启后自动重试，接回原会话 / 从头做）、
 /// `{{#resume}}`（重新执行）、`{{#redo}}` / `{{#redo_no_reason}}`（换执行者重做，用户说了 / 没说不满意哪里）。
-/// 占位符 `{{reason}}`（只有 redo 用）。
+/// 另有 `{{#dirty_tree}}`（v0.10.2 需求16：工作树里有上一次留下的没提交的改动）——它和六种情形
+/// **叠着用**（重派 / 恢复 / 重试的附注后面单独再接这一句）。占位符 `{{reason}}`（只有 redo 用）。
 pub const PROMPT_TASK_NOTES: VersionedPrompt = VersionedPrompt {
     id: "task-notes",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-notes.md"),
 };
 
@@ -602,6 +617,7 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_TALK_EXECUTORS,
         // 引擎请模型做事的轮次话术（D54 第一步「原样搬」：12 整卷 + 公共段 + 附注）。
         &PROMPT_TASK_DISPATCH,
+        &PROMPT_TASK_WORKTREE,
         &PROMPT_TASK_REPLAN,
         &PROMPT_TASK_BATCH,
         &PROMPT_TASK_REVIEW,
@@ -1178,6 +1194,7 @@ mod tests {
                     "{{#resume}}",
                     "{{#redo}}",
                     "{{#redo_no_reason}}",
+                    "{{#dirty_tree}}",
                     "{{reason}}",
                 ],
             ),

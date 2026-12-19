@@ -28,6 +28,8 @@ fn open_creates_schema_and_stamps_version() {
         // v0.10.2 需求15：方案修订记录、停下的说明。
         "plan_revisions",
         "step_stops",
+        // v0.10.2 需求16：活实例（一个步骤一个执行者）。
+        "live_instances",
     ] {
         let n: i64 = conn
             .query_row(
@@ -137,6 +139,14 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 2;",
         )
         .unwrap();
@@ -799,6 +809,14 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -953,6 +971,14 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 7;",
         )
         .unwrap();
@@ -1061,6 +1087,14 @@ fn upgrading_the_archive_from_v9_backfills_plan_revisions_and_renumbers_steps() 
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 9;",
         )
         .unwrap();
@@ -1184,6 +1218,117 @@ fn upgrading_the_archive_from_v9_backfills_plan_revisions_and_renumbers_steps() 
         .unwrap();
     assert_eq!(n, 3);
     assert_eq!(again.get_step("t1-b2-s1").unwrap().position, 3);
+}
+
+/// 档案库 v10 → v11（v0.10.2 需求16 Worktree 模式，02 第 5 节）：任务表原地加「Worktree 模式」
+/// 「集成分支」两列，步骤表原地加工作树五列（路径、分支、基点、组、租约归属的实例），加「活实例」表
+/// （`live_instances`：实例号、启动时间、最后一次心跳）。纯加列加表，不动任何一行存量数据。
+#[test]
+fn upgrading_the_archive_from_v10_adds_worktree_columns_and_live_instances() {
+    let (store, path, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t1", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    store
+        .insert_step(&sample_step("t1-s1", "t1", StepStatus::Running))
+        .unwrap();
+
+    // 退回 v10 的样子：v11 加的列和表去掉，版本号改回 10。
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
+             PRAGMA user_version = 10;",
+        )
+        .unwrap();
+
+    let upgraded = Store::open(&path).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+    let columns_of = |table: &str| -> Vec<String> {
+        let mut names: Vec<String> = conn
+            .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        names.sort();
+        names
+    };
+    for column in ["worktree_mode", "integration_branch"] {
+        assert!(
+            columns_of("tasks").iter().any(|c| c == column),
+            "tasks 缺列 {column}"
+        );
+    }
+    for column in [
+        "worktree_path",
+        "worktree_branch",
+        "base_commit",
+        "worktree_group",
+        "lease_owner",
+    ] {
+        assert!(
+            columns_of("steps").iter().any(|c| c == column),
+            "steps 缺列 {column}"
+        );
+    }
+    // 存量行取默认值：Worktree 模式关、没有树、没有归属的实例，升级前后行为不变。
+    let (mode, branch): (i64, Option<String>) = conn
+        .query_row(
+            "SELECT worktree_mode, integration_branch FROM tasks WHERE id = 't1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(mode, 0);
+    assert_eq!(branch, None);
+    let (path_col, owner): (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT worktree_path, lease_owner FROM steps WHERE id = 't1-s1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(path_col, None);
+    assert_eq!(owner, None);
+    assert_eq!(
+        upgraded.get_step("t1-s1").unwrap().status,
+        StepStatus::Running,
+        "存量的步骤行原样保留"
+    );
+    // 活实例表能写能读（启动登记、心跳、退出删除）。
+    conn.execute(
+        "INSERT INTO live_instances (instance_id, started_at, heartbeat_at) VALUES ('inst-a', 100, 100)",
+        [],
+    )
+    .unwrap();
+    let beat: i64 = conn
+        .query_row(
+            "SELECT heartbeat_at FROM live_instances WHERE instance_id = 'inst-a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(beat, 100);
+    // 再开一次无事发生。
+    drop(conn);
+    drop(upgraded);
+    Store::open(&path).unwrap();
 }
 
 /// 高一级的库被旧程序拒绝打开（迁移保护，照 `newer_schema_is_rejected_without_touching_data` 的写法）。
@@ -1359,6 +1504,14 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
                  ALTER TABLE tasks DROP COLUMN lead_seen_at;
                  ALTER TABLE steps DROP COLUMN provider;
                  ALTER TABLE steps DROP COLUMN model;
+                 ALTER TABLE tasks DROP COLUMN worktree_mode;
+                 ALTER TABLE tasks DROP COLUMN integration_branch;
+                 ALTER TABLE steps DROP COLUMN worktree_path;
+                 ALTER TABLE steps DROP COLUMN worktree_branch;
+                 ALTER TABLE steps DROP COLUMN base_commit;
+                 ALTER TABLE steps DROP COLUMN worktree_group;
+                 ALTER TABLE steps DROP COLUMN lease_owner;
+                 DROP TABLE live_instances;
                  PRAGMA user_version = 5;",
             )
             .unwrap();

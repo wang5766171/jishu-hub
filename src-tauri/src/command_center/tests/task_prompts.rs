@@ -121,6 +121,8 @@ fn cases() -> Vec<(&'static str, String)> {
                 known_agents: &agents_two,
                 corrective: None,
                 since_seen: "",
+                worktree: false,
+                integration_branch: "",
             },
         ),
     ));
@@ -293,6 +295,50 @@ fn cases() -> Vec<(&'static str, String)> {
             Some("depends_on 里引用了不存在的 s9"),
         ),
     ));
+
+    // ── 分派者·Worktree 模式开着（v0.10.2 需求16）：【Worktree 模式】段 + 划树的规则 +
+    //    输出格式样例带 worktree 字段。三种考卷各一份（调整方案那份带纠正，钉住裁剪次序）。 ──
+    let exam_worktree = |kind, corrective| {
+        prompts::dispatcher_exam(
+            kind,
+            &ExamArgs {
+                goal: GOAL,
+                acceptance: Some(ACCEPTANCE),
+                instruction: if kind == ExamKind::Replan {
+                    "整个方案重来"
+                } else if kind == ExamKind::Batch {
+                    "补上收尾的文档"
+                } else {
+                    ""
+                },
+                current: &[],
+                history: if kind == ExamKind::Batch {
+                    &history
+                } else {
+                    &[]
+                },
+                projects: &projects_all,
+                projects_locked: false,
+                projects_omitted: 0,
+                default_executor: EXECUTOR,
+                mode: ExecutorMode::Unified,
+                known_agents: &agents_two,
+                corrective,
+                since_seen: "",
+                worktree: true,
+                integration_branch: "main",
+            },
+        )
+    };
+    out.push((
+        "dispatch-unified-worktree",
+        exam_worktree(ExamKind::Initial, None),
+    ));
+    out.push((
+        "replan-unified-worktree-corrective",
+        exam_worktree(ExamKind::Replan, Some("步骤 id「s1」重复")),
+    ));
+    out.push(("batch-worktree", exam_worktree(ExamKind::Batch, None)));
 
     // ── 分派者·复核：有回复 / 空回复 / 超长回复（截断） ──
     out.push((
@@ -508,6 +554,29 @@ fn cases() -> Vec<(&'static str, String)> {
     out.push((
         "executor-tool-note",
         prompts::executor_step_prompt(&step, &task, retry_note, &[], prompts::StepReport::Tool),
+    ));
+    // ── 执行者·Worktree 模式（v0.10.2 需求16）：【工作地点】段；脏树的附注叠在重试附注后面。 ──
+    let mut wt_task = sample_task(Tier::FullAuto);
+    wt_task.worktree_mode = true;
+    wt_task.integration_branch = Some("main".into());
+    let mut wt_step = sample_step();
+    wt_step.worktree_path = Some("D:/work/app/.jishu-hub/worktrees/1a2b3c4d-s1".into());
+    wt_step.worktree_branch = Some("1a2b3c4d-s1".into());
+    wt_step.base_commit = Some("0123456789abcdef0123456789abcdef01234567".into());
+    out.push((
+        "executor-text-worktree",
+        prompts::executor_step_prompt(&wt_step, &wt_task, "", &[], prompts::StepReport::Text),
+    ));
+    let dirty_note = prompts::append_dirty_tree(retry_note);
+    out.push((
+        "executor-text-worktree-dirty",
+        prompts::executor_step_prompt(
+            &wt_step,
+            &wt_task,
+            &dirty_note,
+            &[],
+            prompts::StepReport::Text,
+        ),
     ));
     let mut s3 = sample_step();
     s3.id = "t-s3".into();
@@ -725,6 +794,8 @@ fn dispatcher_exam(
             known_agents,
             corrective,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     )
 }
@@ -765,6 +836,8 @@ fn sample_task(tier: Tier) -> Task {
         plan_confirmed: true,
         plan_revision: 0,
         last_plan_issue: None,
+        worktree_mode: false,
+        integration_branch: None,
         created_at: 1,
         updated_at: 1,
         finished_at: None,

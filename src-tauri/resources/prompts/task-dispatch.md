@@ -2,7 +2,7 @@
 
 {{json_only}}
 {{goal}}{{projects}}【执行智能体】
-{{agents}}{{split_rules}}【输出格式】
+{{agents}}{{worktree}}{{split_rules}}【输出格式】
 {{plan_format}}{{#corrective}}
 
 【注意】上一次的输出有问题：{{reason}}。请重新只输出一个符合上述格式的 JSON 对象。

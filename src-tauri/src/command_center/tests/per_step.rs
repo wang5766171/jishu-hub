@@ -699,6 +699,8 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             known_agents: &agents,
             corrective: None,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     assert!(per_step.contains("这个任务按步骤指定执行者"));
@@ -725,6 +727,8 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             known_agents: &alone_agents,
             corrective: None,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     assert!(alone.contains("除默认的之外，目前没有别的可用执行智能体"));
@@ -746,6 +750,8 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             known_agents: &agents,
             corrective: None,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     assert!(unified.contains("这个任务是统一执行者"));
@@ -769,6 +775,8 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             known_agents: &agents,
             corrective: None,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     assert!(batch.contains("这个任务按步骤指定执行者"));
@@ -796,6 +804,8 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             known_agents: &agents,
             corrective: None,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     assert!(
@@ -825,6 +835,8 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             known_agents: &agents,
             corrective: None,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     // 统一执行者的「当前方案」不写每一步的执行者（只有【执行智能体】那一节说它是统一执行者）。
@@ -2238,6 +2250,14 @@ DROP TABLE plan_revisions;
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 6;",
         )
         .unwrap();

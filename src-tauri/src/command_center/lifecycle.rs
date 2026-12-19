@@ -100,6 +100,36 @@ impl CommandCenterService {
         // 执行模型要「服务商 + 模型名」成对才作数（v0.10.0 公司实测反馈轮第 3 / 4 条）：只给一半
         // 按没给处理，这个任务照旧跟随全局激活模型。
         let executor_model = clean(&req.executor_provider).zip(clean(&req.executor_model));
+        // 集成分支（v0.10.2 需求16，E19）：开了 Worktree 模式的任务记一条——建任务时主检出所在的分支，
+        // 步骤的树从它拉、做完合回它。「主检出」取项目范围里的第一个；没限定范围取清单里排最前的
+        // （建任务那一刻清单就按最近活跃排）。读不到（不是 git 项目之类）留空，第一次备树时按项目
+        // 当时的分支兜底写上。
+        let integration_branch = if req.worktree_mode {
+            let primary = req
+                .project_scope
+                .iter()
+                .map(|p| p.trim().to_string())
+                .find(|p| !p.is_empty())
+                .or_else(|| req.known_projects.first().map(|p| p.path.clone()));
+            match primary {
+                Some(path) => {
+                    let branch = crate::git_worktree::current_branch(std::path::Path::new(&path))
+                        .await
+                        .ok()
+                        .flatten()
+                        .filter(|b| !b.trim().is_empty());
+                    if branch.is_none() {
+                        log::info!(
+                            "[command-center] 建任务时没能在 {path} 读到分支，集成分支等第一次备树时再记"
+                        );
+                    }
+                    branch
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
         let task = Task {
             id: uuid::Uuid::new_v4().simple().to_string(),
             title,
@@ -130,6 +160,9 @@ impl CommandCenterService {
             // 还没有方案，谈不上第几版。
             plan_revision: 0,
             last_plan_issue: None,
+            // Worktree 模式与集成分支（v0.10.2 需求16）：任务级，建任务时定，之后不改。
+            worktree_mode: req.worktree_mode,
+            integration_branch,
             created_at: now,
             updated_at: now,
             finished_at: None,
@@ -213,6 +246,7 @@ impl CommandCenterService {
                 provider: task.dispatcher_provider.clone(),
                 model: task.dispatcher_model.clone(),
                 keep_session_model: false,
+                worktree_path: None,
             })
             .await;
         match sent {

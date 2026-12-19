@@ -655,6 +655,7 @@ fn planned(id: &str, agent: Option<&str>, redo: bool) -> PlannedStep {
         depends_on: Vec::new(),
         agent_id: agent.map(str::to_string),
         redo,
+        worktree: WorktreeUse::None,
     }
 }
 

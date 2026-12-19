@@ -382,6 +382,19 @@ pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String
         materials.projects_omitted,
         materials.projects_locked,
     );
+    // Worktree 模式（v0.10.2 需求16）：说明块和考卷带同一份【Worktree 模式】段与划树的规则、
+    // 带 worktree 字段的样例；没开的任务一处都不带（与从前逐字相同）。
+    let worktree = if task.worktree_mode {
+        super::prompts::worktree_mode_seg(
+            task.integration_branch
+                .as_deref()
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+                .unwrap_or("（还没记下，按主检出当前的分支）"),
+        )
+    } else {
+        String::new()
+    };
     super::prompt_render::render(
         &internal_prompts::PROMPT_TASK_PLAN_BRIEF,
         &[
@@ -397,13 +410,14 @@ pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String
         ],
         &[
             ("projects", projects.as_str()),
+            ("worktree", worktree.as_str()),
             (
                 "split_rules",
-                super::prompts::plain_seg(&internal_prompts::PROMPT_TASK_SPLIT_RULES).as_str(),
+                super::prompts::split_rules_seg(task.worktree_mode).as_str(),
             ),
             (
                 "plan_format",
-                super::prompts::plain_seg(&internal_prompts::PROMPT_TASK_PLAN_FORMAT).as_str(),
+                super::prompts::plan_format_seg(task.worktree_mode).as_str(),
             ),
             ("others", others.as_str()),
         ],

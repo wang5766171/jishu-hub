@@ -78,7 +78,16 @@ fn run_plan(
     open: &[&str],
 ) -> TickPlan {
     let open: HashSet<String> = open.iter().map(|s| s.to_string()).collect();
-    plan_tick(all, settings, &infos, &open, &HashSet::new(), NOW)
+    plan_tick(
+        all,
+        settings,
+        &infos,
+        &open,
+        &HashSet::new(),
+        "inst",
+        &HashSet::new(),
+        NOW,
+    )
 }
 
 /// 方案还没被人确认的任务（R1）：巡检不推进它的任何步骤。
@@ -92,6 +101,8 @@ fn a_task_awaiting_plan_confirmation_is_never_advanced() {
         &HashMap::new(),
         &HashSet::new(),
         &HashSet::from(["t".to_string()]),
+        "inst",
+        &HashSet::new(),
         NOW,
     );
     assert!(plan.leases.is_empty(), "就绪的步骤不领租约");

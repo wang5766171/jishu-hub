@@ -114,7 +114,7 @@ fn validate_plan_accepts_a_sound_plan_and_normalizes() {
     );
     let mut parsed = prompts::parse_plan(&text).unwrap();
     parsed.steps[1].agent = Some("ghost-agent".into());
-    let plan = prompts::validate_plan(&parsed, &ctx()).unwrap();
+    let plan = prompts::validate_plan(&parsed, &ctx(), false).unwrap();
     assert_eq!(plan.len(), 2);
     assert_eq!(plan[0].project_path, PROJECT_A, "用清单里的规范路径");
     assert_eq!(plan[1].depends_on, vec!["s1".to_string()], "重复依赖去重");
@@ -122,7 +122,7 @@ fn validate_plan_accepts_a_sound_plan_and_normalizes() {
     assert_eq!(plan[1].agent_id, None);
 
     parsed.steps[1].agent = Some(" other-agent ".into());
-    let plan = prompts::validate_plan(&parsed, &ctx()).unwrap();
+    let plan = prompts::validate_plan(&parsed, &ctx(), false).unwrap();
     assert_eq!(plan[1].agent_id.as_deref(), Some("other-agent"));
 }
 
@@ -131,7 +131,7 @@ fn validate_plan_rejects_bad_plans() {
     let good = plan_text(&[("s1", PROJECT_A, &[])]);
     let check = |text: &str| {
         let parsed = prompts::parse_plan(text).unwrap_or_default();
-        prompts::validate_plan(&parsed, &ctx()).unwrap_err()
+        prompts::validate_plan(&parsed, &ctx(), false).unwrap_err()
     };
     assert!(check("{}").contains("没有任何步骤"));
     assert!(check(&plan_text(&[("s1", "D:/elsewhere", &[])])).contains("不在可用项目清单里"));
@@ -145,10 +145,10 @@ fn validate_plan_rejects_bad_plans() {
         projects_locked: true,
     };
     let parsed = prompts::parse_plan(&plan_text(&[("s1", "D:/elsewhere", &[])])).unwrap();
-    let reason = prompts::validate_plan(&parsed, &locked).unwrap_err();
+    let reason = prompts::validate_plan(&parsed, &locked, false).unwrap_err();
     assert!(reason.contains("限定了项目范围"), "{reason}");
     assert!(!reason.contains("填一个真实存在的目录"), "{reason}");
-    let reason = prompts::validate_plan(&parsed, &ctx()).unwrap_err();
+    let reason = prompts::validate_plan(&parsed, &ctx(), false).unwrap_err();
     assert!(
         reason.contains("填一个真实存在的目录"),
         "没限定范围的任务照旧提示可以填目录：{reason}"
@@ -179,7 +179,7 @@ fn validate_plan_rejects_bad_plans() {
 fn validate_plan_assigns_ids_when_missing() {
     let text = r#"{"steps": [{"title": "a", "instruction": "x", "project": "D:/work/alpha"}, {"title": "b", "instruction": "y", "project": "D:/work/alpha", "depends_on": ["s1"]}]}"#;
     let parsed = prompts::parse_plan(text).unwrap();
-    let plan = prompts::validate_plan(&parsed, &ctx()).unwrap();
+    let plan = prompts::validate_plan(&parsed, &ctx(), false).unwrap();
     assert_eq!(plan[0].id, "s1");
     assert_eq!(plan[1].id, "s2");
     assert_eq!(plan[1].depends_on, vec!["s1".to_string()]);
@@ -326,6 +326,8 @@ fn sample_task(tier: Tier) -> Task {
         plan_confirmed: true,
         plan_revision: 0,
         last_plan_issue: None,
+        worktree_mode: false,
+        integration_branch: None,
         created_at: 1,
         updated_at: 1,
         finished_at: None,
@@ -426,6 +428,8 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
             known_agents: &req.known_agents,
             corrective: Some("步骤「s2」的项目不在清单里"),
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     assert!(prompt.contains(&format!("beta — {PROJECT_B}")));
@@ -755,6 +759,8 @@ fn replan_prompt_shows_the_current_plan() {
             known_agents: &agents,
             corrective: None,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     assert!(prompt.contains("测试不用写了"));

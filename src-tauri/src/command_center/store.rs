@@ -45,12 +45,14 @@ pub(super) const TASK_COLS: &str = "id, title, goal, acceptance, project_scope, 
      dispatcher_agent_id, dispatcher_provider, dispatcher_model, dispatcher_session_id, \
      executor_agent_id, plan_summary, created_at, updated_at, finished_at, \
      known_projects, known_agents, auto_run, \
-     executor_provider, executor_model, executor_mode, plan_confirmed, plan_revision";
+     executor_provider, executor_model, executor_mode, plan_confirmed, plan_revision, \
+     worktree_mode, integration_branch";
 pub(super) const STEP_COLS: &str =
     "id, task_id, position, title, instruction, project_path, depends_on, \
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
      suspected_stuck, stuck_since, lease_token, lease_at, last_progress_at, started_at, \
-     finished_at, created_at, updated_at, provider, model, batch_no";
+     finished_at, created_at, updated_at, provider, model, batch_no, \
+     worktree_path, worktree_branch, base_commit, worktree_group, lease_owner";
 pub(super) const REQUEST_COLS: &str =
     "id, task_id, step_id, session_key, kind, request_key, payload, \
      state, tier, dispatcher_summary, dispatcher_suggestion, final_answer, created_at, \
@@ -64,7 +66,9 @@ const UPDATE_STEP_SQL: &str = "UPDATE steps SET task_id = ?2, position = ?3, tit
      attempt = ?10, rework_rounds = ?11, session_id = ?12, result_summary = ?13, \
      error = ?14, attention = ?15, suspected_stuck = ?16, stuck_since = ?17, \
      lease_token = ?18, lease_at = ?19, last_progress_at = ?20, started_at = ?21, \
-     finished_at = ?22, created_at = ?23, updated_at = ?24, provider = ?25, model = ?26 \
+     finished_at = ?22, created_at = ?23, updated_at = ?24, provider = ?25, model = ?26, \
+     worktree_path = ?27, worktree_branch = ?28, base_commit = ?29, worktree_group = ?30, \
+     lease_owner = ?31 \
      WHERE id = ?1";
 
 pub(super) const OPEN_REQUEST_STATES: &str = "('held', 'auto', 'decided', 'escalated', 'answered')";
@@ -669,6 +673,105 @@ impl Store {
         .map(|value| value.flatten())
     }
 
+    // ── 活实例（v0.10.2 需求16 的「一个步骤一个执行者」；表 `live_instances` 档案库 v11 已建） ──
+
+    /// 登记（或心跳）一个活着的机枢实例：启动时写一行，之后每次心跳推时刻；已经在的只推时刻。
+    pub fn touch_instance(&self, instance_id: &str, now: i64) -> Result<(), String> {
+        let conn = self.connect()?;
+        conn.execute(
+            "INSERT INTO live_instances (instance_id, started_at, heartbeat_at) VALUES (?1, ?2, ?2) \
+             ON CONFLICT(instance_id) DO UPDATE SET heartbeat_at = ?2",
+            params![instance_id, now],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 心跳过了 `stale_after_ms` 的实例算死，行删掉（崩溃留下的旧记录靠它收敛）。返回删了几个。
+    pub fn prune_dead_instances(&self, now: i64, stale_after_ms: i64) -> Result<usize, String> {
+        let conn = self.connect()?;
+        let cutoff = now.saturating_sub(stale_after_ms);
+        let gone = conn
+            .execute(
+                "DELETE FROM live_instances WHERE heartbeat_at < ?1",
+                params![cutoff],
+            )
+            .map_err(db_err)?;
+        Ok(gone)
+    }
+
+    /// 退出时删掉自己的那一行（没来得及删也不要紧：心跳过期会被 [`Self::prune_dead_instances`] 清掉）。
+    pub fn remove_instance(&self, instance_id: &str) -> Result<(), String> {
+        let conn = self.connect()?;
+        conn.execute(
+            "DELETE FROM live_instances WHERE instance_id = ?1",
+            params![instance_id],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 此刻登记在册的实例（含自己；过期的先由调用方 prune）。
+    pub fn list_instances(&self) -> Result<Vec<String>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT instance_id FROM live_instances",
+            params![],
+            |row| row.get(0),
+        )
+    }
+
+    // ── 工作树（v0.10.2 需求16，任务的 Worktree 模式；列在档案库 v11 已建） ──
+
+    /// 写任务的集成分支：只在还是空的时候写（第一次准备树时兜底用的定向写点，整行覆盖不碰这一列）。
+    pub fn set_task_integration_branch_if_empty(
+        &self,
+        task_id: &str,
+        branch: &str,
+    ) -> Result<(), String> {
+        let conn = self.connect()?;
+        conn.execute(
+            "UPDATE tasks SET integration_branch = ?2 \
+             WHERE id = ?1 AND (integration_branch IS NULL OR integration_branch = '')",
+            params![task_id, branch],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 步骤的工作树准备好了：定向写路径与基点（分支名与组在方案落地时就写下了）。只在还没写过路径时写，
+    /// 免得并发的另一轮把已备好的树换掉。
+    pub fn set_step_worktree(
+        &self,
+        step_id: &str,
+        worktree_path: &str,
+        base_commit: Option<&str>,
+    ) -> Result<bool, String> {
+        let conn = self.connect()?;
+        let written = conn
+            .execute(
+                "UPDATE steps SET worktree_path = ?2, base_commit = ?3 WHERE id = ?1 AND worktree_path IS NULL",
+                params![step_id, worktree_path, base_commit],
+            )
+            .map_err(db_err)?;
+        Ok(written > 0)
+    }
+
+    /// 开了 Worktree 模式、还有步骤挂着工作树、而且已经收场（完成 / 取消）的任务：清理已合并、
+    /// 干净的树时用（v0.10.2 需求16，02 第 2.2 节）。
+    pub fn settled_tasks_with_step_worktrees(&self) -> Result<Vec<String>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT DISTINCT t.id FROM tasks t JOIN steps s ON s.task_id = t.id \
+             WHERE t.worktree_mode = 1 AND s.worktree_path IS NOT NULL \
+               AND t.status IN ('done', 'cancelled')",
+            params![],
+            |row| row.get(0),
+        )
+    }
+
     // ── 停下的说明（v0.10.2 需求15 批次02，02 的 17.1；表 `step_stops` 档案库 v10 已建） ──────
 
     /// 写一行「停下的说明」：这一步停下来等人了，为什么、建议怎么办、是谁停的。同一步骤
@@ -1035,6 +1138,9 @@ pub(super) fn row_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         // 怪值（既不是 0 也不是 1）按「没确认」读：多按住一步最多是等人点一下，放跑一步是没确认就开干。
         plan_confirmed: row.get::<_, i64>(22)? == 1,
         plan_revision: row.get::<_, i64>(23)?.max(0) as u32,
+        // v11 起的两列只在 INSERT 里写（建任务时定），怪值按关 / 没记读。
+        worktree_mode: row.get::<_, i64>(24)? == 1,
+        integration_branch: row.get(25)?,
         // 「上次的调整没有成功」不落库：查询时从时间线算（get_task_detail）。
         last_plan_issue: None,
     })
@@ -1102,13 +1208,16 @@ pub(super) fn write_plan_rows(
 
 pub(super) fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
     // `batch_no` 只在 INSERT 里写（步骤属于哪个批次一经写入不再变），所以 UPDATE 的 SQL
-    // 不含它，绑定值也比 UPDATE 多一个（再加 v10 起的服务商 / 模型两列）。
+    // 不含它，绑定值也比 UPDATE 多一个（再加 v10 起的服务商 / 模型、v11 起的工作树五列）。
     let sql = format!(
         "INSERT INTO steps ({STEP_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
-         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, \
+         ?28, ?29, ?30, ?31, ?32)"
     );
     let mut owned = step_params(step);
-    owned.push(Box::new(i64::from(step.batch_no)));
+    // `batch_no` 在 `STEP_COLS` 里排在 model 之后（第 27 列），INSERT 的绑定值要补在同一个位置，
+    // 不能排在末尾——那样这一列会拿到工作树路径的值（NULL），NOT NULL 约束当场炸。
+    owned.insert(26, Box::new(i64::from(step.batch_no)));
     conn.execute(&sql, rusqlite::params_from_iter(bindings(&owned)))
         .map_err(db_err)?;
     Ok(())
@@ -1132,7 +1241,7 @@ pub(super) fn update_step_row(
             )
             .map_err(db_err)?,
         Some(lease) => {
-            let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?27");
+            let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?32");
             let values: Vec<&dyn rusqlite::ToSql> = bindings(&owned)
                 .chain(std::iter::once(&lease as &dyn rusqlite::ToSql))
                 .collect();
@@ -1188,6 +1297,11 @@ fn step_params(step: &Step) -> Vec<Box<dyn rusqlite::ToSql>> {
         Box::new(step.updated_at),
         Box::new(step.provider.clone()),
         Box::new(step.model.clone()),
+        Box::new(step.worktree_path.clone()),
+        Box::new(step.worktree_branch.clone()),
+        Box::new(step.base_commit.clone()),
+        Box::new(step.worktree_group.clone()),
+        Box::new(step.lease_owner.clone()),
     ]
 }
 
@@ -1233,6 +1347,12 @@ pub(super) fn row_step(row: &Row<'_>) -> rusqlite::Result<Step> {
         batch_no: row.get::<_, i64>(26)?.max(1) as u32,
         // 「停下的说明」查询时另读 step_stops 补上，不在步骤行里。
         stop_note: None,
+        // v11 起的工作树五列：路径与基点在准备树时写；分支名与组在方案落地时写。
+        worktree_path: row.get(27)?,
+        worktree_branch: row.get(28)?,
+        base_commit: row.get(29)?,
+        worktree_group: row.get(30)?,
+        lease_owner: row.get(31)?,
     })
 }
 

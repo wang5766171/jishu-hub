@@ -137,11 +137,19 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 10, "当前程序支持的是 v10");
+    assert_eq!(SCHEMA_VERSION, 11, "当前程序支持的是 v11");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -937,6 +945,8 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             known_agents: &agents,
             corrective: None,
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     for needle in [
@@ -985,6 +995,8 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             known_agents: &alone,
             corrective: Some("步骤「s9」的项目不在可用项目清单里"),
             since_seen: "",
+            worktree: false,
+            integration_branch: "",
         },
     );
     assert!(corrected.contains("上一次的输出有问题：步骤「s9」的项目不在可用项目清单里"));
@@ -1121,6 +1133,14 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -1178,6 +1198,14 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
              ALTER TABLE tasks DROP COLUMN lead_seen_at;
              ALTER TABLE steps DROP COLUMN provider;
              ALTER TABLE steps DROP COLUMN model;
+             ALTER TABLE tasks DROP COLUMN worktree_mode;
+             ALTER TABLE tasks DROP COLUMN integration_branch;
+             ALTER TABLE steps DROP COLUMN worktree_path;
+             ALTER TABLE steps DROP COLUMN worktree_branch;
+             ALTER TABLE steps DROP COLUMN base_commit;
+             ALTER TABLE steps DROP COLUMN worktree_group;
+             ALTER TABLE steps DROP COLUMN lease_owner;
+             DROP TABLE live_instances;
              PRAGMA user_version = 4;",
         )
         .unwrap();

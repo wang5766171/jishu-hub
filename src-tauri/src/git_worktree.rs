@@ -161,8 +161,9 @@ async fn common_dir(dir: &Path) -> Result<PathBuf, String> {
     })
 }
 
-/// 这个目录当前在哪条分支上；游离 HEAD → `None`。
-async fn current_branch(dir: &Path) -> Result<Option<String>, String> {
+/// 这个目录当前在哪条分支上；游离 HEAD → `None`。任务步骤备树时也用它读「主检出所在的分支」
+/// （v0.10.2 需求16 的集成分支）。
+pub(crate) async fn current_branch(dir: &Path) -> Result<Option<String>, String> {
     let head = run_git(
         dir,
         &["symbolic-ref", "--quiet", "--short", "HEAD"],
@@ -320,6 +321,116 @@ async fn branch_exists(project_path: &Path, name: &str) -> Result<bool, String> 
             "--quiet",
             &format!("refs/heads/{name}"),
         ],
+        READ_TIMEOUT,
+        READ_TIMED_OUT,
+    )
+    .await?;
+    Ok(output.status.success())
+}
+
+/// 这个目录是不是**这个仓库**已备好的工作树：是 → 它的描述（分支读不到按 `name` 报），
+/// 不是（目录不在 / 不属于这个仓库 / git 读不了）→ `None`。`add_named` 复用树时判它。
+async fn existing_of(project_path: &Path, path: &Path, name: &str) -> Option<GitWorktree> {
+    if !path.is_dir() {
+        return None;
+    }
+    let home = common_dir(project_path).await.ok()?;
+    let common = common_dir(path).await.ok()?;
+    if !same_path(&common.to_string_lossy(), &home.to_string_lossy()) {
+        return None;
+    }
+    Some(GitWorktree {
+        path: path.to_string_lossy().to_string(),
+        branch: current_branch(path)
+            .await
+            .ok()
+            .flatten()
+            .or(Some(name.to_string())),
+    })
+}
+
+/// 给任务的步骤备一棵**指名**的工作树（v0.10.2 需求16：目录和分支都用给定的名字，从给定的基点拉；
+/// 会话那一栏的 [`add`] 是它的「随机名 + 当前 HEAD」特例）。路径已经在（树备好了）→ 原样返回——
+/// 重派、恢复、重试复用同一棵；同名分支在而目录不在（上一轮备的树被收掉了）→ 检出既有分支重建，
+/// 树上是上一轮留下的提交。并发的同名备树（共用组的两步同时派发）谁先建成都算数，输的那个
+/// 复用赢的那个的树。别的失败原样报。
+pub(crate) async fn add_named(
+    project_path: &Path,
+    name: &str,
+    base: &str,
+    limit: Duration,
+    timed_out: &str,
+) -> Result<GitWorktree, String> {
+    let root = managed_root(project_path);
+    std::fs::create_dir_all(&root)
+        .map_err(|e| format!("建不了放工作树的目录（{}）：{e}", root.display()))?;
+    let path = root.join(name);
+    if let Some(existing) = existing_of(project_path, &path, name).await {
+        return Ok(existing);
+    }
+    if path.is_dir() {
+        return Err(format!(
+            "建不了工作树 {}：目录已经在，但不是这个仓库的工作树",
+            path.display()
+        ));
+    }
+    let created = run_git(
+        project_path,
+        &["worktree", "add", "-b", name, &path.to_string_lossy(), base],
+        limit,
+        timed_out,
+    )
+    .await?;
+    if created.status.success() {
+        return Ok(GitWorktree {
+            path: path.to_string_lossy().to_string(),
+            branch: Some(name.to_string()),
+        });
+    }
+    // 输了并发的同名备树：目录是别的那一轮刚建出来的 → 按备好了复用。
+    if let Some(existing) = existing_of(project_path, &path, name).await {
+        return Ok(existing);
+    }
+    if branch_exists(project_path, name).await.unwrap_or(false) {
+        let checkout = run_git(
+            project_path,
+            &["worktree", "add", &path.to_string_lossy(), name],
+            limit,
+            timed_out,
+        )
+        .await?;
+        if checkout.status.success() {
+            return Ok(GitWorktree {
+                path: path.to_string_lossy().to_string(),
+                branch: Some(name.to_string()),
+            });
+        }
+        if let Some(existing) = existing_of(project_path, &path, name).await {
+            return Ok(existing);
+        }
+        return Err(failed("启用工作树", &checkout));
+    }
+    Err(failed("启用工作树", &created))
+}
+
+/// 这个目录此刻检出的提交（任务步骤备树时记「从哪个提交拉的」，v0.10.2 需求16）。
+pub(crate) async fn head_commit(dir: &Path) -> Result<String, String> {
+    let output = run_git(dir, &["rev-parse", "HEAD"], READ_TIMEOUT, READ_TIMED_OUT).await?;
+    if !output.status.success() {
+        return Err(failed("读取工作树的提交", &output));
+    }
+    Ok(crate::commands::git_branch::text(&output.stdout))
+}
+
+/// 一条分支有没有已经并进另一条（任务完成 / 安排下一批时清树，判「已合并」；v0.10.2 需求16）。
+pub(crate) async fn branch_merged(
+    project_path: &Path,
+    branch: &str,
+    into: &str,
+) -> Result<bool, String> {
+    let output = run_git(
+        project_path,
+        &["merge-base", "--is-ancestor", branch, into],
         READ_TIMEOUT,
         READ_TIMED_OUT,
     )
@@ -1467,5 +1578,100 @@ mod tests {
         }
         drop(tx);
         clear_claims_for_test(project);
+    }
+
+    /// v0.10.2 需求16：按名字建树（任务步骤备树 `add_named`）——传名传基点；目录已在（同仓库）复用；
+    /// 分支在而目录不在（上一轮删了目录、提交还在）检出既有分支；`head_commit` / `branch_merged` 的口径。
+    #[test]
+    fn named_trees_are_created_reused_and_checked_out() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        clear_claims_for_test(project);
+        let limit = Duration::from_secs(60);
+
+        // 从 main 拉：目录、分支都按给的名字。
+        let first =
+            block_on(add_named(project, "t-step", "main", limit, ADD_TIMED_OUT)).expect("add");
+        assert!(Path::new(&first.path).is_dir());
+        assert_eq!(first.branch.as_deref(), Some("t-step"));
+        assert_eq!(
+            block_on(current_branch(Path::new(&first.path))).expect("branch"),
+            Some("t-step".to_string())
+        );
+        let commit = block_on(head_commit(Path::new(&first.path))).expect("commit");
+        assert_eq!(commit.len(), 40, "是完整的提交号");
+        // 分支就在 main 上，还没往前走：算已合并；往前走一个提交就不算。
+        assert!(block_on(branch_merged(project, "t-step", "main")).expect("merged"));
+        std::fs::write(Path::new(&first.path).join("b.txt"), "b\n").expect("write");
+        git_in(Path::new(&first.path), &["add", "b.txt"]);
+        git_in(
+            Path::new(&first.path),
+            &["commit", "--quiet", "-m", "ahead"],
+        );
+        assert!(!block_on(branch_merged(project, "t-step", "main")).expect("not merged"));
+
+        // 目录已在：同一棵树原样复用（不因再次备树报错）。
+        let again =
+            block_on(add_named(project, "t-step", "main", limit, ADD_TIMED_OUT)).expect("reuse");
+        assert_eq!(path_key(&again.path), path_key(&first.path));
+
+        // 分支在、目录不在：检出既有分支，上一轮的提交还在。
+        std::fs::remove_dir_all(Path::new(&first.path)).expect("remove dir");
+        git_in(project, &["worktree", "prune"]);
+        let back =
+            block_on(add_named(project, "t-step", "main", limit, ADD_TIMED_OUT)).expect("checkout");
+        assert_eq!(path_key(&back.path), path_key(&first.path));
+        let still_there =
+            std::fs::read_to_string(Path::new(&first.path).join("b.txt")).expect("read");
+        // 换行按 git 的 autocrlf 走（检出可能给 CRLF），比内容不比字节。
+        assert_eq!(still_there.trim(), "b", "上一轮的提交还在");
+        clear_claims_for_test(project);
+    }
+
+    /// 同一个名字并发备树（共用组的两步同一时刻派发）：一成一复用，谁也不挂、谁也不报错。
+    #[test]
+    fn concurrent_named_adds_on_one_repo_settle() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path().to_path_buf();
+        clear_claims_for_test(&project);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let results = runtime.block_on(async {
+            let a = add_named(
+                &project,
+                "t-race",
+                "main",
+                Duration::from_secs(60),
+                ADD_TIMED_OUT,
+            );
+            let b = add_named(
+                &project,
+                "t-race",
+                "main",
+                Duration::from_secs(60),
+                ADD_TIMED_OUT,
+            );
+            let (a, b) = tokio::join!(a, b);
+            (a, b)
+        });
+        for (label, result) in [("a", &results.0), ("b", &results.1)] {
+            let tree = result
+                .as_ref()
+                .unwrap_or_else(|e| panic!("{label} 报错：{e}"));
+            assert!(Path::new(&tree.path).is_dir());
+            assert_eq!(tree.branch.as_deref(), Some("t-race"));
+        }
+        assert_eq!(
+            path_key(&results.0.expect("a").path),
+            path_key(&results.1.expect("b").path),
+            "两个都落在同一棵树上"
+        );
+        clear_claims_for_test(&project);
     }
 }

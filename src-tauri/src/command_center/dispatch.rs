@@ -164,6 +164,13 @@ impl CommandCenterService {
                     known_agents: &context.known_agents,
                     corrective: corrective.as_deref(),
                     since_seen: &since_seen,
+                    worktree: task.worktree_mode,
+                    integration_branch: task
+                        .integration_branch
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|b| !b.is_empty())
+                        .unwrap_or("（还没记下，按主检出当前的分支）"),
                 },
             );
             let failure = match self
@@ -578,6 +585,8 @@ impl CommandCenterService {
                 known_agents,
                 projects_locked: !task.project_scope.is_empty(),
             },
+            // v0.10.2 需求16：开了 Worktree 模式的任务才认方案里的 worktree 字段。
+            task.worktree_mode,
         )
     }
 

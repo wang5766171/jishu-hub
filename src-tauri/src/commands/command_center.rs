@@ -81,6 +81,14 @@ pub(crate) fn service_of(app: &AppHandle) -> Option<Arc<CommandCenterService>> {
         .and_then(|state| state.service.clone())
 }
 
+/// 本实例要退出了（v0.10.2 需求16）：把自己从活实例表里删掉，下一个实例立刻接管，不用等
+/// 心跳过期。`window_lifecycle` / `update` 的各个退出路径在 `app.exit(0)` 前调；服务没起就无事。
+pub(crate) fn note_app_exiting(app: &AppHandle) {
+    if let Some(service) = service_of(app) {
+        service.note_exiting();
+    }
+}
+
 /// 告诉界面「这个任务有变化，重读」（写了时间线的变更和不写时间线的变更都走这里）。
 /// 窗口缩在托盘时，「需要你处理」的条数也跟着走到托盘提示上（v0.10.1 需求1 C-5）。
 fn notify_changed(app: &AppHandle, task_id: &str) {
