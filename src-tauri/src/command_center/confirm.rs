@@ -65,18 +65,17 @@ pub(super) fn status_after_plan(confirm_plan: bool, steps: &[Step], adjusted: bo
 /// 开关，之后看审批档）。要确认的几种：
 /// - 还没有过方案的任务（`plan_revision` 为 0——出方案没成过的「救援式重新分派」也在这里）：
 ///   这次落地就是它的第一次，照旧看「自动执行」开关；
-/// - 分步指定执行者的任务——人在确认时逐步选执行者，调整出的新步骤也要选（决策清单 E30）；
 /// - 方案还没被人确认过的（第一次的确认还欠着）——不论审批档都照旧等：没确认的方案一步都不能跑，
 ///   这是巡检按 `Task::plan_confirmed` 按住的那条老规矩；
 /// - 人工审核的任务——照旧回，人点「开始执行」才接着跑。
-/// 全托管、智能审核的任务确认过一次之后：调整落地就接着跑，也不清「方案确认过没有」。
+/// 确认过一次之后：调整落地就接着跑，也不清「方案确认过没有」。分步指定的任务同样（E30
+/// 更正，用户 2026-12-19 否了「任何调整都再确认」——只改一步也该自动排进去；调整新增的
+/// 步骤没选执行者就用任务的默认执行者和模型，要换的开跑前从卡上换）。
 pub(super) fn confirm_after_adjustment(task: &Task) -> bool {
     if task.plan_revision == 0 {
         return !super::executor_mode::runs_automatically(task);
     }
-    task.executor_mode == ExecutorMode::PerStep
-        || !task.plan_confirmed
-        || task.tier == Tier::ManualReview
+    !task.plan_confirmed || task.tier == Tier::ManualReview
 }
 
 /// 出方案没成、方案没有改动时，任务该是什么状态。方案还没被人确认过（没勾自动执行、人还没点「开始执行」）：
