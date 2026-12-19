@@ -81,6 +81,16 @@ export default function leadActionExtension(pi: ExtensionAPI): void {
           project: Type.Optional(Type.String({ description: "在哪一个项目里做（可用项目清单里的，或本机存在的目录的完整路径）" })),
           depends_on: Type.Optional(Type.Array(Type.String(), { description: "依赖的步骤 id（这一步要等它们做完）" })),
           agent: Type.Optional(Type.String({ description: "这一步用哪个智能体（可用智能体清单里的；不填用默认）" })),
+          // v0.10.2 需求16：开了 Worktree 模式的任务，每一步的工作树标注。旧 hub 的引擎对步骤里
+          // 多出来的字段不报错（serde 默认忽略），旧扩展配新 hub / 新扩展配旧 hub 都不炸。
+          worktree: Type.Optional(
+            Type.String({
+              description:
+                "这一步的工作树（任务开了 Worktree 模式才认）：不写或 \"own\" = 独占一棵；" +
+                "\"share:<名字>\" = 和同名的步骤共用一棵；\"\" = 不用工作树、直接在项目目录里做" +
+                "（只给确实该在主检出做的那一步用，比如最后的集成与合并）",
+            }),
+          ),
         }),
         { description: "plan：方案的步骤（带了它引擎就当场校验落地，不再请你出方案；每一步必须带 instruction）" },
       )),

@@ -3443,6 +3443,33 @@ fn the_continue_guidance_is_worded_identically_in_the_tool_and_the_template() {
     );
 }
 
+/// jishu_action 交方案：步骤的参数表要带 `worktree` 字段并说清取法（v0.10.2 需求16，1.9 真机
+/// 走查 WTM-1~3 全红的根子——参数表没这个字段，主智能体只从说明块的三个选项里挑，任务目标一提
+/// 「在项目根目录下执行」它就给每一步写 ""，Worktree 模式整个被空转）。旧 hub 的 `PlanStep`
+/// 对多出来的字段不报错（serde 默认忽略），所以旧引擎配新扩展也不会炸。
+#[test]
+fn the_lead_action_tool_teaches_the_worktree_field_on_steps() {
+    let extension = include_str!("../../../resources/extensions/jishu-lead-action.ts");
+    // steps 的参数表里声明了 worktree（不是只在别处提到这个词）：截「steps:」到下一个参数「step:」之间。
+    let after_steps = extension
+        .split("steps: Type.Optional")
+        .nth(1)
+        .unwrap_or_default();
+    let steps_schema = after_steps
+        .split("step: Type.Optional")
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        steps_schema.contains("worktree: Type.Optional("),
+        "steps 的参数表里要有 worktree 字段：{steps_schema}"
+    );
+    assert!(
+        steps_schema.contains("独占") && steps_schema.contains("share:"),
+        "字段的说明要写清取法（不写 / \"own\" 独占、\"share:<名字>\" 共用、\"\" 留给主检出做的那一步）：{steps_schema}"
+    );
+}
+
 #[tokio::test]
 async fn creating_a_task_with_a_first_message_starts_the_conversation_path() {
     // 第三段 2：看板发起带 first_message → 和「在会话里发起」同一条路。
