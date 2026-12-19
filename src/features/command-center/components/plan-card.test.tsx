@@ -7,14 +7,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
-import { CommandCenterPlanCard, CurrentPlanCard, LeadTaskContext, parsePlanCard, planCardStateOf } from "./plan-card";
+import { CommandCenterPlanCard, LeadTaskContext, PlanCardBody, parsePlanCard, planCardStateOf } from "./plan-card";
 import { formatRevisionTime, revisionWhoPhrase } from "./plan-revisions";
 import { commandCenterPlanCardPlugin, PLAN_CARD_LANGUAGE } from "@/features/session-kernel/plugins/builtin/command-center-plan-card";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { onStepSessionNav } from "@/lib/command-center-nav";
 import type { StepSessionNavDetail } from "@/lib/command-center-nav";
 import { installBackend } from "../__fixtures__/mock-backend";
-import { makeBatch, makeDetail, makePlanRevision, makePlanStep, makeStep, makeTask } from "../__fixtures__/test-data";
+import { makeBatch, makeDetail, makePlanRevision, makePlanStep, makeStep, makeTask, sampleAgents } from "../__fixtures__/test-data";
 import i18n from "@/i18n";
 import type { CommandCenterStep, TaskStatus } from "../types";
 
@@ -28,6 +28,10 @@ vi.mock("@/agents", () => ({
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
+// 两栏的候选里画智能体头像（批次03 起每张卡都有这两栏）：真的 AgentLogo 要主题提供者。
+vi.mock("@/agents/AgentLogo", () => ({
+  AgentLogo: ({ agentId }: { agentId: string }) => <span data-agent-logo={agentId} />,
 }));
 
 const plan = (steps: Array<[id: string, title: string, deps?: string[]]>) => ({ title: "登录功能", steps: steps.map(([id, title, deps = []]) => ({ id, title, instruction: `执行：${title}`, project: "D:\\work\\jishu-hub", depends_on: deps })) });
@@ -162,10 +166,10 @@ describe("方案卡片：画出来什么", () => {
     expect(container.querySelector("[data-plan-card]")).toBeNull();
   });
 
-  it("PC-G3 卡片有宽度上限、步骤多列（列数跟卡片自己的宽度走：窄一列、宽两三列）", () => {
+  it("PC-G3 卡片占满胶囊面板、步骤多列（列数跟卡片自己的宽度走：窄一列、宽两三列）", () => {
     mount(card());
     const section = screen.getByRole("region", { name: "分派方案" });
-    expect(section.className.split(/\s+/)).toEqual(expect.arrayContaining(["max-w-5xl", "w-full", "@container"]));
+    expect(section.className.split(/\s+/)).toEqual(expect.arrayContaining(["flex", "w-full", "flex-col", "@container"]));
     const grid = section.querySelector("[data-plan-card-steps]") as HTMLElement;
     expect(grid.className.split(/\s+/)).toEqual(
       expect.arrayContaining(["grid", "grid-cols-1", "@3xl:grid-cols-2", "@4xl:grid-cols-3"]),
@@ -256,10 +260,20 @@ describe("方案卡片：画出来什么", () => {
     expect(screen.getByRole("region", { name: "分派方案" })).toBeInTheDocument();
     expect(() => render(<CommandCenterPlanCard code="not a plan" />)).not.toThrow();
   });
+
+  it("主会话详情取得到时，消息里 jishu-plan 代码块渲染的那张不再重复出现（胶囊里另有一张）；取不到照旧画", () => {
+    // 详情取得到（detailReady）：代码块那张不画——输入框上方的胶囊里已经有一张。
+    const hidden = mount(card(), { detailReady: true });
+    expect(hidden.container.querySelector("[data-plan-card]")).toBeNull();
+    hidden.unmount();
+    // 详情取不到（任务已删、或不在指挥台里）：照旧按代码块画。
+    const shown = mount(card(), { detailReady: false });
+    expect(shown.container.querySelector("[data-plan-card]")).not.toBeNull();
+  });
 });
 
 describe("方案卡片：点一步进它的会话（v0.10.0 需求2 装包后第九轮反馈，用户：「方案卡片，会话里的方案卡片，支持点击快速进入步骤会话」）", () => {
-  it("PT-F6 带会话号的步骤是按钮，点了发「进入步骤会话」（带步骤所在项目、会话号、执行智能体）；没有会话号的步骤不是按钮", () => {
+  it("PT-F6 带会话号的步骤，头部那一段是按钮，点了发「进入步骤会话」（带步骤所在项目、会话号、执行智能体）；没有会话号的步骤没有按钮", () => {
     const seen: StepSessionNavDetail[] = [];
     const off = onStepSessionNav((detail) => seen.push(detail));
     mount(card(), {
@@ -271,21 +285,22 @@ describe("方案卡片：点一步进它的会话（v0.10.0 需求2 装包后第
       ],
     });
     const section = screen.getByRole("region", { name: "分派方案" });
-    const first = section.querySelector('[data-plan-card-step="task-1-s1"]');
-    expect(first?.tagName).toBe("BUTTON");
-    expect(first).toHaveAttribute("data-plan-card-step-link");
+    // 步骤那一格是卡（两栏和「…」是按钮，包不进按钮里）：进会话的点头部那一段（批次03 起）。
+    const firstTile = section.querySelector('[data-plan-card-step="task-1-s1"]');
+    expect(firstTile?.tagName).toBe("DIV");
+    const first = firstTile?.querySelector("button");
+    expect(first).toHaveAttribute("data-plan-card-step-link", "task-1-s1");
     expect(first).toHaveAttribute("title", "进入会话");
     fireEvent.click(first!);
-    fireEvent.click(section.querySelector('[data-plan-card-step="task-1-s2"]')!);
+    fireEvent.click(section.querySelector('[data-plan-card-step="task-1-s2"] button')!);
     // 步骤没单独指定智能体 → 任务的执行智能体（夹具里是 jishu-self）；单独指定了就用它自己的。
     expect(seen).toEqual([
       { projectPath: "D:\\work\\alpha", sessionId: "sess-1", agentId: "jishu-self" },
       { projectPath: "D:\\work\\jishu-hub", sessionId: "sess-2", agentId: "claude_code" },
     ]);
-    // 还没有会话的步骤：照旧只是一块文字，点了没反应。
+    // 还没有会话的步骤：没有进会话的那一段，点了没反应。
     const pending = section.querySelector('[data-plan-card-step="task-1-s3"]');
-    expect(pending?.tagName).toBe("DIV");
-    expect(pending).not.toHaveAttribute("data-plan-card-step-link");
+    expect(pending?.querySelector("[data-plan-card-step-link]")).toBeNull();
     fireEvent.click(pending!);
     expect(seen).toHaveLength(2);
     off();
@@ -303,30 +318,35 @@ describe("方案卡片是会话插件（CP-U5）", () => {
   });
 });
 
-// ── v0.10.2 需求15 第 7 条：卡片固定在主会话末尾；版本行 + 调整记录 ──────────
+// ── v0.10.2 需求15 批次03：方案卡的身体（胶囊展开的面板里画的就是它）──────────
 
-describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
-  function mountCurrent({
-    taskId = "task-1",
-    status = "active",
-    steps = liveSteps(),
-    revisions = fixtureRevisions(),
-    planRevisionPlan,
-    lastPlanIssue = null,
-  }: {
+describe("方案卡的身体（PlanCardBody，胶囊展开的面板里画的就是它）", () => {
+  interface BodyOptions {
     taskId?: string;
     status?: TaskStatus;
     steps?: CommandCenterStep[] | null;
+    task?: ReturnType<typeof makeTask>;
     revisions?: ReturnType<typeof fixtureRevisions> | null;
-    planRevisionPlan?: () => ReturnType<typeof makePlanStep>[];
     lastPlanIssue?: { text: string; at: number } | null;
-  } = {}) {
+    setStepAgent?: ReturnType<typeof vi.fn>;
+  }
+
+  function mountBody({
+    taskId = "task-1",
+    status = "active",
+    steps = liveSteps(),
+    task,
+    revisions = fixtureRevisions(),
+    lastPlanIssue = null,
+    setStepAgent = vi.fn(async () => {}),
+  }: BodyOptions = {}) {
     installBackend(invokeMock, {
       planRevisions: revisions === null ? {} : { [taskId]: revisions },
-      planRevisionPlan: planRevisionPlan ?? (() => [makePlanStep(), makePlanStep({ id: "d2", position: 2, title: "接入登录页" })]),
+      planRevisionPlan: () => [makePlanStep(), makePlanStep({ id: "d2", position: 2, title: "接入登录页" })],
     });
     const state = {
       startTask: vi.fn(async () => {}),
+      setStepAgent,
       // v0.10.2 需求15：卡片上的「…」和追加表单要的几样（编辑表单的项目清单、直接调整的动作）。
       projects: [],
       projectLabel: () => null,
@@ -335,24 +355,45 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
       removeStep: vi.fn(async () => {}),
       holdStep: vi.fn(async () => {}),
       releaseStep: vi.fn(async () => {}),
-      agents: [],
+      agents: sampleAgents(),
       detail:
         steps !== null
-          ? makeDetail({ task: makeTask({ id: taskId, status, plan_revision: 2, last_plan_issue: lastPlanIssue }), steps, batches: [makeBatch(), makeBatch({ no: 2 })] })
+          ? makeDetail({
+              task: task ?? makeTask({ id: taskId, status, plan_revision: 2, last_plan_issue: lastPlanIssue }),
+              steps,
+              batches: [makeBatch(), makeBatch({ no: 2 })],
+            })
           : null,
     } as unknown as CommandCenterState;
-    const view = render(
-      <CommandCenterContext.Provider value={state}>
-        <LeadTaskContext.Provider value={{ taskId, taskStatus: status, detailReady: true }}>
-          <CurrentPlanCard taskId={taskId} />
+    const tree = (value: CommandCenterState, taskStatus: TaskStatus) => (
+      <CommandCenterContext.Provider value={value}>
+        <LeadTaskContext.Provider value={{ taskId, taskStatus, detailReady: true }}>
+          <PlanCardBody title="调整后的方案" />
         </LeadTaskContext.Provider>
-      </CommandCenterContext.Provider>,
+      </CommandCenterContext.Provider>
     );
-    return { ...view, state };
+    const view = render(tree(state, status));
+    return {
+      ...view,
+      state,
+      rerenderWith: (next: { steps?: CommandCenterStep[]; task?: ReturnType<typeof makeTask>; status?: TaskStatus }) =>
+        view.rerender(
+          tree(
+            {
+              ...state,
+              detail:
+                next.steps !== undefined || next.task !== undefined
+                  ? { ...(state.detail ?? makeDetail()), steps: next.steps ?? state.detail?.steps ?? [], task: next.task ?? state.detail?.task }
+                  : state.detail,
+            } as unknown as CommandCenterState,
+            next.status ?? status,
+          ),
+        ),
+    };
   }
 
-  it("画任务当前的步骤（活的）：序号、状态和代码块那张同一套；第 2 版起标题写「调整后的方案」", () => {
-    mountCurrent();
+  it("画任务当前的步骤（活的）：序号、状态和代码块那张同一套；「共 N 步」", () => {
+    mountBody({});
     const section = screen.getByRole("region", { name: "调整后的方案" });
     expect(section).toHaveAttribute("data-plan-card-latest", "true");
     expect(section).toHaveAttribute("data-plan-card-state", "running");
@@ -362,7 +403,7 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
   });
 
   it("标题下有版本行「第 N 版 · 时间 · 谁改的」，旁边折叠的「调整记录」：每次一条（时间、谁改的、一句话），点开看那一版的完整方案（只读）", async () => {
-    mountCurrent();
+    mountBody({});
     const section = screen.getByRole("region", { name: "调整后的方案" });
     const line = section.querySelector("[data-plan-card-revision]") as HTMLElement;
     // 历次方案是异步读的：先落「第 2 版」，读到后补上时间与谁改的。
@@ -392,42 +433,37 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
   });
 
   it("历次方案读不到（后端还没有这一条命令）：版本行只写「第 N 版」，不报错", () => {
-    mountCurrent({ revisions: null });
+    mountBody({ revisions: null });
     const section = screen.getByRole("region", { name: "调整后的方案" });
     expect(section.querySelector("[data-plan-card-revision]")).toHaveTextContent("第 2 版");
     expect(section.querySelector("[data-plan-revisions]")).toBeNull();
   });
 
-  it("还没有方案（步骤数为 0）不画；详情取不到也不画", () => {
-    const empty = mountCurrent({ steps: [] });
-    expect(empty.container.querySelector("[data-plan-card]")).toBeNull();
-    empty.unmount();
-    const gone = mountCurrent({ steps: null });
-    expect(gone.container.querySelector("[data-plan-card]")).toBeNull();
+  it("上次的调整没成功（v0.10.2 需求15 批次02 17.3）：卡片上显示同一句；清空后不显示", () => {
+    const withIssue = mountBody({ lastPlanIssue: { text: "等待分派者回应超时，方案没有改动。", at: 1 } });
+    const section = screen.getByRole("region", { name: "调整后的方案" });
+    expect(section.querySelector("[data-plan-card-issue]")).toHaveTextContent(
+      "上次的调整没有成功：等待分派者回应超时，方案没有改动。",
+    );
+    withIssue.unmount();
+
+    mountBody({});
+    const plain = screen.getByRole("region", { name: "调整后的方案" });
+    expect(plain.querySelector("[data-plan-card-issue]")).toBeNull();
   });
 
-  it("主会话详情取得到时，消息里 jishu-plan 代码块渲染的那张不再重复出现；取不到照旧画", () => {
-    // 详情取得到（detailReady）：代码块那张不画——末尾固定的一张已经在了。
-    const hidden = mount(card(), { detailReady: true });
-    expect(hidden.container.querySelector("[data-plan-card]")).toBeNull();
-    hidden.unmount();
-    // 详情取不到（任务已删、或不在指挥台里）：照旧按代码块画。
-    const shown = mount(card(), { detailReady: false });
-    expect(shown.container.querySelector("[data-plan-card]")).not.toBeNull();
-  });
-
-  it("卡片上的直接调整（v0.10.2 需求15 第 2、4 条）：可调步骤的格子右上角有「…」，编辑表单画在那一格下面；卡片底部有「＋ 追加步骤」", () => {
+  it("卡片上的直接调整（v0.10.2 需求15 第 2、4 条）：可调步骤的卡右下角有「…」，编辑表单画在那一步的下面；卡片底部有「＋ 追加步骤」", () => {
     const steps = [
       makeStep({ id: "task-1-q", position: 1, title: "排队中的一步", status: "queued", session_id: null }),
       makeStep({ id: "task-1-r", position: 2, title: "正在跑的一步", status: "running", session_id: "sess-r" }),
     ];
-    mountCurrent({ steps });
+    mountBody({ steps });
     const section = screen.getByRole("region", { name: "调整后的方案" });
-    // 排队中的一步有「…」（画在格子右上角）；执行中的一步没有。
-    expect(section.querySelector('[data-step-adjust="task-1-q"] [data-step-more]')).not.toBeNull();
-    expect(section.querySelector('[data-step-adjust="task-1-r"] [data-step-more]')).toBeNull();
-    // 「…」里点编辑：表单出现在那一格的下面（占一整行）。
-    fireEvent.click(section.querySelector('[data-step-adjust="task-1-q"] [data-step-more]') as HTMLElement);
+    // 排队中的一步有「…」（在那一格里，右下角）；执行中的一步没有。
+    expect(section.querySelector('[data-plan-card-step="task-1-q"] [data-step-adjust] [data-step-more]')).not.toBeNull();
+    expect(section.querySelector('[data-plan-card-step="task-1-r"] [data-step-more]')).toBeNull();
+    // 「…」里点编辑：表单出现在这一步的下面（占一整行）。
+    fireEvent.click(section.querySelector('[data-plan-card-step="task-1-q"] [data-step-more]') as HTMLElement);
     fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
     const editor = section.querySelector('[data-step-editor="edit"]');
     expect(editor).not.toBeNull();
@@ -436,17 +472,104 @@ describe("主会话末尾固定的当前方案卡（CurrentPlanCard）", () => {
     expect(screen.getByRole("button", { name: "＋ 追加步骤" })).toBeInTheDocument();
   });
 
-  it("上次的调整没成功（v0.10.2 需求15 批次02 17.3）：卡片上显示同一句；清空后不显示", () => {
-    const withIssue = mountCurrent({ lastPlanIssue: { text: "等待分派者回应超时，方案没有改动。", at: 1 } });
+  it("「…」里的编辑只管标题、内容和项目（批次03 F2）：执行者、模型在卡上的两栏里改，表单里没有这两栏", () => {
+    const steps = [makeStep({ id: "task-1-q", position: 1, title: "排队中的一步", status: "queued", session_id: null })];
+    mountBody({ steps, task: makeTask({ id: "task-1", status: "active", executor_mode: "per_step", plan_revision: 2 }) });
     const section = screen.getByRole("region", { name: "调整后的方案" });
-    expect(section.querySelector("[data-plan-card-issue]")).toHaveTextContent(
-      "上次的调整没有成功：等待分派者回应超时，方案没有改动。",
-    );
-    withIssue.unmount();
+    fireEvent.click(section.querySelector('[data-plan-card-step="task-1-q"] [data-step-more]') as HTMLElement);
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    const editor = section.querySelector('[data-step-editor="edit"]') as HTMLElement;
+    expect(editor.querySelector('[data-picker="step-editor-agent"]')).toBeNull();
+    expect(editor.querySelector('[data-picker="step-editor-model"]')).toBeNull();
+  });
 
-    mountCurrent({});
-    const plain = screen.getByRole("region", { name: "调整后的方案" });
-    expect(plain.querySelector("[data-plan-card-issue]")).toBeNull();
+  // ── 批次03 F1：改一步只重画那一张卡 ──────────────────────────────────────
+
+  it("F1 改一步的模型后，只有那一张卡重画（别的卡 data-tile-renders 还是 1）；一行三张卡按行拉伸等高", () => {
+    const perStep = () => makeTask({ id: "task-1", status: "active", executor_mode: "per_step", plan_revision: 2 });
+    const baseSteps = () => [
+      makeStep({ id: "task-1-a", position: 1, title: "甲", status: "queued", session_id: null }),
+      makeStep({ id: "task-1-b", position: 2, title: "乙", status: "queued", session_id: null }),
+      makeStep({ id: "task-1-c", position: 3, title: "丙", status: "queued", session_id: null }),
+    ];
+    const view = mountBody({ steps: baseSteps(), task: perStep() });
+    const section = screen.getByRole("region", { name: "调整后的方案" });
+    const rendersOf = (id: string) => section.querySelector(`[data-plan-card-step="${id}"]`)?.getAttribute("data-tile-renders");
+    expect(rendersOf("task-1-a")).toBe("1");
+    expect(rendersOf("task-1-b")).toBe("1");
+    expect(rendersOf("task-1-c")).toBe("1");
+    // 网格按行拉伸、卡占满格子（不再出现矮卡下面空出一大块）。
+    const grid = section.querySelector("[data-plan-card-steps]") as HTMLElement;
+    expect(grid.className.split(/\s+/)).toEqual(expect.arrayContaining(["grid", "items-stretch"]));
+    expect(section.querySelector('[data-plan-card-step="task-1-a"]')?.className.split(/\s+/)).toContain("h-full");
+
+    // 方案重读回来：详情是一份全新的对象（每一步、任务都是新引用），只有乙的模型变了。
+    const nextSteps = baseSteps().map((one) => ({ ...one }));
+    const changed = nextSteps[1]!;
+    changed.provider = "zhipu";
+    changed.model = "glm-5.4";
+    view.rerenderWith({ steps: nextSteps, task: perStep() });
+    expect(rendersOf("task-1-a")).toBe("1");
+    expect(rendersOf("task-1-c")).toBe("1");
+    expect(rendersOf("task-1-b")).toBe("2");
+    // 动过的那张卡画上了新模型。
+    expect(section.querySelector('[data-plan-card-step="task-1-b"] [data-picker="plan-card-agent-model"]')).toHaveAttribute(
+      "data-value",
+      "zhipu/glm-5.4",
+    );
+    view.unmount();
+  });
+
+  // ── 批次03 F2：每张步骤卡固定「执行智能体」「模型」两栏 ────────────────────
+
+  it("F2 分步指定的任务：每张卡都有两栏；已开始的只读（禁用态）、没开始的（排队中 / 就绪 / 已暂缓）可以直接改", () => {
+    const steps = [
+      makeStep({ id: "task-1-done", position: 1, title: "做完的", status: "completed", session_id: "sess-1" }),
+      makeStep({ id: "task-1-run", position: 2, title: "在跑的", status: "running", session_id: "sess-2" }),
+      makeStep({ id: "task-1-queue", position: 3, title: "排队的", status: "queued" }),
+      makeStep({ id: "task-1-hold", position: 4, title: "暂缓的", status: "paused" }),
+    ];
+    const setStepAgent = vi.fn(async () => {});
+    const view = mountBody({ steps, setStepAgent, task: makeTask({ id: "task-1", status: "active", executor_mode: "per_step", plan_revision: 2 }) });
+    const section = screen.getByRole("region", { name: "调整后的方案" });
+    const pickerOf = (id: string) => section.querySelector(`[data-plan-card-step="${id}"] [data-picker="plan-card-agent"]`) as HTMLButtonElement;
+    // 每张卡都有「执行智能体」这一栏（分步指定的任务）。
+    expect(section.querySelectorAll("[data-plan-card-executor-picker]")).toHaveLength(4);
+    // 已开始了的（做完 / 在跑）：只读。
+    expect(pickerOf("task-1-done")).toBeDisabled();
+    expect(pickerOf("task-1-run")).toBeDisabled();
+    // 没开始的（排队 / 已暂缓）：可以直接改。
+    expect(pickerOf("task-1-queue")).not.toBeDisabled();
+    expect(pickerOf("task-1-hold")).not.toBeDisabled();
+    // 在能改的那一栏上换执行者 = 一次直接调整（同一份操作）。
+    fireEvent.click(pickerOf("task-1-queue"));
+    fireEvent.click(document.querySelector('[role="option"][data-option="claude_code"]') as HTMLElement);
+    expect(setStepAgent).toHaveBeenCalledWith("task-1-queue", "claude_code", { provider: null, model: null });
+    view.unmount();
+  });
+
+  it("F2 统一执行者的任务没有这两栏；方案待确认时不给「…」（这一格是选执行者的地界），有「开始执行」", () => {
+    const steps = [
+      makeStep({ id: "task-1-q", position: 1, title: "排队中的一步", status: "queued", session_id: null }),
+    ];
+    const view = mountBody({ steps, status: "confirming", task: makeTask({ id: "task-1", status: "confirming", plan_revision: 2 }) });
+    const section = screen.getByRole("region", { name: "调整后的方案" });
+    expect(section.querySelector("[data-plan-card-executor-picker]")).toBeNull();
+    expect(section.querySelector("[data-step-more]")).toBeNull();
+    expect(screen.getByRole("button", { name: "开始执行" })).toBeInTheDocument();
+    view.unmount();
+
+    // 分步指定、待确认：每张卡的两栏可以改，同样不给「…」。
+    const perStep = mountBody({
+      steps,
+      status: "confirming",
+      task: makeTask({ id: "task-1", status: "confirming", executor_mode: "per_step", plan_revision: 2 }),
+    });
+    const perStepSection = screen.getByRole("region", { name: "调整后的方案" });
+    const picker = perStepSection.querySelector('[data-plan-card-step="task-1-q"] [data-picker="plan-card-agent"]') as HTMLButtonElement;
+    expect(picker).not.toBeDisabled();
+    expect(perStepSection.querySelector("[data-step-more]")).toBeNull();
+    perStep.unmount();
   });
 });
 

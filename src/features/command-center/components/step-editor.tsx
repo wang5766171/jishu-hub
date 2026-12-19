@@ -35,6 +35,9 @@ export interface StepEditorProps {
   step?: CommandCenterStep;
   /** 插入的落点（mode = insert 才给）：新一步接在它后面。 */
   afterStepId?: string;
+  /** 不带执行者 / 模型这两栏（v0.10.2 需求15 批次03 F2：方案卡上「…」的编辑只管标题、内容和项目——
+   *  执行者、模型在卡上的两栏里改；交的时候也不发这两栏，不动它们）。 */
+  omitExecutor?: boolean;
   onDone: () => void;
 }
 
@@ -56,7 +59,7 @@ export function tailStepIds(steps: readonly CommandCenterStep[], selfId: string 
     .map((step) => step.id);
 }
 
-export function StepEditor({ mode, task, steps, step, afterStepId, onDone }: StepEditorProps) {
+export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor = false, onDone }: StepEditorProps) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const action = useActionState();
@@ -132,7 +135,8 @@ export function StepEditor({ mode, task, steps, step, afterStepId, onDone }: Ste
         instruction: trimmedInstruction,
         project,
         // 执行者与模型只对分步指定的任务开放；统一执行者的任务照任务规则，不发这两栏。
-        ...(perStep ? { agentId: executorId || null, ...chosenModel } : {}),
+        // 方案卡上开的那份（omitExecutor）也不发：执行者、模型在卡上的两栏里改，编辑不动它们。
+        ...(perStep && !omitExecutor ? { agentId: executorId || null, ...chosenModel } : {}),
       };
       if (mode === "edit" && editing !== null) {
         // 依赖动过才重写：没动就不改（「接在最后」是按当下算出来的，人没选就不碰）。
@@ -199,7 +203,7 @@ export function StepEditor({ mode, task, steps, step, afterStepId, onDone }: Ste
           className="min-h-20 w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
         />
       </label>
-      {perStep && (
+      {perStep && !omitExecutor && (
         <div className="flex max-w-full flex-wrap items-start gap-2">
           <div className="min-w-44 flex-1">
             <PickerMenu

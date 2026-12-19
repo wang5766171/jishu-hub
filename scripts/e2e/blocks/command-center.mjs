@@ -92,6 +92,19 @@ const attentionPanel = (ctx) => ccPage(ctx).locator('aside[aria-label="需要你
 /** 「指挥台设置」的入口：标题栏任务条最右边那一枚（和「看板 / 会话」切换在同一个框里，进了指挥台就一直在）。
  *  点了直达插件中心「任务指挥台」卡的「设置」页（属性不随界面语言变）。左栏里和看板右上角都没有这一枚。 */
 const settingsTrigger = (ctx) => ctx.page.locator("[data-board-settings-button]");
+
+/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+ *  返回面板里的那张卡；面板已开着就直接给。 */
+async function openLeadPlan(ctx) {
+  const capsule = ctx.page.locator("[data-lead-plan-capsule]");
+  await expect(capsule).toBeVisible({ timeout: 30000 });
+  const card = ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
+  if (!(await card.count())) {
+    await capsule.click();
+    await expect(card).toBeVisible({ timeout: 15000 });
+  }
+  return card;
+}
 /** 「分派方案」确认面板（任务停在「待确认方案」时出现）。 */
 const planPanel = (ctx, id) => ccPage(ctx).locator(`section[data-plan-confirm="${id}"]`);
 const runningActions = (ctx, id) => taskDetail(ctx, id).locator('[data-task-actions="running"]');
@@ -1873,29 +1886,29 @@ export const commandCenterCases = [
         tried += 1;
         await taskRow(ctx, candidate.task.id).click();
         await expect(ccPage(ctx).locator("[data-lead-conversation], [data-lead-no-session]")).toBeVisible({ timeout: 30000 });
-        const found = page.locator('[data-plan-card][data-plan-card-latest="true"]');
-        const ok = await found.first().waitFor({ state: "attached", timeout: 8000 }).then(() => true).catch(() => false);
+        const capsule = page.locator("[data-lead-plan-capsule]");
+        const ok = await capsule.waitFor({ state: "visible", timeout: 8000 }).then(() => true).catch(() => false);
         if (ok) {
           picked = candidate;
           break;
         }
       }
-      if (!picked) ctx.skip(`挨个打开了 ${tried} 个带方案卡片记录的任务，主会话里都没有画出卡片`);
-      const card = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+      if (!picked) ctx.skip(`挨个打开了 ${tried} 个带方案卡片记录的任务，主会话里都没有方案胶囊`);
+      const card = await openLeadPlan(ctx);
       await expect(card).toHaveCount(1);
-      // 卡片上可点的 = 档案里带会话号的步骤；没有会话号的步骤照旧只是一块文字。
-      const linked = await card.locator("[data-plan-card-step-link]").evaluateAll((els) => els.map((el) => el.getAttribute("data-plan-card-step")));
+      // 卡上可点的 = 档案里带会话号的步骤（点头部那一段进会话）；没有会话号的步骤没有那一段。
+      const linked = await card.locator("[data-plan-card-step-link]").evaluateAll((els) => els.map((el) => el.getAttribute("data-plan-card-step-link")));
       const wantLinked = picked.detail.steps.filter((s) => s.session_id).map((s) => s.id);
       if (JSON.stringify([...linked].sort()) !== JSON.stringify([...wantLinked].sort())) {
         throw new Error(`卡片里可点的步骤 ${JSON.stringify(linked)} 与档案里带会话号的步骤 ${JSON.stringify(wantLinked)} 对不上`);
       }
-      const plain = await card.locator("[data-plan-card-step]:not([data-plan-card-step-link])").count();
+      const plain = await card.locator('[data-plan-card-step]:not(:has([data-plan-card-step-link]))').count();
       if (plain !== picked.detail.steps.length - wantLinked.length) {
         throw new Error(`卡片里不可点的步骤有 ${plain} 块，档案里没有会话号的步骤是 ${picked.detail.steps.length - wantLinked.length} 个`);
       }
       await ctx.shot("CC14-方案卡片");
       const target = picked.detail.steps.find((s) => s.id === linked[0]);
-      await card.locator(`[data-plan-card-step-link][data-plan-card-step="${target.id}"]`).click();
+      await card.locator(`[data-plan-card-step-link="${target.id}"]`).click();
       await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(target.session_id.slice(0, 8));
       await ctx.shot("CC14-点卡片的一步进了会话");
       return { 任务: picked.task.title.slice(0, 12), 可点的步骤: linked.length, 不可点的步骤: plain, 点的步骤: target.title.slice(0, 16) };
@@ -2757,9 +2770,8 @@ export const commandCenterModelCases = [
       await openCommand(ctx);
       await taskRow(ctx, task.id).click();
       await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
-      const card = ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
-      await expect(card).toHaveCount(1, { timeout: 30000 });
-      const link = card.locator(`[data-plan-card-step-link][data-plan-card-step="${step.id}"]`);
+      const card = await openLeadPlan(ctx);
+      const link = card.locator(`[data-plan-card-step-link="${step.id}"]`);
       await expect(link).toHaveCount(1);
       await ctx.shot("CC16-方案卡片");
       await link.click();

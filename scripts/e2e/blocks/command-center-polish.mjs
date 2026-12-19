@@ -75,6 +75,24 @@ const planPanel = (ctx, id) => ctx.page.locator(`section[data-plan-confirm="${id
 const planFailedCard = (ctx) => ctx.page.locator("[data-plan-failed]");
 const taskPopup = (ctx) => ctx.page.locator('[data-panel="command-center-step"]');
 const latestPlanCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
+/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+ *  返回面板里的那张卡；面板已开着就直接给。 */
+async function openLeadPlan(ctx) {
+  const capsule = ctx.page.locator("[data-lead-plan-capsule]");
+  await expect(capsule).toBeVisible({ timeout: 30000 });
+  const card = latestPlanCard(ctx);
+  if (!(await card.count())) {
+    await capsule.click();
+    await expect(card).toBeVisible({ timeout: 15000 });
+  }
+  return card;
+}
+
+/** 收起方案面板（Esc）。 */
+async function closeLeadPlan(ctx) {
+  await ctx.page.keyboard.press("Escape");
+  await expect(ctx.page.locator("[data-lead-plan-panel]")).toHaveCount(0, { timeout: 5000 });
+}
 const stepCardOf = (ctx, taskId, stepId) => taskDetail(ctx, taskId).locator(`li[data-step-id="${stepId}"]`);
 const optionOf = (ctx, value) => ctx.page.locator(`[data-slot="popover-content"] [role="option"][data-option="${value}"]`);
 const agentsOf = async (ctx) => (await ctx.app.invoke("command_center_agents").catch(() => null)) ?? [];
@@ -423,12 +441,13 @@ export const commandCenterPolishCases = [
       const notes = {};
       await showChat(ctx);
       if (await leadConv(ctx).isVisible().catch(() => false)) {
-        const card = latestPlanCard(ctx);
-        if (await card.count()) {
-          await expect(card.locator("[data-plan-card-executor]")).toHaveCount(0);
+        const capsule = ctx.page.locator("[data-lead-plan-capsule]");
+        if (await capsule.count()) {
+          const card = await openLeadPlan(ctx);
+          await expect(card.locator("[data-plan-card-executor-picker]")).toHaveCount(0);
           await expect(card.locator('[data-picker="plan-card-agent"]')).toHaveCount(0);
-          notes.方案卡片 = "没有执行者、没有下拉";
-        } else notes.方案卡片 = "这条会话里没有方案卡片，没测到";
+          notes.方案卡片 = "没有两栏、没有下拉";
+        } else notes.方案卡片 = "这条会话里没有方案胶囊，没测到";
         if (!(await ctx.page.locator('[data-panel-id="session.command-center-step"]').count())) {
           await openFromSessionHub(ctx, "session.command-center-step");
         }
@@ -736,13 +755,12 @@ export const commandCenterPolishModelCases = [
       const ordered = byPosition(landed.steps);
       const problems = [];
 
-      // 会话里的方案卡片：每一步写执行者；待确认的步骤带下拉。
+      // 会话里的方案卡：点输入框上方的胶囊展开面板（v0.10.2 需求15 批次03）；每一步固定两栏。
       await showChat(ctx);
-      const card = latestPlanCard(ctx);
-      await expect(card).toBeVisible({ timeout: 30000 });
+      const card = await openLeadPlan(ctx);
       const tiles = card.locator("[data-plan-card-step]");
       await expect(tiles).toHaveCount(landed.steps.length);
-      for (let i = 0; i < landed.steps.length; i += 1) await expect(tiles.nth(i).locator("[data-plan-card-executor]")).toHaveText(EXECUTOR_LINE);
+      for (let i = 0; i < landed.steps.length; i += 1) await expect(tiles.nth(i).locator('[data-picker="plan-card-agent"]')).toHaveAttribute("data-value", "");
       const last = ordered[ordered.length - 1];
       const lastTile = card.locator(`[data-plan-card-step="${last.id}"]`);
       const lastPicker = lastTile.locator('[data-picker="plan-card-agent"]');
@@ -751,7 +769,7 @@ export const commandCenterPolishModelCases = [
       await lastPicker.click();
       await optionOf(ctx, other.id).click();
       await expect(lastPicker).toHaveAttribute("data-value", other.id, { timeout: 15000 });
-      await expect(lastTile.locator("[data-plan-card-executor]")).toContainText(other.label);
+      await expect(lastPicker).toContainText(other.label);
       const switched = await getTask(ctx, task.id);
       if ((switched.steps.find((s) => s.id === last.id)?.agent_id ?? "") !== other.id) problems.push("在方案卡片上换了最后一步，档案里没变");
       if (!switched.events.some((e) => e.kind === "step_agent_changed" && e.step_id === last.id)) problems.push("在方案卡片上换了执行者，时间线里没有这一笔");
@@ -915,8 +933,7 @@ export const commandCenterPolishModelCases = [
       if (detail.task.status !== "confirming" || !detail.steps.length) {
         throw new Error(`方案没有停在「待确认方案」（状态 ${detail.task.status}）：${timeline(detail)}`);
       }
-      await expect(ctx.page.locator("[data-plan-card]")).toHaveCount(1, { timeout: 30000 });
-      const card = latestPlanCard(ctx);
+      const card = await openLeadPlan(ctx);
       await expect(card).toHaveAttribute("data-plan-card-state", "awaiting");
       await expect(card.locator("[data-plan-card-step]")).toHaveCount(detail.steps.length);
       for (const step of detail.steps) await expect(card.locator(`[data-plan-card-step="${step.id}"]`)).toContainText(step.title);
@@ -1186,12 +1203,11 @@ export const commandCenterPolishModelCases = [
       if (!thirdFresh || thirdFresh.agent_id !== other.id) problems.push(`新方案第 3 步的执行者是「${thirdFresh ? named(thirdFresh) : "没有这一步"}」，手工指定的「${other.label}」丢了`);
       if (fresh[0] && (fresh[0].agent_id ?? "") !== "") problems.push(`新方案第 1 步被指定了执行者「${fresh[0].agent_id}」，应是默认`);
 
-      await expect(ctx.page.locator("[data-plan-card]")).toHaveCount(1, { timeout: 30000 });
-      const card = latestPlanCard(ctx);
+      const card = await openLeadPlan(ctx);
       await expect(card).toHaveAttribute("data-plan-card-state", "awaiting");
       await expect(card.locator("[data-plan-card-step]")).toHaveCount(changed.steps.length);
-      if (secondFresh) await expect(card.locator(`[data-plan-card-step="${secondFresh.id}"] [data-plan-card-executor]`)).toContainText(other.label);
-      if (thirdFresh) await expect(card.locator(`[data-plan-card-step="${thirdFresh.id}"] [data-plan-card-executor]`)).toContainText(other.label);
+      if (secondFresh) await expect(card.locator(`[data-plan-card-step="${secondFresh.id}"] [data-picker="plan-card-agent"]`)).toHaveAttribute("data-value", other.id);
+      if (thirdFresh) await expect(card.locator(`[data-plan-card-step="${thirdFresh.id}"] [data-picker="plan-card-agent"]`)).toHaveAttribute("data-value", other.id);
       if (/；执行者：|【执行者方式】|你是任务分派者/.test(await convText(ctx))) problems.push("会话里露出了话术里的字样");
       await ctx.shot(`CQ11-新方案-${nonce()}`);
       await showBoard(ctx);

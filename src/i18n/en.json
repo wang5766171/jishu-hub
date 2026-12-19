@@ -2881,6 +2881,13 @@
       "startHint": "To change anything, just say so below",
       "broken": "This plan card's content couldn't be read",
       "raw": "Show original text",
+      "capsule": {
+        "open": "Show the current plan",
+        "awaiting": "Plan awaiting confirmation · open to confirm",
+        "progress": "{{done}}/{{total}}",
+        "running": "{{n}} running",
+        "attention": "{{n}} need your attention"
+      },
       "revision": {
         "line": "Revision {{revision}} · {{time}} · {{who}}",
         "onlyLine": "Revision {{revision}}",

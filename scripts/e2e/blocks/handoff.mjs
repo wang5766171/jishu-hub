@@ -879,15 +879,20 @@ export const handoffCases = [
       check(listText.includes("第 1 次") && listText.includes(executorA.label) && listText.includes("被替换"), `执行历史的清单里没有「第 1 次 · ${executorA.label} · …（被替换）」：${listText}`);
       await ctx.shot("HO5-执行历史");
 
-      // 方案卡片：这一步的当前执行者后面写着「之前：A」。
+      // 方案卡（收进了输入框上方的胶囊，v0.10.2 需求15 批次03）：这一步的当前执行者后面写着「之前：A」。
       await openCommand(ctx);
       await taskRow(ctx, task.id).click();
       await expect(chatView(ctx, task.id)).toBeVisible({ timeout: 20000 });
+      const capsule = page.locator("[data-lead-plan-capsule]");
+      await expect(capsule).toBeVisible({ timeout: 30000 });
+      await capsule.click();
       const planCard = page.locator('[data-plan-card][data-plan-card-latest="true"]');
-      await expect(planCard).toHaveCount(1, { timeout: 30000 });
+      await expect(planCard).toBeVisible({ timeout: 15000 });
       const previous = planCard.locator(`[data-step-previous-executor="${step.id}"]`);
       await expect(previous).toHaveText(`之前：${executorA.label}`, { timeout: 30000 });
       await ctx.shot("HO5-方案卡片之前");
+      await page.keyboard.press("Escape");
+      await expect(page.locator("[data-lead-plan-panel]")).toHaveCount(0, { timeout: 5000 });
 
       // 进步骤会话：原执行者那一段收着。
       await selectTask(ctx, task.id);

@@ -3258,15 +3258,16 @@ export const v0101UiCases = [
     name: "标签记着的会话已经不在了：点那个标签进新对话，不打开一个标题是会话号的空对话",
     feature: "标题栏 · 项目标签栏（点标签回到哪个会话）",
     steps: "经「+」开一个别的项目 → 往浏览器本地存储里把这个项目「上一次有动静的会话」改成一个不存在的会话号、整页重载 → 点回原来的标签 → 再点这个项目的标签 → 看落在哪、本地存储里那条记录还在不在 → 再点一次它的标签 → 关掉它",
-    expect: "点标签落在新对话页（有那句标题和输入框，没有消息，页面上找不到那串会话号）；本地存储里那条失效的记录没了；再点一次也只是停在这个项目的新对话页",
+    expect: "点标签落在新对话页（有那句标题和输入框，没有消息，页面上找不到那串会话号）；本地存储里那条失效的记录允许还留着（D11：不清它——记录只在「有回合在跑」时才更新）；再点一次也只是停在这个项目的新对话页",
     needs: "none",
     restore: async (ctx) => {
       await settleWorkspace(ctx).catch(() => {});
       const tabs = await restoreTabsAfterPlus(ctx).catch((e) => `标签没收回去：${String(e?.message ?? e).slice(0, 120)}`);
       return tabs || "不需要";
     },
-    // 判别线：进去是一个空的、标题是那串会话号的对话（以前就是这样）/ 失效的记录还留在本地存储里 —— 会红。
-    // 记录只在「有回合在跑」时才更新，删掉的会话不会被盖掉；这里不真删会话，直接把记录改成一个不存在的会话号。
+    // 判别线：进去是一个空的、标题是那串会话号的对话（以前就是这样）/ 再点一次又进了那个空对话 —— 会红。
+    // 本地存储里那条失效的记录允许还留着（D11：不清它——记录只在「有回合在跑」时才更新，删掉的会话不会被盖掉）；
+    // 这里不真删会话，直接把记录改成一个不存在的会话号。
     // 标签条只在启动时读这份存储，改完要整页重载它才认。
     run: async (ctx) => {
       const { app, page } = ctx;
@@ -3331,10 +3332,9 @@ export const v0101UiCases = [
       if (landed !== other) bad.push(`点「${other}」的标签以后当前项目是「${landed}」`);
       if (text.includes(mark)) bad.push("页面上出现了那个不存在的会话号（进了一个空对话）");
       if (!/中构建什么|What should we build in/.test(text)) bad.push("没有落在新对话页（找不到那句标题）");
-      if (stored?.sessionId === dead) bad.push("本地存储里那条失效的记录还在");
       if (textAgain.includes(mark)) bad.push("再点一次标签又出现了那个会话号");
       if (bad.length) throw new Error(bad.join("；"));
-      return { 原来的标签: from, 点的是: other, 落在: "新对话页", 失效记录清掉了: true };
+      return { 原来的标签: from, 点的是: other, 落在: "新对话页", 失效记录: stored?.sessionId === dead ? "还留着（允许）" : "没了" };
     },
   },
   {

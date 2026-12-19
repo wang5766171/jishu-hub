@@ -49,8 +49,20 @@ const LANDED = "方案落地了";
 const NO_PLAN_EVENT = "lead_no_plan";
 const LEAKS = ["JISHU-", EXAM_PROMPT, "```jishu-plan"];
 
-const cards = (ctx) => ctx.page.locator("[data-plan-card]");
 const latestCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
+
+/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+ *  返回面板里的那张卡；面板已开着就直接给。 */
+async function openLeadPlan(ctx) {
+  const capsule = ctx.page.locator("[data-lead-plan-capsule]");
+  await expect(capsule).toBeVisible({ timeout: 30000 });
+  const card = latestCard(ctx);
+  if (!(await card.count())) {
+    await capsule.click();
+    await expect(card).toBeVisible({ timeout: 15000 });
+  }
+  return card;
+}
 
 /** 主智能体会话的短 id（会话头的那个）：刚建的任务要等一会儿才解析出来。 */
 async function leadShortId(ctx, taskId) {
@@ -118,8 +130,7 @@ async function checkLanded(ctx, detail, { shotPrefix = "OT" } = {}) {
   if (detail.task.status !== "confirming" || !detail.steps.length) {
     throw new Error(`方案没有落地（状态 ${detail.task.status}）：${timeline(detail)}`);
   }
-  await expect(cards(ctx)).toHaveCount(1, { timeout: 30000 });
-  const latest = latestCard(ctx);
+  const latest = await openLeadPlan(ctx);
   await expect(latest).toHaveCount(1);
   await expect(latest.locator("[data-plan-card-step]")).toHaveCount(detail.steps.length);
   for (const step of detail.steps) await expect(latest.locator(`[data-plan-card-step="${step.id}"]`)).toContainText(step.title);
@@ -129,8 +140,9 @@ async function checkLanded(ctx, detail, { shotPrefix = "OT" } = {}) {
   const detailBox = taskDetail(ctx, detail.task.id);
   await expect(detailBox.locator("li[data-step-id]")).toHaveCount(detail.steps.length, { timeout: 15000 });
   for (const step of detail.steps) await expect(detailBox.locator(`li[data-step-id="${step.id}"]`)).toContainText(step.title);
+  // 切回会话：方案胶囊还在（卡片收在胶囊里，切页签后回到折叠态）。
   await showChat(ctx);
-  await expect(cards(ctx)).toHaveCount(1, { timeout: 30000 });
+  await expect(ctx.page.locator("[data-lead-plan-capsule]")).toBeVisible({ timeout: 30000 });
 }
 
 /** 插件中心里「主智能体交动作」的开关拨到指定状态（经界面；已经是这个状态就不动）。
@@ -560,8 +572,8 @@ export const oneTurnCases = [
       if (watched.detail.task.executor_mode !== "per_step") {
         throw new Error(`建出来的任务不是分步指定（executor_mode=${watched.detail.task.executor_mode}）`);
       }
-      // 会话里的方案卡：每一步后面有执行者选择，选着发起时定的那个执行者
-      const latest = latestCard(ctx);
+      // 会话里的方案卡：每一步固定「执行智能体」「模型」两栏，选着发起时定的那个执行者
+      const latest = await openLeadPlan(ctx);
       const pickers = latest.locator("[data-plan-card-executor-picker]");
       await expect(pickers).toHaveCount(watched.detail.steps.length, { timeout: 30000 });
       const shown = (await pickers.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());

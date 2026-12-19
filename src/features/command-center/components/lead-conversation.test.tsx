@@ -45,13 +45,13 @@ const { mounts, reloads, leadSession, leadWorkspace } = vi.hoisted(() => ({
 
 vi.mock("@/pages/chat-page", () => ({
   // 会话页只留记号：这里看的是「外面挂了什么」。真会话页里没有任何「外面塞进输入框」的入口。
-  // `listLeading`（画在消息列表第一行位置的东西）和 `listTrailing`（画在最后面的东西，v0.10.2 需求15：
-  // 末尾固定的方案卡）照画出来。
+  // `listLeading`（画在消息列表第一行位置的东西）和 `composerAbove`（输入框上方悬浮的一排，v0.10.2
+  // 需求15 批次03：方案胶囊）照画出来。
   ChatPage: (props: {
     includeLeadSessions?: boolean;
     onRegisterReload?: (reload: (sessionId: string | null) => void) => void;
     listLeading?: import("react").ReactNode;
-    listTrailing?: import("react").ReactNode;
+    composerAbove?: import("react").ReactNode;
     composerAfterChip?: import("react").ReactNode;
     navigateToSession?: string | null;
     launchPending?: { title: string };
@@ -74,7 +74,7 @@ vi.mock("@/pages/chat-page", () => ({
       >
         {props.launchPending && <span data-session-title="">{props.launchPending.title}</span>}
         {props.listLeading}
-        {props.listTrailing}
+        {props.composerAbove}
         {props.composerAfterChip}
         <textarea aria-label="message" />
       </div>
@@ -205,19 +205,20 @@ describe("会话页签", () => {
     expect(mounts[0].includeLeadSessions).toBe(true);
   });
 
-  it("主会话末尾固定画当前方案卡（v0.10.2 需求15 第 7 条）：会话页收到 listTrailing，画任务当前的步骤；还没有方案时这一张不出现", async () => {
-    // 详情里有步骤：末尾那张卡画出来（经替身会话页渲染）。
+  it("输入框上方挂方案胶囊（v0.10.2 需求15 批次03 F3）：会话页收到 composerAbove，任务有方案就有胶囊（折叠的）；还没有方案时不出现", async () => {
+    // 详情里有步骤：胶囊挂上（经替身会话页渲染），默认折叠——消息区里没有那张大卡。
     const steps = [makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed" })];
     const withPlan = mount("task-1", "active", 0, [], [], steps);
     await waitFor(() => expect(mounts.length).toBe(1));
-    const card = withPlan.container.querySelector("[data-plan-card]") as HTMLElement | null;
-    expect(card).not.toBeNull();
-    expect(card).toHaveTextContent("步骤 1 · 写接口");
+    const capsule = withPlan.container.querySelector("[data-lead-plan-capsule]") as HTMLElement | null;
+    expect(capsule).not.toBeNull();
+    expect(capsule).toHaveTextContent("给登录页加验证码 · 1/1");
+    expect(withPlan.container.querySelector("[data-plan-card]")).toBeNull();
     withPlan.unmount();
-    // 还没有方案：这一张不出现（别的什么都不多画）。
+    // 还没有方案：胶囊不出现（别的什么都不多画）。
     const noPlan = mount("task-1", "pending");
     await waitFor(() => expect(mounts.length).toBe(1));
-    expect(noPlan.container.querySelector("[data-plan-card]")).toBeNull();
+    expect(noPlan.container.querySelector("[data-lead-plan-capsule]")).toBeNull();
   });
 
   it("主会话出方案那一轮（v0.10.2 需求15 批次02 17.4）：分派中给会话页排队信号、输入框上方有提示；别的状态不给", async () => {

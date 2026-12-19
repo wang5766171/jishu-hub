@@ -402,7 +402,7 @@ describe("方案确认面板：分步指定的任务每张卡带执行者选择�
 
 // ── S6：会话里的方案卡片 ───────────────────────────────────────────────────
 
-describe("会话里的方案卡片：每一步显示执行者，待确认时可以直接切换", () => {
+describe("会话里的方案卡片：每一步固定「执行智能体」「模型」两栏（批次03 F2），待确认时可以直接切换", () => {
   const code = JSON.stringify({
     latest: true,
     batch_no: 1,
@@ -425,7 +425,7 @@ describe("会话里的方案卡片：每一步显示执行者，待确认时可�
     );
   }
 
-  it("分步指定、待确认：每一步写执行者；还没开始的步骤带下拉，换了调用同一份操作", () => {
+  it("分步指定、待确认：每一步的两栏都在，选着各自的执行者，换了调用同一份操作", () => {
     const setStepAgent = vi.fn(async () => {});
     const { container } = mount(
       perStepTask(),
@@ -433,10 +433,6 @@ describe("会话里的方案卡片：每一步显示执行者，待确认时可�
       "confirming",
       setStepAgent,
     );
-    expect([...container.querySelectorAll("[data-plan-card-executor]")].map((el) => el.textContent)).toEqual([
-      "执行：Jishu Agent",
-      "执行：Claude Code",
-    ]);
     const pickers = [...container.querySelectorAll('[data-picker="plan-card-agent"]')];
     expect(pickers.map((picker) => picker.getAttribute("data-value"))).toEqual(["", "claude_code"]);
     fireEvent.click(pickers[0] as HTMLElement);
@@ -446,19 +442,25 @@ describe("会话里的方案卡片：每一步显示执行者，待确认时可�
     expect(setStepAgent).toHaveBeenCalledWith("s-1", "claude_code", { provider: null, model: null });
   });
 
-  it("分步指定、已经在跑：只显示执行者，不给切换（只有还没开始的能换）", () => {
+  it("分步指定、已经在跑：开始了的步骤两栏只读（样子一样、不能点）；没开始的可以改", () => {
     const { container } = mount(
       perStepTask({ status: "active" }),
-      [step({ id: "s-1", position: 1, status: "running", session_id: "sess-1" })],
+      [
+        step({ id: "s-1", position: 1, status: "running", session_id: "sess-1" }),
+        step({ id: "s-2", position: 2, status: "queued" }),
+      ],
       "active",
     );
-    expect(container.querySelector("[data-plan-card-executor]")).toHaveTextContent("执行：Jishu Agent");
-    expect(container.querySelector('[data-picker="plan-card-agent"]')).toBeNull();
+    const pickers = [...container.querySelectorAll('[data-picker="plan-card-agent"]')] as HTMLButtonElement[];
+    expect(pickers).toHaveLength(2);
+    expect(pickers[0]).toBeDisabled();
+    expect(pickers[0]).toHaveAttribute("data-value", "");
+    expect(pickers[1]).not.toBeDisabled();
   });
 
-  it("统一执行者：卡片上不显示执行者（E27）", () => {
+  it("统一执行者：卡片上没有这两栏（E27）", () => {
     const { container } = mount(makeTask({ status: "confirming" }), [step()], "confirming");
-    expect(container.querySelector("[data-plan-card-executor]")).toBeNull();
+    expect(container.querySelector("[data-plan-card-executor-picker]")).toBeNull();
     expect(container.querySelector('[data-picker="plan-card-agent"]')).toBeNull();
   });
 });

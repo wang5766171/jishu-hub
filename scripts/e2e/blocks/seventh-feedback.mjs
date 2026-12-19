@@ -332,12 +332,30 @@ async function watchPlanTurn(ctx, { budgetMs = 300000, usersBefore } = {}) {
   return { detail, sawDivider, problems: [...new Set(problems)], shots, pendingSeen };
 }
 
+/** 主会话的方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：默认折叠，点胶囊居中展开面板。
+ *  返回面板里的那张卡；面板已开着就直接给。 */
+async function openLeadPlan(ctx) {
+  const capsule = ctx.page.locator("[data-lead-plan-capsule]");
+  await expect(capsule).toBeVisible({ timeout: 30000 });
+  const card = ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
+  if (!(await card.count())) {
+    await capsule.click();
+    await expect(card).toBeVisible({ timeout: 15000 });
+  }
+  return card;
+}
+
+/** 收起方案面板（Esc；它的浮层盖着顶上的任务条，切页签前先收）。 */
+async function closeLeadPlan(ctx) {
+  await ctx.page.keyboard.press("Escape");
+  await expect(ctx.page.locator("[data-lead-plan-panel]")).toHaveCount(0, { timeout: 5000 });
+}
+
 /** 方案出来后核对会话里的卡片 = 任务当前的步骤 = 看板上的步骤；分隔线不在了。
  *  `acceptance`（可省）：给了就再核对任务详情里「验收标准」那一块写的是任务上记的那一组。 */
 async function checkCardAgainstBoard(ctx, detail, { acceptance } = {}) {
   const { page } = ctx;
-  await expect(page.locator("[data-plan-card]")).toHaveCount(1, { timeout: 30000 });
-  const latest = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+  const latest = await openLeadPlan(ctx);
   await expect(latest).toHaveCount(1);
   await expect(latest.locator("[data-plan-card-step]")).toHaveCount(detail.steps.length);
   for (const step of detail.steps) {
@@ -348,7 +366,8 @@ async function checkCardAgainstBoard(ctx, detail, { acceptance } = {}) {
   await expect(planDivider(ctx)).toHaveCount(0);
   await ctx.shot(`SF-方案卡片-${nonce()}`);
   // 看板上同一份步骤：一个步骤一行，标题对得上。待确认方案时最新一批画在「分派方案」面板里、前面的批次才在步骤区，
-  // 所以数的是任务详情里全部的步骤卡。
+  // 所以数的是任务详情里全部的步骤卡。切过去之前先收起方案面板（浮层盖着顶上的任务条）。
+  await closeLeadPlan(ctx);
   await showBoard(ctx);
   const detailBox = taskDetail(ctx, detail.task.id);
   await expect(detailBox.locator("li[data-step-id]")).toHaveCount(detail.steps.length, { timeout: 15000 });
@@ -718,14 +737,12 @@ export const seventhFeedbackCases = [
       if (!picked) ctx.skip("档案里没有带主智能体会话、两步以上的任务：方案卡片没得看");
       await taskRow(ctx, picked.task.id).click();
       await expect(chatView(ctx, picked.task.id)).toBeVisible({ timeout: 15000 });
-      await expect(page.locator("[data-plan-card]")).toHaveCount(1, { timeout: 30000 });
-      const latest = page.locator('[data-plan-card][data-plan-card-latest="true"]');
+      const latest = await openLeadPlan(ctx);
       await expect(latest).toHaveCount(1);
       await expect(latest.locator("[data-plan-card-step]")).toHaveCount(picked.steps.length);
       for (const step of picked.steps) await expect(latest.locator(`[data-plan-card-step="${step.id}"]`)).toContainText(step.title);
-      // 选中的任务有要处理的事时，「需要你处理」的右侧栏会自己弹开，把会话列挤到 600 多像素、卡片跟着只剩
-      // 一列——那是卡片的布局规矩（容器不到 48rem 就一列），不是这条要验的。量之前像人
-      // 一样把它收起来（档案里排在前面的正好是一条「需要你处理」的任务）。
+      // 卡片收进胶囊的面板后（v0.10.2 需求15 批次03）宽度上限来自居中的面板（约 960px 封顶），
+      // 不再跟着消息内容列走；右侧栏开不开都不影响它。
       const attentionOpen = (await page.locator('[data-right-sidebar][data-command-center-sidebar="attention"]').count()) > 0;
       if (attentionOpen) {
         await page.locator("[data-right-sidebar] [data-right-sidebar-collapse]").first().click();
@@ -735,8 +752,8 @@ export const seventhFeedbackCases = [
         page.evaluate(() => {
           const card = document.querySelector('[data-plan-card][data-plan-card-latest="true"]');
           const grid = card.querySelector("[data-plan-card-steps]");
-          // 内容列 = 消息区里限制正文宽度的那一层（卡片在它里面）。
-          const column = card.closest('[class*="max-w-[var(--message-content-max-width)]"]') ?? card.parentElement;
+          // 宽度上限 = 居中面板那一层（卡片在它里面）。
+          const column = card.closest("[data-lead-plan-panel]") ?? card.parentElement;
           const rect = (el) => Math.round(el.getBoundingClientRect().width);
           return {
             card: rect(card),
@@ -759,9 +776,10 @@ export const seventhFeedbackCases = [
       await ctx.shot("SF2-宽窗口下的方案卡片");
       ctx.state.sf2Wide = false;
       await ctx.app.setViewport(DEFAULT_VIEWPORT);
-      if (wide.card >= wide.column) {
-        throw new Error(`窗口 2400px 宽时方案卡片宽 ${wide.card}px，会话内容列宽 ${wide.column}px：卡片跟着内容列变宽，没有宽度上限`);
+      if (wide.card > 1000) {
+        throw new Error(`窗口 2400px 宽时方案卡片宽 ${wide.card}px：卡片跟着窗口变宽，面板的宽度上限（约 960px）没起作用`);
       }
+      await closeLeadPlan(ctx);
       await showBoard(ctx);
       const detailBox = taskDetail(ctx, picked.task.id);
       await expect(detailBox.locator("li[data-step-id]")).toHaveCount(picked.steps.length, { timeout: 15000 });
@@ -770,8 +788,8 @@ export const seventhFeedbackCases = [
         任务: picked.task.id.slice(0, 8),
         步骤数: picked.steps.length,
         右侧栏: attentionOpen ? "「需要你处理」自己弹开了，收起后量的" : "没开",
-        "卡片宽 / 内容列宽（1440）": `${geo.card} / ${geo.column}`,
-        "卡片宽 / 内容列宽（2400）": `${wide.card} / ${wide.column}`,
+        "卡片宽 / 面板宽（1440）": `${geo.card} / ${geo.column}`,
+        "卡片宽 / 面板宽（2400）": `${wide.card} / ${wide.column}`,
         网格列数: `${geo.columns}（1440）/ ${wide.columns}（2400）`,
         和看板比对: "逐步标题一致",
       };

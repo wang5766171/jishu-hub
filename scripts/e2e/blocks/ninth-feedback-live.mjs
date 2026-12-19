@@ -802,7 +802,11 @@ export const ninthFeedbackLiveCases = [
         detail = await getTask(ctx, task.id);
       }
       if (!detail.steps.length) throw new Error(`等了 5 分钟方案没出来：${detail.task.status}`);
-      const card = conv.locator('[data-plan-card][data-plan-card-latest="true"]');
+      // 方案卡收进了输入框上方的胶囊（v0.10.2 需求15 批次03）：看胶囊在不在、点开看得到那张卡。
+      const capsule = ctx.page.locator("[data-lead-plan-capsule]");
+      await expect(capsule).toBeVisible({ timeout: 15000 });
+      await capsule.click();
+      const card = ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
       await expect(card).toBeVisible({ timeout: 15000 });
       const echoGone = (await ccPage(ctx).locator("[data-lead-first-message]").count()) === 0;
       const countText = () =>
@@ -821,12 +825,13 @@ export const ninthFeedbackLiveCases = [
         return { enterToVisibleMs: st.firstAt, gaps: st.gaps, samples: st.samples, byPlace: st.byPlace };
       });
 
-      // 切到看板再切回会话
+      // 切到看板再切回会话（面板开着切页签前先收：浮层盖着顶上的任务条）
+      await ctx.page.keyboard.press("Escape");
       await showBoard(ctx);
       await showChat(ctx);
-      await expect(conv.locator('[data-plan-card][data-plan-card-latest="true"]')).toBeVisible({ timeout: 20000 });
+      await expect(ctx.page.locator("[data-lead-plan-capsule]")).toBeVisible({ timeout: 20000 });
       const userHitsAfter = await countText();
-      await ctx.shot(`NF-L8-切回来卡片还在-${tag}`);
+      await ctx.shot(`NF-L8-切回来胶囊还在-${tag}`);
       await finishTask(ctx, task.id);
 
       const bad = [];

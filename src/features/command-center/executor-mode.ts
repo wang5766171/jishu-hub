@@ -28,9 +28,9 @@ export function switchedExecutor(step: CommandCenterStep, task: Pick<CommandCent
   return own !== task.executor_agent_id?.trim();
 }
 
-/** 这一步现在能不能换执行者：只有还没开始的能换（排队中 / 就绪）。 */
+/** 这一步现在能不能换执行者：只有还没开始的能换（排队中 / 就绪 / 已暂缓，和后端 `can_switch_executor` 同口径）。 */
 export function canSwitchExecutor(step: Pick<CommandCenterStep, "status">): boolean {
-  return step.status === "queued" || step.status === "ready";
+  return step.status === "queued" || step.status === "ready" || step.status === "paused";
 }
 
 // ── 直接调整方案（v0.10.2 需求15 批次01 第 2、4 条）──────────────────────

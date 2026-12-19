@@ -39,9 +39,9 @@ import {
 import type { LeadSessionInfo } from "../types";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
-import { CurrentPlanCard, LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
+import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
+import { LeadPlanFloating } from "./plan-capsule";
 import { LeadFirstMessageEcho, LeadLaunchLeading } from "./lead-first-message-echo";
-import { LeadTaskNotices } from "./lead-task-notices";
 import { TaskSettingsChip } from "./task-settings-chip";
 import {
   deleteCachedSessionMessages,
@@ -367,20 +367,12 @@ export function LeadConversation({
   const sessionNames = useMemo<Record<string, string>>(() => (session_id ? { [session_id]: taskTitle } : {}), [session_id, taskTitle]);
   const providerValue = scoped as ContextType<typeof AgentContext>;
   // 方案卡片要知道自己属于哪个任务、任务现在什么状态（plan-card.tsx）。`detailReady`：任务详情取得到时
-  // 主会话末尾固定画着当前方案卡（v0.10.2 需求15 第 7 条），消息里 `jishu-plan` 代码块渲染的那张不再重复出现。
+  // 方案在输入框上方的胶囊里（v0.10.2 需求15 批次03），消息里 `jishu-plan` 代码块渲染的那张不再重复出现。
   const detailReady = cc?.detail?.task.id === taskId;
   const leadContext = useMemo<LeadTaskContextValue>(() => ({ taskId, taskStatus, detailReady }), [taskId, taskStatus, detailReady]);
-  // 消息列最后面固定画的当前方案卡：数据取任务当前的步骤（详情取不到它自己不画，由代码块那张兜底）。
-  // 它上面另有两条小条（v0.10.2 需求15 批次02 17.2 / 17.3）：任务停下来等你、上次的调整没成功。
-  const listTrailing = useMemo(
-    () => (
-      <>
-        <LeadTaskNotices taskId={taskId} />
-        <CurrentPlanCard taskId={taskId} />
-      </>
-    ),
-    [taskId],
-  );
+  // 输入框上方的方案胶囊（v0.10.2 需求15 批次03 F3）：默认折叠一行摘要，点开居中展开方案卡；和任务有关的
+  // 两条小条（任务停下来等你、上次的调整没成功）浮在它上面。数据取任务当前的步骤，详情取不到它自己不画。
+  const composerAbove = useMemo(() => <LeadPlanFloating taskId={taskId} />, [taskId]);
   // 输入框那一排的只读「执行设置」胶囊（v0.10.2 需求15 第 9 条）：任务建好以后一直在；详情还没到
   // （或任务已删）那一拍先不画。
   const composerAfterChip = useMemo(
@@ -435,6 +427,7 @@ export function LeadConversation({
                 navigateToSession={null}
                 launchPending={{ title: taskTitle }}
                 listLeading={<LeadLaunchLeading text={echo ?? ""} agentName={scoped.chatAgent?.display_name ?? null} />}
+                composerAbove={composerAbove}
                 composerAfterChip={composerAfterChip}
                 onRefresh={NO_REFRESH}
                 sessionNames={null}
@@ -480,8 +473,8 @@ export function LeadConversation({
               onSwitchProject={NO_SWITCH}
               // 先画的那份画在消息列表第一行的位置，读到的那一拍原位替换（不叠在会话头上面：那样交接时这句话会跳）。
               listLeading={echo !== null ? <LeadFirstMessageEcho text={echo} inList /> : undefined}
-              // 消息列最后面固定画的当前方案卡（v0.10.2 需求15 第 7 条）：状态是活的，任务每变它就跟着变。
-              listTrailing={listTrailing}
+              // 输入框上方的方案胶囊（v0.10.2 需求15 批次03 F3）：状态是活的，任务每变它就跟着变。
+              composerAbove={composerAbove}
               // 输入框那一排的只读「执行设置」胶囊（v0.10.2 需求15 第 9 条）。
               composerAfterChip={composerAfterChip}
               // 主会话出方案那一轮：人的话进待发送区（v0.10.2 需求15 批次02 17.4）。
