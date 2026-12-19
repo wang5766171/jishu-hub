@@ -1,6 +1,8 @@
 pub(crate) mod agent_install;
 pub(crate) mod agents;
 pub(crate) mod channel_probe;
+// 会话运行时的两条只读查询（正在回答的模型 / 挂着的提问），按「新增命令进 commands/」放在这里。
+pub(crate) mod chat_queries;
 // v0.10.0 需求2：任务指挥台（命令层；command_center_launcher 是它专用的运行时适配器）。
 pub(crate) mod command_center;
 pub(crate) mod command_center_launcher;

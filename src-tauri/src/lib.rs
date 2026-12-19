@@ -761,9 +761,9 @@ pub fn run() {
             chat::compact_agent_session,
             chat::fork_agent_session,
             chat::chat_turn_active,
-            chat::chat_turn_model,
+            commands::chat_queries::chat_turn_model,
             // 页面打开会话时问：这场会话还有没有挂着等人的提问 / 审批（页面卸掉再回来时把活卡补回来）。
-            chat::chat_pending_prompts,
+            commands::chat_queries::chat_pending_prompts,
             // v0.9.6 需求4：全局活跃回合会话清单（标题栏项目标签数据源）。
             chat::chat_active_sessions,
             chat::get_session_usage,
