@@ -383,6 +383,7 @@
     "slashUnavailable": "这个命令现在不能用。",
     "startExtensionCommandBlocked": "发起任务时不能用扩展命令：把要做的事写成一句话。",
     "sendFailed": "发送失败",
+    "pickModelFirst": "还没选这次用哪个模型。点输入框里的模型菜单选一个——选中的就是这次用的，也会成为新会话的默认。",
     "usageContextUsed": "上下文已用 {{percent}}%",
     "usageWatermarkDetail": "已用 {{used}} / {{total}} tokens",
     "toolModeFull": "完全访问",

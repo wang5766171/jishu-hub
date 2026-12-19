@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { modelControlStateOf, useModelPicker } from "./use-model-picker";
+import {
+  modelControlStateOf,
+  modelSendNeedsPick,
+  useModelPicker,
+} from "./use-model-picker";
 
 // mock invokeCommand：options 返回聚合形态，get_active 返回当前模型
 const calls: string[] = [];
@@ -183,5 +187,27 @@ describe("读清单的三种状态：还在读 / 读出来了 / 没读出来（v
     expect(modelControlStateOf([], "loading")).toBe("pending");
     expect(modelControlStateOf([], "error")).toBe("failed");
     expect(modelControlStateOf([], "ready")).toBe("configure");
+  });
+});
+
+describe("发送前模型护栏（v0.10.2 需求8）", () => {
+  it("清单读出来了、有候选、没选也没默认 → 要拦", () => {
+    expect(
+      modelSendNeedsPick({ status: "ready", options: ["zhipu/glm-5.3"], shownValue: null }),
+    ).toBe(true);
+  });
+
+  it("有会话锁或有默认 → 放行", () => {
+    expect(
+      modelSendNeedsPick({ status: "ready", options: ["zhipu/glm-5.3"], shownValue: "zhipu/glm-5.3" }),
+    ).toBe(false);
+  });
+
+  it("清单没读到 / 还在读 / 一个都没配 → 不拦（后端按会话锁与默认解析）", () => {
+    expect(
+      modelSendNeedsPick({ status: "error", options: ["zhipu/glm-5.3"], shownValue: null }),
+    ).toBe(false);
+    expect(modelSendNeedsPick({ status: "loading", options: [], shownValue: null })).toBe(false);
+    expect(modelSendNeedsPick({ status: "ready", options: [], shownValue: null })).toBe(false);
   });
 });

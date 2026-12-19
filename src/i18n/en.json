@@ -387,6 +387,7 @@
     "slashUnavailable": "This command can't be used right now.",
     "startExtensionCommandBlocked": "Extension commands can't be used to start a task: write what to do as a sentence.",
     "sendFailed": "Send failed",
+    "pickModelFirst": "No model picked for this chat yet. Choose one from the model menu by the input box — your pick is used now and becomes the default for new chats.",
     "usageContextUsed": "Context {{percent}}% used",
     "usageWatermarkDetail": "{{used}} / {{total}} tokens used",
     "toolModeFull": "Full access",

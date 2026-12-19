@@ -131,7 +131,11 @@ import {
 } from "@/lib/session-usage";
 import { SessionComposerTrailing } from "@/features/session-kernel/plugins/mounts/session-composer-trailing";
 import { UserTextWithPills, useSessionToolNames } from "@/components/sessions/embedded-tools";
-import { modelControlStateOf, useModelPicker } from "@/features/chat-core/use-model-picker";
+import {
+  modelControlStateOf,
+  modelSendNeedsPick,
+  useModelPicker,
+} from "@/features/chat-core/use-model-picker";
 import { startComposerThinkingLevels, useSessionThinkingLevel } from "@/features/chat-core/use-thinking-level";
 import { useCompaction } from "@/features/chat-core/use-compaction";
 import { useCompactionRequest } from "@/features/chat-core/use-compaction-request";
@@ -2346,6 +2350,20 @@ export function ChatPage({
               onSlashCommand={handleSlashCommand}
               onSlashCommandUnavailable={handleSlashCommandUnavailable}
               onSendFailed={handleSendFailed}
+              // v0.10.2 需求8：清单里有候选但这个会话没选、全局也没默认——发送
+              // 拦在前端，提示先在输入框选一个模型（发起页的候选归发起表单管，不拦）。
+              onModelGuard={
+                startAdapter || !supportsModelPicker
+                  ? undefined
+                  : () =>
+                      modelSendNeedsPick({
+                        status: modelPicker.status,
+                        options: modelOptions,
+                        shownValue: activeModelValue,
+                      })
+                        ? t("sessions.pickModelFirst")
+                        : null
+              }
               containerClassName={showStartComposer ? "mx-auto w-full max-w-[var(--message-content-max-width)] px-0 pb-0 pt-0" : undefined}
               panelClassName={showStartComposer ? "rounded-[22px] border-l2 bg-card/98 shadow-[0_18px_48px_rgba(0,0,0,0.10)]" : undefined}
               contextFooter={startComposerFooter}

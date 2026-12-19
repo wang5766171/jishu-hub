@@ -46,8 +46,9 @@ pub fn build_pi_model_args_with_override(
 
 pub fn build_pi_model_args_from_active() -> Result<Vec<String>, String> {
     let active = jishu_settings::get_active()?.ok_or_else(|| {
-        "No active model — set one in the GUI (Models page) or write ~/.jishu-hub/settings.json"
-            .to_string()
+        // v0.10.2 需求8：「用哪个模型」只在输入框里选，设置页没有激活入口了——
+        // 报错把人往输入框带，不再指设置页。
+        "还没有默认模型——在输入框的模型菜单里选一个，选中的会记成默认".to_string()
     })?;
 
     let provider = pi_models_config::get_provider(&active.provider)?.ok_or_else(|| {
