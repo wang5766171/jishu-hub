@@ -157,6 +157,10 @@ pub(super) enum Role {
 /// 一轮对话的追踪。只活在内存里。
 #[derive(Debug, Clone)]
 pub(super) struct TurnTracker {
+    /// 这一轮的号（[`Runtime::next_turn_seq`] 发的，一轮一个、只增不减）：回合结束带着它
+    /// 交给引擎（[`super::engine::TurnOutcome::turn_seq`]），引擎据此认「是哪一轮结束的」——
+    /// 这一步在它之后又发过新一轮的，旧收场直接丢弃（B2-R5）。
+    pub seq: u64,
     /// 这一轮还在进行（没收到回合结束）。
     pub active: bool,
     /// 最近一次有进展的时刻（文本增量 / 工具 / 思考）。
@@ -174,6 +178,10 @@ pub(super) struct TurnTracker {
     pub external_abort: Option<ExternalAbort>,
     /// 本轮里模型有没有说过话或调过工具。
     pub had_output: bool,
+    /// 这条追踪装上时，同一步的上一轮刚在这条会话上收场（[`CommandCenterService::track_ask`] 的
+    /// 换轮扫描看到的）。这一轮还没攒下任何产出就到的无标记「中止」收场，按旧一轮的迟到收场
+    /// 吞掉（B2-R5）；头一轮没有「上一轮」，关停补位的收场照常处理。
+    pub follows_ended_turn: bool,
     /// 回合结束已被引擎取走处理。
     pub end_handled: bool,
     /// 本轮收到过几个事件。人可能在回合还没产出任何事件时就点了打断（S5）。
@@ -211,9 +219,11 @@ pub(crate) struct ExternalAbort {
 }
 
 impl TurnTracker {
-    pub(super) fn fresh(now: i64) -> TurnTracker {
+    pub(super) fn fresh(now: i64, seq: u64, follows_ended_turn: bool) -> TurnTracker {
         TurnTracker {
+            seq,
             active: true,
+            follows_ended_turn,
             last_event_at: now,
             text: String::new(),
             last_tool: None,
@@ -326,6 +336,10 @@ pub(super) struct Tracked {
     /// 回合结束随 [`super::engine::TurnOutcome`] 交给引擎，按它收场（优先于回复文字里的明文标记）。
     /// 发起新一轮时清掉（[`CommandCenterService::track_ask`]），上一轮的报数不带进下一轮。
     pub step_result_tool: Option<super::engine::StepToolResult>,
+    /// 步骤已停、这条追踪只是留着等这一轮收场（B2-R5，[`CommandCenterService::interrupt_step`]）：
+    /// 它名下再到的执行者请求不再由指挥台接管，照常给会话页——这一轮正在被停下，请求随步骤
+    /// 一起作废了；收场一到，巡检的清扫会把这条追踪撤掉。
+    pub hands_off: bool,
 }
 
 /// 一个事件被记进回合追踪后，交给运行态的信号。
@@ -340,12 +354,19 @@ pub(super) enum TurnSignal {
 }
 
 impl Tracked {
-    pub(super) fn new(task_id: &str, step_id: Option<&str>, role: Role, now: i64) -> Tracked {
+    pub(super) fn new(
+        task_id: &str,
+        step_id: Option<&str>,
+        role: Role,
+        now: i64,
+        seq: u64,
+        follows_ended_turn: bool,
+    ) -> Tracked {
         Tracked {
             task_id: task_id.to_string(),
             step_id: step_id.map(str::to_string),
             role,
-            turn: TurnTracker::fresh(now),
+            turn: TurnTracker::fresh(now, seq, follows_ended_turn),
             ask: None,
             native_id: None,
             pending_key: None,
@@ -355,6 +376,7 @@ impl Tracked {
             plan_landed: false,
             plan_landing: false,
             step_result_tool: None,
+            hands_off: false,
         }
     }
 
@@ -408,6 +430,29 @@ impl Tracked {
                 .is_some_and(|abort| abort.resent)
         {
             self.turn.external_abort = None;
+            return TurnSignal::None;
+        }
+        // 迟到的旧收场（需求15 批次03 B2-R5）：执行者会话上，这一轮还没攒下任何产出就到了一条
+        // 「中止」收场，又没有任何来路标记（人停的 / 系统停的都带标记，引擎自己要求的中止在追踪
+        // 上有 `abort_requested`），而这条会话的上一轮刚收场、这一轮是接着它发的——它是旧一轮的
+        // 迟到收场：旧一轮被停掉（「打断并继续」、人推进），新一轮已经发到了同一会话，旧收场才
+        // 姗姗来迟。运行时按会话串行，新一轮自己的收场只会在它自己的产出之后到；不吞掉它，新一轮
+        // 会被记成「被系统中止」，把正在跑的步骤打回给人，人每推一次又把在跑的那一轮停一次——
+        // B2-R5 的循环就是这么起来的。头一轮（没有「上一轮」）不带标记的「中止」照常处理：
+        // 那是运行时在进程被关停时补位的收场（CU-F2），吞了步骤会永远挂着。
+        if self.role == Role::Executor
+            && matches!(
+                ev,
+                TapEvent::TurnComplete {
+                    end: TurnEnd::Aborted
+                }
+            )
+            && self.turn.follows_ended_turn
+            && self.turn.end.is_none()
+            && !self.turn.had_output
+            && !self.turn.abort_requested
+            && self.turn.external_abort.is_none()
+        {
             return TurnSignal::None;
         }
         let turn = &mut self.turn;

@@ -135,6 +135,15 @@ impl CommandCenterService {
             }
             None => true,
         };
+        // B2-R5：这一轮还挂着（没出声的等动静送中止；出过声的中止已在路上）——这条追踪留到
+        // 它收场：一来看住「这一步还有一轮没停下来」，推进要先挡一挡；二来收场一到，巡检的
+        // 清扫自会撤掉。留着的期间它名下的请求不再接管（`hands_off`）。已经收场的照旧撤掉。
+        let keep_session = self
+            .tracked_key_for_step(&step.id)
+            .is_some_and(|key| self.turn_active(&key));
+        if keep_session {
+            self.mark_hands_off(&step.id);
+        }
         let text = if deferred {
             format!(
                 "已打断{}，已有产出保留，可推进或重试（这一轮还在启动，一有动静就会停下）",
@@ -158,7 +167,7 @@ impl CommandCenterService {
             StopBy::User,
         )
         .await;
-        self.retire_step(&step.id, "步骤已打断，请求作废", now, deferred)
+        self.retire_step(&step.id, "步骤已打断，请求作废", now, keep_session)
             .await;
         Ok(next)
     }
@@ -246,6 +255,28 @@ impl CommandCenterService {
             | StepStatus::Failed
             | StepStatus::Blocked
             | StepStatus::Completed => {
+                // 这一步名下还有一轮正在干活没收场（B2-R5）：步骤的记录停了、会话里却有一轮
+                // 在出活（打断的收场还在路上，`interrupt_step` 留着追踪看住它）。这时不发新话——
+                // 发了，运行时会先把那一轮停掉，它做出的活白做，收场又被记成「被系统中止」，
+                // 又来请人。等它收场再推进；重试不受此限（回队列、由巡检重新拉起）。还没出过声
+                // 的不算——那一轮没攒下任何东西，运行时按既有规矩作废重发，照发不误。
+                if self.step_turn_working(&step.id) {
+                    let now = self.now();
+                    let event = step_event(
+                        &step,
+                        "step_advance_refused",
+                        format!(
+                            "{}还有一轮没停下来，这句话没有发出去：等它收场再推进",
+                            step.label()
+                        ),
+                        now,
+                    );
+                    // 时间线照实写；写失败不挡回执——回执里说得到同样的原因。
+                    if let Err(e) = self.push_event(event).await {
+                        log::warn!("[command-center] 推进被挡的时间线没写成：{e}");
+                    }
+                    return Err("这一步还有一轮没停下来，等它收场再推进".to_string());
+                }
                 let wanted = step.id.clone();
                 let landed = self
                     .db(move |s| {

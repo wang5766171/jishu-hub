@@ -126,6 +126,9 @@ pub(super) struct Runtime {
     /// 「问分派者」的号，一次提问一个、只增不减：这次提问装上的追踪和它挂上的等待记录各记一份，
     /// 回合结束按号相认。
     pub next_ask_seq: u64,
+    /// 执行者回合的轮号，一轮一个、只增不减（B2-R5）：每轮发起时装上追踪、随收场交给引擎，
+    /// 引擎据此认「是哪一轮结束的」——同一步在这轮之后又发过新一轮的，旧收场直接丢弃。
+    pub next_turn_seq: u64,
     pub work: VecDeque<Work>,
     pub request_tx: mpsc::UnboundedSender<NewRequest>,
     pub request_rx: mpsc::UnboundedReceiver<NewRequest>,
@@ -223,6 +226,7 @@ impl Default for Runtime {
             aliases: HashMap::new(),
             pending_dispatch: HashMap::new(),
             next_ask_seq: 0,
+            next_turn_seq: 0,
             work: VecDeque::new(),
             request_tx,
             request_rx,
@@ -286,6 +290,11 @@ impl Runtime {
                     wake: true,
                     settled: false,
                 };
+            }
+            // 步骤已停、这条追踪只是等这一轮收场（B2-R5，`interrupt_step` 留下的）：它名下再到的
+            // 请求不再由指挥台接管，照常给会话页——这一轮正在被停下，请求随步骤一起作废了。
+            if tracked.hands_off {
+                return Absorbed::pass(ev);
             }
             return match NewRequest::take(ev, arriving, &step_id) {
                 Some(incoming) => {
@@ -854,10 +863,25 @@ impl CommandCenterService {
     ) {
         let now = self.now();
         let mut rt = self.lock_rt();
+        // 换轮之前先看一眼：这一步名下有没有旧一轮刚收场、或被要求中止过（B2-R5）。有，新一轮
+        // 就要防它的迟到收场——那一轮被停掉后收场事件才到，落在还没攒下产出的新一轮头上，会被
+        // 当成新一轮的结局（`launcher.rs` 吞掉它）。头一轮没有「旧一轮」，不带标记的「中止」照常
+        // 是自己的收场（比如进程被关停时运行时补位的那一条，CU-F2）。
+        let follows_ended_turn = role == Role::Executor
+            && step_id.is_some_and(|id| {
+                rt.sessions.values().any(|t| {
+                    t.role == Role::Executor
+                        && t.step_id.as_deref() == Some(id)
+                        && (t.turn.end.is_some() || t.turn.abort_requested)
+                })
+            });
         if let Some(step_id) = step_id.filter(|_| role == Role::Executor) {
             remove_step_sessions(&mut rt, step_id);
         }
-        let turn = TurnTracker::fresh(now);
+        // 每一轮自己的号：旧一轮的迟到收场靠它认出来丢弃（B2-R5）。
+        let seq = rt.next_turn_seq;
+        rt.next_turn_seq += 1;
+        let turn = TurnTracker::fresh(now, seq, follows_ended_turn);
         // 这个键若是某个在册会话的别名，就写回那份追踪，不另开一份。
         let storage = if rt.sessions.contains_key(key) {
             key.to_string()
@@ -871,7 +895,7 @@ impl CommandCenterService {
         let entry = rt
             .sessions
             .entry(storage)
-            .or_insert_with(|| Tracked::new(task_id, step_id, role, now));
+            .or_insert_with(|| Tracked::new(task_id, step_id, role, now, seq, follows_ended_turn));
         entry.task_id = task_id.to_string();
         entry.step_id = step_id.map(str::to_string);
         entry.role = role;
@@ -912,18 +936,56 @@ impl CommandCenterService {
             .map(|(k, _)| k.clone())
     }
 
+    /// 步骤此刻在跑的是哪一轮（轮号）。没有在册的追踪 → `None`。回合结束用它认
+    /// 「是哪一轮结束的」（B2-R5）：收场带的轮号对不上，就是已被换掉的旧一轮。
+    pub(super) fn step_turn_seq(&self, step_id: &str) -> Option<u64> {
+        let rt = self.lock_rt();
+        rt.sessions
+            .values()
+            .find(|t| t.role == Role::Executor && t.step_id.as_deref() == Some(step_id))
+            .map(|t| t.turn.seq)
+    }
+
+    /// 步骤已停、追踪只是留着等这一轮收场（B2-R5，[`super::step_ops`] 的打断）：之后它名下
+    /// 再到的执行者请求不再由指挥台接管，照常给会话页。收场一到，巡检的清扫撤掉这条追踪。
+    pub(super) fn mark_hands_off(&self, step_id: &str) {
+        let mut rt = self.lock_rt();
+        for tracked in rt.sessions.values_mut() {
+            if tracked.role == Role::Executor && tracked.step_id.as_deref() == Some(step_id) {
+                tracked.hands_off = true;
+            }
+        }
+    }
+
     /// 这个步骤在册的回合是不是还活着（已经出过声、又没收场）。重派撞车的守卫用（`engine.rs` 的
     /// `launch_turn`）：活着就不往同一个会话发新一轮——发了，运行时会中止旧的那一轮，它的收场会被
     /// 记到新一轮头上。还没出过声的不算活着：那一轮没攒下任何东西，运行时会按既有规矩作废它、把
     /// 新的话缓冲重发（幽灵收场由追踪吞掉），照发不误——不然「打断后马上重试」会被永远挡住。
+    /// 步骤已停、只是留着等收场的（`hands_off`，打断挂上的）不算：那一轮已经没了，重试 / 推进
+    /// 的下一轮该发就发。
     pub(super) fn step_turn_alive(&self, step_id: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.sessions.values().any(|t| {
+            t.role == Role::Executor
+                && t.step_id.as_deref() == Some(step_id)
+                && !t.hands_off
+                && t.turn.active
+                && t.turn.end.is_none()
+                && t.turn_has_started()
+        })
+    }
+
+    /// 这一步名下还有一轮正在干活没收场（已出过声：说过话或调过工具）。推进前看它（B2-R5）：
+    /// 这时往同一会话发新一轮，运行会先把这一轮的活打断，白做。只解了析会话号、还没出声的不算
+    /// ——那一轮没攒下任何东西，运行时按既有规矩作废重发，照发不误。
+    pub(super) fn step_turn_working(&self, step_id: &str) -> bool {
         let rt = self.lock_rt();
         rt.sessions.values().any(|t| {
             t.role == Role::Executor
                 && t.step_id.as_deref() == Some(step_id)
                 && t.turn.active
                 && t.turn.end.is_none()
-                && t.turn_has_started()
+                && t.turn.had_output
         })
     }
 
@@ -1191,8 +1253,11 @@ impl CommandCenterService {
             };
             let turn = &tracked.turn;
             let outcome = match turn.end {
+                // 这份收场是哪一轮的（turn_seq）：收场处理时对上步骤此刻的轮号，对不上就是已被
+                // 换掉的旧一轮（B2-R5）。
                 Some(end) if !turn.end_handled => Some(engine::TurnOutcome {
                     end,
+                    turn_seq: turn.seq,
                     text: turn.text.clone(),
                     had_output: turn.had_output,
                     errors: turn.error_flags.clone(),

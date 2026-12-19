@@ -93,6 +93,10 @@ pub(crate) struct StepToolResult {
 #[derive(Debug, Clone)]
 pub(crate) struct TurnOutcome {
     pub end: TurnEnd,
+    /// 这份收场属于哪一轮（[`super::service::CommandCenterService::step_turn_seq`]）：这一步在
+    /// 它之后又发过新一轮的，这份收场直接丢弃（B2-R5）——旧收场不碰步骤状态、不写「被系统中止」、
+    /// 不请主会话。
+    pub turn_seq: u64,
     /// 本轮里说过的话。
     pub text: String,
     /// 本轮里模型有没有说过话或调过工具。
@@ -940,6 +944,20 @@ impl CommandCenterService {
         };
         if step.status != StepStatus::Running || step.lease_token != lease {
             return; // 人在回合结束后、处理前动了这个步骤
+        }
+        // 回合结束要认「是哪一轮结束的」（B2-R5）：这份收场带的轮号对不上步骤此刻在跑的那一轮，
+        // 就是同一步在它之后又发过新一轮（推进 / 分派者又让接着做）。旧一轮的收场直接丢弃——
+        // 不碰步骤状态、不写「被系统中止」、不请主会话；新一轮照常等它自己的收场。
+        if self
+            .step_turn_seq(&step.id)
+            .is_some_and(|now| now != outcome.turn_seq)
+        {
+            log::info!(
+                "[command-center] {}的一轮收场晚到了（轮 {}）：这一步已经又发过新一轮，这份收场不再处理",
+                step.label(),
+                outcome.turn_seq
+            );
+            return;
         }
         // 重启后重新执行的那一轮真的跑过了（说过话或调过工具）：执行者已经看到「被重启打断」的那句，标记到
         // 这里才取走。没有任何产出就收场的不算——引擎会按「没跑起来」自动重试，重试那一轮还带着这句。

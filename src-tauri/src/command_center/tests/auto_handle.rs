@@ -775,6 +775,16 @@ async fn a_pending_interrupt_never_fires_after_the_user_handled_the_step() {
     // 人打断了这一步：步骤转「已打断」（中止送出去了，那一轮的收场晚一点才到，引擎不再管它）。
     h.svc.interrupt_step(&step.id).await.unwrap();
     assert_eq!(step_of(&h, &task).status, StepStatus::Interrupted);
+    // 被打断的那一轮收场（以中止收尾）：引擎看见「这一步名下没有挂着的一轮了」，重试才好发新话
+    // （B2-R5：收场没到之前推进 / 重试要被挡）。
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    h.settle().await;
     // 人重试：新租约、新的一轮。
     h.svc.retry_step(&step.id).await.unwrap();
     until(|| step_of(&h, &task).status == StepStatus::Running).await;
@@ -822,6 +832,15 @@ async fn a_stale_pending_interrupt_is_dropped_when_the_next_turn_ends_normally()
     h.settle().await;
 
     h.svc.interrupt_step(&step.id).await.unwrap();
+    // 被打断的那一轮收场（以中止收尾）之后，推进照常发新一轮（B2-R5：收场没到之前要先挡）。
+    h.push(
+        &_key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    h.settle().await;
     h.svc
         .advance_step(&step.id, "按原来的做，不用检查")
         .await
@@ -1103,4 +1122,148 @@ async fn the_new_actions_count_toward_max_auto_handles() {
     assert_eq!(h.handle_sends().len(), 1, "用完就不再问第二遍");
     assert_eq!(h.step(&task.id, "干活").status, StepStatus::Interrupted);
     assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+}
+
+// ── B2-R5 「打断并继续」之后出了循环（2026-12-19 上午的真机事故）────────────────
+//
+// 分派者打断卡住的那一轮、接着的话发了新一轮；旧一轮的收场事件晚于新一轮开跑才到。
+// 它不能再被当成新一轮的结局——不然步骤被写成「被系统中止」，又去请主会话；主会话每
+// 「让它接着做」一次，运行时就先把正在跑的那一轮停掉，停掉的收场又被记成「被系统中止」，
+// 十分钟里连打三次。回合结束要认「是哪一轮结束的」；往一个会话发新一轮之前，先看这一步
+// 有没有一轮还在跑。
+
+/// 旧一轮的收场晚于新一轮开跑才到：步骤照旧运行中，不写「被系统中止」、不请主会话；
+/// 新一轮照常跑、照常复核。
+#[tokio::test]
+async fn a_late_settlement_of_the_interrupted_round_does_not_stop_the_new_round() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    h.launcher.script_handle(vec![Some(INTERRUPT.to_string())]);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "real-1".into(),
+        }],
+    );
+    ran_a_command(&h, &key);
+    flag_and_interrupt(&h).await;
+
+    // 旧一轮以中止收场 → 接着把分派者的话作为新一轮发到同一会话（同上面的用例）。
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    until(|| h.executor_sends().len() == 2).await;
+    // 真实路径里这一轮的事件走真实会话号（追踪已随会话号搬过去）。
+    let live = "real-1";
+
+    // 旧一轮还有一条迟到的收场，不带任何来路标记，落在还没攒下任何产出的新一轮头上。
+    let handles_before = h.handle_sends().len();
+    h.push(
+        live,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    h.settle().await;
+    let step = step_of(&h, &task);
+    assert_eq!(step.status, StepStatus::Running, "迟到的旧收场不动步骤");
+    assert!(!h.has_event("被系统中止"), "不写「被系统中止」");
+    assert_eq!(h.handle_sends().len(), handles_before, "不另请主会话处置");
+
+    // 新一轮照常跑、照常收场复核（出方案是分派者第 1 次调用，复核是第 2 次）。
+    h.push(
+        live,
+        vec![
+            text_event("按分派者的话做完了\nSTEP_RESULT: done"),
+            complete_event(),
+        ],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(2, DONE).await;
+    until(|| step_of(&h, &task).status == StepStatus::Completed);
+    h.settle().await;
+}
+
+/// 步骤的记录是「已打断」、会话里其实还有一轮挂着（中止送出去了、收场还在路上）：
+/// 这时推进不直接发新话——发了，运行时会先把那一轮停掉，它的收场又被记成「被系统中止」，
+/// 又来请人。回执写明原因，时间线照实记；收场一到，推进照常。
+#[tokio::test]
+async fn an_advance_is_refused_while_the_step_still_has_a_round_running() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    // 这一轮出过声：人打断，中止送出去，可它的收场还没到。
+    ran_a_command(&h, &key);
+    h.svc.interrupt_step(&step.id).await.unwrap();
+    assert_eq!(step_of(&h, &task).status, StepStatus::Interrupted);
+
+    let err = h.svc.advance_step(&step.id, "接着做").await.unwrap_err();
+    assert_eq!(err, "这一步还有一轮没停下来，等它收场再推进");
+    assert_eq!(h.executor_sends().len(), 1, "运行时没收到第二条 prompt");
+    until(|| h.has_event("步骤 1「干活」还有一轮没停下来，这句话没有发出去"));
+    assert_eq!(
+        step_of(&h, &task).status,
+        StepStatus::Interrupted,
+        "步骤状态没被碰"
+    );
+    h.settle().await;
+
+    // 那一轮收场了：推进照常，作为新一轮发到同一会话。
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Aborted,
+        }],
+    );
+    h.tick().await;
+    h.settle().await;
+    h.svc.advance_step(&step.id, "接着做").await.unwrap();
+    assert_eq!(step_of(&h, &task).status, StepStatus::Running);
+    assert_eq!(h.executor_sends().len(), 2, "收场之后照常发新一轮");
+}
+
+/// 收场带的轮号对不上步骤此刻在跑的那一轮（这一步在旧收场处理之前又发过新一轮）：
+/// 旧一轮的收场直接丢弃——不碰步骤状态、不写「被系统中止」、不请主会话。
+#[tokio::test]
+async fn a_settlement_of_a_superseded_round_is_discarded() {
+    use crate::command_center::engine::TurnOutcome;
+    let h = Harness::new();
+    let (task, step, _key) = h.start_single(Tier::FullAuto).await;
+    let current = h.svc.step_turn_seq(&step.id).expect("步骤有一轮在跑");
+    assert!(current > 0, "分派者出方案的那一轮先领过号");
+    let outcome = |turn_seq| TurnOutcome {
+        end: TurnEnd::Aborted,
+        turn_seq,
+        text: "做了一半".into(),
+        had_output: true,
+        errors: Vec::new(),
+        abort_requested: false,
+        external_abort: None,
+        step_result: None,
+    };
+    let lease = h.step(&task.id, "干活").lease_token.clone();
+    // 旧一轮（号对不上）的收场：丢弃，什么都不发生。
+    h.svc
+        .clone()
+        .handle_turn_end(step.id.clone(), lease.clone(), outcome(current - 1))
+        .await;
+    assert_eq!(
+        step_of(&h, &task).status,
+        StepStatus::Running,
+        "旧收场被丢弃"
+    );
+    assert!(!h.has_event("被系统中止"));
+    assert!(h.handle_sends().is_empty());
+    // 这一轮自己的收场（号对得上）：照旧处理。
+    h.svc
+        .clone()
+        .handle_turn_end(step.id.clone(), lease, outcome(current))
+        .await;
+    until(|| h.has_event("被系统中止：原因没有报上来"));
+    h.settle().await;
 }
