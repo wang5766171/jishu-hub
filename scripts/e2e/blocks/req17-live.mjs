@@ -15,7 +15,16 @@
  *        收尾把 B 停掉（B 的数据目录按测试后不清理的规矩留着）。
  * R17-5 重起前先看（force 腿）：带 --force 重起开发实例（此时那一步还在跑）——停了、重起、
  *        等进主界面；重连后那一步被启动恢复接着跑（执行中 / 已终态都算）；收尾取消未结束的任务。
- *        本用例会把运行器附着的实例停一次，必须放在本场景包最后跑；它后面的组经计划的重起点重新附着。
+ *        本用例会把运行器附着的实例停一次，必须排在它后面的 R17-6 之外的所有用例之后；
+ *        它后面的组经计划的重起点重新附着。
+ * R17-6 从带 JISHU_HUB_HOME 的环境里起开发实例：带着外层环境变量 JISHU_HUB_HOME=<用户主目录>\.jishu-hub
+ *        （不给 --hub-home、不带确认变量）重起开发实例——重起脚本不再照用外层的值（多半是机枢注入的），
+ *        实例落在开发构建的缺省目录上。断言：重起输出与启动日志里有「忽略了」那一行、机枢数据目录
+ *        是应用缺省（~/.jishu-hub-dev）、重连后任务清单还是原来那份（没换成安装版的档案）、分派者
+ *        工作目录在 ~/.jishu-hub-dev 下、安装版档案库这一窗内没有重派事件。
+ *        前提：附着的这个实例用的就是开发构建的缺省数据目录（不带 --hub-home 起，或 --hub-home
+ *        指到 ~/.jishu-hub-dev 同一处）——任务清单「前后一致」的断言以此为前提，别的目录起的会
+ *        如实红。和 R17-5 一样会把运行器附着的实例停一次：排在 R17-5 之后、整个场景包最后。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -316,7 +325,7 @@ export const cases = [
       if (!taskId) ctx.skip("前面没有留下测试任务（R17-2 没跑或没建成功）");
       const forced = await runScript("scripts/e2e/restart-dev.mjs", ["--force", "--timeout", "900000"], { timeoutMs: 960000 });
       must(forced.code === 0, `--force 重起应退出 0，实际 ${forced.code}：${forced.out.slice(-300)}`);
-      // 实例换了个进程，旧连接已死：重连一个新句柄做后续断言（本用例必须是场景包最后一个）
+      // 实例换了个进程，旧连接已死：重连一个新句柄做后续断言（本用例必须排在 R17-6 之外的所有用例之后）
       const fresh = await open({});
       try {
         const detail = await fresh.invoke("command_center_get_task", { taskId });
@@ -335,12 +344,63 @@ export const cases = [
       }
     },
   },
+  {
+    id: "R17-6",
+    name: "从带 JISHU_HUB_HOME 的环境里起开发实例，不落到安装版的目录",
+    feature: "带进来的 JISHU_HUB_HOME 不落到安装版目录",
+    needs: "none",
+    timeoutMs: 960000,
+    steps: "记下实例当前的任务清单（-dev 那份档案）→ 带着外层环境变量 JISHU_HUB_HOME=<用户主目录>/.jishu-hub（不给 --hub-home、不带确认变量）重起开发实例 → 重连读任务清单、看分派者工作目录、查安装版档案库这一窗的重派事件",
+    expect: "重起退出 0；输出与启动日志里有「忽略了外层环境变量里的 JISHU_HUB_HOME」、机枢数据目录是应用缺省（~/.jishu-hub-dev）；重连后任务清单还是原来那份（数据目录没换成安装版的）；~/.jishu-hub-dev/command-center/dispatcher 在；安装版档案库这一窗内重派事件为 0",
+    async run(ctx) {
+      // R17-5 刚重起过实例时，运行器原来的句柄已经死了：自己开新句柄取「重起前」的基线
+      const before = await open({});
+      let beforeIds;
+      try {
+        beforeIds = ((await before.invoke("command_center_list_tasks")) || []).map((t) => String(t.id)).sort();
+      } finally {
+        await before.close().catch(() => {});
+      }
+      const t0 = Date.now() - 5000;
+      const restarted = await runScript("scripts/e2e/restart-dev.mjs", ["--timeout", "900000"], {
+        timeoutMs: 960000,
+        // 扮演从机枢注入过的环境里起实例：外层环境带着指向安装版缺省目录的 JISHU_HUB_HOME、没有确认变量
+        envOverride: { JISHU_HUB_HOME: INSTALL_HOME, JISHU_HUB_HOME_CONFIRMED: "" },
+      });
+      must(restarted.code === 0, `带注入环境变量的重起应照常完成（退出码 ${restarted.code}）：${restarted.out.slice(-300)}`);
+      must(restarted.out.includes("忽略了外层环境变量里的 JISHU_HUB_HOME"), `重起输出应写明忽略了外层环境变量：${restarted.out.slice(-300)}`);
+      must(restarted.out.includes("应用缺省（~/.jishu-hub-dev"), `重起输出应报应用缺省的数据目录：${restarted.out.slice(-300)}`);
+      // 启动日志（dev-instance-<前端端口>.log，重起脚本 appendLog 写进去的）里也要有那一行
+      const devPort = Number(String(process.env.JISHU_DEV_PORT || "").trim() || 1420);
+      const logPath = path.join(ROOT, "scripts", "e2e", "results", `dev-instance-${devPort}.log`);
+      const startupLog = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8") : "";
+      must(startupLog.includes("忽略了外层环境变量里的 JISHU_HUB_HOME"), `启动日志里应有「忽略了」那一行：${logPath}`);
+      // 实例换了个进程：重连读清单——还是同一份档案，才说明实例没落到安装版的目录上
+      const fresh = await open({});
+      try {
+        const afterIds = ((await fresh.invoke("command_center_list_tasks")) || []).map((t) => String(t.id)).sort();
+        must(
+          JSON.stringify(afterIds) === JSON.stringify(beforeIds),
+          `重起后任务清单应还是同一份档案的（重起前 ${beforeIds.length} 条 / 重起后 ${afterIds.length} 条；本用例要求实例先用开发构建的缺省目录 ~/.jishu-hub-dev 起——换到别的档案或实例原本不在缺省目录都会在这里红）`,
+        );
+      } finally {
+        await fresh.close().catch(() => {});
+      }
+      must(
+        fs.existsSync(path.join(os.homedir(), ".jishu-hub-dev", "command-center", "dispatcher")),
+        "分派者工作目录应在 ~/.jishu-hub-dev/command-center/dispatcher 下",
+      );
+      const redispatches = await countRedispatchEvents(t0, Date.now());
+      must(redispatches === 0, `安装版档案库在这一窗内有 ${redispatches} 条重派事件`);
+      return { restartCode: restarted.code, tasksBefore: beforeIds.length, redispatchEvents: redispatches };
+    },
+  },
 ];
 
 export const suites = {
   "req17-live": {
     name: "开发实例隔离与重起安全",
-    desc: "开发实例与安装版的隔离（独立数据目录不再重派）、前端端口可配多实例并存、运行器锁、重起前先看（拒绝 / --force）。R17-2 / R17-5 要模型（测试任务走分派模型，默认挑 flash）；R17-5 会把它附着的实例停一次，必须最后跑。R17-3 / R17-4 会起第二个实例（前端口 1421 / 调试口 9223 / 数据目录 ~/.jishu-hub-dev-b，留着不清理）",
+    desc: "开发实例与安装版的隔离（独立数据目录不再重派）、前端端口可配多实例并存、运行器锁、重起前先看（拒绝 / --force）、带进来的 JISHU_HUB_HOME 不落到安装版目录。R17-2 / R17-5 要模型（测试任务走分派模型，默认挑 flash）；R17-5 / R17-6 都会把它附着的实例停一次，按这个顺序排在最后。R17-3 / R17-4 会起第二个实例（前端口 1421 / 调试口 9223 / 数据目录 ~/.jishu-hub-dev-b，留着不清理）",
     cases,
   },
 };
