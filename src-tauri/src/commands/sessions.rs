@@ -384,6 +384,9 @@ pub(crate) async fn delete_agent_session(
         log::warn!("[session-pinned] 删除会话时清理钉住条目失败 {session_id}：{e}");
     }
     crate::memory_inject::remove_session_state(&session_id);
+    // 评审遗留第 10 条：挂着的提问 / 审批登记簿跟着会话清——正常删除时引擎一停、回合收场
+    // 它自己就销了；停引擎失败时那条残留没有人销（TurnComplete 不会再来），留着到重启。
+    crate::acp_runtime::pending_prompts::forget(&session_id);
     // v0.10.1 需求6：这条原生会话被收进过聚合会话的——聚合会话不再成立，一并去掉。
     crate::session_handoff::forget_session(&agent_id, &session_id);
     // v0.10.1 需求11：归档标记跟着会话走，会话删了标记一并清掉（失败只记日志，不阻断删除主流程）。
@@ -783,6 +786,22 @@ mod tests {
         assert!(body.contains(&off_thread), "活儿要放进阻塞线程池：{body}");
         let work = ["crate::usage_store::", "overview)"].concat();
         assert!(body.contains(&work), "聚合查询要放到阻塞线程池里做：{body}");
+    }
+
+    /// 评审遗留第 10 条：删会话的联动清理要带上「挂着的提问 / 审批」登记簿——正常删会话时
+    /// 引擎一停、回合收场它自己就清了；停引擎失败时那一条残留没有人销，要留到重启。命令要
+    /// Tauri 应用才起得来，这里照上面那条的写法读源码钉住清理链里有这一步。
+    #[test]
+    fn deleting_a_session_also_forgets_its_pending_prompts() {
+        let src = include_str!("sessions.rs");
+        let signature = ["pub(crate) async fn delete_", "agent_session("].concat();
+        let head = src
+            .split(&signature)
+            .nth(1)
+            .expect("delete_agent_session 必须能找到");
+        let body = head.split("\n}\n").next().expect("找到命令体");
+        let call = ["acp_runtime::pending_", "prompts::forget"].concat();
+        assert!(body.contains(&call), "删会话要清提问登记簿：{body}");
     }
 
     fn user_msg(text: &str) -> session::Message {
