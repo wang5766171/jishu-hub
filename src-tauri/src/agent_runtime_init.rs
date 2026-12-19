@@ -54,9 +54,13 @@ static LAST_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None
 const INSTALL_ATTEMPTS: u32 = 3;
 const INSTALL_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// pi 进程此刻能不能起：启动期钩子或任何安装序列在跑都不能。
+/// pi 进程此刻能不能起：启动期钩子、任何安装序列、扩展包安装互斥闸在跑都不能。
 pub(crate) fn pi_spawn_blocked() -> bool {
-    STARTUP_HOOK_RUNNING.load(Ordering::SeqCst) || INIT_IN_PROGRESS.load(Ordering::SeqCst)
+    STARTUP_HOOK_RUNNING.load(Ordering::SeqCst)
+        || INIT_IN_PROGRESS.load(Ordering::SeqCst)
+        // v0.10.2 需求3（02 §2 堵源头）：机枢装扩展包期间同样不起新引擎——
+        // 起来的引擎发现登记与实装对不上会自己去装同一个包（两个安装程序）。
+        || crate::agent::jishu_self::install_gate::package_install_running()
 }
 
 /// 等到可以起 pi 进程为止。`notified()` 先建后查标志：开闸发生在「查标志」与
@@ -73,6 +77,11 @@ pub(crate) async fn wait_pi_spawn_allowed() {
 
 fn open_spawn_gate() {
     SPAWN_GATE.notify_waiters();
+}
+
+/// 唤醒等闸的任务（装包互斥闸放行时经此通知；见 `jishu_self::install_gate`）。
+pub(crate) fn notify_spawn_gate_opened() {
+    open_spawn_gate();
 }
 
 /// 运行时文件替换窗口内（探活据此不起进程）。
