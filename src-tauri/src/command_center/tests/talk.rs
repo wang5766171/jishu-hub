@@ -3369,7 +3369,7 @@ fn the_talk_prompts_are_registered_and_each_variant_pair_shares_one_file() {
         (
             &PROMPT_TASK_TALK_HOW_TO_ANSWER,
             "task-talk-how-to-answer",
-            4,
+            5,
         ),
         (&PROMPT_TASK_TALK_EXECUTORS, "task-talk-executors", 1),
     ] {
@@ -3423,6 +3423,24 @@ fn the_talk_prompts_are_registered_and_each_variant_pair_shares_one_file() {
     let asked = prompt_body("task-talk-asked").unwrap();
     assert!(asked.contains("回复最后的动作块文字"), "{asked}");
     assert!(asked.contains("一次 jishu_action 调用"), "{asked}");
+}
+
+/// 「什么时候用 continue」的引导句（E59）：两处出同一份说明——带 jishu_action 工具的主会话看
+/// 随包扩展里的工具描述，不带工具的看【怎么回答】话术——两边必须一字不差，改的时候一起改。
+#[test]
+fn the_continue_guidance_is_worded_identically_in_the_tool_and_the_template() {
+    const GUIDANCE: &str = "想让某一步的执行者接着做，或者给它带一句话——包括这一步已经做完、要它再补一件事：用 continue，把那句话写进 text；这件事不需要新增步骤或批次";
+    let template = crate::agent::internal_prompts::prompt_body("task-talk-how-to-answer")
+        .expect("【怎么回答】在册");
+    let extension = include_str!("../../../resources/extensions/jishu-lead-action.ts");
+    assert!(
+        template.contains(GUIDANCE),
+        "话术里要有这句引导：{template}"
+    );
+    assert!(
+        extension.contains(GUIDANCE),
+        "随包扩展的工具描述里要有同一句（字面一样）：{extension}"
+    );
 }
 
 #[tokio::test]
