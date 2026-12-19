@@ -393,6 +393,19 @@ async function waitReady({ port, timeoutMs }) {
   return { ok: false, afterMs: Date.now() - t0, why: last.why };
 }
 
+/** 追加启动日志。旧实例的启动器（cmd 的 >> 重定向）刚停掉时句柄可能还没释放（EBUSY），重试一阵。 */
+async function appendLog(logPath, text) {
+  for (let i = 0; ; i++) {
+    try {
+      fs.appendFileSync(logPath, text);
+      return;
+    } catch (e) {
+      if (i >= 20 || e?.code !== "EBUSY") throw e;
+      await sleep(500);
+    }
+  }
+}
+
 async function main() {
   if (process.platform !== "win32") {
     console.error("restart-dev.mjs 仅支持 Windows（依赖 WebView2 的远程调试口）。");
@@ -545,7 +558,7 @@ async function main() {
     env.WEBVIEW2_USER_DATA_FOLDER = profile;
     fs.mkdirSync(profile, { recursive: true });
   }
-  fs.appendFileSync(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}｜前端端口 ${devPort}｜数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev）"}）=====\r\n`);
+  await appendLog(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}｜前端端口 ${devPort}｜数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev）"}）=====\r\n`);
   const launcherPid = launchDev({ repo, logPath, env, tauriConfigArgs });
   console.log(`起开发实例：${repo}（启动器进程号 ${launcherPid}）\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜前端端口 ${devPort}${devPort !== 1420 ? "（应用的 devUrl 已随临时合并的 Tauri 配置指过去）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}｜机枢数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev，不与安装版共用）"}\n  输出追加在 ${logPath}`);
   if (!profile) console.log("  ⚠ 没设独立的用户数据目录：安装版正在运行时，这个实例会并进它的网页进程，调试口起不来。");
