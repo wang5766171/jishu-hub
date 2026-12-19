@@ -135,6 +135,7 @@ foreach ($p in $all) { $byId[[int]$p.ProcessId] = $p }
 $debugExe = '${psQuote(debugExe)}'
 $prefix = '${psQuote(nodeModulesPrefix)}'
 $devPort = ${Number(devPort) || 0}
+$fallback = ${fallbackAll ? '$true' : '$false'}
 $mine = @{}
 $roots = @{}
 foreach ($p in $all) {
@@ -443,7 +444,11 @@ async function main() {
     return 2;
   }
   // 实例按「仓库 + 前端端口」认：重起 / 只停只停监听这个口的那一棵实例家族；--list 不切家族（全列）。
-  const found = await listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry: VITE_ENTRY, tauriEntry: TAURI_ENTRY, devPort: args.list ? 0 : devPort });
+  // 实例按「仓库 + 前端端口」认：重起 / 只停只停监听这个口的那棵实例家族；--list 不切家族（全列）。
+  // 显式给了 --dev-port（或环境变量）就严格按端口找；用的是缺省端口（没显式给）时，那个口上没有活着的
+  // vite 就回退到「本仓库全部开发实例」——vite 已经死了的孤儿实例（只剩应用进程）也得能被停掉。
+  const devPortExplicit = args["dev-port"] !== undefined || String(process.env.JISHU_DEV_PORT || "").trim() !== "";
+  const found = await listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry: VITE_ENTRY, tauriEntry: TAURI_ENTRY, devPort: args.list ? 0 : devPort, fallbackAll: args.list ? false : !devPortExplicit });
   const others = await otherHubApps(found.map((p) => p.pid));
   const decided = decide(found, others.length > 0);
   const stoppable = decided.filter((p) => p.stop);
