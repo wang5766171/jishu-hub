@@ -180,7 +180,8 @@ pub(super) fn acp_unexpected_eof_error(
 ) -> Option<String> {
     if matches!(state, LoopState::Prompting { .. }) {
         let mut message = format!(
-            "ACP process exited unexpectedly (session {session_id}). Check stderr for details."
+            "ACP {} (session {session_id}). Check stderr for details.",
+            crate::agent::third_party_error::MARKER_PROCESS_EXITED_UNEXPECTEDLY
         );
         let stderr = stderr.trim();
         if !stderr.is_empty() {
@@ -193,9 +194,9 @@ pub(super) fn acp_unexpected_eof_error(
     }
 }
 
-/// 决策清单 D29：按连接循环的错误串判失败情形（句子在 `crate::agent::third_party_error`）。
-/// 标记都是代码侧写死的错误串片段——唯一消费方是 spawn_acp_session_with_policy
-/// 的退出任务，改循环错误串时同步这里；匹配不到归 Unknown（不确定就说不确定，
+/// 决策清单 D29：按连接循环的错误串判失败情形（标记常量在 `crate::agent::third_party_error`，
+/// 产错的连接循环与这里的判型共用同一份）。唯一消费方是 spawn_acp_session_with_policy
+/// 的退出任务；匹配不到归 Unknown（不确定就说不确定，
 /// 界面文案永远不转述 err 原文——握手错误串里内嵌的 stderr 摘录也到不了界面）。
 /// 判定顺序即优先级：「回合中退出」优先于「启动期关闭」（两者不会同时出现在
 /// 同一错误串；先管道断、再握手，最后协议错）。
@@ -206,20 +207,21 @@ pub(super) fn acp_failure_kind(
     err: &str,
     handshake_completed: Option<bool>,
 ) -> crate::agent::third_party_error::ThirdPartyFailureKind {
+    use crate::agent::third_party_error as markers;
     use crate::agent::third_party_error::ThirdPartyFailureKind as K;
-    let kind = if err.contains("process exited unexpectedly") {
+    let kind = if err.contains(markers::MARKER_PROCESS_EXITED_UNEXPECTEDLY) {
         // 回合进行中 stdout EOF（acp_unexpected_eof_error）。
         K::Disconnected
-    } else if err.contains("closed before response") {
+    } else if err.contains(markers::MARKER_CLOSED_BEFORE_RESPONSE) {
         // 握手期 stdout 先关：引擎起不来。
         K::ExitedDuringStartup
-    } else if err.contains("handshake timeout") {
+    } else if err.contains(markers::MARKER_HANDSHAKE_TIMEOUT) {
         // 握手等待窗（30s）超时。
         K::StartupTimedOut
-    } else if err.contains("did not return sessionId") {
+    } else if err.contains(markers::MARKER_NO_SESSION_ID) {
         // 进程活着，但 session/new 的响应缺字段——协议对不上。
         K::HandshakeFailed
-    } else if err.starts_with("ACP error:") {
+    } else if err.starts_with(markers::MARKER_ACP_ERROR_PREFIX) {
         // 进程活着，但对握手请求回了 JSON-RPC 错误。
         K::EngineRejected
     } else {

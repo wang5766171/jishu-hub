@@ -746,7 +746,12 @@ async fn acp_connection_loop(
         None => session_result
             .get("sessionId")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| "ACP session creation did not return sessionId".to_string())?
+            .ok_or_else(|| {
+                format!(
+                    "ACP session creation {}",
+                    crate::agent::third_party_error::MARKER_NO_SESSION_ID
+                )
+            })?
             .to_string(),
     };
 

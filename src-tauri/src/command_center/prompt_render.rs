@@ -63,7 +63,10 @@ fn fill_placeholders(template: &str, fills: &[(&str, &str)]) -> String {
 /// 闭合标记后面紧跟的那个换行——去掉了片段就一起拿走（不留空行），保留片段时它是这一段和下一段之间的间隔，
 /// 但片段内容自己已经以换行收尾的，这一个就是多余的。同名片段可以嵌套（按同名标记的深度配对）。
 ///
-/// 全仓通用（`session_handoff::prompt` 与这里的指挥台模板同一套语义约定），实现只此一份。
+/// **跨段的这一套在全仓只有这一份实现**：`session_handoff::prompt` 与这里的指挥台模板同一套语义
+/// 约定、共用本函数。另有一套**行内**裁剪（`memory_inject::clip_span`，记忆引导话术用）：标记写法
+/// 相同、语义不同——只在单行内裁、不处理换行归属、未闭合的片段去掉到行尾。写记忆引导的话术
+/// 时按那一套的语义写，不要照这里的换行规则套。
 pub(crate) fn clip_section(template: &str, name: &str, keep: bool) -> String {
     let open = format!("{{{{#{name}}}}}");
     let close = format!("{{{{/{name}}}}}");

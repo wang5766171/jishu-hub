@@ -239,16 +239,22 @@ pub(super) async fn wait_for_response(
     loop {
         let line = tokio::select! {
             line = stdout_rx.recv() => {
-                line.ok_or_else(|| "ACP process closed before response".to_string())?
+                line.ok_or_else(|| format!("ACP process {}", crate::agent::third_party_error::MARKER_CLOSED_BEFORE_RESPONSE))?
             }
             _ = tokio::time::sleep_until(deadline) => {
-                return Err("ACP handshake timeout (30s)".to_string());
+                return Err(format!("ACP {} (30s)", crate::agent::third_party_error::MARKER_HANDSHAKE_TIMEOUT));
             }
         };
 
         match handle_acp_response_line(&line, expected_id, &mut dummy_usage)? {
             AcpResponse::Result(val) => return Ok(val),
-            AcpResponse::Error(err) => return Err(format!("ACP error: {}", err)),
+            AcpResponse::Error(err) => {
+                return Err(format!(
+                    "{} {}",
+                    crate::agent::third_party_error::MARKER_ACP_ERROR_PREFIX,
+                    err
+                ))
+            }
             _ => continue, // Ignore updates or other messages during handshake
         }
     }

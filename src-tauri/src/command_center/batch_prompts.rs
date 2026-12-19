@@ -14,6 +14,7 @@
 use super::batches::BatchRecord;
 use super::model::*;
 use super::prompts::project_label;
+use crate::agent::internal_prompts;
 
 /// 「前情」里每个步骤最多这么多字。
 const PRIOR_STEP_CHARS: usize = 200;
@@ -78,10 +79,11 @@ pub(super) fn history_lines(history: &[BatchRecord<'_>]) -> String {
     out
 }
 
-/// 给执行者的【前情】：前面批次每一步「标题 — 状态 — 产出摘要」。
+/// 给执行者的【前情】：前面批次每一步「标题 — 状态 — 产出摘要」。首句是话术（`task-prior`），
+/// 后面每批的抬头与每步一行是数据行（按档案拼，不入话术目录）。
 ///
-/// 每个步骤的摘要不超过 [`PRIOR_STEP_CHARS`] 字；总量超过 [`PRIOR_TOTAL_CHARS`] 字时从最早的
-/// 批次省起，并在开头注明。`history` 为空时返回空串（调用方就不放这一段）。
+/// 每个步骤的摘要不超过 [`PRIOR_STEP_CHARS`] 字；总量超过 [`PRIOR_TOTAL_CHARS`] 字时从最新的
+/// 批次往前装；装不下的（最早的）省掉。`history` 为空时返回空串（调用方就不放这一段）。
 pub fn prior_context(history: &[BatchRecord<'_>]) -> String {
     if history.is_empty() {
         return String::new();
@@ -111,9 +113,7 @@ pub fn prior_context(history: &[BatchRecord<'_>]) -> String {
         kept.push((size, text));
     }
     kept.reverse();
-    let mut out = String::from(
-        "【前情】这个任务前面的批次已经做过下面这些事，你接在它们后面做。需要沿用的文件、约定以本步骤的指令为准。\n",
-    );
+    let mut out = super::prompt_render::render(&internal_prompts::PROMPT_TASK_PRIOR, &[], &[]);
     if !dropped_batches.is_empty() {
         dropped_batches.sort_unstable();
         let first = dropped_batches[0];

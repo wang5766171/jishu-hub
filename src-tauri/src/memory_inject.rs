@@ -637,6 +637,10 @@ fn render_memory_section(
 
 /// 行内的裁剪片段 `{{{name}}}…{{/{name}}}`：成立就只留内容（去标记），不成立整段去掉
 /// （连同标记）。未闭合的片段（话术被改坏）去掉到行尾，保守处理。
+///
+/// 和指挥台那一份跨段裁剪（`command_center::prompt_render::clip_section`）是**两套语义**：
+/// 标记写法相同，这里只在单行内裁、不处理换行归属——记忆引导的话术按行渲染，别照
+/// 跨段那一套的换行规则写。
 fn clip_span(line: &str, name: &str, holds: bool) -> String {
     let open = format!("{{{{#{name}}}}}");
     let close = format!("{{{{/{name}}}}}");

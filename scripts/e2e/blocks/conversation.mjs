@@ -32,6 +32,27 @@ async function rememberChatModel(ctx) {
 }
 
 /**
+ * 打开模型菜单、只在这个弹层（[data-model-menu]）里收集可选项、按 Esc 关掉。凑不够两个模型时如实
+ * 跳过并说明。挑的范围必须圈进弹层：整页扫「标题带斜杠的按钮」会把别的带斜杠标题的可点元素也收
+ * 进来，机器上模型少、或页面上有别的这类按钮时会误跳过或挑错。
+ */
+async function modelLabelsFromMenu(ctx) {
+  const { page } = ctx;
+  const trigger = page.locator(MODEL_TRIGGER).first();
+  await expect(trigger).toBeEnabled({ timeout: 20000 });
+  await trigger.click();
+  const menu = page.locator("[data-model-menu]").first();
+  await expect(menu).toBeVisible({ timeout: 5000 });
+  const labels = await menu.evaluate((root) =>
+    [...root.querySelectorAll("button[title]")]
+      .filter((b) => (b.getAttribute("title") ?? "").includes("/") && b.getBoundingClientRect().height > 0)
+      .map((b) => (b.textContent || "").trim())
+      .filter((text) => text.length > 0));
+  await page.keyboard.press("Escape");
+  return labels;
+}
+
+/**
  * 给输入框挂一个附件：真人路径（系统剪贴板放文件 + Ctrl+V）优先；走不成时回落到合成粘贴事件
  *（非可信事件，但走应用同一条粘贴处理链），并在结果里如实写明走的是哪条路、为什么。
  *
@@ -539,16 +560,7 @@ export const conversationCases = [
       await app.ensureWorkspace();
       await app.closeGuideCards();
       await settleWorkspace(ctx);
-      const trigger = page.locator(MODEL_TRIGGER).first();
-      await expect(trigger).toBeEnabled({ timeout: 20000 });
-      await trigger.click();
-      await app.sleep(600);
-      const labels = await page.evaluate(() =>
-        [...document.querySelectorAll("button[title]")]
-          .filter((b) => (b.getAttribute("title") ?? "").includes("/") && b.getBoundingClientRect().height > 0)
-          .map((b) => (b.textContent || "").trim())
-          .filter((text) => text.length > 0));
-      await page.keyboard.press("Escape");
+      const labels = await modelLabelsFromMenu(ctx);
       const a = labels.find((text) => /flash/i.test(text));
       const b = labels.find((text) => text !== a);
       if (!a || !b) ctx.skip(`模型清单里凑不出两个模型（${labels.join("、") || "空"}）`);
@@ -677,16 +689,7 @@ export const conversationCases = [
       await app.ensureWorkspace();
       await app.closeGuideCards();
       await settleWorkspace(ctx);
-      const trigger = page.locator(MODEL_TRIGGER).first();
-      await expect(trigger).toBeEnabled({ timeout: 20000 });
-      await trigger.click();
-      await app.sleep(600);
-      const labels = await page.evaluate(() =>
-        [...document.querySelectorAll("button[title]")]
-          .filter((b) => (b.getAttribute("title") ?? "").includes("/") && b.getBoundingClientRect().height > 0)
-          .map((b) => (b.textContent || "").trim())
-          .filter((text) => text.length > 0));
-      await page.keyboard.press("Escape");
+      const labels = await modelLabelsFromMenu(ctx);
       // 带提问卡的那一轮用 flash；另一个模型只答一句短的，为的是会话里有一条「上一个模型的回复」
       const b = labels.find((text) => /flash/i.test(text));
       const a = labels.find((text) => text !== b);

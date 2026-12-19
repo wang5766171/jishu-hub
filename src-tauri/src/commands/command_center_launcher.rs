@@ -1819,6 +1819,80 @@ mod tests {
         );
     }
 
+    /// 「会话号解析出来再把模型记到会话上」的接线（真机上真正生效的那条路）：发起时选的模型经
+    /// `remember_model_to_lock` 记在临时键上，事件门看到 `SessionResolved` 那一刻调用
+    /// `lock_remembered_model` 落到真实会话号上——把门里那一行调用删掉，这条用例会红
+    ///（`lock_remembered_model` 本体另有单测，这里钉的是门里的接线）。
+    #[tokio::test]
+    async fn the_gate_locks_the_first_turn_model_when_the_real_session_id_resolves() {
+        // 会话模型记在 hub 目录下的文件里：跟着持锁（见 locking_respects_a_model_the_user_picked_in_the_session）。
+        let _env_guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let real = "cc-gate-test-resolve-lock-session";
+        crate::session_models::set_session_model(real, "", "").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("command-center.db")).unwrap();
+        let launcher = Arc::new(GateLauncher {
+            gate: Mutex::new(None),
+            memo: Mutex::new(None),
+            gui_batch: Mutex::new(Vec::new()),
+            interaction_capture: Mutex::new(Vec::new()),
+            executor_keys: Mutex::new(Vec::new()),
+        });
+        let svc = CommandCenterService::new(
+            store,
+            launcher.clone(),
+            Arc::new(|_event: &TaskEvent| {}),
+            Arc::new(|_task_id: &str| {}),
+            dir.path().to_path_buf(),
+        );
+        let memo = Memo::default();
+        let gate = command_center_gate(svc.clone(), memo.clone());
+        *launcher.gate.lock().unwrap_or_else(|e| e.into_inner()) = Some(gate.clone());
+        *launcher.memo.lock().unwrap_or_else(|e| e.into_inner()) = Some(memo.clone());
+
+        let task = svc.create_task(request()).await.unwrap();
+        until(|| svc.active_jobs() == 0).await;
+        svc.start_task(&task.id).await.unwrap();
+        until(|| svc.active_jobs() == 0).await;
+        let key = launcher
+            .executor_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())[0]
+            .clone();
+        assert!(
+            crate::agent::command_config::is_transient_session_id(&key),
+            "执行者的新会话先用临时键（{key}）"
+        );
+
+        // 发起那轮带的显式模型记在临时键上（真实路径是 `HubLauncher::send` 里记的，这里按同一入口手工记），
+        // 此刻真实会话号上还没有模型。
+        let pair = ("provider-x".to_string(), "model-x".to_string());
+        memo.remember_model_to_lock(&key, pair.clone());
+        assert_eq!(crate::session_models::get_session_model(real), None);
+
+        let resolved = NormalizedEvent::SessionResolved {
+            session_id: real.to_string(),
+        };
+        assert_eq!(kinds(&gate(&[resolved], &key)), ["session_resolved"]);
+        // 落盘在阻塞线程池上做：等它落上真实会话号。
+        let mut got = crate::session_models::get_session_model(real);
+        for _ in 0..200 {
+            if got.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            got = crate::session_models::get_session_model(real);
+        }
+        assert_eq!(
+            got,
+            Some(pair),
+            "事件门看到会话号解析出来，模型就记在它上面"
+        );
+        let _ = crate::session_models::set_session_model(real, "", "");
+    }
+
     /// 执行者的模型（v0.10.0 公司实测反馈轮第 4 / 7 条）：新会话显式下发；已有会话只在还没锁
     /// 模型时锁上——会话里已经锁了（人在这个会话里手动切过）就沿用，不覆盖。
     #[test]

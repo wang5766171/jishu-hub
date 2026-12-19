@@ -1172,7 +1172,12 @@ fn run_acp_turn_blocking(
             let acp_session_id = session_result
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| "ACP session creation/resume did not return sessionId".to_string())?
+                .ok_or_else(|| {
+                    format!(
+                        "ACP session creation/resume {}",
+                        crate::agent::third_party_error::MARKER_NO_SESSION_ID
+                    )
+                })?
                 .to_string();
             events.push(NormalizedEvent::SessionResolved {
                 session_id: acp_session_id.clone(),

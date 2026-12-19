@@ -127,4 +127,29 @@ describe("useChatApprovals：打开会话时问一次后端，挂着的提问 / 
     view.rerender(<Harness sessionId={null} />);
     expect(invokeCommand).not.toHaveBeenCalled();
   });
+
+  it("sess-1 的取回还在途时切到 sess-2：晚到的响应不套用（sess-1 的卡不进队）", async () => {
+    // 打开会话 A、后端还没答「有没有挂着的卡」时切到 B：A 的响应晚到——已取消的那一问不套到
+    // 现在的页面上（取消标记拿掉这条会红：A 的卡进了队，B 的页面头上挂着 A 的活卡）。
+    let answerSess1: ((value: RestoredPrompt[]) => void) | null = null;
+    invokeCommand.mockImplementation(async (command: string, args?: { sessionId?: string }) => {
+      if (command !== "chat_pending_prompts") return null;
+      if (args?.sessionId === "sess-1") {
+        return new Promise<RestoredPrompt[]>((resolve) => {
+          answerSess1 = resolve;
+        });
+      }
+      return [];
+    });
+    const view = render(<Harness sessionId="sess-1" />);
+    // sess-1 的问已发出、还没答，切到 sess-2。
+    view.rerender(<Harness sessionId="sess-2" />);
+    await act(async () => {
+      answerSess1?.([restoredQuestion, restoredApproval]);
+      await Promise.resolve();
+    });
+    // 断言消息写进 expect 的第二参数（toEqual 只收一个）。
+    expect(hook!.pendingInteractions).toEqual([]);
+    expect(hook!.pendingApprovals).toEqual([]);
+  });
 });

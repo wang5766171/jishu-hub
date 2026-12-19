@@ -2864,6 +2864,9 @@ async fn resend_parked_steer(
     steer_texts.push(text.clone());
     *resent_in_flight = Some(text.clone());
     *internal_clear = true;
+    // 清队的失败可以忽略：它只会败在 stdin 写不进去——连接已经在断，紧接着改发的 Prompt
+    // 走同一条 stdin 一样发不出去，由连接循环的出错路径收场；pi 侧那份队列随进程一起消失，
+    // 没有需要保住的清队效果。这一侧的登记（steer_texts / resent_in_flight）已经改完。
     let _ = send_pi_command(stdin, &json!({ "type": "clear_queue" })).await;
     *queued_cmd = Some(AcpCommand::Prompt(PromptPayload::from(text.clone())));
     let chars = text.chars().count();

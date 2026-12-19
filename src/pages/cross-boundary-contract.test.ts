@@ -567,3 +567,56 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
     expect(ts![1]).toBe(rust![1]);
   });
 });
+
+// ── 归档与输入框状态命令（v0.10.1 需求11 / 需求10）──────────────────────────
+//
+// 这六条不走 command_center_ 前缀，上面那套对账的正则认不到它们：定义散在三个 Rust 文件、
+// 调用散在三个前端文件。这里单独对账：Rust 清单（锚定）↔ 前端调用 ↔ lib.rs 注册——
+// 改任何一边的命令名不跟，这边红。
+describe("跨端契约：归档与输入框状态命令（archive_set_* / composer_*）", () => {
+  const tasksRs = readFileSync(
+    join(repoRoot, "src-tauri", "src", "commands", "command_center", "tasks.rs"),
+    "utf-8",
+  );
+  const sessionsRs = readFileSync(join(repoRoot, "src-tauri", "src", "commands", "sessions.rs"), "utf-8");
+  const composerRs = readFileSync(join(repoRoot, "src-tauri", "src", "composer_state.rs"), "utf-8");
+  const chatPageTsx = readFileSync(join(repoRoot, "src", "pages", "chat-page.tsx"), "utf-8");
+  const inputHistoryTs = readFileSync(join(repoRoot, "src", "lib", "input-history.ts"), "utf-8");
+
+  /** 后端定义：#[tauri::command] 之下的函数名，按 archive_set_ / composer_ 前缀收。 */
+  const rustCommands = [
+    tasksRs,
+    sessionsRs,
+    composerRs,
+  ].flatMap((rs) =>
+    [...rs.matchAll(/#\[tauri::command\]\s*pub\(crate\) (?:async )fn ((?:archive_set|composer_)\w+)/g)].map((m) => m[1]),
+  );
+
+  /** 前端调用：三个文件里命令名字符串字面量。 */
+  const feCommands = [
+    commandCenterApiTs,
+    chatPageTsx,
+    inputHistoryTs,
+  ].flatMap((ts) => [...ts.matchAll(/"((?:archive_set|composer_)\w+)"/g)].map((m) => m[1]));
+
+  it("Rust 命令清单（锚定，防止无意增删）", () => {
+    expect(sortedFields(rustCommands)).toEqual([
+      "archive_set_sessions",
+      "archive_set_tasks",
+      "composer_draft_get",
+      "composer_draft_set",
+      "composer_history_get",
+      "composer_history_push",
+    ]);
+  });
+
+  it("前端调的每个命令后端都有，且都注册进了 generate_handler!", () => {
+    expect(sortedFields([...new Set(feCommands)])).toEqual(sortedFields(rustCommands));
+    for (const name of rustCommands) {
+      expect(
+        libRs.match(new RegExp(`(?:commands::command_center::|commands::sessions::|composer_state::)${name},`)),
+        `${name} 应注册进 generate_handler!`,
+      ).toBeTruthy();
+    }
+  });
+});

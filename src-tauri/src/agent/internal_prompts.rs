@@ -390,6 +390,22 @@ pub const PROMPT_TASK_EXECUTOR: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-executor.md"),
 };
 
+/// 【前情】的首句（批次之间共享上下文的抬头，`batch_prompts::prior_context` 用）：后面每批每步的
+/// 数据行由代码按档案拼（那些是数据行，不入话术目录）。
+pub const PROMPT_TASK_PRIOR: VersionedPrompt = VersionedPrompt {
+    id: "task-prior",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-prior.md"),
+};
+
+/// 三档审批考卷共用的「正在执行的步骤」块（`prompts::step_seg` 用）：块头是成句话术；
+/// `{{title}}`、`{{instruction}}` 是数据行（截断在代码里做）。
+pub const PROMPT_TASK_STEP: VersionedPrompt = VersionedPrompt {
+    id: "task-step",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-step.md"),
+};
+
 /// 执行者·返工。占位符 `{{title}}`、`{{note}}`、`{{rework_instruction}}`、`{{reminder}}`；
 /// 裁剪片段 `{{#has_note}}`。
 pub const PROMPT_TASK_REWORK: VersionedPrompt = VersionedPrompt {
@@ -462,16 +478,19 @@ pub const PROMPT_TASK_PLAN_FORMAT: VersionedPrompt = VersionedPrompt {
 
 /// 公共段：执行者收尾约定——调 `jishu_step_result` 工具上报（`{{#tool}}`，含报不成时回明文的兜底）
 /// / 回复最后一行写 STEP_RESULT 行（`{{#text}}`），按收尾方式二选一。占位符 `{{tool}}`。
+/// v2 是并档口径（话术台账「并档的版本号从并入内容的历史最高版本起步」）：并入的
+/// `task-completion-tool` 此前改过一版措辞（历史最高 v2），新 id 从 v2 起数。
 pub const PROMPT_TASK_COMPLETION: VersionedPrompt = VersionedPrompt {
     id: "task-completion",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-completion.md"),
 };
 
 /// 公共段：一轮结尾的提醒，同样 `{{#tool}}` / `{{#text}}` 二选一（渲染后去掉尾换行，拼进短轮模板的最后一行）。
+/// v2 是并档口径（同上）：并入的 `task-reminder-tool` 历史最高 v2，新 id 从 v2 起数。
 pub const PROMPT_TASK_REMINDER: VersionedPrompt = VersionedPrompt {
     id: "task-reminder",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-reminder.md"),
 };
 
@@ -628,6 +647,8 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_ESCALATE,
         &PROMPT_TASK_RELAY,
         &PROMPT_TASK_EXECUTOR,
+        &PROMPT_TASK_PRIOR,
+        &PROMPT_TASK_STEP,
         &PROMPT_TASK_REWORK,
         &PROMPT_TASK_FOLLOW_UP,
         &PROMPT_TASK_RESUME,
