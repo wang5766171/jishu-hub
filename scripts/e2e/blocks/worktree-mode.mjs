@@ -1,5 +1,5 @@
 /**
- * worktree-mode.mjs ——「任务指挥台 · Worktree 模式」（v0.10.2 需求16 第一步）的场景块。
+ * worktree-mode.mjs ——「任务指挥台 · Worktree 模式」的场景块。
  *
  * 三条都要模型和已构建的 jishu-cli（一次性 git 项目用真实命令登记，占一次 flash 的登记消息）：
  * - WTM-1 勾「Worktree 模式」建任务：任务上记着 worktree_mode / 集成分支，「执行设置」面板多一节、

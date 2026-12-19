@@ -108,7 +108,7 @@ import { req10Cases } from "./blocks/req10-live.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 // 模型与渠道设置（输入框里选的即默认、应用一条龙；先写不跑）
 import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
-// 任务指挥台的 Worktree 模式（v0.10.2 需求16：勾模式建任务、步骤备树、收场清树）
+// 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后

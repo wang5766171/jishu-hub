@@ -263,7 +263,7 @@ async function pickDispatchModel(ctx) {
  * 经界面建一个任务。scope 是项目名（表单「项目范围」里的胶囊，全等）；tier 是档位的中文文案。
  * 分派模型选 pickDispatchModel 的那一项，建完读回任务详情上显示的就是它。方案确认门按任务记：autoRun=true
  * 时勾上表单里的「方案出来后直接开始执行」，建完方案一出来就跑；不勾时建完停在「待确认方案」，start=true 时紧接着点「开始执行」。
- * worktree=true 勾上「Worktree 模式」（v0.10.2 需求16；目标项目得是 git 仓库，集成分支才是实的）。
+ * worktree=true 勾上「Worktree 模式」（目标项目得是 git 仓库，集成分支才是实的）。
  */
 export async function createTask(
   ctx,
@@ -329,7 +329,7 @@ export async function createTask(
     if (!autoRun && (await box.isChecked())) await box.uncheck();
     await expect(box).toBeChecked({ checked: Boolean(autoRun) });
   }
-  // 「Worktree 模式」（v0.10.2 需求16）：同样按用例要的样子勾 / 不勾。
+  // 「Worktree 模式」：同样按用例要的样子勾 / 不勾。
   {
     const box = ccPage(ctx).locator("input[data-create-worktree]");
     if (worktree && !(await box.isChecked())) await box.check();
