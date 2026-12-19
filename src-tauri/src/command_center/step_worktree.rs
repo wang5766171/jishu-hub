@@ -143,6 +143,11 @@ fn with_path(step: &Step, path: &str, base_commit: Option<String>) -> Step {
     next
 }
 
+/// 两串路径指的是不是同一棵树（归一化后比：斜杠、末尾斜杠，Windows 下不分大小写）。
+fn same_tree(a: &str, b: &str) -> bool {
+    normalize_path(a) == normalize_path(b)
+}
+
 /// 一个任务名下要收拾的树（去重后的）：(项目路径, 树路径, 分支名)。`before_batch` 给了只收
 /// 这一批之前的步骤的树（安排下一批时用），没给就全部。
 fn trees_of(steps: &[Step], before_batch: Option<u32>) -> Vec<(String, String, String)> {
@@ -165,8 +170,10 @@ fn trees_of(steps: &[Step], before_batch: Option<u32>) -> Vec<(String, String, S
 }
 
 /// 收拾一个任务名下已经合并、干净的工作树（02 第 2.2 节「任务完成、安排下一批」；取消的任务也走
-/// 这里——没合并的树自然留着）：分支已并进集成分支、树里没有没提交的改动 → 删树（分支和提交留着）；
-/// 别的留着，时间线里列出来是哪一棵、为什么。`before_batch` 见 [`trees_of`]。
+/// 这里——没合并的树自然留着）：分支已并进集成分支、树里没有没提交的改动 → **先**叫住在树里的
+/// 会话引擎退出并等到收尾（Windows 上进程把树当当前目录，git 删不掉——1.9 真机 WTM-3；停法由
+/// 接入层装进来，删会话「立即停引擎」同一套）→ 删树（分支和提交留着）；别的留着，时间线里列出
+/// 来是哪一棵、为什么。`before_batch` 见 [`trees_of`]。
 pub(super) async fn sweep_task_worktrees(
     svc: &Arc<CommandCenterService>,
     task_id: &str,
@@ -210,6 +217,35 @@ pub(super) async fn sweep_task_worktrees(
         {
             kept.push(format!("{branch}：树里有没提交的改动"));
             continue;
+        }
+        // 住在树里的会话（这一步的执行者，工作目录就是这棵树）：先收掉、等退出，再去删。
+        // 停不干净就不删这棵、如实写原因——硬删也只会败在 Windows 的目录占用上。没装停法
+        // （单测的假运行时）照旧直接删：那里没有真进程。
+        let residents: Vec<(String, String)> = steps
+            .iter()
+            .filter(|s| {
+                s.worktree_path
+                    .as_deref()
+                    .is_some_and(|p| same_tree(p, &path))
+                    && s.session_id
+                        .as_deref()
+                        .is_some_and(|id| !id.trim().is_empty())
+            })
+            .map(|s| {
+                (
+                    engine::executor_agent(s, &task),
+                    s.session_id.clone().unwrap_or_default(),
+                )
+            })
+            .filter(|(agent, _)| !agent.trim().is_empty())
+            .collect();
+        if !residents.is_empty() {
+            if let Some(stop) = svc.engine_stopper() {
+                if let Err(e) = stop(&residents).await {
+                    kept.push(format!("{branch}：树里的会话引擎还没退干净（{e}），没有删"));
+                    continue;
+                }
+            }
         }
         match crate::git_worktree::remove(
             &project_path,

@@ -55,7 +55,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 
 use super::engine::{self, TrackedInfo};
 use super::launcher::{
-    NewRequest, RequestMeta, Role, Timer, TokioTimer, Tracked, TurnLauncher, TurnSignal,
+    BoxFut, NewRequest, RequestMeta, Role, Timer, TokioTimer, Tracked, TurnLauncher, TurnSignal,
     TurnTracker,
 };
 use super::model::*;
@@ -208,6 +208,13 @@ pub type SessionReader = std::sync::Arc<
 /// 收场时调它——必须立刻返回（IO 自己起任务做），事件通路上不做 IO。没告诉过 = 排队的话
 /// 送不出去（记日志）。
 pub type LeadMessageSender = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// 「把这些会话的引擎停掉并等它们退出」（接入层建服务之后交给引擎，
+/// [`CommandCenterService::set_engine_stopper`]，v0.10.2 需求16）：收场清树在删一棵树之前先收掉
+/// 住在那棵树里的进程——Windows 上一个目录被进程当成当前目录时 git 删不掉（1.9 真机 WTM-3）。
+/// 停法用的是删会话「立即停引擎」同一套（`chat::stop_session_engine`，内部限时等收尾）；
+/// 每一项是（智能体号，会话号）。没告诉过（单测的假运行时）= 清树照旧直接删。
+pub type EngineStopper = Arc<dyn Fn(&[(String, String)]) -> BoxFut<()> + Send + Sync>;
 
 /// 「引导插话」被排队时给前端的回执前缀（[`CommandCenterService::queue_lead_steer`]）：前端认出
 /// 它就知道这句话没丢、已排队等那一轮结束（照仓库里 `[worktree_dirty]` 这类前缀的做法）。
@@ -508,6 +515,9 @@ pub struct CommandCenterService {
     /// （[`Self::set_lead_message_sender`]）。引擎问着的那一轮收场时用它把待发队列冲出去
     /// （02 的 17.4 / E48）。
     lead_message_sender: Mutex<Option<LeadMessageSender>>,
+    /// 「怎么把会话的引擎停掉并等退出」——接入层建服务之后告诉引擎
+    /// （[`Self::set_engine_stopper`]）。收场清树删一棵树之前用它收掉住在树里的进程。
+    engine_stopper: Mutex<Option<EngineStopper>>,
     /// 事件门有新东西时叫醒巡检循环。
     wake: Notify,
     /// 分派者会话上一轮收场了：等上一轮收场的提问（`launcher.rs` 的 `await_dispatcher_idle`）靠它立刻继续。
@@ -583,6 +593,7 @@ impl CommandCenterService {
             agent_labels: Mutex::new(Arc::new(|_| None)),
             session_reader: Mutex::new(None),
             lead_message_sender: Mutex::new(None),
+            engine_stopper: Mutex::new(None),
             wake: Notify::new(),
             turn_settled: Notify::new(),
             jobs: Arc::new(AtomicUsize::new(0)),
@@ -657,6 +668,23 @@ impl CommandCenterService {
             .lead_message_sender
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(sender);
+    }
+
+    /// 告诉引擎「怎么把会话的引擎停掉并等退出」（接入层建服务之后调用，v0.10.2 需求16）：
+    /// 收场清树删一棵树之前，先收掉工作目录在那棵树里的进程（见 [`EngineStopper`]）。
+    pub fn set_engine_stopper(&self, stopper: EngineStopper) {
+        *self
+            .engine_stopper
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(stopper);
+    }
+
+    /// 现在装着的引擎停法（没装过 → `None`，清树照旧直接删）。
+    pub(super) fn engine_stopper(&self) -> Option<EngineStopper> {
+        self.engine_stopper
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 把待发的话交给接入层交来的发送办法（[`Self::set_lead_message_sender`]）。没交 = 送不出去，
