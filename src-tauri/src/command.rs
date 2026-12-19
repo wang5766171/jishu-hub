@@ -18,8 +18,9 @@ pub struct Commands {
 }
 
 fn commands_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let home = dirs::home_dir().ok_or("Cannot find home directory")?;
-    let dir = home.join(".jishu-hub");
+    // 需求17（D9 甲）：问 `hub_home()`——显式设了 `JISHU_HUB_HOME` 照设的走，
+    // 开发构建缺省落在 `~/.jishu-hub-dev`，不再自己拼用户主目录下的 `~/.jishu-hub`。
+    let dir = crate::agent::manifest::hub_home();
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join("commands.json"))
 }
@@ -99,4 +100,29 @@ pub fn run_in_terminal(
     cwd: Option<&str>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     crate::os_adapter::terminal::run_in_terminal(command, cwd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 需求17（03-实施计划 1.2）：自定义命令要问 `hub_home()`——显式设了
+    /// `JISHU_HUB_HOME` 就落在那份数据目录里，不再自己拼用户主目录下的
+    /// `~/.jishu-hub`（修复前返回真实 home 的路径，断言红）。
+    #[test]
+    fn commands_path_follows_jishu_hub_home() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        let p = commands_path().unwrap();
+        std::env::remove_var("JISHU_HUB_HOME");
+        assert_eq!(
+            p,
+            tmp.path().join("commands.json"),
+            "自定义命令清单要跟着 JISHU_HUB_HOME 走：{}",
+            p.display()
+        );
+    }
 }

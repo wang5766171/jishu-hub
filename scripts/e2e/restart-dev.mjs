@@ -15,6 +15,10 @@
  *         --target-dir <目录>    开发构建的产物目录：默认 <仓库>/src-tauri/target，环境变量 CARGO_TARGET_DIR 设了就用它
  *         --port <调试口>        默认和运行器同一个（环境变量 JISHU_CDP_URL 里的端口，没设就是 9222）
  *         --profile <目录>       网页进程的用户数据目录，默认 scripts/e2e/results/webview-profile；--no-profile 不设
+ *         --hub-home <目录>      这个实例的机枢数据目录（设成环境变量 JISHU_HUB_HOME 传给应用）；不给就用应用的缺省
+ *                                （开发构建自需求17 起是 ~/.jishu-hub-dev；显式设了环境变量的照设的走）。一个工作树
+ *                                一个实例时各用各的数据目录，和安装版（~/.jishu-hub）不再共用——重起它就不会
+ *                                把安装版里正在跑的步骤重派一遍。重起前检查（看里面有没有人在跑）也查这个目录那个实例。
  *         --timeout <毫秒>       等主界面最多等多久（默认 600000：改过 Rust 的话，起来之前要先编译）
  *
  * 只停「这个仓库的开发实例」，不按进程名杀：
@@ -23,8 +27,10 @@
  * 后代里别的名字（应用替人打开的资源管理器窗口、浏览器、编辑器……）一律不碰；不认识的那些跟着根一起断掉管道，自己会退出。
  * 安装版（可执行文件在别处）、别的仓库 / 工作树的实例、vitest 都不会碰。安装版还开着的时候，网页进程也不碰
  * （不独立的网页进程可能正被它用着）。
- * 近 20 秒有会话文件在写时照样停：会话目录和安装版共用，分不出在写的是谁的；这里停的只是开发实例自己的引擎，
- * 安装版的回合不受影响。
+ * 机枢数据目录自需求17 起分开了：开发构建缺省用自己的 `~/.jishu-hub-dev`（或 --hub-home 指的那份），
+ * 和安装版的 `~/.jishu-hub` 不再共用——开发实例的启动恢复碰不到安装版的任务。智能体目录
+ * （~/.jishu-agent：引擎、会话文件、扩展、模型配置）照旧共用；近 20 秒有会话文件在写时照样停：
+ * 会话目录还分不出在写的是谁的；这里停的只是开发实例自己的引擎，安装版的回合不受影响。
  *
  * 网页进程默认用独立的用户数据目录：安装版正在运行时，不独立的网页进程会并进安装版那一个，调试口就起不来
  * （调试口参数只在网页进程第一次建出来的时候生效）。这个目录不入库（results/），重起多少次都是同一份。
@@ -47,15 +53,16 @@ const VITE_ENTRY = String.raw`\vite\bin\vite.js`;
 const TAURI_ENTRY = String.raw`\@tauri-apps\cli\tauri.js`;
 /** 根的后代里认得、会跟着停的几种。名单以外的后代一律不碰（见文件头）。 */
 const KNOWN_CHILDREN = new Set(["jishu-hub.exe", "jishu-engine.exe", "jishu-cli.exe", "cargo.exe", "esbuild.exe", "msedgewebview2.exe"]);
-const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "timeout", "list", "stop", "start", "help", "h"]);
+const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "hub-home", "timeout", "list", "stop", "start", "help", "h"]);
 
-const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--timeout <毫秒>]
+const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--hub-home <目录>] [--timeout <毫秒>]
        node scripts/e2e/restart-dev.mjs --list | --stop | --start
        node scripts/e2e/restart-dev.mjs --help
 停掉这个仓库的开发实例（只停它：安装版、别的仓库的实例都不碰），再起一个带调试口的，等它进到主界面。
 --target-dir   开发构建的产物目录（默认 <仓库>/src-tauri/target，设了 CARGO_TARGET_DIR 就用它）
 --port         调试口（默认和运行器同一个：环境变量 JISHU_CDP_URL 里的端口，没设就是 9222）
 --profile      网页进程的用户数据目录（默认 scripts/e2e/results/webview-profile；--no-profile 不设——安装版开着时调试口可能起不来）
+--hub-home     这个实例的机枢数据目录（环境变量 JISHU_HUB_HOME；不给就用应用的缺省——开发构建自需求17 起是 ~/.jishu-hub-dev）
 --timeout      等主界面最多等多久（默认 600000 毫秒）
 退出码：0 完成；1 没停干净 / 没等到主界面；2 参数不对；3 只起（--start）时开发实例已经在跑；4 不是 Windows。`;
 
@@ -343,6 +350,18 @@ async function main() {
     return 2;
   }
   const webview = mergeWebviewArgs(process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, askedPort);
+  // 机枢数据目录（需求17）：--hub-home 或外层环境变量指到哪就是哪；都不给时不用设——
+  // 应用自己按构建类型取缺省（开发构建 ~/.jishu-hub-dev，不再和安装版共用）。
+  const hubHomeArg = args["hub-home"] && args["hub-home"] !== true ? String(args["hub-home"]) : "";
+  if (args["hub-home"] !== undefined && !hubHomeArg) {
+    console.error(`--hub-home 后面要跟目录\n${USAGE}`);
+    return 2;
+  }
+  const hubHome = hubHomeArg
+    ? path.resolve(hubHomeArg)
+    : String(process.env.JISHU_HUB_HOME || "").trim()
+      ? path.resolve(String(process.env.JISHU_HUB_HOME).trim())
+      : null;
   // 用户数据目录和启动日志放在被重起的那个仓库的 results/ 下（不入库；开发服务器不监听这个目录，网页进程怎么写都不会触发整页重载）
   const resultsDir = path.join(repo, "scripts", "e2e", "results");
   const profile = args["no-profile"] ? "" : path.resolve(String(args.profile && args.profile !== true ? args.profile : path.join(resultsDir, "webview-profile")));
@@ -350,13 +369,14 @@ async function main() {
   const logPath = path.join(resultsDir, "dev-instance.log");
   fs.mkdirSync(resultsDir, { recursive: true });
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: webview.value };
+  if (hubHome) env.JISHU_HUB_HOME = hubHome;
   if (profile) {
     env.WEBVIEW2_USER_DATA_FOLDER = profile;
     fs.mkdirSync(profile, { recursive: true });
   }
-  fs.appendFileSync(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}）=====\r\n`);
+  fs.appendFileSync(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}｜数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev）"}）=====\r\n`);
   const launcherPid = launchDev({ repo, logPath, env });
-  console.log(`起开发实例：${repo}（启动器进程号 ${launcherPid}）\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}\n  输出追加在 ${logPath}`);
+  console.log(`起开发实例：${repo}（启动器进程号 ${launcherPid}）\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}｜机枢数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev，不与安装版共用）"}\n  输出追加在 ${logPath}`);
   if (!profile) console.log("  ⚠ 没设独立的用户数据目录：安装版正在运行时，这个实例会并进它的网页进程，调试口起不来。");
 
   const ready = await waitReady({ port: webview.port, timeoutMs });

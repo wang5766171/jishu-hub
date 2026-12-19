@@ -13,8 +13,9 @@ use std::sync::Mutex;
 mod state_tests;
 
 fn hub_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let home = dirs::home_dir().ok_or("Cannot find home directory")?;
-    let dir = home.join(".jishu-hub");
+    // 需求17（D9 甲）：问 `hub_home()`——显式设了 `JISHU_HUB_HOME` 照设的走，
+    // 开发构建缺省落在 `~/.jishu-hub-dev`，不再自己拼用户主目录下的 `~/.jishu-hub`。
+    let dir = crate::agent::manifest::hub_home();
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }

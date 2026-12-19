@@ -21,8 +21,9 @@ struct ChannelModelsStore {
 static STORE: OnceLock<ChannelModelsStore> = OnceLock::new();
 
 fn db_path() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Cannot find home directory")?;
-    let dir = home.join(".jishu-hub");
+    // 需求17（D9 甲）：问 `hub_home()`——显式设了 `JISHU_HUB_HOME` 照设的走，
+    // 开发构建缺省落在 `~/.jishu-hub-dev`，不再自己拼用户主目录下的 `~/.jishu-hub`。
+    let dir = crate::agent::manifest::hub_home();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.join("channel-models.db"))
 }
@@ -453,5 +454,25 @@ mod tests {
         let models: Vec<String> = serde_json::from_str(&json).unwrap();
         assert_eq!(models, vec!["m3"]);
         assert_eq!(fetched_at, 456);
+    }
+
+    /// 需求17（03-实施计划 1.2）：库路径要问 `hub_home()`——显式设了
+    /// `JISHU_HUB_HOME` 就落在那份数据目录里，不再自己拼用户主目录下的
+    /// `~/.jishu-hub`（修复前返回真实 home 的路径，断言红）。
+    #[test]
+    fn db_path_follows_jishu_hub_home() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        let p = db_path().unwrap();
+        std::env::remove_var("JISHU_HUB_HOME");
+        assert_eq!(
+            p,
+            tmp.path().join("channel-models.db"),
+            "渠道模型库要跟着 JISHU_HUB_HOME 走：{}",
+            p.display()
+        );
     }
 }

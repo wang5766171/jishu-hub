@@ -21,8 +21,9 @@ pub fn env_test_lock() -> &'static std::sync::Mutex<()> {
     LOCK.get_or_init(|| std::sync::Mutex::new(()))
 }
 
-/// hub 数据根目录：`JISHU_HUB_HOME` 环境变量可覆盖（测试隔离），
-/// 缺省 `~/.jishu-hub`。只读解析，零副作用。
+/// hub 数据根目录：`JISHU_HUB_HOME` 环境变量可覆盖（测试隔离），缺省按构建
+/// 类型定（需求17 D9 甲）：开发构建 `~/.jishu-hub-dev`，正式构建照旧
+/// `~/.jishu-hub`。只读解析，零副作用。
 pub fn hub_home() -> PathBuf {
     if let Ok(dir) = std::env::var("JISHU_HUB_HOME") {
         if !dir.trim().is_empty() {
@@ -42,7 +43,7 @@ pub fn hub_home() -> PathBuf {
     }
     #[allow(unreachable_code)]
     {
-        default_hub_home().unwrap_or_else(|| PathBuf::from("."))
+        default_hub_home_for(cfg!(debug_assertions)).unwrap_or_else(|| PathBuf::from("."))
     }
 }
 
@@ -52,6 +53,27 @@ pub fn hub_home() -> PathBuf {
 /// 碰上它（见 memory_files::detect_project_root）。
 pub fn default_hub_home() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".jishu-hub"))
+}
+
+/// 缺省数据目录按构建类型取（需求17 D9 甲，2026-12-18 上午）：开发构建
+/// `~/.jishu-hub-dev`、正式构建照旧 `~/.jishu-hub`。只看主目录，不看
+/// `JISHU_HUB_HOME`（显式设了环境变量的在 [`hub_home`] 里照设的走，不到这里）。
+pub fn default_hub_home_for(dev_build: bool) -> Option<PathBuf> {
+    dirs::home_dir().map(|home| {
+        if dev_build {
+            home.join(".jishu-hub-dev")
+        } else {
+            home.join(".jishu-hub")
+        }
+    })
+}
+
+/// 开发构建的缺省数据目录 `~/.jishu-hub-dev`（需求17 D9 甲）：只看用户主目录，
+/// 不看 `JISHU_HUB_HOME`、不做测试重定向。「这个目录是不是项目」的判定对两个
+/// 缺省目录都要认（见 memory_files::detect_project_root），否则开发实例的数据
+/// 目录会被当成项目标记。
+pub fn default_hub_home_dev() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".jishu-hub-dev"))
 }
 
 /// manifest 目录 `~/.jishu-hub/agents`（只读解析，零副作用）。
@@ -288,5 +310,46 @@ mod tests {
             .any(|(f, r)| f == "single.toml" && r.contains("requires a [tool] section")));
 
         std::env::remove_var("JISHU_HUB_HOME");
+    }
+
+    /// 需求17（D9 甲，2026-12-18 上午）：缺省数据目录按构建类型定——开发构建
+    /// `~/.jishu-hub-dev`、正式构建 `~/.jishu-hub`；显式设了 `JISHU_HUB_HOME`
+    /// 的照设的走（那是 [`hub_home`] 的 env 分支，另有用例）。
+    /// 取值函数按「是不是开发构建」显式给参：cfg(test) 下 [`hub_home`] 走进程级
+    /// 临时目录（测试隔离），这条用例只测取值本身的形状。
+    #[test]
+    fn default_hub_home_follows_build_kind() {
+        let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        std::env::remove_var("JISHU_HUB_HOME");
+        let dev = default_hub_home_for(true).expect("取不到系统主目录");
+        assert_eq!(
+            dev.file_name().and_then(|n| n.to_str()),
+            Some(".jishu-hub-dev"),
+            "开发构建的缺省数据目录应该是 ~/.jishu-hub-dev：{}",
+            dev.display()
+        );
+        let prod = default_hub_home_for(false).expect("取不到系统主目录");
+        assert_eq!(
+            prod.file_name().and_then(|n| n.to_str()),
+            Some(".jishu-hub"),
+            "正式构建的缺省数据目录照旧是 ~/.jishu-hub：{}",
+            prod.display()
+        );
+    }
+
+    /// 「这个目录是不是项目」的判定要两个缺省目录都认（需求17 03-实施计划 1.2）：
+    /// 开发实例的数据目录（~/.jishu-hub-dev）在任何构建里都不能被当成项目标记。
+    #[test]
+    fn both_default_homes_are_known() {
+        let dev = default_hub_home_dev().expect("取不到系统主目录");
+        assert_eq!(
+            dev.file_name().and_then(|n| n.to_str()),
+            Some(".jishu-hub-dev")
+        );
+        let prod = default_hub_home().expect("取不到系统主目录");
+        assert_eq!(
+            prod.file_name().and_then(|n| n.to_str()),
+            Some(".jishu-hub")
+        );
     }
 }
