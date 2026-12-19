@@ -127,7 +127,7 @@ async function runPsRetry(command, tries = 3) {
  * 同仓库另一个端口上的实例（另一棵家族树）不在内。不给 devPort 时输出全部（--list 用）。
  * 返回 [{ name, pid, ppid, exe, root }]。
  */
-async function listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry, tauriEntry, devPort = 0 }) {
+async function listDevProcesses({ debugExe, nodeModulesPrefix, viteEntry, tauriEntry, devPort = 0, fallbackAll = false }) {
   const out = await runPsRetry(`
 $all = @(Get-CimInstance Win32_Process)
 $byId = @{}
@@ -189,7 +189,7 @@ if ($devPort -gt 0) {
   }
 }
 # 给了前端端口却没有谁监听它：这个端口上没有实例，一个都不发（发全部会让 --start 把别的端口上的家族误当自己的）
-$emitAll = ($devPort -le 0)
+$emitAll = ($devPort -le 0) -or $fallback
 foreach ($p in $mine.Values) {
   if (-not $emitAll) {
     if ($family -eq $null -or -not $family.ContainsKey([int]$p.ProcessId)) { continue }
