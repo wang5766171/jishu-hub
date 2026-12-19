@@ -487,7 +487,7 @@ pub const PROMPT_TASK_REQUEST: VersionedPrompt = VersionedPrompt {
 /// `{{#agent_unified}}` / `{{#agent_no_others}}` / `{{#agent_others}}`（`agent` 字段三变体）。
 pub const PROMPT_TASK_PLAN_BRIEF: VersionedPrompt = VersionedPrompt {
     id: "task-plan-brief",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-plan-brief.md"),
 };
 

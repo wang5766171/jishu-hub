@@ -432,6 +432,7 @@ describe("useCommandCenterState", () => {
       executorModel: null,
       autoRun: false,
       executorMode: "unified" as const,
+      worktreeMode: false,
       firstMessage: null,
     };
     await act(async () => {
