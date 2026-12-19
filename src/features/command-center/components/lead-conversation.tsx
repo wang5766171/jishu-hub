@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
 import { CapabilitySet } from "@/agents/types";
+import { PLAN_CARD_LANGUAGE } from "@/features/session-kernel/plugins/builtin/command-center-plan-card";
 import { useIsSessionStreaming, useSessionStream } from "@/hooks/use-stream-store";
 import { startsWithInternalMarker } from "@/lib/internal-markers";
 import { userFacingError } from "@/lib/user-facing-error";
@@ -283,7 +284,9 @@ export function LeadConversation({
     const hasCard =
       cached !== undefined &&
       cached.some((message) =>
-        message.content.some((block) => block.type === "text" && block.text.startsWith("```jishu-plan")),
+        message.content.some(
+          (block) => block.type === "text" && block.text.startsWith("```" + PLAN_CARD_LANGUAGE),
+        ),
       );
     if (cached !== undefined && cached.length > 0 && !hasCard) {
       if (leadStreaming) {
