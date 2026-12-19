@@ -38,6 +38,9 @@ const INSTALL_HOME = path.join(os.homedir(), ".jishu-hub");
 const B_DEV_PORT = 1421;
 const B_CDP_PORT = 9223;
 const B_HOME = path.join(os.homedir(), ".jishu-hub-dev-b");
+/** B 的独立构建目录：与 A 共用 target 时，cargo 要替换正在被 A 运行的 exe（os error 5），B 起不来。
+ *  放在两个检出之外；首启前要先用同一组参数预热一次（cargo build --no-default-features --features cli）。 */
+const B_TARGET_DIR = "D:/MyCodes/jishu-hub-wt/target-b-req17";
 /** 本运行器实例锁文件（按调试口命名，与 lock.mjs 同一套口径）。 */
 const cdpPort = Number((process.env.JISHU_CDP_URL || "").match(/:(\d+)/)?.[1] || 9222);
 const LOCK_PATH = path.join(ROOT, "scripts", "e2e", "results", `runner-${cdpPort}.lock`);
@@ -245,8 +248,8 @@ export const cases = [
       const t0 = Date.now() - 5000;
       const started = await runScript(
         "scripts/e2e/restart-dev.mjs",
-        ["--start", "--dev-port", String(B_DEV_PORT), "--port", String(B_CDP_PORT), "--hub-home", B_HOME, "--timeout", "600000"],
-        { timeoutMs: 660000 },
+        ["--start", "--dev-port", String(B_DEV_PORT), "--port", String(B_CDP_PORT), "--hub-home", B_HOME, "--target-dir", B_TARGET_DIR, "--timeout", "600000"],
+        { timeoutMs: 660000, envOverride: { CARGO_TARGET_DIR: B_TARGET_DIR } },
       );
       const onboard = await walkOnboarding(B_CDP_PORT);
       must(onboard.ok, `第二实例没起来或引导没走完（启动退出码 ${started.code}）：${onboard.why}｜${started.out.slice(-200)}`);
@@ -286,15 +289,15 @@ export const cases = [
       must(Array.isArray(aBefore), "重起 B 之前 A 应能驱动");
       const restarted = await runScript(
         "scripts/e2e/restart-dev.mjs",
-        ["--dev-port", String(B_DEV_PORT), "--port", String(B_CDP_PORT), "--hub-home", B_HOME, "--timeout", "600000"],
-        { timeoutMs: 660000 },
+        ["--dev-port", String(B_DEV_PORT), "--port", String(B_CDP_PORT), "--hub-home", B_HOME, "--target-dir", B_TARGET_DIR, "--timeout", "600000"],
+        { timeoutMs: 660000, envOverride: { CARGO_TARGET_DIR: B_TARGET_DIR } },
       );
       must(restarted.code === 0, `重起 B 应退出 0，实际 ${restarted.code}：${restarted.out.slice(-300)}`);
       const bUi = await walkOnboarding(B_CDP_PORT, { timeoutMs: 60000 });
       must(bUi.ok, `重起后 B 没到主界面：${bUi.why}`);
       const aAfter = await ctx.app.invoke("chat_active_sessions");
       must(Array.isArray(aAfter), "重起 B 之后 A 应不受影响");
-      const stopped = await runScript("scripts/e2e/restart-dev.mjs", ["--stop", "--dev-port", String(B_DEV_PORT)], { timeoutMs: 180000 });
+      const stopped = await runScript("scripts/e2e/restart-dev.mjs", ["--stop", "--dev-port", String(B_DEV_PORT), "--target-dir", B_TARGET_DIR], { timeoutMs: 180000 });
       must(stopped.code === 0, `停 B 应退出 0，实际 ${stopped.code}：${stopped.out.slice(-200)}`);
       ctx.state.req17.bUp = false;
       return { restartCode: restarted.code, stopCode: stopped.code };
