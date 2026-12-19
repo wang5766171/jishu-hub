@@ -44,7 +44,8 @@ pub(crate) fn failed_extension_paths(stderr: &str) -> Vec<String> {
 /// 从装载路径抽 npm 包目录（`…\npm\node_modules\@scope\pkg\…` → `@scope/pkg`；
 /// 无 scope 取一段）。非 npm 池路径（hub 自部署的 `extensions/*.ts` 等）返回
 /// None——那不是 packages 注册面能停用的东西。
-fn npm_package_dir_of(path: &str) -> Option<String> {
+/// v0.10.2 需求3：完整性核对认坏包复用同一口径（认错会重装错的包）。
+pub(crate) fn npm_package_dir_of(path: &str) -> Option<String> {
     let norm = path.replace('\\', "/");
     const MARKER: &str = "/npm/node_modules/";
     let idx = norm.find(MARKER)?;
@@ -96,7 +97,12 @@ pub(crate) fn heal_failed_extensions(stderr: &str) -> HealOutcome {
         let display =
             super::pi_registry::builtin_pi_display_name(&dir).unwrap_or_else(|| dir.clone());
         match super::pi_registry::disable_extension(&source, &display, RUNTIME_DISABLE_REASON) {
-            Ok(_) => out.disabled.push((display, source)),
+            Ok(_) => {
+                // v0.10.2 需求3（02 §3「引擎起不来时」）：照旧立刻停用、不挡会话；
+                // 同时记「待修」，修放到下次启动的核对里（修好也不替你启用）。
+                super::integrity::mark_pending_repair(&dir);
+                out.disabled.push((display, source));
+            }
             Err(e) => {
                 log::warn!("[pi-health] 停用坏件失败（{source}）: {e}");
                 out.skipped.push(path);
@@ -239,6 +245,37 @@ Hint: Start without extensions using \"jishu -ne\".";
         // 无停用成果 → 空串（错误消息保持原样）
         let none = HealOutcome::default();
         assert_eq!(heal_user_suffix(&none), "");
+
+        std::env::remove_var("JISHU_HUB_HOME");
+        std::env::remove_var("JISHU_PI_SETTINGS");
+        std::env::remove_var("JISHU_EXTENSIONS_DB");
+    }
+
+    /// v0.10.2 需求3（核对-6）：停用坏件的同时记「待修」——修放到下次启动的
+    /// 核对里，不放在「你正等回答」的那条路上。
+    #[test]
+    fn heal_marks_the_package_pending_repair() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        std::env::set_var("JISHU_EXTENSIONS_DB", tmp.path().join("ext.db"));
+        let pi_settings = tmp.path().join("pi-settings.json");
+        std::fs::write(
+            &pi_settings,
+            r#"{"packages": ["npm:@juicesharp/rpiv-todo@2.11.0"]}"#,
+        )
+        .unwrap();
+        std::env::set_var("JISHU_PI_SETTINGS", &pi_settings);
+
+        let outcome = heal_failed_extensions(STDERR_SHAPE);
+        assert_eq!(outcome.disabled.len(), 1, "停用了 rpiv-todo");
+        assert_eq!(
+            super::super::integrity::pending_repair_dirs(),
+            vec!["@juicesharp/rpiv-todo".to_string()],
+            "停用的同时记「待修」，下次启动核对时修"
+        );
 
         std::env::remove_var("JISHU_HUB_HOME");
         std::env::remove_var("JISHU_PI_SETTINGS");

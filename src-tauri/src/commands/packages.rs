@@ -514,6 +514,14 @@ pub(crate) async fn pi_package_install_online(
                     }
                     Err(f) => {
                         progress.step_done("selfcheck", t, false, &f.reason);
+                        // v0.10.2 需求3（02 §3「装完」）：报装载失败 → 先修一次
+                        //（认得出的坏包装回它自己的版本，含刚装的这个）；修好并
+                        // 复核通过 → 这条安装路算成功。修不好才按原路回滚。
+                        if agent::jishu_self::integrity::repair_on_probe_failure(&f).await {
+                            progress.step_done("selfcheck", t, true, "修复后通过");
+                            record_pi_install(&source, &meta);
+                            return Ok(PiInstallOutcome::Installed);
+                        }
                         agent::jishu_self::JishuSelfAgent::run_pi_package_command(
                             "remove", &source,
                         )
@@ -567,6 +575,13 @@ pub(crate) async fn pi_package_install_online(
                 agent::jishu_self::JishuSelfAgent::run_pi_package_command("remove", &source).await;
             if !conflicts.is_empty() {
                 return Ok(PiInstallOutcome::Conflict { conflicts });
+            }
+            // v0.10.2 需求3（02 §3「装完」）：非冲突的装载失败先修一次（认得出
+            // 的坏包装回它自己的版本）；修好并复核通过 → 这条安装路算成功。
+            if agent::jishu_self::integrity::repair_on_probe_failure(&failure).await {
+                progress.step_done("selfcheck", t, true, "修复后通过");
+                record_pi_install(&source, &meta);
+                return Ok(PiInstallOutcome::Installed);
             }
             let rollback_note = match rollback {
                 Ok(_) => "已自动卸载".to_string(),
@@ -692,6 +707,12 @@ pub(crate) async fn pi_package_install_confirmed(
                 &target_pkg,
             );
             if list.is_empty() {
+                // v0.10.2 需求3（02 §3「装完」）：非冲突的装载失败先修一次（认得出
+                // 的坏包装回它自己的版本，不写注册）；修好并复核通过 → 成功。
+                if agent::jishu_self::integrity::repair_on_probe_failure(&f).await {
+                    progress.step_done("selfcheck", t, true, "修复后通过");
+                    return Ok(confirmed_install_succeeded(&source, &meta, Vec::new()));
+                }
                 agent::jishu_self::JishuSelfAgent::run_pi_package_command("remove", &source)
                     .await
                     .ok();

@@ -126,7 +126,7 @@ impl JishuSelfAgent {
         }
         // 拿安装锁（等到了再判一遍——可能等锁的前一个已经把它装好）、装期间
         // 挡新引擎、清空预热池。锁不可重入：循环里用 `_locked` 形态。
-        let _guard = super::install_gate::InstallGuard::acquire("内置扩展自愈").await?;
+        let guard = super::install_gate::InstallGuard::acquire("内置扩展自愈").await?;
         let mut results: Vec<(&'static str, Result<String, String>)> = Vec::new();
         for (source, dir_name, _display) in builtin_extensions() {
             if builtin_package_up_to_date(&root, dir_name, source) {
@@ -138,6 +138,13 @@ impl JishuSelfAgent {
             ));
         }
         let outcome = summarize_install_results(results);
+        // v0.10.2 需求3（02 §3「装完」时机）：装上了就真起一次引擎试装载；
+        // 报装载失败 → 认包、修一次（同一把锁内，现场不会被并发安装冲掉）。
+        if !outcome.installed.is_empty() {
+            if let Err(e) = super::integrity::verify_after_install_locked(&guard).await {
+                log::warn!("[pi-ext] 内置扩展装完核对未通过（已尝试修复一次）: {e}");
+            }
+        }
         Ok(outcome)
     }
 

@@ -465,6 +465,12 @@ pub(crate) async fn ensure_agent_runtime(
         if let Some(dir) = record_path.parent() {
             crate::agent::jishu_self::engine_bin::sweep_parked(dir);
         }
+        // v0.10.2 需求3（02 §3）：运行时「已是这一版」也比对 5 个内置包的
+        // 指纹——公司电脑的坏包（版本号对、文件缺 5 个）就是这么漏掉的。
+        // 指纹一致时零动作（不起引擎、不装）；不一致或有待修才后台真查。
+        tauri::async_runtime::spawn(async {
+            crate::agent::jishu_self::integrity::startup_check().await;
+        });
         return Ok(AgentRuntimeState::Ready);
     }
     if INIT_IN_PROGRESS.swap(true, Ordering::SeqCst) {
@@ -475,6 +481,11 @@ pub(crate) async fn ensure_agent_runtime(
     INIT_IN_PROGRESS.store(false, Ordering::SeqCst);
     // 等闸门的预热补池 / 新会话首连放行（启动期钩子的闸门另有守卫）。
     open_spawn_gate();
+    // v0.10.2 需求3：安装序列里的装完核对没跑（一个包也没装）或没过的，
+    // 由启动核对按指纹兜一遍（后台，不挡启动）。
+    tauri::async_runtime::spawn(async {
+        crate::agent::jishu_self::integrity::startup_check().await;
+    });
     // 需求8 装包后反馈：失败原因留给横幅——用户看得到为什么没装上。
     set_last_error(result.as_ref().err().cloned());
     // v0.10.1 需求3：这次没换成新的运行时（有会话在跑 / 开发态没有资源包）——盘上那份
