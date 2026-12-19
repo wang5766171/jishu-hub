@@ -42,7 +42,7 @@ import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
 import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
 import { LeadPlanFloating } from "./plan-capsule";
-import { LeadFirstMessageEcho, LeadLaunchLeading } from "./lead-first-message-echo";
+import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import { TaskSettingsChip } from "./task-settings-chip";
 import {
   deleteCachedSessionMessages,
@@ -436,7 +436,6 @@ export function LeadConversation({
                 hideSidebar
                 navigateToSession={echoLiveId}
                 launchPending={{ title: taskTitle }}
-                listLeading={<LeadLaunchLeading text={echo ?? ""} agentName={scoped.chatAgent?.display_name ?? null} />}
                 composerAbove={composerAbove}
                 composerAfterChip={composerAfterChip}
                 onRefresh={NO_REFRESH}

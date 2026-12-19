@@ -19,7 +19,6 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { clearLaunch, getPendingLeadFirstMessage, useLaunching } from "../lead-first-message";
-import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import { useCommandCenter } from "../use-command-center";
 import { useViewMode } from "../command-center-view";
 import { TaskArtifactsProvider } from "../use-task-artifacts";
@@ -59,7 +58,6 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   const holdingLaunch = launching !== null && !launchPending && viewingLaunchTask && detail !== null;
   const launchSkeleton = (
     <div className="flex flex-1 flex-col gap-4 p-5" aria-label={t("commandCenter.loading")} aria-busy="true">
-      {launching !== null && <LeadFirstMessageEcho text={launching.text} />}
       <Skeleton className="h-6 w-1/2" />
       <Skeleton className="h-20 w-full" />
       <Skeleton className="h-28 w-full" />
