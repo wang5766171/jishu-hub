@@ -238,7 +238,7 @@ pub(crate) async fn command_center_start_task_from_conversation(
         .filter(|k| !k.is_empty());
     if let Some(k) = key {
         if !crate::agent::command_config::is_transient_session_id(k) {
-            return Err("直播编号无法识别，发起没有进行".to_string());
+            return Err("直播编号无法识别".to_string());
         }
     }
     service

@@ -671,9 +671,10 @@ export const ninthFeedbackLiveCases = [
       await input.fill(goal);
       const send = starter(ctx).getByRole("button", { name: /^(发送|Send)$/ });
       await expect(send).toBeEnabled({ timeout: 20000 });
-      // 页内采样器（只读）：从按下回车那一刻起每 50 毫秒看一次这句话在屏幕上看不看得见。它按发起的先后画在
-      // 三个位置——发起页顶上（任务还没建出来）、主区（任务的会话页还没挂上来）、任务的会话页里——三处都算
-      // 「看得见」。只数任务的会话页会把「后端建任务的那一两秒」记成「这句话要等几秒才出现」。
+      // 页内采样器（只读）：从按下回车那一刻起每 50 毫秒看一次这句话在屏幕上看不看得见。发起那一次和普通发送
+      // 同一条路（v0.10.2 需求2 第 3 件）：这句话是直播里的用户气泡，按发起的先后出现在三个位置——发起页
+      // （任务还没建出来）、主区（任务的会话页还没挂上来）、任务的会话页里——三处都算「看得见」。只数任务的
+      // 会话页会把「后端建任务的那一两秒」记成「这句话要等几秒才出现」。
       await ctx.page.evaluate((needle) => {
         const visible = (el) => {
           if (!el) return false;
@@ -697,9 +698,9 @@ export const ninthFeedbackLiveCases = [
           if (st.stopped || st.enterAt === null) return;
           const now = performance.now();
           const places = {
-            start: has(document.querySelector("[data-command-center-start]"), "[data-lead-first-message]"),
-            main: has(document.querySelector("[data-command-center-main]"), "[data-lead-first-message]"),
-            chat: has(document.querySelector('[data-task-view="chat"]'), '[data-lead-first-message], [data-user-message="true"]'),
+            start: has(document.querySelector("[data-command-center-start]"), '[data-user-message="true"]'),
+            main: has(document.querySelector("[data-command-center-main]"), '[data-user-message="true"]'),
+            chat: has(document.querySelector('[data-task-view="chat"]'), '[data-user-message="true"]'),
           };
           st.samples += 1;
           if (places.start || places.main || places.chat) {
@@ -714,9 +715,9 @@ export const ninthFeedbackLiveCases = [
       const t0 = Date.now();
       await input.press("Enter");
 
-      /** 这句话此刻在会话页签里有几处、头一处的位置、头一处是不是「先画的那一份」。发出去先画的那一份、
+      /** 这句话此刻在会话页签里有几处、头一处的位置、头一处是不是「先画的那一份」。直播里的用户气泡、
        *  页面从磁盘读出来的那一份都算。只数最外层：先画的那一份外面有容器、里面的气泡带同一个标记，
-       *  连里面的一起数会把它数成两份。 */
+       *  连里面的一起数会把它数成两份。*/
       const textSeen = async () => {
         const view = ccPage(ctx).locator('[data-task-view="chat"]').first();
         if (!(await view.count())) return { hits: 0, top: null, echo: false, inChatPage: false, inRealPage: false };

@@ -70,6 +70,7 @@ import { notesCases } from "./blocks/notes.mjs";
 import { seventhFeedbackCases } from "./blocks/seventh-feedback.mjs";
 import { eighthFeedbackCases } from "./blocks/eighth-feedback.mjs";
 import { startExecutionDraftCases } from "./blocks/start-execution-draft.mjs";
+import { launchLiveCases } from "./blocks/launch-live.mjs";
 import { ninthFeedbackCases } from "./blocks/ninth-feedback.mjs";
 import { ninthFeedbackLiveCases } from "./blocks/ninth-feedback-live.mjs";
 import { oneTurnCases } from "./blocks/one-turn.mjs";
@@ -249,6 +250,11 @@ export const SUITES = {
     name: "出方案一段式·真实路径",
     desc: "出方案改成一段：需要模型的八条（一律 flash；测试建的任务、一次性项目留着，要删写 --cleanup）：OT-1 在会话里一句话发起，主智能体同一轮就把方案交上来（没有「正在出方案…」分隔线、落盘记录里用户消息只有那一句、没有考卷提示词、卡片 = 看板步骤、切走再回来还在）；OT-2 看板表单发起，会话页签里第一句是系统整理好的那段话，之后同一条路；OT-3 关掉「主智能体交动作」插件后用内置智能体发起，它走文字那条路（动作块里带 steps），同样一轮落地（收尾把插件开回去）；OT-4 出方案途中点一次停止，不自己重来、任务停在还没有方案、时间线上什么都不记（和普通会话里点停止一样），接着说一句方案落地（方案出得太快、没赶上点停止时如实跳过）；OT-5 明确叫主智能体这一轮先不出方案，它照做时不重问、不转需要你处理、时间线记一笔 lead_no_plan（它没照做就如实跳过）；OT-6 第三方智能体当主智能体（看板发起，选另一家可用的），它把方案写在回答里、卡片出现（没有第二家可用时如实跳过）；OT-7 任务做完以后在会话里让主智能体给已做完的第 1 步补一句话：那一步再跑一轮把事办了，主智能体拿到的回执说的是执行者已收到。OT-8 在发起页的「执行设置」里选「分步指定执行者」一句话发起：建出来的是分步指定的任务、停在待确认方案，方案出来后会话里的方案卡每一步都带执行者选择、选着发起时的执行者。会把「自动执行」默认临时改成不勾（收尾调回）；发起页上换的分派模型建完任务会被记成「上次选的」，收尾写回运行前的值",
     cases: oneTurnCases,
+  },
+  "launch-live": {
+    name: "发起任务走普通会话的那条路·真实路径",
+    desc: "v0.10.2 需求2 第 3 件（用户裁决：发送之后走和会话一样的逻辑，建任务是后台的处理）：LN-1 在发起页按回车，从这一刻起每 50 毫秒采一帧——页面上只有普通会话那一种「正在赶来」（直播里的等待气泡），自画的那种没有了；那句话的用户气泡只出现一份、上沿不动（取整 1 像素以内算过）；主智能体的第一句回答接在同一条直播上。要模型（一律 flash）；会把「自动执行」临时改成不勾（收尾调回）；测试建的任务、一次性项目留着（要删写 --cleanup）",
+    cases: launchLiveCases,
   },
   "start-execution-draft": {
     name: "发起页的执行设置与选择记忆·界面",
