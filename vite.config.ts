@@ -5,7 +5,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const host = process.env.TAURI_DEV_HOST;
-// 前端端口可配（需求17 第二件）：环境变量 JISHU_DEV_PORT，缺省 1420（不带参数时行为和原来一样）。
+// 前端端口可配：环境变量 JISHU_DEV_PORT，缺省 1420（不带参数时行为和原来一样）。
 // 一台机器起多个开发实例（每个工作树一个）时各用各的端口；热更新口跟着前端口 +1（只在设了 TAURI_DEV_HOST 时用到）。
 const devPort = Number(process.env.JISHU_DEV_PORT || 1420);
 const hmrPort = devPort + 1;

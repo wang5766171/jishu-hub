@@ -16,7 +16,7 @@
  *         --port <调试口>        默认和运行器同一个（环境变量 JISHU_CDP_URL 里的端口，没设就是 9222）
  *         --profile <目录>       网页进程的用户数据目录，默认 scripts/e2e/results/webview-profile；--no-profile 不设
  *         --hub-home <目录>      这个实例的机枢数据目录（设成环境变量 JISHU_HUB_HOME 传给应用）；不给就用应用的缺省
- *                                （开发构建自需求17 起是 ~/.jishu-hub-dev；显式设了环境变量的照设的走）。一个工作树
+ *                                （开发构建缺省 ~/.jishu-hub-dev；显式设了环境变量的照设的走）。一个工作树
  *                                一个实例时各用各的数据目录，和安装版（~/.jishu-hub）不再共用——重起它就不会
  *                                把安装版里正在跑的步骤重派一遍。重起前检查（看里面有没有人在跑）也查这个目录那个实例。
  *         --timeout <毫秒>       等主界面最多等多久（默认 600000：改过 Rust 的话，起来之前要先编译）
@@ -27,7 +27,7 @@
  * 后代里别的名字（应用替人打开的资源管理器窗口、浏览器、编辑器……）一律不碰；不认识的那些跟着根一起断掉管道，自己会退出。
  * 安装版（可执行文件在别处）、别的仓库 / 工作树的实例、vitest 都不会碰。安装版还开着的时候，网页进程也不碰
  * （不独立的网页进程可能正被它用着）。
- * 机枢数据目录自需求17 起分开了：开发构建缺省用自己的 `~/.jishu-hub-dev`（或 --hub-home 指的那份），
+ * 机枢数据目录分开了：开发构建缺省用自己的 `~/.jishu-hub-dev`（或 --hub-home 指的那份），
  * 和安装版的 `~/.jishu-hub` 不再共用——开发实例的启动恢复碰不到安装版的任务。智能体目录
  * （~/.jishu-agent：引擎、会话文件、扩展、模型配置）照旧共用。停之前先看：经调试口只读查这个
  * 实例自己的数据目录里有没有在跑的（执行中的任务步骤、进行中的回合），有就拒绝、--force 才停；
@@ -66,7 +66,7 @@ const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>]
 --port         调试口（默认和运行器同一个：环境变量 JISHU_CDP_URL 里的端口，没设就是 9222；多实例时每个实例要自己的调试口；停前检查也用它问实例——要停一个用别的调试口起的实例，带上它当时用的 --port）
 --dev-port     前端端口（默认 1420；环境变量 JISHU_DEV_PORT 也可给；非默认端口时应用的 devUrl 由临时合并的 Tauri 配置跟上，网页进程的用户数据目录也换成每口一份，除非 --profile 显式指定）
 --profile      网页进程的用户数据目录（默认 scripts/e2e/results/webview-profile，非默认前端端口时 webview-profile-<前端端口>；--no-profile 不设——安装版开着时调试口可能起不来）
---hub-home     这个实例的机枢数据目录（环境变量 JISHU_HUB_HOME；不给就用应用的缺省——开发构建自需求17 起是 ~/.jishu-hub-dev）
+--hub-home     这个实例的机枢数据目录（环境变量 JISHU_HUB_HOME；不给就用应用的缺省——开发构建缺省 ~/.jishu-hub-dev，与安装版的 ~/.jishu-hub 分开）
 --force        停前检查发现有人在跑（或检查不了）时仍要停
 --timeout      等主界面最多等多久（默认 600000 毫秒）
 退出码：0 完成；1 没停干净 / 没等到主界面；2 参数不对；3 只起（--start）时这个前端端口已被占用；4 不是 Windows；5 停之前发现这个实例里有在跑的（或检查不了），--force 才停。`;
@@ -276,7 +276,7 @@ const sinceText = (v) => {
 };
 
 /**
- * 重起之前先看（需求17 第四件）：只读查这个实例里面有没有人在跑——执行中的任务步骤
+ * 停之前先看：只读查这个实例里面有没有人在跑——执行中的任务步骤
  * （指挥台档案）和进行中的回合（普通会话）。查法是经调试口连上实例让它自己答
  * （command_center_list_tasks / command_center_get_task / chat_active_sessions，都只读），
  * 不写任何数据；连不上（实例没带调试口 / 已经挂了）时如实说查不了。
@@ -340,7 +340,7 @@ const describe = (p) => `${p.name} | 进程号 ${p.pid} | ${p.root ? "根" : "�
  * 返回启动器（那个 cmd）的进程号。
  */
 function launchDev({ repo, logPath, env, tauriConfigArgs = [] }) {
-  // 临时合并的 Tauri 配置经 npm 转给 tauri dev（需求17：非默认前端端口时 devUrl 要跟着走）；路径有空格时加引号。
+  // 临时合并的 Tauri 配置经 npm 转给 tauri dev（非默认前端端口时 devUrl 要跟着走）；路径有空格时加引号。
   const extra = tauriConfigArgs.length ? " " + tauriConfigArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ") : "";
   const command = `cd /d "${repo}" && npm run tauri dev${extra} >> "${logPath}" 2>&1`;
   const out = execFileSync(
@@ -418,7 +418,7 @@ async function main() {
   const targetDir = path.resolve(String(args["target-dir"] || process.env.CARGO_TARGET_DIR || path.join(repo, "src-tauri", "target")));
   const debugExe = path.join(targetDir, "debug", "jishu-hub.exe");
   const nodeModulesPrefix = path.join(repo, "node_modules") + path.sep;
-  // 前端端口（需求17 第二件）：--dev-port 或环境变量 JISHU_DEV_PORT，缺省 1420（不带参数时行为和原来一样）。
+  // 前端端口：--dev-port 或环境变量 JISHU_DEV_PORT，缺省 1420（不带参数时行为和原来一样）。
   const devPortRaw = args["dev-port"] !== undefined && args["dev-port"] !== true ? String(args["dev-port"]) : String(process.env.JISHU_DEV_PORT || "").trim();
   const devPort = Number(devPortRaw || 1420);
   if (!Number.isInteger(devPort) || devPort < 1 || devPort > 65535) {
@@ -452,7 +452,7 @@ async function main() {
 
   let left = [];
   if (!args.start) {
-    // 停之前先看（需求17 第四件）：只读问这个实例自己有没有人在跑；有就拒绝，--force 才停。
+    // 停之前先看：只读问这个实例自己有没有人在跑；有就拒绝，--force 才停。
     if (stoppable.length) {
       console.log(`停之前先看：经调试口 ${askedPort} 问这个实例里面有没有人在跑……`);
       const busy = await checkBusy({ cdpPort: askedPort });
@@ -502,7 +502,7 @@ async function main() {
   if (args.stop) return 0;
 
   const webview = mergeWebviewArgs(process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, askedPort);
-  // 机枢数据目录（需求17）：--hub-home 或外层环境变量指到哪就是哪；都不给时不用设——
+  // 机枢数据目录：--hub-home 或外层环境变量指到哪就是哪；都不给时不用设——
   // 应用自己按构建类型取缺省（开发构建 ~/.jishu-hub-dev，不再和安装版共用）。
   const hubHomeArg = args["hub-home"] && args["hub-home"] !== true ? String(args["hub-home"]) : "";
   if (args["hub-home"] !== undefined && !hubHomeArg) {

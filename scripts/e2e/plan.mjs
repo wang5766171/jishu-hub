@@ -601,7 +601,7 @@ async function runPlanFile(args, plan, planPath, planText) {
   }
 
   if (outExisted) console.log(`⚠ 输出目录在运行前就已存在（${out}）：同名文件会被本轮覆盖——要把这一轮单独留痕，请换一个目录`);
-  // 实例锁（需求17 第三件）：整份计划拿一把锁，令牌经环境变量传给每个场景包子进程（它们见到自己的
+  // 实例锁：整份计划拿一把锁，令牌经环境变量传给每个场景包子进程（它们见到自己的
   // 令牌就继承持锁），组与组之间不松手——不然第二个运行器能在组间空档里拿走锁、半路插进来。
   const planLock = await acquireInstanceLock({ label: `测试计划 ${path.basename(planPath)}` });
   if (!planLock.ok) {

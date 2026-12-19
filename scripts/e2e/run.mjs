@@ -337,7 +337,7 @@ async function main() {
     return 0;
   }
 
-  // 实例锁（需求17 第三件）：同一个实例同一时间只跑一个运行器——两个运行器同时附着会在同一个窗口里互相打断。
+  // 实例锁：同一个实例同一时间只跑一个运行器——两个运行器同时附着会在同一个窗口里互相打断。
   // 拿不到就报出是谁、几点开始的，立刻退出（不排队、不等待）；持锁的进程死了锁作废，下一个直接接手。
   const instanceLock = await acquireInstanceLock({ label: `场景包 ${suiteName}` });
   if (!instanceLock.ok) {
