@@ -1356,6 +1356,8 @@ export const commandCenterPolishModelCases = [
 
       // ── 4. 主会话：按钮显示「完全访问」（生效档位），菜单里没有只读。
       await showChat(ctx);
+      // 方案落地那一拍，主会话这一轮可能还没收尾——回合进行中访问权限的触发钮是禁用的，菜单读不到选项。等它收尾再读。
+      await expect(stopButton(leadConv(ctx))).toHaveCount(0, { timeout: 180000 });
       const leadAccess = await accessFacts(ctx);
       await ctx.shot(`CQ12-主会话访问权限-${nonce()}`);
       if (leadAccess.label !== "完全访问") throw new Error(`主会话的访问权限按钮显示「${leadAccess.label}」，应显示「完全访问」`);
