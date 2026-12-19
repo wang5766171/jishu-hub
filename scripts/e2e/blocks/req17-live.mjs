@@ -51,14 +51,14 @@ const must = (cond, msg) => {
 };
 
 /** 跑一个 node 脚本，收回 { code, out }（stdout+stderr 合流；脚本自己退出几码就是几码）。 */
-async function runScript(relScript, args, { timeoutMs = 900000 } = {}) {
+async function runScript(relScript, args, { timeoutMs = 900000, envOverride = {} } = {}) {
   const script = path.join(ROOT, relScript);
   try {
     const { stdout, stderr } = await run(process.execPath, [script, ...args], {
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
       windowsHide: true,
-      env: process.env,
+      env: { ...process.env, ...envOverride },
     });
     return { code: 0, out: `${stdout}\n${stderr}` };
   } catch (e) {
@@ -188,7 +188,12 @@ export const cases = [
     expect: "第二个立刻退出（退出码 2）、报「这个实例上已经有一个测试在跑」并带开始时间与进程号；本运行器不受影响继续跑",
     async run(ctx) {
       must(fs.existsSync(LOCK_PATH), `本运行器的实例锁文件应在：${LOCK_PATH}`);
-      const child = await runScript("scripts/e2e/run.mjs", ["--suite", "smoke", "--no-lang-switch"], { timeoutMs: 120000 });
+      const child = await runScript("scripts/e2e/run.mjs", ["--suite", "smoke", "--no-lang-switch"], {
+        timeoutMs: 120000,
+        // 剥掉按计划跑传下来的锁令牌：子进程扮演的是「另一个独立的运行器」，
+        // 不剥的话它会被当成自己人继承持锁、径直附着（那样测的就不是锁了）
+        envOverride: { JISHU_E2E_LOCK_TOKEN: "" },
+      });
       must(child.code === 2, `第二个运行器应被锁拒绝（退出码 2），实际 ${child.code}：${child.out.slice(0, 200)}`);
       must(child.out.includes("已经有一个测试在跑"), `拒绝话术不对：${child.out.slice(0, 300)}`);
       must(/进程号 \d+/.test(child.out), "拒绝话术里应带持锁进程号");
