@@ -76,6 +76,8 @@ fn send(
             user_text: None,
             // 命令行发话不进工作树（会话级工作树只属于界面里的对话，v0.10.1 需求2）
             worktree_path: None,
+            // 命令行不经指挥台，恒非任务会话（v0.10.2 需求15 批次04）
+            task_session: false,
         },
         None,
     )

@@ -1002,6 +1002,101 @@ mod tests {
             .is_none());
     }
 
+    /// v0.10.2 需求15 批次04（D19「任务模式下不提供只读模式」）：全局只读时——普通会话照旧带
+    /// `--tools` 白名单和 `--no-mcp`（防回归），任务会话不带（任务要做事：白名单里没有交方案、
+    /// 写文件的工具，只读下建出的任务只会停在「待分派」）。
+    #[test]
+    fn readonly_whitelist_skipped_for_task_sessions() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        std::env::set_var("JISHU_HUB_HOME", home.path());
+        // pi 运行时解析指到占位文件（本测试只看 args，不真起进程）。
+        let pi_bin = home.path().join("engine-placeholder.exe");
+        std::fs::write(&pi_bin, b"").expect("写占位引擎文件");
+        std::env::set_var("JISHU_PI_BIN", &pi_bin);
+        // settings.json 里放一个激活模型（build_acp_command 结尾要拼 --provider/--model），
+        // models.json 里得有这个渠道和模型（拼之前要校验存在）。
+        {
+            use crate::agent::jishu_self::pi_models_config::{
+                PiModelCost, PiModelDefinition, PiModelsConfig, PiProviderConfig,
+            };
+            let mut models = PiModelsConfig::default();
+            models.providers.insert(
+                "provider-x".to_string(),
+                PiProviderConfig {
+                    models: Some(vec![PiModelDefinition {
+                        id: "model-x".to_string(),
+                        name: "model-x".to_string(),
+                        api: None,
+                        base_url: None,
+                        reasoning: false,
+                        thinking_level_map: None,
+                        input: vec!["text".to_string()],
+                        cost: PiModelCost::default(),
+                        context_window: 8192,
+                        max_tokens: 4096,
+                        headers: None,
+                        compat: None,
+                    }]),
+                    ..Default::default()
+                },
+            );
+            crate::agent::jishu_self::pi_models_config::save(&models).expect("写测试渠道");
+        }
+        crate::agent::jishu_self::jishu_settings::set_active(Some(
+            crate::agent::jishu_self::jishu_settings::ActiveModel {
+                provider: "provider-x".to_string(),
+                model: "model-x".to_string(),
+            },
+        ))
+        .expect("写测试激活模型");
+        crate::hub::save_agent_tool_mode("jishu-self", "readonly").expect("写测试档位");
+
+        let agent = JishuSelfAgent::new();
+        let req = |task_session: bool| ChatRequest {
+            project_path: "D:/work/alpha".to_string(),
+            session_id: None,
+            message: String::new(),
+            model_override: None,
+            task_session,
+        };
+
+        // 普通会话：照旧带白名单（防回归）。
+        let regular = agent
+            .build_acp_command(&req(false))
+            .expect("普通会话的启动命令");
+        assert!(
+            regular.args.contains(&"--tools".to_string()),
+            "全局只读的普通会话照旧带 --tools：{:?}",
+            regular.args
+        );
+        assert!(
+            regular.args.contains(&"--no-mcp".to_string()),
+            "全局只读的普通会话照旧带 --no-mcp：{:?}",
+            regular.args
+        );
+
+        // 任务会话：不带白名单。
+        let task = agent
+            .build_acp_command(&req(true))
+            .expect("任务会话的启动命令");
+        assert!(
+            !task.args.contains(&"--tools".to_string()),
+            "任务会话不带 --tools：{:?}",
+            task.args
+        );
+        assert!(
+            !task.args.contains(&"--no-mcp".to_string()),
+            "任务会话不带 --no-mcp：{:?}",
+            task.args
+        );
+
+        std::env::remove_var("JISHU_PI_BIN");
+        std::env::remove_var("JISHU_HUB_HOME");
+    }
+
     /// v0.10.1 需求1 C-4：保温模式要进进程启动签名——Pi 启动时把它读进 cache warmer、之后不重读，
     /// 不进签名的话改完模式下已经起着的会话和预热进程还按旧模式保温。撤掉签名里的这一段，这条会红。
     #[test]
@@ -1841,12 +1936,18 @@ impl TransportAdapter for JishuSelfAgent {
         // --tools 白名单（内置全集 read/bash/edit/write/grep/find/ls 去掉
         // bash/edit/write）。工具名与语义是 Pi 私有知识，属于 adapter 职责；
         // 对此后新 spawn 的进程生效（Pi 每条消息一个进程）。
+        // v0.10.2 需求15 批次04（D19「任务模式下不提供只读模式」）：档位先经
+        // policy::effective_tool_mode 换算——任务会话（req.task_session）在只读档下按
+        // 完全访问，不带白名单；白名单里没有交方案（jishu_action）、写文件的工具，
+        // 只读下建出的任务只会停在「待分派」还说不清为什么。
         let pi_extension_tools = crate::agent::plugin::enabled_pi_extension_tools();
-        if let Some("readonly") = crate::hub::load_agent_tool_mode("jishu-self")
-            .ok()
-            .flatten()
-            .as_deref()
-        {
+        if let Some("readonly") = crate::agent::policy::effective_tool_mode(
+            crate::hub::load_agent_tool_mode("jishu-self")
+                .ok()
+                .flatten()
+                .as_deref(),
+            req.task_session,
+        ) {
             // 只读模式在 pi 内置只读工具之外，保留按插件启停聚合出的扩展工具
             //（见 plugin::enabled_pi_extension_tools）——哪些扩展工具可用由
             // 插件开关决定，不在这里按工具名挑。

@@ -777,6 +777,7 @@ mod cmd_escape {
                 session_id: Some("sid-1".to_string()),
                 message: "say \"hi %PATH% & (x)\nline 2".to_string(),
                 model_override: None,
+                task_session: false,
             };
             let mut cmd = super::super::build_claude_chat_command(req, |_, _| true);
             cmd.env("PATH", path_with_first(&dir));
@@ -1573,6 +1574,7 @@ mod tests {
                 session_id: None,
                 message: "hi".to_string(),
                 model_override: None,
+                task_session: false,
             })
             .expect("claude_code supports ACP");
 

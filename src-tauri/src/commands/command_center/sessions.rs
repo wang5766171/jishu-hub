@@ -7,7 +7,7 @@
 use tauri::{AppHandle, Manager};
 
 use super::{blocking, service, CommandCenterState};
-use crate::command_center::{LeadBusy, LeadInfo, StepInfo};
+use crate::command_center::{LeadBusy, LeadInfo, StepInfo, TaskContextInfo};
 
 /// 这个任务的主会话忙不忙（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的那一轮还活着时，
 /// 人在主会话里发的话会排队——前端用这个只读状态显示「正在出方案 / 调整方案，你的话已排队」。
@@ -75,4 +75,22 @@ pub(crate) async fn command_center_lead_task_for_session(
 ) -> Result<Option<LeadInfo>, String> {
     let service = service(&cc)?;
     blocking(move || service.lead_task_for_session(&session_id)).await
+}
+
+/// 这条会话是不是任务会话（v0.10.2 需求15 批次04，D19）：会话页的访问权限按钮问它——任务模式
+/// （发起页 / 主会话 / 步骤会话）下选项里没有「只读模式」、只读档下按钮显示的是完全访问。判定口径
+/// 与发送入口、审批链同一个（`CommandCenterService::is_task_session`）。
+#[tauri::command]
+pub(crate) async fn command_center_task_context(
+    cc: tauri::State<'_, CommandCenterState>,
+    project_path: String,
+    session_id: String,
+) -> Result<TaskContextInfo, String> {
+    let service = service(&cc)?;
+    blocking(move || {
+        Ok(TaskContextInfo {
+            is_task_session: service.is_task_session(&project_path, &session_id),
+        })
+    })
+    .await
 }

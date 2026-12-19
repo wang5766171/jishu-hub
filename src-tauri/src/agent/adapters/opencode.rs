@@ -2203,6 +2203,7 @@ mod tests {
                 session_id: None,
                 message: "hello opencode".to_string(),
                 model_override: None,
+                task_session: false,
             }),
             vec!["run", "--format", "json", "hello opencode"]
         );
@@ -2216,6 +2217,7 @@ mod tests {
                 session_id: Some("ses_123".to_string()),
                 message: "continue".to_string(),
                 model_override: None,
+                task_session: false,
             }),
             vec![
                 "run",

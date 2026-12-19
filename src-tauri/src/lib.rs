@@ -814,6 +814,7 @@ pub fn run() {
             commands::command_center::command_center_answer_request,
             commands::command_center::command_center_step_for_session,
             commands::command_center::command_center_lead_task_for_session,
+            commands::command_center::command_center_task_context,
             commands::command_center::command_center_attention_count,
             // v0.10.1 需求4：按步骤指定执行智能体（改某一步的执行者）、「没拿到方案」之后重试。
             commands::command_center::command_center_set_step_agent,
