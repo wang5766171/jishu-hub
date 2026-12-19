@@ -17,6 +17,9 @@ export interface StartComposerSubmitDetails {
   text: string;
   /** 这条消息点名的工具（技能 / MCP / 扩展……），随那句话一起发。 */
   toolIds: string[];
+  /** 这一次发送的直播编号（`pending-` 开头，输入框在发送一开始就造好的那个）。发起照普通发送起直播，
+   *  后台起主智能体那一轮要用它（v0.10.2 需求2 第 3 件），前端起的直播才接得上事件。 */
+  liveId: string;
 }
 
 /** 「+」右边那个胶囊（常规是工具权限）。 */

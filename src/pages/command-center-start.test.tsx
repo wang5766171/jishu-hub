@@ -75,6 +75,8 @@ const DEFAULTS = {
   executorMode: "unified",
   autoRun: false,
   firstMessage: "给登录页加验证码",
+  // v0.10.2 需求2 第 3 件：发起那一次带上直播编号（替身发送那一刻生成的，动态值）。
+  pendingKey: expect.any(String),
 };
 
 /** 两个都装了的智能体（会话页底行的切换器从这里读；任务那边的候选是后端替身给的同一批 id）。 */
@@ -328,10 +330,10 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     const adapter = startAdapterProbe.current!;
     const full = "给登录页加验证码\n\n<!--JISHU_HUB_IMAGES_BEGIN-->\n[用户在本次对话中上传了以下文件…]\nD:\\shot.png\n<!--JISHU_HUB_IMAGES_END-->";
     await act(async () => {
-      await adapter.submit(full, { text: "给登录页加验证码", toolIds: ["skill-review"] });
+      await adapter.submit(full, { text: "给登录页加验证码", toolIds: ["skill-review"], liveId: "pending-ec-g6" });
     });
     await waitFor(() => expect(startArgs()).toHaveLength(1));
-    expect(startArgs()[0]).toEqual({ ...DEFAULTS, goal: "给登录页加验证码", firstMessage: full });
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, goal: "给登录页加验证码", firstMessage: full, pendingKey: "pending-ec-g6" });
     await settle();
   });
 
@@ -593,7 +595,7 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     renderPage();
     await ready();
     await expect(
-      startAdapterProbe.current!.submit("@[代码评审]", { text: "  ", toolIds: ["skill-review"] }),
+      startAdapterProbe.current!.submit("@[代码评审]", { text: "  ", toolIds: ["skill-review"], liveId: "pending-ec-g6l" }),
     ).rejects.toThrow("先写一句要做什么，再发起任务。");
     expect(startArgs()).toEqual([]);
     await settle();
@@ -645,7 +647,7 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     await screen.findByRole("textbox", { name: START_INPUT_NAME });
     await settle();
     await expect(
-      startAdapterProbe.current!.submit("给登录页加验证码", { text: "给登录页加验证码", toolIds: [] }),
+      startAdapterProbe.current!.submit("给登录页加验证码", { text: "给登录页加验证码", toolIds: [], liveId: "pending-st-g4" }),
     ).rejects.toThrow("还在准备发起任务要用的智能体和模型，稍等一下再发。");
     expect(startArgs()).toEqual([]);
     await act(async () => {
@@ -719,8 +721,10 @@ describe("发起页的思考档位（用户：「发起任务的时候，没法�
     const page = readFileSync(join(__dirname, "chat-page.tsx"), "utf8");
     // 新会话那一屏的居中布局让位：给了 launchPending 就按会话页布局画（输入框在底下、消息列在上面）
     expect(page).toMatch(/const showStartComposer = !!projectId && \(!selectedSession \|\| selectedSession === "new"\) && !launchPending;/);
-    // 标题栏：没有会话号时原来写「新对话」的地方，给了 launchPending 写任务名
-    expect(page).toMatch(/\) : launchPending \? \(/);
+    // 标题栏：发起态排在「完整会话头」前面（发起那一次当前会话是直播编号，先走完整会话头会把标题变成
+    // 直播编号、还冒出一排对还不存在的会话没有定义的按钮——v0.10.2 需求2 第 3 件），给了 launchPending 写任务名
+    expect(page).toMatch(/\{launchPending \? \(/);
+    expect(page).toMatch(/\) : selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER \? \(/);
     expect(page).toMatch(/<span className="font-medium text-sm truncate min-w-0" data-session-title="">\{launchPending\.title\}<\/span>/);
     // 不能发（这时发出去会另起一个普通会话）、不能选档位（选的会记给「下一个新会话」）
     expect(page).toMatch(/sendDisabled=\{startAdapter \? startAdapter\.ready === false : Boolean\(launchPending\)\}/);

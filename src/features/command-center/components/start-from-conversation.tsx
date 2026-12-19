@@ -343,9 +343,11 @@ export function StartFromConversation() {
       const goal = details.text.trim();
       if (!goal) throw new Error(t("commandCenter.start.needGoal"));
       setStarting(true);
-      beginLaunch(message.trim() || goal, goal);
+      // 直播编号（输入框发送一开始造好的那个）随发起记录一起记下，并交给后台——主智能体那一轮用它，
+      // 前端按普通发送起的那条直播才接得上事件（v0.10.2 需求2 第 3 件）。
+      beginLaunch(message.trim() || goal, goal, details.liveId);
       try {
-        const task = await startTaskFromConversation({ ...input, goal, acceptance: null }, message);
+        const task = await startTaskFromConversation({ ...input, goal, acceptance: null }, message, details.liveId);
         // 建成了：这页上选的思考档位已随这次发起交给后端（起会话时取走），这页马上要卸载——
         // 卸载时不再把它当「还没生效的选择」撤掉（见 use-thinking-level 的交接说明）。
         markThinkingLevelHandedToLaunch(input.dispatcherAgentId);

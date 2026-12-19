@@ -1448,6 +1448,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
           const result = await onSubmitMessage(fullMessage, {
             text: options?.plainText ?? fullMessage,
             toolIds: toolIds ?? [],
+            liveId: pendingId,
           });
           if (result?.sessionId && result.sessionId !== pendingId) {
             setActiveSessionId(result.sessionId);

@@ -46,9 +46,10 @@ export function StartPageStub({ adapter, leading, pendingTitle }: { adapter: Sta
   const hasContent = text.trim().length > 0;
   const send = () => {
     if (blocked || !hasContent) return;
-    // 和真输入框一样：首尾空白不发给外面。
+    // 和真输入框一样：首尾空白不发给外面；直播编号在发送那一刻造好（`pending-` 开头，和真输入框同一个写法），
+    // 随那份参数交给外面（v0.10.2 需求2 第 3 件：后台起主智能体那一轮要用它）。
     const trimmed = text.trim();
-    void adapter.submit(trimmed, { text: trimmed, toolIds: [] }).catch((error: unknown) => {
+    void adapter.submit(trimmed, { text: trimmed, toolIds: [], liveId: `pending-${Date.now()}` }).catch((error: unknown) => {
       startAdapterProbe.error = error;
     });
   };

@@ -92,12 +92,14 @@ export function createCommandCenterTask(input: CreateTaskInput, firstMessage?: s
 /**
  * 在会话里直接发起任务：入参和新建任务一样，goal 是任务目标（v0.10.0 需求2 装包后第七轮反馈第 1 条）。
  * `firstMessage` 是原样发给主智能体的第一句话（第八轮反馈第 3 条：发起页是常规会话页的输入框，那句话里可能带
- * 附件说明、点名的技能）；不给就是目标。
+ * 附件说明、点名的技能）；不给就是目标。`pendingKey` 是发起那一次起的直播编号（v0.10.2 需求2 第 3 件）——
+ * 主智能体这一轮按它发事件，前端起的直播才接得上；看板表单那条路没有，不给。
  */
-export function startCommandCenterTaskFromConversation(input: CreateTaskInput, firstMessage?: string | null): Promise<CommandCenterTask> {
+export function startCommandCenterTaskFromConversation(input: CreateTaskInput, firstMessage?: string | null, pendingKey?: string | null): Promise<CommandCenterTask> {
   return invokeCommand<CommandCenterTask>("command_center_start_task_from_conversation", {
     ...createTaskArgs(input),
     firstMessage: firstMessage ?? null,
+    pendingKey: pendingKey ?? null,
   });
 }
 

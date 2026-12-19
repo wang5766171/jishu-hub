@@ -114,11 +114,12 @@ export interface CommandCenterState {
    */
   createTask(input: CreateTaskInput, firstMessage?: string | null): Promise<CommandCenterTask>;
   /**
-   * 在会话里直接发起任务：goal 是用户说的那一句，按新建任务的默认值建任务（v0.10.0 装包后第七轮反馈第 1 条）。
+   * 在会话里直接发起任务：goal 是用户说的那一句，按新建任务的默认值建任务（v0.10.0 需求2 装包后第七轮反馈第 1 条）。
    * `firstMessage` 是原样发给主智能体的第一句话（第八轮反馈第 3 条：发起页是常规会话页的输入框，那句话里可能带
-   * 附件说明、点名的技能）；不给就是 goal。
+   * 附件说明、点名的技能）；不给就是 goal。`liveId` 是发起那一次起的直播编号（v0.10.2 需求2 第 3 件）——
+   * 后台起主智能体那一轮用它，前端起的直播才接得上事件；看板表单那条路没有，不给。
    */
-  startTaskFromConversation(input: CreateTaskInput, firstMessage?: string | null): Promise<CommandCenterTask>;
+  startTaskFromConversation(input: CreateTaskInput, firstMessage?: string | null, liveId?: string | null): Promise<CommandCenterTask>;
   /** 确认分派方案，之后才开始执行。 */
   startTask(taskId: string): Promise<void>;
   cancelTask(taskId: string): Promise<void>;
@@ -423,8 +424,8 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     return task;
   }, [refreshTasks, showTask]);
 
-  const startTaskFromConversation = useCallback(async (input: CreateTaskInput, firstMessage?: string | null) => {
-    const task = await startCommandCenterTaskFromConversation(input, firstMessage);
+  const startTaskFromConversation = useCallback(async (input: CreateTaskInput, firstMessage?: string | null, liveId?: string | null) => {
+    const task = await startCommandCenterTaskFromConversation(input, firstMessage, liveId);
     // 那句话是引擎替人发的（`send_message_as`），直播里没有它的用户气泡、会话页要拿到真实会话号才挂上
     //（2026-12-10 反馈第 4 条）：记成「待交接的第一句」，主智能体的会话页签先把它画出来，等页面自己
     // 读到它再摘（回落规则与后端 `lead_first_message` 一致：firstMessage 有字用它，否则目标）。
