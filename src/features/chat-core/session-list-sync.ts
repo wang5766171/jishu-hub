@@ -10,6 +10,13 @@
  *  - 列表里没有这个会话（新会话的第一轮：重读列表后才加进来）→ 不动，
  *    返回原列表；
  *  - 有 → 只换这一项，其余项保持原引用。
+ *
+ * v0.10.2 需求10（会话列表局部刷新，第一层）：可选参数 `touchLastActive`。
+ * 回合结束收口传 true：这一项除换 messages 外，把最后活跃时间补成现在——
+ * 这一行（分组、行尾时间）跟着动，不重读整张清单。不传（新会话重读后同步
+ * 消息的那一路）保持原值：磁盘读回的 mtime 本来就是刚刚的，不覆盖。
+ * 本地补的时刻与引擎落盘 mtime 一致（pi 的消息事件同步 appendFileSync，
+ * 用户消息发出即落盘）；秒级差由下次整表重读对齐。
  */
 import type { Message, Session } from "@/types";
 
@@ -17,7 +24,11 @@ export function replaceSessionMessages(
   sessions: Session[] | null,
   sessionId: string,
   messages: Message[],
+  options?: { touchLastActive?: boolean },
 ): Session[] | null {
   if (!sessions?.some((session) => session.id === sessionId)) return sessions;
-  return sessions.map((session) => (session.id === sessionId ? { ...session, messages } : session));
+  const touch = options?.touchLastActive ? { last_active: new Date().toISOString() } : null;
+  return sessions.map((session) =>
+    session.id === sessionId ? { ...session, messages, ...(touch ?? {}) } : session,
+  );
 }

@@ -13,7 +13,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Message } from "@/types";
+import type { Message, Session } from "@/types";
 import { deleteCachedSessionMessages, getCachedSessionMessages, setCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
 import { devLog } from "@/lib/dev-log";
 import { streamStore } from "@/hooks/use-stream-store";
@@ -26,7 +26,7 @@ vi.mock("@/lib/dev-log", () => ({ devLog: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-function setup({ lensOn }: { lensOn: string | null }) {
+function setup({ lensOn, patchSessionRow, sessions: sessionsList = [] }: { lensOn: string | null; patchSessionRow?: (sessionId: string, patch: Partial<Session>) => void; sessions?: Session[] }) {
   const el = document.createElement("div");
   // 停在会话中部：离底 300（不算在底部）
   Object.defineProperty(el, "scrollHeight", { configurable: true, value: 1000 });
@@ -52,7 +52,9 @@ function setup({ lensOn }: { lensOn: string | null }) {
       projectId: "p",
       activeId: "a",
       currentProject: null,
-      sessions: [],
+      // 传入的引用在每次渲染间保持不变（renderHook 回调每次渲染重建 deps 字面量，
+      // 字面量里的 sessions 若是新建数组会放大 effect 依赖抖动——见实施报告）。
+      sessions: sessionsList,
       setSessionMessages,
       sessionMessagesRef: { current: [] as Message[] },
       setSelectedSession,
@@ -72,6 +74,7 @@ function setup({ lensOn }: { lensOn: string | null }) {
       isInSearchLens: (sessionId: string) => lensOn === sessionId,
       landsOnSearchHit: (sessionId: string) => hits.has(sessionId),
       jumpToSearchHit,
+      patchSessionRow,
     }),
   );
   return {
@@ -649,4 +652,23 @@ describe("useSessionSelection · 打开前端没跟着看的会话：问后端�
     expect(streamStore.getState("s2")?.isStreaming).toBe(true);
     expect(streamStore.getState("s2")?.liveDivider ?? null).toBeNull();
   });
+});
+
+describe("useSessionSelection · 已有会话发出消息时那一行自己跟着动（v0.10.2 需求10）", () => {
+  it("已有会话发出消息：给列表这一行打补丁、最后活跃时间补成现在（发出即归「今天」，不等回合结束）；不重读整张清单", async () => {
+    const patchSessionRow = vi.fn();
+    const h = setup({ lensOn: null, patchSessionRow });
+    // 已有会话：选中态不是空也不是「新对话」占位
+    h.selectedSessionRef.current = "s3";
+    await act(async () => {
+      h.result.current.handleMessageSent("s3", "你好");
+    });
+    expect(patchSessionRow).toHaveBeenCalledTimes(1);
+    const [calledId, patch] = patchSessionRow.mock.calls[0] as [string, Partial<Session>];
+    expect(calledId).toBe("s3");
+    expect(patch.last_active).toBeDefined();
+    expect(new Date(patch.last_active ?? "").getTime()).toBeGreaterThan(Date.now() - 5_000);
+  });
+
+
 });

@@ -687,9 +687,12 @@ export function ChatPage({
   // 列表，列表只在读取时从磁盘读一次，不换的话同一个会话第二轮起再聊的内容侧栏搜不到、
   // 徽标数停在旧的一份上。按 id 换这一项，别的会话不动（不重读整个列表）。
   // 评审修复轮 R2（S-11）：替换规则是 chat-core/session-list-sync 的纯函数（有单测）。
-  const syncSessionListMessagesRef = useRef<((sessionId: string, messages: Message[]) => void) | null>(null);
-  syncSessionListMessagesRef.current = (sessionId, messages) => {
-    setSessions((cur) => replaceSessionMessages(cur, sessionId, messages));
+  const syncSessionListMessagesRef = useRef<((sessionId: string, messages: Message[], options?: { touchLastActive?: boolean }) => void) | null>(null);
+  syncSessionListMessagesRef.current = (sessionId, messages, options) => {
+    // v0.10.2 需求10：options.touchLastActive = 回合结束收口——同一行的补丁（换消息 + 补最后活跃时间）
+    // 合并成一次 map，其余项保持原引用。没有这个会话（新会话第一轮，列表里还没有）时 replaceSessionMessages
+    // 返回原列表，setSessions 拿到同引用不触发重渲染。
+    setSessions((cur) => replaceSessionMessages(cur, sessionId, messages, options));
   };
 
   useEffect(() => {
@@ -710,6 +713,14 @@ export function ChatPage({
   //（缓存优先/流式截断/滚动记忆/乐观会话/发送缓存播种/通知定位；
   //  refreshSessionUsage 定义序在钩子后，经 ref 运行时取用）。
   const refreshSessionUsageRef = useRef<(sessionId: string) => void>(() => {});
+  // v0.10.2 需求10：给列表里某一行打本地补丁（只换这一项，其余项保持原引用）——
+  // 发出消息（经 useSessionSelection）与单行「刷新会话」都走这一个函数：
+  // 行就地把数据换上，不重读整张清单、不重画别的行。列表里没有这一行时不动。
+  const patchSessionRow = useCallback(
+    (sessionId: string, patch: Partial<Session>) =>
+      setSessions((cur) => (cur?.some((s) => s.id === sessionId) ? cur.map((s) => (s.id === sessionId ? { ...s, ...patch } : s)) : cur)),
+    [setSessions],
+  );
   const {
     optimisticSessions,
     setOptimisticSessions,
@@ -740,6 +751,9 @@ export function ChatPage({
     jumpToSearchHit,
     closeViewer,
     refreshSessionUsageRef,
+    // v0.10.2 需求10：已有会话发出消息时给列表这一行打行级补丁（补 last_active），
+    // 不重读整张清单。与 syncSessionListMessagesRef 同一条「按行换数据」的口径。
+    patchSessionRow,
   });
   // v0.9.8 需求23 补充轮：「进入会话」（搜索结果行的双击 / 右键菜单）——退出搜索，并按平时的方式
   // 打开该会话。已经打开着的会话只退出搜索：清空搜索词时「正在看的消息不动」，视图就停在刚才
@@ -1448,7 +1462,12 @@ export function ChatPage({
       }
       // 同时刷新列表元数据（名称/排序/活跃时间）——非选中会话刷新时列表
       // 变化即点击反馈的一部分。
-      setListRefreshKey((k) => k + 1);
+      // v0.10.2 需求10：行级补丁替换整表重拉——刷新一行从此真正只刷一行：
+      // 这一行的消息与最后活跃时间就地换上，别的行不重拉、不重画。
+      patchSessionRow(sessionId, {
+        messages: visibleMessages,
+        last_active: new Date().toISOString(),
+      });
     } catch (e) {
       devLog("session", "refresh_session（刷新会话）failed:", e);
       void alertDialog({
@@ -1458,7 +1477,7 @@ export function ChatPage({
     } finally {
       setRefreshingSessionId(null);
     }
-  }, [refreshingSessionId, projectId, activeId, alertDialog, t]);
+  }, [refreshingSessionId, projectId, activeId, alertDialog, t, patchSessionRow]);
 
   const handleFloatSession = useCallback((sessionId: string) => {
     const name = sessionNames?.[sessionId]

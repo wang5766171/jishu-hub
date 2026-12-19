@@ -83,6 +83,10 @@ export interface SessionSelectionDeps {
   isInSearchLens: (sessionId: string) => boolean;
   landsOnSearchHit: (sessionId: string) => boolean;
   jumpToSearchHit: (sessionId: string) => void;
+  /** v0.10.2 需求10：给列表里某一行打本地补丁（只换这一项，其余项保持原引用）。
+   *  已有会话发出消息时把这一行的最后活跃时间补成现在（发出即归「今天」，不等回合结束），
+   *  不重读整张清单。可省：省了就是现状行为（不动列表）。 */
+  patchSessionRow?: (sessionId: string, patch: Partial<Session>) => void;
 }
 
 export function useSessionSelection(deps: SessionSelectionDeps) {
@@ -110,7 +114,13 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     isInSearchLens,
     landsOnSearchHit,
     jumpToSearchHit,
+    patchSessionRow,
   } = deps;
+
+  // v0.10.2 需求10：行级补丁函数经 ref 取最新（handleMessageSent 的 useCallback deps 不含它，
+  // 直接闭包会捕获旧引用）。页面传的是 setSessions 包装，引用稳定；ref 模式不依赖这一点。
+  const patchSessionRowRef = useRef<SessionSelectionDeps["patchSessionRow"]>(undefined);
+  patchSessionRowRef.current = patchSessionRow;
 
   const [optimisticSessions, setOptimisticSessions] = useState<Session[]>([]);
 
@@ -400,6 +410,11 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
       // Existing session: snapshot the currently displayed messages so we can
       // append the assistant turn on completion without re-reading JSONL.
       setCachedSessionMessages(sid, sessionMessagesRef.current);
+      // v0.10.2 需求10（确认35）：发出消息那一刻就把这一行的最后活跃时间补成现在——
+      // 分组立刻归「今天」、行尾时间跟着变，不等回合结束，也不重读整张清单。
+      // 引擎此刻已把用户消息同步落盘（appendFileSync），本地补的时刻与磁盘 mtime 一致；
+      // 下次整表重读时被磁盘值对齐。审批代发也走本函数，一并归位。
+      patchSessionRowRef.current?.(sid, { last_active: new Date().toISOString() });
     }
 
     requestAnimationFrame(() => {
