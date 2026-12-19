@@ -75,6 +75,13 @@ async function archivedGroupOfSessions(ctx) {
 async function expandSessionArchived(ctx) {
   if ((await archivedHeader(ctx).getAttribute("aria-expanded")) !== "true") await archivedHeader(ctx).click();
 }
+/** 把「已归档」收起（收着就不动）。归档「默认收起」的判据量的是默认形态——这一组
+ * 会被同一次运行里前面的用例展开并留成开着（展开状态跨空组保留），先复位再量。 */
+async function collapseSessionArchived(ctx) {
+  if ((await archivedHeader(ctx).count()) && (await archivedHeader(ctx).getAttribute("aria-expanded")) === "true") {
+    await archivedHeader(ctx).click();
+  }
+}
 /** 没归档的会话行，从上往下。 */
 const plainSessionRows = (ctx) => sidebar(ctx).locator('[data-session-section]:not([data-session-section="archived"]) button[data-session-id]');
 const sessionRowDrawn = async (ctx, id) => (await sessionRow(ctx, id).count()) > 0;
@@ -193,6 +200,8 @@ export const listArchiveCases = [
       await ensureSessions(ctx, 1);
       const [sample] = await pickSessions(ctx, 1);
       if (!sample) ctx.skip("当前项目没有没归档的会话");
+      // 前面的用例可能把「已归档」留成展开着：先收起，「归档后收着」量到的才是默认形态
+      await collapseSessionArchived(ctx);
       const before = await archivedGroupOfSessions(ctx);
       ctx.state.archivedSessions = [];
 
@@ -396,9 +405,14 @@ export const listArchiveCases = [
       await sessionBar(ctx).locator("[data-sidebar-selection-archive]").click();
       ctx.state.archivedSessions = [first.id, second.id];
       await sessionBar(ctx).waitFor({ state: "detached", timeout: 15000 });
-      // 操作栏在清单重读之前就收起了：等这一行真的从清单里出去，别量早了
+      // 操作栏在清单重读之前就收起了：等这一行真的离开原来的分区，别量早了。
+      // 「已归档」这一组同一次运行里被前面的用例展开过就还展开着（展开状态跨空组保留，
+      // v0.10.1 起的产品行为，LA-5 的判据同款）：行进了那一组也可能还画着——去处由
+      // 下面的条数断言和展开后的 attached 等兜住。
       for (const id of [first.id, second.id]) {
-        await sessionRow(ctx, id).waitFor({ state: "detached", timeout: 15000 });
+        await page
+          .locator(`[data-session-section]:not([data-session-section="archived"]) button[data-session-id="${id}"]`)
+          .waitFor({ state: "detached", timeout: 15000 });
       }
       if (!(await sessionRowDrawn(ctx, third.id))) throw new Error("没勾的那一条不见了");
       const after = await archivedGroupOfSessions(ctx);
