@@ -181,6 +181,12 @@ impl LeadSchedulingAction {
         matches!(self, LeadSchedulingAction::Look { .. })
     }
 
+    /// 这是不是「带一句话让步骤接着做」（回执照 instruct 那份话术拼好了成句，不再套调度
+    /// 的「做成了」框——和 instruct 的回执一字不差）。
+    pub(crate) fn is_continue_with_text(&self) -> bool {
+        matches!(self, LeadSchedulingAction::Continue { text: Some(_), .. })
+    }
+
     /// 「同一轮里同一个动作交了两遍」时第二遍的回执（照实说做了，不跑第二趟）。
     pub(crate) fn done_phrase(&self) -> &'static str {
         match self {
@@ -261,16 +267,34 @@ impl CommandCenterService {
                 let Some(target) = find_step(&steps, step) else {
                     return Err(missed_step(step, &steps));
                 };
-                let message = match text {
-                    Some(text) => text.trim().to_string(),
-                    None => "请继续完成这一步。".to_string(),
+                // 带话的 continue 就是「补一句话」：回执和 instruct 用同一份话术
+                // （`task-receipt-instruct` 的做成句），同一件事不写两种回执；不带话照旧
+                // 说调度动作那句。
+                let (message, receipt) = match text {
+                    Some(text) => {
+                        let position = target.position.to_string();
+                        (
+                            text.trim().to_string(),
+                            super::prompts::instruct_receipt(
+                                super::prompts::InstructReceipt::Ok,
+                                &[
+                                    ("position", position.as_str()),
+                                    ("title", target.title.as_str()),
+                                ],
+                            ),
+                        )
+                    }
+                    None => (
+                        "请继续完成这一步。".to_string(),
+                        format!("已让{}接着做。", label(target)),
+                    ),
                 };
                 // 主会话让停着的步骤接着做：执行者收到的第一行写「主会话」（B2-R3）。
                 self.advance_step(&target.id, &message, super::prompts::FollowUpSource::Lead)
                     .await?;
                 self.note_lead_action(&task.id, Some(&target.id), say(target, action))
                     .await;
-                Ok(format!("已让{}接着做。", label(target)))
+                Ok(receipt)
             }
             LeadSchedulingAction::Hold { step } => {
                 let Some(target) = find_step(&steps, step) else {
