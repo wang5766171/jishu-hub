@@ -188,8 +188,12 @@ if ($devPort -gt 0) {
     }
   }
 }
+# 给了前端端口却没有谁监听它：这个端口上没有实例，一个都不发（发全部会让 --start 把别的端口上的家族误当自己的）
+$emitAll = ($devPort -le 0)
 foreach ($p in $mine.Values) {
-  if ($family -ne $null -and -not $family.ContainsKey([int]$p.ProcessId)) { continue }
+  if (-not $emitAll) {
+    if ($family -eq $null -or -not $family.ContainsKey([int]$p.ProcessId)) { continue }
+  }
   $root = if ($roots.ContainsKey([int]$p.ProcessId)) { 'root' } else { 'child' }
   '{0}|{1}|{2}|{3}|{4}' -f $p.Name, $p.ProcessId, $p.ParentProcessId, $root, $p.ExecutablePath
 }
