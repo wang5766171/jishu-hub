@@ -406,7 +406,8 @@ impl JishuSelfAgent {
         // 1) npm 装文件（不碰 settings）。参数对齐 pi installNpm（--prefix
         //    installRoot --legacy-peer-deps --no-audit --no-fund）；npm 程序
         //    裸调走 PATH——与 pi 自身解析同条件（pi 可装的环境此处亦可）。
-        //    v0.10.2 需求3（02 §2）：改 node_modules 的操作都要拿安装锁。
+        //    v0.10.2 需求3：改 node_modules 的操作都要拿安装锁
+        //    （并发的安装会互相把包装坏）。
         let _install_guard =
             install_gate::InstallGuard::acquire(&format!("预检装池 {spec}")).await?;
         npm_install_to_pool(spec).await?;
@@ -582,7 +583,7 @@ impl JishuSelfAgent {
         let Some(agent_dir) = pi_config_dir() else {
             return;
         };
-        // v0.10.2 需求3（02 §2）：回滚卸载同样改 node_modules，拿安装锁。
+        // v0.10.2 需求3：回滚卸载同样改 node_modules，拿安装锁。
         let Ok(_guard) = install_gate::InstallGuard::acquire(&format!("回滚卸载 {pkg}")).await
         else {
             return;
