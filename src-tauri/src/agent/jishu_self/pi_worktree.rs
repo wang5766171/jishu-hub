@@ -135,6 +135,24 @@ impl WorktreeSessionAdapter for super::JishuSelfAgent {
         retarget_session_cwd(&file, project_path)
     }
 
+    /// v0.10.2 需求16「进入」：会话头的工作目录改成那棵树——pi 每次拉起都照会话头跑，改了它，
+    /// 下一回合（重拉起来的进程）就在树里。和回到主目录同一个写法（`retarget_session_cwd`）。
+    fn enter_worktree_session(
+        &self,
+        session_id: &str,
+        worktree_path: &str,
+        _project_path: &str,
+    ) -> Result<(), String> {
+        let agent_dir = super::paths::agent_dir().map_err(|e| e.to_string())?;
+        let file = super::pi_session::find_pi_session_file_in_agent_dir(&agent_dir, session_id)
+            .ok_or_else(|| format!("找不到会话 {session_id} 的记录"))?;
+        super::paths::assert_write_stays_in_test_home(&file);
+        if !crate::git_worktree::is_managed_path(Path::new(worktree_path)) {
+            return Err(format!("这个路径（{worktree_path}）不是 hub 建的工作树。"));
+        }
+        retarget_session_cwd(&file, worktree_path)
+    }
+
     fn worktree_command(
         &self,
         mut command: crate::agent::AcpCommandSpec,
@@ -270,6 +288,59 @@ mod tests {
             "{\"type\":\"session\",\"id\":\"sess-user\",\"cwd\":\"D:\\\\work\\\\app-wt\"}\n{\"type\":\"message\",\"id\":\"m\"}\n",
         );
         assert!(sessions_in_worktrees_in_dir(dir.path()).is_empty());
+    }
+
+    /// v0.10.2 需求16「进入」的后半程：会话头的工作目录改成那棵树（pi 每次拉起都照会话头跑，
+    /// 改了它，下一回合重拉起来的进程就在树里）；只动首行的 cwd，后面一字不动。不是 hub 建的
+    /// 那种路径 → 拒绝、文件一字不动。
+    #[test]
+    fn entering_rewrites_the_header_cwd_to_the_tree() {
+        let _home = paths::use_temp_home_for_test();
+        let agent = JishuSelfAgent::new();
+        let role = agent.as_worktree_sessions().expect("pi 通道有这个角色");
+        let project = r"D:\work\app";
+        let dir = sessions_dir_for(project).expect("session dir");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let file = dir.join("2026-12-20T00-00-01-000Z_sess-e.jsonl");
+        let header =
+            serde_json::json!({ "type": "session", "id": "sess-e", "cwd": project }).to_string();
+        write(
+            &file,
+            &format!("{header}\n{{\"type\":\"message\",\"id\":\"m\"}}\n"),
+        );
+        let body_before = std::fs::read_to_string(&file)
+            .expect("read")
+            .split_once('\n')
+            .expect("two lines")
+            .1
+            .to_string();
+
+        let tree = WT_A;
+        role.enter_worktree_session("sess-e", tree, project)
+            .expect("enter");
+        let after = std::fs::read_to_string(&file).expect("read back");
+        let (head, body_after) = after.split_once('\n').expect("two lines");
+        assert_eq!(body_after, body_before, "首行之后必须一字不动");
+        let value: serde_json::Value = serde_json::from_str(head).expect("header is json");
+        assert_eq!(value.get("cwd").and_then(|v| v.as_str()), Some(tree));
+        // 记录从此说它在树里。
+        assert_eq!(
+            role.session_worktree("sess-e", project),
+            Some(record("sess-e", WT_A))
+        );
+        // 再换回主目录，还是同一个写法（release 已有用例，这里只确认来回换不坏）。
+        role.release_worktree_session(&record("sess-e", WT_A), project)
+            .expect("release");
+        assert_eq!(role.session_worktree("sess-e", project), None);
+        // 不是 hub 建的那种路径：拒绝，文件一字不动。
+        let err = role
+            .enter_worktree_session("sess-e", r"D:\elsewhere\wt-x", project)
+            .expect_err("不是 hub 建的工作树");
+        assert!(err.contains("不是 hub 建的工作树"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{header}\n{body_before}")
+        );
     }
 
     /// 会话回到主目录：会话头的 `cwd` 改成项目目录，后面每一行一字不动；留了一份原样的备份。

@@ -561,6 +561,8 @@ impl CommandCenterService {
             let id = next.id.clone();
             return Err(self.landing_refused(&id, "方案").await);
         };
+        // 方案落地 = 任务又动起来了：从「已清过树」的名单里拿出去（多批任务每批收场都要清一遍）。
+        self.rearm_worktree_sweep(&next.id);
         self.emit_all(&written);
         Ok(next)
     }
@@ -731,6 +733,8 @@ impl CommandCenterService {
             delete: deleted_ids,
             ..
         } = landing;
+        // 新方案落地 = 任务又动起来了：从「已清过树」的名单里拿出去（多批任务每批收场都要清一遍）。
+        self.rearm_worktree_sweep(&next.id);
         self.emit_all(&written);
         // 上一轮留下的请求作废、排定的重试清掉；再在步骤会话上切段，把上一位执行者的记录交给新的执行者
         // （`handoff.rs`）。用户这次的要求就是「不满意的地方」。

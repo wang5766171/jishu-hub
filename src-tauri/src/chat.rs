@@ -212,9 +212,10 @@ async fn compose_equip_block(
 /// 分派者会话，先拿下那个任务的发言权、把任务现状块附在消息后面（v0.10.0 公司实测反馈轮装包后
 /// 第二轮反馈）；话没发出去就把发言权还回去，发出去了则由引擎攥到分派者答完。
 ///
-/// v0.10.1 需求2：**新对话**的第一句话在这里领工作树（浮层里打开过「本次使用 Worktree」才有），
-/// 领到了带着它走 [`send_turn`]。只有界面发话的这一条路领——引擎拉起的步骤会话直接调
-/// [`send_message_as`]，不领（任务级的「在 Worktree 中执行」不在本版）。
+/// v0.10.2 需求16 第二步：**新对话**的第一句话在这里取走浮层里拨开的「Worktree 模式」一次性
+/// 意图，落到会话号下（`session_worktrees`）。起手不建树——这个对话从项目主目录里跑，建几棵、
+/// 什么时候换由智能体经工具定。只有界面发话的这一条路取——引擎拉起的步骤会话不取（任务级的
+/// Worktree 模式是另一套，档案库里自己记着）。
 #[tauri::command]
 pub async fn send_message(
     app: AppHandle,
@@ -234,13 +235,25 @@ pub async fn send_message(
     let held_for = lead
         .as_ref()
         .map(|turn| (app.clone(), turn.task_id.clone()));
-    let (session_id, worktree, claim) = crate::git_worktree::claim_for_new_session(
-        state.inner(),
-        &agent_id,
-        &project_path,
-        session_id,
-    )
-    .await;
+    let project_for_mode = crate::project::resolve_project_root_or_default(&project_path);
+    let agent_for_mode = agent_id.clone();
+    let mut session_id = session_id;
+    let mut mode_key: Option<String> = None;
+    if session_id
+        .as_deref()
+        .is_none_or(|sid| crate::agent::command_config::is_transient_session_id(sid))
+    {
+        // 新对话：拨开的开关（有则取走，一次性）落在这个会话号下。还没有号的那句先定一个临时号
+        // （和从前领工作树时的做法一样——真实号解析出来以后跟着换名）。
+        if crate::session_worktrees::take_next_session_armed(&agent_id, &project_for_mode) {
+            let key = session_id
+                .clone()
+                .unwrap_or_else(|| format!("pending-{}", uuid::Uuid::new_v4()));
+            let _ = crate::session_worktrees::set_mode(&key, true);
+            mode_key = Some(key.clone());
+            session_id = Some(key);
+        }
+    }
     let sent = send_turn(
         app,
         state,
@@ -253,16 +266,17 @@ pub async fn send_message(
         // 人在界面上发的话：是不是任务会话由 prepare_gui_turn 按判定源算（那里统一判定）。
         false,
         lead_block,
-        worktree.as_deref(),
+        None,
     )
     .await;
     if sent.is_err() {
         if let Some((app, task_id)) = held_for {
             crate::commands::command_center::release_lead_turn(&app, &task_id);
         }
-        // 领了没用上（这句话没发出去）：工作树放回去，下一个新对话还能用
-        if let Some((path, key)) = claim {
-            crate::git_worktree::release_claim(&path, &key);
+        // 取了模式没发出去（这句话没发成）：放回去，下一个新对话还能用。
+        if let Some(key) = mode_key {
+            let _ = crate::session_worktrees::set_mode(&key, false);
+            crate::session_worktrees::arm_next_session(&agent_for_mode, &project_for_mode);
         }
     }
     sent
@@ -478,12 +492,22 @@ pub(crate) async fn send_turn(
                 // v0.10.1 需求5：可装插件目录——既有会话的后续消息，只在有本会话
                 // 没推过、没看过的新候选时才附（判定在 equip_catalog）。
                 let equip_block = compose_equip_block(&state, sid, &project_path, &message).await;
+                // v0.10.2 需求16：开了 Worktree 模式的会话，每回合的消息前面都带一段告知。
+                // 注意 `user_text` 仍用原文（下面 send_prompt 的第二参）——扩展命令要的是人打的那句。
+                let noticed = prepend_worktree_notice(
+                    state.inner(),
+                    &agent_id,
+                    &project_path,
+                    sid,
+                    message.clone(),
+                )
+                .await;
                 let outgoing = compose_tool_message(
                     &state,
                     sid,
                     &project_path,
                     &agent_id,
-                    message.clone(),
+                    noticed,
                     lead_block,
                     &equip_block,
                 );
@@ -554,6 +578,16 @@ pub(crate) async fn send_turn(
     // 带时限的预检索（最多等一个时限，超时只带本地候选，不无限拖住发送）。
     let equip_block =
         compose_equip_block(&state, &pending_session_id, &project_path, &message).await;
+    // v0.10.2 需求16：开了 Worktree 模式的会话，每回合的消息前面都带一段告知（原文已在
+    // `user_text` 里，不受影响）。
+    let message = prepend_worktree_notice(
+        state.inner(),
+        &agent_id,
+        &project_path,
+        &pending_session_id,
+        message,
+    )
+    .await;
     let message = compose_tool_message(
         &state,
         &pending_session_id,
@@ -622,10 +656,9 @@ pub(crate) async fn send_turn(
             // M0：会话工具集随 id 解析搬家（pending-<ts> → 真实 id），第二条
             // 消息起 compose 按真实键命中注入。
             agent::tool_plugin::migrate_session_tools(&sid_for_resolve, real_id);
-            // v0.10.1 评审修复 R1-06：工作树的领用记录随 id 解析跟着换名——领的时候记的是
-            // 新对话的临时号，会话头落盘之前浮层拿真实号问「在不在工作树里」，按它答
-            // （`git_worktree::session_worktree` 在记录缺席时的兜底）。
-            crate::git_worktree::follow_claim_identity(&sid_for_resolve, real_id);
+            // v0.10.2 需求16：Worktree 模式的标记和换树目的地随 id 解析跟着换名——第一句话
+            // 发出去的时候模式还记在临时号下，之后每一回合的告知、引擎标记都按真实号读它。
+            crate::session_worktrees::rename_session(&sid_for_resolve, real_id);
             // v0.10.0 需求1：会话钉住条目与记忆注入状态在同一挂载点随 id 解析
             // 搬家（首轮的注入状态以临时号记在暂存区，这里迁到真实号下落盘）。
             crate::session_pinned::rename_session(&sid_for_resolve, real_id);
@@ -734,13 +767,129 @@ fn current_spawn_signature(
     agent_runtime::acp_turn_signature(&prepared)
 }
 
-/// v0.10.1 需求2：这个会话发消息时进程在哪个目录里跑——问它自己的会话记录
-/// （`git_worktree::session_worktree`）。记录说它在工作树里、工作树也还在 → 工作树的路径；
-/// 别的 → `None`（项目目录）。项目归属、上下文环境变量不跟着变，那还是项目目录。
+/// v0.10.2 需求16 第二步：开了 Worktree 模式的会话**每一回合**的告知（02 第 1.2 节 / E29——不只
+/// 第一回合说一次）。组成一段「模式已开、此刻在哪、怎么换」，包上标记对放在用户消息**前面**（别的
+/// 注入块都是后缀，它要在最前面先说清再做事）；回放随标记剥掉（`internal_prompts` 的剥离链）。
+/// 内置智能体（有工作树会话角色的）那段指工具；第三方给命令行的约定（02 第 4 节）。git 读不出
+/// 分支（项目已经不是仓库了之类）→ 只说模式开着那一句，不编。
+pub(crate) async fn worktree_notice_block(
+    state: &Mutex<AppState>,
+    agent_id: &str,
+    project_path: &str,
+    session_id: &str,
+) -> String {
+    use crate::agent::internal_prompts as ip;
+    if !crate::session_worktrees::mode_on(session_id) {
+        return String::new();
+    }
+    let wrap = |text: &str| {
+        format!(
+            "{}\n{}\n{}",
+            ip::WORKTREE_NOTICE_OPEN,
+            text,
+            ip::WORKTREE_NOTICE_CLOSE
+        )
+    };
+    let registry = state.lock().ok().map(|s| s.registry.clone());
+    let role = registry
+        .as_ref()
+        .and_then(|r| crate::git_worktree::role_of(r, agent_id));
+    let has_tool = role.is_some();
+    // 此刻在哪：先问「进入」记下的目的地（连「从哪拉的」一起），再问会话记录。
+    let in_tree = crate::session_worktrees::tree_with_base(session_id).or_else(|| {
+        match crate::git_worktree::session_worktree(role, project_path, session_id) {
+            crate::git_worktree::SessionWorktree::Live(path) => Some((path, None)),
+            _ => None,
+        }
+    });
+    let project = std::path::Path::new(project_path);
+    let Some(merge_back) = crate::git_worktree::current_branch(project)
+        .await
+        .ok()
+        .flatten()
+    else {
+        return wrap("Worktree 模式已开。");
+    };
+    let text = match in_tree {
+        Some((tree, base)) => {
+            let Some(branch) = crate::git_worktree::current_branch(std::path::Path::new(&tree))
+                .await
+                .ok()
+                .flatten()
+            else {
+                return wrap("Worktree 模式已开。");
+            };
+            crate::command_center::prompt_render::render(
+                &ip::PROMPT_WORKTREE_TURN_NOTICE,
+                &[
+                    ("in_tree", true),
+                    ("in_main", false),
+                    ("tool", has_tool),
+                    ("cli", !has_tool),
+                    ("has_base", base.is_some()),
+                ],
+                &[
+                    ("dir", tree.as_str()),
+                    ("branch", branch.as_str()),
+                    ("base", base.as_deref().unwrap_or("")),
+                    ("merge_back", merge_back.as_str()),
+                    ("root", ""),
+                    ("short", ""),
+                ],
+            )
+        }
+        None => crate::command_center::prompt_render::render(
+            &ip::PROMPT_WORKTREE_TURN_NOTICE,
+            &[
+                ("in_main", true),
+                ("in_tree", false),
+                ("tool", has_tool),
+                ("cli", !has_tool),
+            ],
+            &[
+                ("dir", project_path),
+                ("branch", merge_back.as_str()),
+                ("base", ""),
+                ("merge_back", merge_back.as_str()),
+                (
+                    "root",
+                    &crate::git_worktree::managed_root(project).to_string_lossy(),
+                ),
+                (
+                    "short",
+                    crate::git_worktree::session_short_id(session_id).as_str(),
+                ),
+            ],
+        ),
+    };
+    wrap(text.trim())
+}
+
+/// 发送链里给消息前面带上每回合的告知（两条 compose 路径共用）：没开模式 / 告知组不出来 → 原样。
+/// 单测（chat_tests 的每回合告知用例）也直接驱动它。
+pub(crate) async fn prepend_worktree_notice(
+    state: &Mutex<AppState>,
+    agent_id: &str,
+    project_path: &str,
+    session_id: &str,
+    message: String,
+) -> String {
+    let block = worktree_notice_block(state, agent_id, project_path, session_id).await;
+    if block.is_empty() {
+        message
+    } else {
+        format!("{block}\n\n{message}")
+    }
+}
+
+/// 这个会话发消息时进程在哪个目录里跑——先问 hub 侧记的换树目的地（`session_worktrees`，「进入」
+/// 记下的那棵，v0.10.2 需求16 / E28），再问它自己的会话记录（`git_worktree::session_worktree`）。
+/// 有树 → 树的路径；别的 → `None`（项目目录）。项目归属、上下文环境变量不跟着变，那还是项目目录。
 ///
 /// 记录说它在、目录已经不在了（有人在终端里把工作树删了）：`heal` 为真、且这个会话的引擎此刻
 /// 不在跑的时候，顺手让它回到主目录（改它的记录，放阻塞线程池）；引擎还在的时候不动记录——
-/// 等它被回收、重拉的时候再改（算签名的那一次只问不改，所以有 `heal` 这一位）。
+/// 等它被回收、重拉的时候再改（算签名的那一次只问不改，所以有 `heal` 这一位）。目的地和记录
+/// 不一致时的 heal 语义见函数内（把会话头改到目的地）。
 /// git 浮层的命令（`commands::git_worktree`）问「这个会话在不在工作树里」也走这里。
 pub(crate) async fn session_worktree_dir(
     app: &AppHandle,
@@ -752,6 +901,47 @@ pub(crate) async fn session_worktree_dir(
 ) -> Option<String> {
     let registry = state.lock().ok()?.registry.clone();
     let role = crate::git_worktree::role_of(&registry, agent_id);
+    // v0.10.2 需求16（E28，「进入」的后半程）：换树的目的地（hub 侧记下的那棵）比会话记录先答。
+    // 发送链带着 heal 来的这一问，引擎已经收场（上一回合结束后的漂移回收停掉了它）——趁没人写
+    // 会话头，把记录里的工作目录改成目的地，记录从此自己指着它；只读的那一问（算签名、浮层）
+    // 不改。目录已经不在了 / 不是这个项目里的 → 目的地作废，照记录往下走。
+    if role.is_some() {
+        if let Some(dest) = crate::session_worktrees::tree_override(session_id) {
+            if crate::git_worktree::is_managed_under(
+                std::path::Path::new(project_path),
+                std::path::Path::new(&dest),
+            ) {
+                let caught_up = matches!(
+                    crate::git_worktree::session_worktree(role, project_path, session_id),
+                    crate::git_worktree::SessionWorktree::Live(path)
+                        if crate::git_worktree::same_path(&path, &dest)
+                );
+                if !caught_up && heal && !session_engine_alive(app, session_id, agent_id) {
+                    let sid = session_id.to_string();
+                    let dest_for_ret = dest.clone();
+                    let agent_for_ret = agent_id.to_string();
+                    let project_for_ret = project_path.to_string();
+                    let registry_for_ret = registry.clone();
+                    let retargeted = tauri::async_runtime::spawn_blocking(move || {
+                        crate::git_worktree::role_of(&registry_for_ret, &agent_for_ret)
+                            .ok_or_else(|| "这家智能体不支持工作树".to_string())?
+                            .enter_worktree_session(&sid, &dest_for_ret, &project_for_ret)
+                    })
+                    .await;
+                    match retargeted {
+                        Ok(Ok(())) => log::info!(
+                            "[worktree] 会话 {session_id} 换进了工作树 {dest}（会话头已改）"
+                        ),
+                        Ok(Err(e)) => log::warn!(
+                            "[worktree] 会话 {session_id} 换进工作树 {dest} 没改成（会话头没改）：{e}——进程的工作目录仍按目的地"
+                        ),
+                        Err(e) => log::warn!("[worktree] 改会话头的工作目录任务异常结束：{e}"),
+                    }
+                }
+                return Some(dest);
+            }
+        }
+    }
     match crate::git_worktree::session_worktree(role, project_path, session_id) {
         crate::git_worktree::SessionWorktree::Live(path) => Some(path),
         crate::git_worktree::SessionWorktree::Lost(session) => {

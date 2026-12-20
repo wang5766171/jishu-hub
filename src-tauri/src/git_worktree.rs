@@ -1,10 +1,11 @@
-//! v0.10.1 需求2：会话级 git 工作树（git 分支浮层最下面一栏「Worktree」）。
+//! v0.10.1 需求2 / v0.10.2 需求16：会话级 git 工作树（git 分支浮层最下面一栏「Worktree」）。
 //!
 //! 用户原话（v0.10.0 需求5 第 6 条）：「会话输入框，+号旁边显示 git相关分支能力类似workbuddy这种功能」
 //! ——参考图最下面一栏是「Worktree / 本次使用 Worktree」，v0.10.0 只做了分支部分，这一栏是本需求。
 //!
-//! 一句话：打开开关后，这个对话里的命令在一个独立的 git 工作树里跑，主目录不动；关掉时清理
-//! （工作树里有没提交的改动时不删，说明原因）。
+//! v0.10.2 第二步起的话事框架（02 第 0 节）：开了 Worktree 模式**不建起始树**，对话起手在项目
+//! 主目录里跑；要不要建树、建几棵、什么时候换，由智能体经工具定。v0.10.1 的「开关一打开就备
+//! 一棵树给下一个新对话、发第一句话时领走」那套（standby / claim）已删——树由谁建就在谁名下。
 //!
 //! 分工（各家差异经 adapter 表达，共享层不按智能体身份分支）：
 //! - **git 的事归本模块**：工作树建在哪（E5：`<项目>/.jishu-hub/worktrees/`）、怎么建 / 列 / 删、
@@ -15,28 +16,24 @@
 //!
 //! 不设「会话 → 工作树」的登记表：两头的真相都在各自的工具里，现问现得——
 //! - 有哪些工作树：项目目录下 `.jishu-hub/worktrees/` 里、且确实是本仓库工作树的子目录；
-//! - 某个会话用哪个工作树：它自己的会话记录（记录里记着的工作目录）；
-//! - 哪个工作树还没人用（「下一个新对话」的落脚点）：没有任何会话记录指向它。
-//!
-//! hub 自己只记一样进程内的东西：新对话的第一句话发出去、到会话记录落盘之间的那几秒里，哪个
-//! 工作树已经被谁领走（[`claim_standby`]），免得两个新对话挤进同一个工作树；这几秒里浮层拿真实
-//! 会话号来问「这个会话在不在工作树里」，也按这一条答（[`session_worktree`]，评审 R1-06——
-//! 引擎的会话头要等第一句话落盘才建，那之前不能急着说「不在」）。程序一重启它就没了，
-//! 也该没了——那时会话记录已经落盘，「有没有人在用」问记录就知道。
+//! - 某个会话用哪个工作树：它自己的会话记录（记录里记着的工作目录），加上 hub 侧记的换树
+//!   目的地（`session_worktrees`，「进入」记下的那棵）；
+//! - 哪些树是「这个会话名下的」：靠名字——工具建树的默认名字带会话短号（`wt-<短号>-<序号>`，
+//!   [`session_tree_prefix`]），谁的树归谁。
 //!
 //! 测试一律在临时 git 仓库里做（`tests`），不碰任何真实项目；git 的调用口径和分支徽标同一套
 //!（`commands::git_branch::run_git`：不给交互、不占主线程、超时杀整棵进程树）。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[cfg(test)]
+use std::time::Instant;
 
 use serde::Serialize;
 
 use crate::agent::{AgentCapabilities, AgentRegistry, WorktreeSession, WorktreeSessionAdapter};
 use crate::commands::git_branch::{failed, run_git, READ_TIMED_OUT, READ_TIMEOUT};
-use crate::AppState;
 
 /// 工作树在项目里的位置（E5：`<项目>/.jishu-hub/worktrees/`）。
 const WORKTREE_PARENT: &str = ".jishu-hub";
@@ -243,6 +240,9 @@ pub(crate) async fn describe(worktree_path: &Path) -> Result<GitWorktree, String
     })
 }
 
+/// 测试支持：v0.10.2 第二步起生产路径都走 [`add_named`]（带名字和基点），随机名这一套只剩
+/// git 行为的用例在用（撞名换名重试、超时截断）。
+#[cfg(test)]
 fn fresh_name() -> String {
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let suffix = uuid::Uuid::new_v4().simple().to_string();
@@ -250,12 +250,14 @@ fn fresh_name() -> String {
 }
 
 /// 建工作树最多试几个名字（撞名就换下一个；连续撞满说明有别的东西在批量占名，回一句人话）。
+#[cfg(test)]
 const ADD_ATTEMPTS: usize = 3;
 
 /// 建一个新工作树：新分支（名字和工作树目录同名，`wt-<日期>-<时分秒>-<四位随机>`）从当前的 HEAD 拉，
 /// 主目录一条文件不动。名字撞上了（分支或目录已经在）就换一个再试——撞名按文件系统和 rev-parse
 /// 的退出码判（评审 C10 / P2-10），**不认 git 的原话**：git 的输出语言随用户环境变，原话只进
 /// 错误说明。别的原因原样报（空仓库「invalid reference: HEAD」之类）。
+#[cfg(test)]
 pub(crate) async fn add(
     project_path: &Path,
     limit: Duration,
@@ -266,6 +268,7 @@ pub(crate) async fn add(
 }
 
 /// [`add`] 的本体：按给定的名字挨个试（测试用例用同一个入口塞固定的名字）。
+#[cfg(test)]
 async fn add_with_names(
     project_path: &Path,
     limit: Duration,
@@ -537,220 +540,138 @@ pub(crate) async fn ensure_excluded(project_path: &Path) -> Result<(), String> {
         .map_err(|e| format!("写不了 {}：{e}", exclude.display()))
 }
 
-// ── 哪个工作树还没人用 ──
+// ── 会话名下的一组树（v0.10.2 需求16 第二步：不再有「下一个新对话」领树，谁的树靠名字认）──
 
-/// 没有任何会话在用的工作树，按建的先后（新的在后）。「下一个新对话」从这里面挑。
-pub(crate) async fn standbys(
-    project_path: &Path,
-    role: &dyn WorktreeSessionAdapter,
-) -> Result<Vec<GitWorktree>, String> {
-    let mut free: Vec<GitWorktree> = list_managed(project_path).await?;
-    if free.is_empty() {
-        return Ok(free);
-    }
-    let used = role.sessions_in_worktrees(&project_path.to_string_lossy());
-    free.retain(|worktree| {
-        !used
-            .iter()
-            .any(|session| same_path(&session.worktree_path, &worktree.path))
-    });
-    Ok(free)
-}
-
-/// 交给「下一个新对话」的那一个：没人用的里面最新的。没有 → `None`（得新建）。
-pub(crate) async fn standby(
-    project_path: &Path,
-    role: &dyn WorktreeSessionAdapter,
-) -> Result<Option<GitWorktree>, String> {
-    Ok(standbys(project_path, role).await?.pop())
-}
-
-#[derive(Default)]
-struct Claims {
-    /// 工作树的路径键 →（领走它的会话号，工作树的路径，什么时候领的）。领的时候是新对话的
-    /// 临时号；真实会话号解析出来之后跟着换名（[`follow_claim_identity`]）——引擎的会话头
-    /// 落盘之前的那几秒，浮层拿真实号来问（[`session_worktree`]），按这一条答。
-    taken: HashMap<String, (String, String, Instant)>,
-}
-
-fn claims() -> &'static Mutex<Claims> {
-    static CLAIMS: OnceLock<Mutex<Claims>> = OnceLock::new();
-    CLAIMS.get_or_init(|| Mutex::new(Claims::default()))
-}
-
-/// 一条领用记录多久没人认领就作废。新对话的第一句话发出后，会话记录几秒内就落盘——落了盘的
-/// 工作树就不会再被当成没人用（[`standbys`] 问的是会话记录）；过了这个时长还没有记录指向它，
-/// 说明那一句话没发成（或者只是跑了条不落记录的扩展命令），别让它一直占着。
-fn claim_ttl() -> Duration {
-    Duration::from_secs(120)
-}
-
-/// 新对话的第一句话要发出去了：给它领一个没人用的工作树。没有可领的 → `None`（这个对话在
-/// 主目录里跑）。只有界面发话的那条路会来领（`chat::send_message`）——引擎拉起的步骤会话不领。
-///
-/// 挑哪个、记下来这两步在同一次持锁里完成（评审 C2 / P2-2）：git 的活儿（列没人用的）在锁外
-/// 做，持锁不做 IO；两个对话并发来领时，后拿锁的看得见先拿锁的记录，不会再挤进同一个。
-pub(crate) async fn claim_standby(
-    project_path: &Path,
-    role: &dyn WorktreeSessionAdapter,
-    pending_key: &str,
-) -> Result<Option<String>, String> {
-    let free = standbys(project_path, role).await?;
-    let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .taken
-        .retain(|_, (_, _, at)| at.elapsed() < claim_ttl());
-    let candidate = free
-        .into_iter()
-        .rev()
-        .find(|worktree| {
-            !guard
-                .taken
-                .get(&path_key(&worktree.path))
-                .is_some_and(|(owner, _, _)| owner != pending_key)
-        })
-        .map(|worktree| worktree.path);
-    if let Some(path) = &candidate {
-        guard.taken.insert(
-            path_key(path),
-            (pending_key.to_string(), path.clone(), Instant::now()),
-        );
-    }
-    Ok(candidate)
-}
-
-/// 领用记录跟着会话身份走：领的时候记的是新对话的临时号，引擎握手给出真实会话号之后换成
-/// 真实号（调用点：`chat::send_turn` 的会话解析回调，和进程表 / 工具集那些搬家是同一批）。
-/// 这样引擎的会话头落盘之前，浮层拿真实号来问（[`session_worktree`]）也答得上。
-/// 没有以 `pending_key` 领着的记录时什么都不做（老会话、不走这条链的会话）。
-pub(crate) fn follow_claim_identity(pending_key: &str, session_id: &str) {
-    let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
-    for (owner, _, _) in guard.taken.values_mut() {
-        if owner == pending_key {
-            *owner = session_id.to_string();
-        }
-    }
-}
-
-/// 引擎的会话头还没有（记录里没有这个会话）时，「这个会话在不在工作树里」按 hub 自己的
-/// 领用记录答（评审 R1-06 / P1-2）：hub 知道自己刚把这个进程放进了哪个工作树，别急着下
-/// 「不在」的结论。只在领用记录还有效时答（[`claim_ttl`]，有时限）；不是本项目里 hub 建的
-/// 那种路径、或目录已经不在了，都照主目录算——领用记录这时还没有会话文件可改，没什么可收拾的。
-fn claimed_worktree_for(session_id: &str, project_path: &str) -> SessionWorktree {
-    let claimed = {
-        let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .taken
-            .retain(|_, (_, _, at)| at.elapsed() < claim_ttl());
-        guard
-            .taken
-            .values()
-            .find(|(owner, _, _)| owner == session_id)
-            .map(|(_, path, _)| path.clone())
-    };
-    let Some(worktree) = claimed else {
-        return SessionWorktree::Main;
-    };
-    let path = Path::new(&worktree);
-    if is_managed_under(Path::new(project_path), path) && path.is_dir() {
-        SessionWorktree::Live(worktree)
+/// 会话短号：会话号开头到第一个「-」为止的那一段（pi 的会话号是 8 位十六进制打头）。
+/// 工具建树的默认名字带着它（`wt-<短号>-<序号>`），谁的树就归谁——一组树的归属全靠这个
+/// 名字约定（02 第 5 节：不建登记表，树、会话记录、子代理登记三处现问现得）。
+pub(crate) fn session_short_id(session_id: &str) -> String {
+    let head = session_id.split('-').next().unwrap_or("").trim();
+    if head.is_empty() {
+        "x".to_string()
     } else {
-        SessionWorktree::Main
+        head.to_string()
     }
 }
 
-/// 领了没用上（这句话没发出去）：把工作树放回去，下一个新对话还能用。
-pub(crate) fn release_claim(worktree_path: &str, pending_key: &str) {
-    let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
-    if guard
-        .taken
-        .get(&path_key(worktree_path))
-        .is_some_and(|(owner, _, _)| owner == pending_key)
-    {
-        guard.taken.remove(&path_key(worktree_path));
+/// 这个会话的树在名字上的前缀（`wt-<短号>-`）。
+pub(crate) fn session_tree_prefix(session_id: &str) -> String {
+    format!("wt-{}-", session_short_id(session_id))
+}
+
+/// 这个会话名下的树：名字带它的短号的那一些（按建的先后）。别的会话的树不在这一组里；
+/// 它此刻正待着、但名字没带短号的那一棵由调用方（`commands::git_worktree`）并进来。
+pub(crate) async fn trees_of_session(
+    project_path: &Path,
+    session_id: &str,
+) -> Result<Vec<GitWorktree>, String> {
+    let prefix = session_tree_prefix(session_id);
+    Ok(list_managed(project_path)
+        .await?
+        .into_iter()
+        .filter(|tree| tree_name_of(&tree.path).is_some_and(|name| name.starts_with(&prefix)))
+        .collect())
+}
+
+/// 工作树目录的名字（建树时定的那一个）；取不到 → `None`。
+pub(crate) fn tree_name_of(path: &str) -> Option<&str> {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+}
+
+/// 工具建树的默认名字（`wt-<短号>-<最小空号>`）：目录和分支都没被占的那个号。
+pub(crate) async fn next_default_tree_name(
+    project_path: &Path,
+    session_id: &str,
+) -> Result<String, String> {
+    let prefix = session_tree_prefix(session_id);
+    let taken: Vec<String> = list_managed(project_path)
+        .await?
+        .iter()
+        .filter_map(|tree| tree_name_of(&tree.path).map(str::to_string))
+        .collect();
+    let mut n = 1usize;
+    loop {
+        let name = format!("{prefix}{n}");
+        if !taken.contains(&name) && !branch_exists(project_path, &name).await.unwrap_or(false) {
+            return Ok(name);
+        }
+        n += 1;
     }
 }
 
-/// 工作树被收拾掉了（停用并清理）：它的领用记录一并作废，不管是谁领的。
-pub(crate) fn forget_claim(worktree_path: &str) {
-    claims()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .taken
-        .remove(&path_key(worktree_path));
-}
-
-/// 测试口：清掉这个项目的领用记录（领用记录是全进程一份、各条用例并行跑——只清自己的，不碰别人正在用的）。
-#[cfg(test)]
-pub(crate) fn clear_claims_for_test(project_path: &Path) {
-    let root = path_key(&managed_root(project_path).to_string_lossy());
-    claims()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .taken
-        .retain(|key, _| !key.starts_with(&root));
-}
-
-/// 测试口：把这个项目的领用记录的时间拨早（造「过了时限」），不用真等。只拨自己的，不碰别的用例的。
-#[cfg(test)]
-fn age_claims_for_test(project_path: &Path, extra: Duration) {
-    let root = path_key(&managed_root(project_path).to_string_lossy());
-    let mut guard = claims().lock().unwrap_or_else(|e| e.into_inner());
-    for (key, (_, _, at)) in guard.taken.iter_mut() {
-        if key.starts_with(&root) {
-            if let Some(older) = at.checked_sub(extra) {
-                *at = older;
+/// 智能体给树起的名字收进目录名该有的样子：只留字母、数字、`.`、`_`、`-`，别的都换成 `-`，
+/// 收完是空的换 `tree`。名字里混进路径分隔符之类的东西会建出（或撞上）别处的目录。
+pub(crate) fn sanitize_tree_name(given: &str) -> String {
+    let cleaned: String = given
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
             }
-        }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    if trimmed.is_empty() {
+        "tree".to_string()
+    } else {
+        trimmed.to_string()
     }
 }
 
-/// 新对话（还没有会话号，或者只有临时号）的第一句话要发出去了——给它领一个没人用的工作树。
-/// 发送入口 `chat::send_message` 调，只有界面发话的这一条路会领（引擎拉起的步骤会话直接进入口本体，
-/// 不领：任务级的「在 Worktree 中执行」不在本版）。
-///
-/// 返回 `(会话号, 工作树, 领用记录)`：不是新对话、这家智能体不支持工作树、没有可领的 →
-/// `(原样, None, None)`，这个对话照常在项目目录里跑。第三项是（工作树，临时会话号），话没发出去时
-/// 拿它归还（[`release_claim`]）。还没有会话号、又真领到了的时候，才需要提前定一个临时号——领不到
-/// 就什么都不改。
-pub(crate) async fn claim_for_new_session(
-    state: &Mutex<AppState>,
-    agent_id: &str,
-    project_path: &str,
-    session_id: Option<String>,
-) -> (Option<String>, Option<String>, Option<(String, String)>) {
-    if session_id
-        .as_deref()
-        .is_some_and(|sid| !crate::agent::command_config::is_transient_session_id(sid))
-    {
-        return (session_id, None, None);
-    }
-    let project_path = crate::project::resolve_project_root_or_default(project_path);
-    let registry = match state.lock() {
-        Ok(s) => s.registry.clone(),
-        Err(_) => return (session_id, None, None),
+/// 子代理的工作树（v0.10.2 需求16 第三步，D8 / E24）：开了模式的会话派子代理时，pi-subagents
+/// 按 hub 注入的根目录把树建在 `<hub 数据目录>/worktrees/<仓库目录名>/pi-worktree-<runId>-<序号>`
+/// （分支带 `pi-subagents/` 前缀，跑完默认留着）。这里只认这一种形状、且确实是**这个仓库**的
+/// 工作树——列进浮层给人看；hub 不清理它们（pi-subagents 自己管），删也不经 hub。
+pub(crate) async fn subagent_trees(project_path: &Path) -> Result<Vec<GitWorktree>, String> {
+    let Some(repo_dir) = project_path.file_name().and_then(|n| n.to_str()) else {
+        return Ok(Vec::new());
     };
-    let Some(role) = role_of(&registry, agent_id) else {
-        return (session_id, None, None);
+    let root = crate::agent::manifest::hub_home()
+        .join("worktrees")
+        .join(repo_dir);
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Ok(Vec::new());
     };
-    // 不规范化路径（Windows 上 canonicalize 会带出 `\\?\` 前缀，git 和引擎的目录编码都不认）：
-    // 比对一律走 [`same_path`]，大小写和斜杠不算差别。
-    let project = PathBuf::from(&project_path);
-    if !project.is_dir() {
-        return (session_id, None, None);
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("pi-worktree-"))
+        })
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        return Ok(Vec::new());
     }
-    // 还没有会话号、又真领到了的时候才需要提前定一个临时号：先备一个，领不到就不用它
-    let key = session_id
-        .clone()
-        .unwrap_or_else(|| format!("pending-{}", uuid::Uuid::new_v4()));
-    match claim_standby(&project, role, &key).await {
-        Ok(Some(path)) => {
-            // 原来就没有会话号：领到了，这个临时号就是它的会话号
-            let session_id = session_id.or_else(|| Some(key.clone()));
-            (session_id, Some(path.clone()), Some((path, key)))
+    let home = common_dir(project_path).await?;
+    let mut trees = Vec::new();
+    for path in paths {
+        // 读不出公共目录（空目录、别的东西）→ 不是工作树，跳过；不是这个仓库的也不列。
+        let Ok(common) = common_dir(&path).await else {
+            continue;
+        };
+        if !same_path(&common.to_string_lossy(), &home.to_string_lossy()) {
+            continue;
         }
-        _ => (session_id, None, None),
+        let Ok(branch) = current_branch(&path).await else {
+            continue;
+        };
+        trees.push(GitWorktree {
+            path: path.to_string_lossy().to_string(),
+            branch,
+        });
     }
+    Ok(trees)
 }
 
 // ── 会话这一头 ──
@@ -767,8 +688,9 @@ pub(crate) enum SessionWorktree {
 }
 
 /// 这个会话此刻在不在工作树里跑——问它自己的会话记录。`role` 是这家智能体的角色；没有 → 不在。
-/// 记录里还没有这个会话（引擎的会话头没落盘——新对话第一句发出后的头几秒）→ 按 hub 自己的
-/// 领用记录答（[`claimed_worktree_for`]，评审 R1-06），不急着下「不在」的结论。
+/// 记录里还没有这个会话（引擎的会话头没落盘——新对话第一句发出后的头几秒）→ 不在：会话头
+/// 落盘前的那几秒由 hub 侧的换树目的地兜着（`session_worktrees::tree_override`，
+/// `chat::session_worktree_dir` 先问它）。
 pub(crate) fn session_worktree(
     role: Option<&dyn WorktreeSessionAdapter>,
     project_path: &str,
@@ -778,7 +700,7 @@ pub(crate) fn session_worktree(
         return SessionWorktree::Main;
     };
     match role.session_worktree(session_id, project_path) {
-        None => claimed_worktree_for(session_id, project_path),
+        None => SessionWorktree::Main,
         Some(session) => {
             if Path::new(&session.worktree_path).is_dir() {
                 SessionWorktree::Live(session.worktree_path)
@@ -984,7 +906,6 @@ mod tests {
         };
         let project = repo.path();
         let status_before = std::fs::read_to_string(project.join("a.txt")).expect("read");
-        clear_claims_for_test(project);
 
         let added = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
         let worktree = PathBuf::from(&added.path);
@@ -1150,7 +1071,6 @@ mod tests {
             return;
         };
         let project = repo.path();
-        clear_claims_for_test(project);
         let existing =
             block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("先占一个");
         let taken_name = Path::new(&existing.path)
@@ -1199,7 +1119,6 @@ mod tests {
             git_in(project, &["branch", "-D", name]);
             let _ = std::fs::remove_dir_all(managed_root(project).join(name));
         }
-        clear_claims_for_test(project);
     }
 
     /// B01-CU-3：工作树的目录写进 `.git/info/exclude`，主目录的 git 状态里不多出东西；连着建两个
@@ -1349,102 +1268,6 @@ mod tests {
         assert!(err.contains("invalid reference"), "{err}");
     }
 
-    /// 没人用的工作树是「下一个新对话」的落脚点：有会话记录指向它之后就不算了。
-    #[test]
-    fn a_worktree_stops_being_a_standby_once_a_session_uses_it() {
-        let Some(repo) = temp_repo() else {
-            return;
-        };
-        let project = repo.path();
-        let role = FakeRole::default();
-        clear_claims_for_test(project);
-        assert!(block_on(standbys(project, &role)).unwrap().is_empty());
-
-        let first = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add 1");
-        let second = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add 2");
-        // 两个都还没人用，按建的先后排；「下一个新对话」拿的是最新的那个
-        let free = block_on(standbys(project, &role)).unwrap();
-        assert_eq!(free, vec![first.clone(), second.clone()]);
-        assert_eq!(
-            block_on(standby(project, &role)).unwrap(),
-            Some(second.clone())
-        );
-
-        // 一个会话落在了新的那个里：它不再是没人用的
-        role.bind("sess-2", &second.path);
-        assert_eq!(
-            block_on(standbys(project, &role)).unwrap(),
-            vec![first.clone()]
-        );
-        // 路径写法不同（斜杠；Windows 上还有大小写）也算同一个
-        let mut other_spelling = first.path.replace('\\', "/");
-        if cfg!(windows) {
-            other_spelling = other_spelling.to_uppercase();
-        }
-        role.bind("sess-1", &other_spelling);
-        assert!(block_on(standbys(project, &role)).unwrap().is_empty());
-        assert_eq!(sessions_using(&role, "p", &first.path).len(), 1);
-
-        // 会话回到主目录之后，它用的工作树又空出来了（另一个还被 sess-2 用着）
-        let bound = sessions_using(&role, "p", &first.path);
-        release_sessions(&role, "p", &bound).expect("release");
-        assert_eq!(
-            block_on(standbys(project, &role)).unwrap(),
-            vec![first.clone()]
-        );
-    }
-
-    /// 新对话的第一句话领走最新的那个没人用的工作树；几秒内再来一个新对话领不到同一个
-    /// （已经有人领了），发失败了放回去之后又能领。
-    #[test]
-    fn claims_keep_two_new_conversations_out_of_the_same_worktree() {
-        let Some(repo) = temp_repo() else {
-            return;
-        };
-        let project = repo.path();
-        let role = FakeRole::default();
-        clear_claims_for_test(project);
-        let only = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
-        // 浮层里那一栏照旧把它当「下一个新对话的落脚点」显示——领用记录只管拦第二个
-        assert_eq!(
-            block_on(standbys(project, &role)).unwrap(),
-            vec![only.clone()]
-        );
-
-        let claimed = block_on(claim_standby(project, &role, "pending-a")).unwrap();
-        assert_eq!(claimed.as_deref(), Some(only.path.as_str()));
-        // 同一句话重试（同一个临时会话号）还是它
-        assert_eq!(
-            block_on(claim_standby(project, &role, "pending-a")).unwrap(),
-            claimed
-        );
-        // 另一个新对话：没人用的工作树都被领了，这个对话在主目录里跑
-        assert_eq!(
-            block_on(claim_standby(project, &role, "pending-b")).unwrap(),
-            None
-        );
-
-        release_claim(&only.path, "pending-b");
-        assert_eq!(
-            block_on(claim_standby(project, &role, "pending-b")).unwrap(),
-            None,
-            "不是自己领的不放"
-        );
-        release_claim(&only.path, "pending-a");
-        assert_eq!(
-            block_on(claim_standby(project, &role, "pending-b")).unwrap(),
-            claimed
-        );
-
-        // 记录落了盘：会话已经在用它，谁来都领不到
-        role.bind("pending-b", &only.path);
-        assert_eq!(
-            block_on(claim_standby(project, &role, "pending-c")).unwrap(),
-            None
-        );
-        clear_claims_for_test(project);
-    }
-
     /// 会话和工作树的关系：记录里没有 → 在主目录；记录指向的目录还在 → 在工作树里；目录没了 → 照实说丢了。
     #[test]
     fn session_worktree_follows_the_record_and_the_directory() {
@@ -1474,112 +1297,6 @@ mod tests {
         );
     }
 
-    /// R1-06（评审 P1-2）：新对话领了工作树、真实会话号解析出来了，引擎的会话头还没落盘——
-    /// 这时问「这个会话在不在工作树里」按领用记录答，不回「不在」（原来只认会话头，徽标退回
-    /// 主目录的分支）。领用记录跟着身份走到真实号；有时限，过了就照主目录算。
-    #[test]
-    fn an_unresolved_session_answers_from_the_claim_until_the_record_lands() {
-        let Some(repo) = temp_repo() else {
-            return;
-        };
-        let project = repo.path();
-        let role = FakeRole::default(); // 没有任何会话记录：会话头还没落盘
-        clear_claims_for_test(project);
-        let only = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
-
-        let claimed = block_on(claim_standby(project, &role, "pending-abc")).unwrap();
-        assert_eq!(claimed.as_deref(), Some(only.path.as_str()));
-        // 领的时候记的是临时号：拿临时号问，答工作树
-        assert_eq!(
-            session_worktree(Some(&role), &project.to_string_lossy(), "pending-abc"),
-            SessionWorktree::Live(only.path.clone())
-        );
-
-        // 真实会话号解析出来，领用记录跟着换名：拿真实号问，照样答工作树；旧号不再答
-        follow_claim_identity("pending-abc", "real-123");
-        assert_eq!(
-            session_worktree(Some(&role), &project.to_string_lossy(), "real-123"),
-            SessionWorktree::Live(only.path.clone())
-        );
-        assert_eq!(
-            session_worktree(Some(&role), &project.to_string_lossy(), "pending-abc"),
-            SessionWorktree::Main
-        );
-        // 别的会话号不受影响
-        assert_eq!(
-            session_worktree(Some(&role), &project.to_string_lossy(), "someone-else"),
-            SessionWorktree::Main
-        );
-
-        // 时限过了（会话头一直没落盘）→ 照主目录算，不无限期
-        age_claims_for_test(project, claim_ttl() + Duration::from_secs(1));
-        assert_eq!(
-            session_worktree(Some(&role), &project.to_string_lossy(), "real-123"),
-            SessionWorktree::Main
-        );
-
-        // 领用放回了（这句话没发出去）也不答
-        let again = block_on(claim_standby(project, &role, "pending-def")).unwrap();
-        release_claim(again.as_deref().expect("claimed"), "pending-def");
-        assert_eq!(
-            session_worktree(Some(&role), &project.to_string_lossy(), "pending-def"),
-            SessionWorktree::Main
-        );
-        clear_claims_for_test(project);
-    }
-
-    /// C2（评审 P2-2）：领用的「查」和「记」在同一次持锁里——并发来领时，同一个工作树只有
-    /// 一个对话领得到（原来查、记各拿各的锁，几个对话能同时通过检查、全记成自己的）。
-    #[test]
-    fn concurrent_claims_never_hand_out_the_same_worktree() {
-        let Some(repo) = temp_repo() else {
-            return;
-        };
-        let project = repo.path();
-        let only = block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
-        let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
-        const THREADS: usize = 6;
-        const ROUNDS: usize = 25;
-        for round in 0..ROUNDS {
-            clear_claims_for_test(project);
-            let barrier = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
-            let mut handles = Vec::new();
-            for k in 0..THREADS {
-                let barrier = barrier.clone();
-                let dir = project.to_path_buf();
-                let tx = tx.clone();
-                handles.push(std::thread::spawn(move || {
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .expect("thread runtime");
-                    barrier.wait();
-                    let claimed = runtime.block_on(claim_standby(
-                        &dir,
-                        &FakeRole::default(),
-                        &format!("pending-{round}-{k}"),
-                    ));
-                    tx.send(claimed.ok().flatten()).expect("send");
-                }));
-            }
-            for handle in handles {
-                handle.join().expect("join");
-            }
-            let received: Vec<Option<String>> = rx.try_iter().collect();
-            let hits: Vec<&String> = received.iter().flatten().collect();
-            assert!(
-                hits.len() <= 1,
-                "第 {round} 轮：{THREADS} 个对话有 {} 个领到了同一个工作树：{hits:?}",
-                hits.len()
-            );
-            if let Some(hit) = hits.first() {
-                assert_eq!(path_key(hit), path_key(&only.path));
-            }
-        }
-        drop(tx);
-        clear_claims_for_test(project);
-    }
-
     /// v0.10.2 需求16：按名字建树（任务步骤备树 `add_named`）——传名传基点；目录已在（同仓库）复用；
     /// 分支在而目录不在（上一轮删了目录、提交还在）检出既有分支；`head_commit` / `branch_merged` 的口径。
     #[test]
@@ -1588,7 +1305,6 @@ mod tests {
             return;
         };
         let project = repo.path();
-        clear_claims_for_test(project);
         let limit = Duration::from_secs(60);
 
         // 从 main 拉：目录、分支都按给的名字。
@@ -1627,7 +1343,6 @@ mod tests {
             std::fs::read_to_string(Path::new(&first.path).join("b.txt")).expect("read");
         // 换行按 git 的 autocrlf 走（检出可能给 CRLF），比内容不比字节。
         assert_eq!(still_there.trim(), "b", "上一轮的提交还在");
-        clear_claims_for_test(project);
     }
 
     /// 同一个名字并发备树（共用组的两步同一时刻派发）：一成一复用，谁也不挂、谁也不报错。
@@ -1637,7 +1352,6 @@ mod tests {
             return;
         };
         let project = repo.path().to_path_buf();
-        clear_claims_for_test(&project);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1672,6 +1386,168 @@ mod tests {
             path_key(&results.1.expect("b").path),
             "两个都落在同一棵树上"
         );
-        clear_claims_for_test(&project);
+    }
+
+    use super::*;
+
+    /// 第三步：子代理的树列得出来——只认 `<hub home>/worktrees/<仓库目录名>/pi-worktree-*` 且
+    /// 确实是这个仓库的工作树那一种；别的仓库的、不长那样的、空目录都不列。列出来的树 hub 不删
+    /// （浮层里只给人看）。
+    #[tokio::test]
+    async fn subagent_trees_are_listed_from_the_hub_root_only() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", home.path());
+        let project = repo.path();
+        let repo_dir = project.file_name().unwrap().to_str().unwrap().to_string();
+        let root = home.path().join("worktrees").join(&repo_dir);
+
+        // 形状不对的（不带 pi-worktree- 前缀）和空目录：不列。
+        std::fs::create_dir_all(root.join("not-a-worktree")).expect("mkdir");
+        std::fs::create_dir_all(root.join("pi-worktree-empty")).expect("mkdir");
+        assert!(subagent_trees(project).await.unwrap().is_empty());
+
+        // 一棵真的：pi-worktree-<runId>-1，和仓库同源。
+        let sub = root.join("pi-worktree-abc123-1");
+        git_in(
+            project,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "pi-subagents/run-1",
+                &sub.to_string_lossy(),
+            ],
+        );
+        let listed = subagent_trees(project).await.unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert!(
+            same_path(&listed[0].path, &sub.to_string_lossy()),
+            "{}",
+            listed[0].path
+        );
+        assert_eq!(listed[0].branch.as_deref(), Some("pi-subagents/run-1"));
+
+        // 别的仓库的 pi-worktree-*（<根>/别的仓库目录/…）：不列。
+        let other_repo = tempfile::tempdir().unwrap();
+        git_in(other_repo.path(), &["init", "--quiet"]);
+        git_in(
+            other_repo.path(),
+            &["commit", "--allow-empty", "--quiet", "-m", "init"],
+        );
+        let foreign = home
+            .path()
+            .join("worktrees")
+            .join("some-other-repo")
+            .join("pi-worktree-x-1");
+        git_in(
+            other_repo.path(),
+            &["worktree", "add", &foreign.to_string_lossy()],
+        );
+        assert_eq!(
+            subagent_trees(project).await.unwrap().len(),
+            1,
+            "别的仓库的不列"
+        );
+
+        // hub 自己建的树（项目 .jishu-hub/worktrees/ 下）不算子代理的。
+        let _own = add_named(
+            project,
+            "wt-01a2b3c4-1",
+            "main",
+            Duration::from_secs(60),
+            ADD_TIMED_OUT,
+        )
+        .await
+        .expect("own");
+        assert_eq!(subagent_trees(project).await.unwrap().len(), 1);
+
+        std::env::remove_var("JISHU_HUB_HOME");
+    }
+
+    /// 短号、前缀、名字清洗：会话号取到第一个「-」为止；智能体给的名字收进目录名该有的样子。
+    #[test]
+    fn short_ids_prefixes_and_sanitized_names() {
+        assert_eq!(session_short_id("01a2439e-b84b-71ad"), "01a2439e");
+        assert_eq!(session_tree_prefix("01a2439e-b84b-71ad"), "wt-01a2439e-");
+        // 没有连字符 / 空号：不空着（名字总要起）。
+        assert_eq!(session_short_id("plain"), "plain");
+        assert_eq!(session_short_id(""), "x");
+        assert_eq!(sanitize_tree_name("feature login"), "feature-login");
+        assert_eq!(sanitize_tree_name("..\\evil\\path"), "..-evil-path");
+        assert_eq!(sanitize_tree_name("全是中文"), "tree");
+        assert_eq!(sanitize_tree_name("--"), "tree");
+    }
+
+    /// 一个会话名下的树按名字前缀认：`wt-<它的短号>-` 开头的是它的，别的会话的不是；
+    /// 默认名从最小空号起（目录和分支都不占的那个）。
+    #[test]
+    fn a_sessions_trees_belong_by_name_and_default_names_number_up() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        let mine = "01a2b3c4-1111";
+        let other = "99z9z9z9-2222";
+        let limit = Duration::from_secs(60);
+
+        // 它的一棵、别人的两棵。
+        let own = block_on(add_named(
+            project,
+            "wt-01a2b3c4-1",
+            "main",
+            limit,
+            ADD_TIMED_OUT,
+        ))
+        .expect("own");
+        let _foreign = block_on(add_named(
+            project,
+            "wt-99z9z9z9-1",
+            "main",
+            limit,
+            ADD_TIMED_OUT,
+        ))
+        .expect("foreign 1");
+        let _foreign2 = block_on(add_named(
+            project,
+            "wt-99z9z9z9-fix",
+            "main",
+            limit,
+            ADD_TIMED_OUT,
+        ))
+        .expect("foreign 2");
+        let mine_trees = block_on(trees_of_session(project, mine)).expect("list");
+        assert_eq!(mine_trees, vec![own.clone()], "只认带自己短号的");
+        assert!(
+            block_on(trees_of_session(project, other))
+                .expect("list other")
+                .len()
+                == 2
+        );
+
+        // 默认名：1 号已经占了（目录在），下一个是 2；把 1 的目录收走、分支留着 → 还是 1
+        //（目录和分支都不占才算空号）。
+        assert_eq!(
+            block_on(next_default_tree_name(project, mine)).expect("next"),
+            "wt-01a2b3c4-2"
+        );
+        std::fs::remove_dir_all(Path::new(&own.path)).expect("remove dir");
+        git_in(project, &["worktree", "prune"]);
+        assert_eq!(
+            block_on(next_default_tree_name(project, mine)).expect("next"),
+            "wt-01a2b3c4-2",
+            "目录没了、分支还占着 1 号：不重复用"
+        );
+        git_in(project, &["branch", "-D", "wt-01a2b3c4-1"]);
+        assert_eq!(
+            block_on(next_default_tree_name(project, mine)).expect("next"),
+            "wt-01a2b3c4-1",
+            "目录和分支都不占了，1 号又是空号"
+        );
     }
 }

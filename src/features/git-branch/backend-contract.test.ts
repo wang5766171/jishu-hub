@@ -168,12 +168,14 @@ describe("跨端契约：返回形状逐字段一致（Rust ↔ TS）", () => {
     expect(tsInterfaceFields("GitPullResult").sort()).toEqual(expected);
   });
 
-  // v0.10.1 需求2：工作树那几个形状。`GitWorktree` 定义在领域模块，两个命令文件都只是用它。
-  it("GitWorktree / GitWorktreeInfo / GitWorktreeKept（领域模块）与 GitWorktreeRemoveResult（摊平的 GitWorktreeInfo）", () => {
+  // v0.10.1 需求2 / v0.10.2 需求16：工作树那几个形状。`GitWorktree` 定义在领域模块，
+  // 两个命令文件都只是用它；`GitWorktreeTree` 是浮层里一行一棵的树。
+  it("GitWorktree / GitWorktreeInfo / GitWorktreeTree / GitWorktreeKept 与 GitWorktreeRemoveResult（摊平的 GitWorktreeInfo）", () => {
     const domain = blankLiteralsAndComments(gitWorktreeDomainRs);
     const commands = blankLiteralsAndComments(gitWorktreeRs);
     expect(structFieldsIn(domain, "GitWorktree").sort()).toEqual(tsInterfaceFields("GitWorktree").sort());
     expect(structFieldsIn(commands, "GitWorktreeInfo").sort()).toEqual(tsInterfaceFields("GitWorktreeInfo").sort());
+    expect(structFieldsIn(commands, "GitWorktreeTree").sort()).toEqual(tsInterfaceFields("GitWorktreeTree").sort());
     expect(structFieldsIn(commands, "GitWorktreeKept").sort()).toEqual(tsInterfaceFields("GitWorktreeKept").sort());
     expect(flattenTypeOf(commands, "GitWorktreeRemoveResult")).toBe("GitWorktreeInfo");
     const expected = [...structFieldsIn(commands, "GitWorktreeInfo"), "released", "kept"].sort();
@@ -184,16 +186,18 @@ describe("跨端契约：返回形状逐字段一致（Rust ↔ TS）", () => {
 describe("跨端契约：命令都注册了，参数名对得上", () => {
   const calls = apiCalls();
 
-  it("api.ts 的七个命令都注册了：分支四个经 commands::git_branch，工作树三个经 commands::git_worktree", () => {
+  it("api.ts 的九个命令都注册了：分支四个经 commands::git_branch，工作树五个经 commands::git_worktree", () => {
     const registered = new Set(handlerPaths(libRs));
     expect(calls.map((c) => c.command).sort()).toEqual([
       "git_branch_create",
       "git_branch_info",
       "git_branch_pull",
       "git_branch_switch",
-      "git_worktree_add",
+      "git_worktree_enter",
       "git_worktree_info",
+      "git_worktree_mode",
       "git_worktree_remove",
+      "git_worktree_remove_tree",
     ]);
     const missing = calls.filter(
       (call) =>
@@ -208,8 +212,8 @@ describe("跨端契约：命令都注册了，参数名对得上", () => {
       // 工作树的三个命令在 commands/git_worktree.rs 里，其余在 commands/git_branch.rs
       const source = call.command.startsWith("git_worktree_") ? gitWorktreeRs : gitBranchRs;
       const signature = squeeze(fnSignatureIn(blankLiteralsAndComments(source), call.command));
-      // `String` 和 `Option<String>` 两种入参都算（工作树路径是可选的）
-      const rustParams = [...signature.matchAll(/(\w+)\s*:\s*(?:Option<)?String\b/g)].map((m) => snakeToCamel(m[1]));
+      // `String` / `Option<String>` / `bool` 几种入参都算（工作树路径可选、模式开关是布尔）
+      const rustParams = [...signature.matchAll(/(\w+)\s*:\s*(?:Option<)?(?:String|bool)\b/g)].map((m) => snakeToCamel(m[1]));
       expect(rustParams.length).toBeGreaterThan(0);
       expect([...rustParams].sort()).toEqual([...call.keys].sort());
     });

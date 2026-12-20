@@ -30,6 +30,9 @@ const LEAD_ACTION_EXTENSION_TS: &str = include_str!("../resources/extensions/jis
 /// v0.10.1 需求4（2026-12-10 第四个测试包反馈第 5 条）：内置 jishu agent 执行任务步骤时「上报步骤
 /// 结果」的工具扩展（jishu_step_result；只在项目目录里的会话注册——主智能体不执行步骤）。
 const STEP_RESULT_EXTENSION_TS: &str = include_str!("../resources/extensions/jishu-step-result.ts");
+/// v0.10.2 需求16 第二步：会话的 Worktree 模式里给智能体的工作树工具（jishu_worktree；只在开了
+/// 模式的会话进程里注册，JISHU_WORKTREE_TOOL）。
+const WORKTREE_EXTENSION_TS: &str = include_str!("../resources/extensions/jishu-worktree.ts");
 
 pub(crate) fn jishu_agent_dir() -> Result<PathBuf, String> {
     crate::agent::jishu_self::paths::agent_dir().map_err(|e| e.to_string())
@@ -111,7 +114,7 @@ pub(crate) struct BundledExtension {
     pub source: &'static str,
 }
 
-pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 7] = [
+pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 8] = [
     BundledExtension {
         id: "hub-ext.tool-approval",
         display_name: "工具审批",
@@ -169,6 +172,16 @@ pub(crate) const BUNDLED_EXTENSIONS: [BundledExtension; 7] = [
         description: "任务指挥台的执行者上报步骤结果的工具（关了以后，它在回复里直接写出结果）",
         rel_path: "extensions/jishu-step-result.ts",
         source: STEP_RESULT_EXTENSION_TS,
+    },
+    // v0.10.2 需求16 第二步：会话的 Worktree 模式里给智能体的工作树工具（建 / 列 / 进入 / 删）。
+    // 关了以后开了模式的会话里只剩每回合告知里的命令行约定。工具只在 hub 给开了模式的会话进程
+    // 打了标记的地方注册（JISHU_WORKTREE_TOOL，见 `agent_runtime::hub_context_envs`）。
+    BundledExtension {
+        id: "hub-ext.worktree-tool",
+        display_name: "工作树工具",
+        description: "开了 Worktree 模式的会话里管理 git 工作树的工具（关了以后，智能体按告知里的约定自己用命令行做）",
+        rel_path: "extensions/jishu-worktree.ts",
+        source: WORKTREE_EXTENSION_TS,
     },
 ];
 
@@ -769,7 +782,7 @@ mod tests {
     }
 
     /// 登记表本身（v0.10.0 需求6-B）：id 稳定且唯一、路径互不相同、源码非空；
-    /// html-preview 复用已有插件 id，其余五件是自己的 hub-ext id。
+    /// html-preview 复用已有插件 id，其余几件是自己的 hub-ext id。
     #[test]
     fn bundled_extension_registry_is_consistent() {
         let mut ids = std::collections::HashSet::new();
@@ -782,9 +795,10 @@ mod tests {
             assert!(!ext.description.trim().is_empty());
         }
         assert!(bundled_extension("html-preview").is_some());
-        assert_eq!(own_bundled_extension_ids().count(), 6);
+        assert_eq!(own_bundled_extension_ids().count(), 7);
         assert!(bundled_extension("hub-ext.lead-action").is_some());
         assert!(bundled_extension("hub-ext.step-result").is_some());
+        assert!(bundled_extension("hub-ext.worktree-tool").is_some());
         assert!(bundled_extension("hub-ext.nope").is_none());
     }
 

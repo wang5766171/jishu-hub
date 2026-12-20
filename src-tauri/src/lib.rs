@@ -51,6 +51,8 @@ mod project_config;
 mod session;
 // v0.9.7 需求14：会话级模型表（模型切换只影响当前会话）。
 mod session_models;
+// 会话的 Worktree 模式状态（模式标记 +「进入」记下的换树目的地），小文件按会话号存。
+mod session_worktrees;
 // v0.10.0 需求1：会话级钉住（对话记忆）存取。
 mod session_pinned;
 // v0.10.1 需求6：跨智能体会话共享——聚合会话（在原会话上切换智能体，各家原生会话按先后串起来）。
@@ -479,9 +481,12 @@ pub fn run() {
             commands::git_branch::git_branch_switch,
             commands::git_branch::git_branch_create,
             commands::git_branch::git_branch_pull,
-            // v0.10.1 需求2：git 分支浮层最下面一栏「Worktree」（在不在工作树里 / 打开 / 停用并清理）。
+            // v0.10.1 需求2 / v0.10.2 需求16：git 分支浮层最下面一栏「Worktree」（模式开关 /
+            // 换树 / 清理一棵 / 停用并清理）。
             commands::git_worktree::git_worktree_info,
-            commands::git_worktree::git_worktree_add,
+            commands::git_worktree::git_worktree_mode,
+            commands::git_worktree::git_worktree_enter,
+            commands::git_worktree::git_worktree_remove_tree,
             commands::git_worktree::git_worktree_remove,
             // 输入历史与未发送草稿：存 hub 数据目录 composer-state.json
             // （输入框 ↑ 回溯、切会话草稿恢复；键由前端给：项目编码名 / <项目>:<会话号或 new>）。
