@@ -3,11 +3,15 @@
  * jsdom 没有布局：超长与否直接摆 scrollHeight / clientHeight（HTMLElement 原型）。
  * 覆盖：不超长无入口无限高 / 超长折叠（限高 + 渐隐）+ 入口 / 浮层（标题、关闭钮、
  * 可滚正文、Esc 关、点关闭钮关）/ 行数参数（引导 3 行）/ 正文变超长后入口才出现。
+ *
+ * v0.10.2 需求19：折叠态整块内容可点（按钮语义、选区不误开、键盘、内层可点件
+ * 各点各的、短内容不可点）+ 弹窗按原文渲染（格式类单源、多行逐字一致）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
+import type { ReactNode } from "react";
 import { FoldableUserContent } from "./user-bubble-fold";
 
 const LONG = "这是一条很长很长的消息。".repeat(50);
@@ -103,5 +107,110 @@ describe("v0.10.1 反馈#9：FoldableUserContent", () => {
     // 正文换了一份（rerender）→ 重新量 → 折叠
     view.rerender(<FoldableUserContent><p>{LONG + "更多"}</p></FoldableUserContent>);
     expect(screen.getByText("查看完整消息")).not.toBeNull();
+  });
+});
+
+describe("v0.10.2 需求19：折叠态整条可点 + 弹窗按原文渲染", () => {
+  // 多行原文：空行、行首空格、代码块围栏——弹窗要逐字还原（需求19-②）。
+  const MULTI =
+    "第一行\n第二行\n\n第四行行首有两个空格：\n  const a = 1;\n```ts\nlet b = 2\n```\n尾行";
+
+  function renderFolded(children: ReactNode = <p>{LONG}</p>) {
+    setup({ scrollHeight: 400, clientHeight: 100 });
+    return render(<FoldableUserContent>{children}</FoldableUserContent>);
+  }
+
+  const foldedClamp = () =>
+    document.querySelector('[data-user-fold="folded"]') as HTMLElement;
+
+  it("折叠态整块内容可点：按钮语义齐（role / tabIndex / 手型光标 / aria 标签与展开态），点击整块开弹窗", () => {
+    renderFolded();
+    const clamp = foldedClamp();
+    expect(clamp.getAttribute("role")).toBe("button");
+    expect(clamp.getAttribute("tabindex")).toBe("0");
+    expect(clamp.className).toContain("cursor-pointer");
+    expect(clamp.getAttribute("aria-label")).toBe("查看完整消息");
+    expect(clamp.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(clamp);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(clamp.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("用户在拖选文字（选区非折叠）时点击不开弹窗；选区折叠后点击恢复打开", () => {
+    renderFolded();
+    const clamp = foldedClamp();
+    const sel = vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: false } as Selection);
+    fireEvent.click(clamp);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    sel.mockReturnValue({ isCollapsed: true } as Selection);
+    fireEvent.click(clamp);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("键盘可达：Enter / 空格都能开弹窗", () => {
+    renderFolded();
+    const clamp = foldedClamp();
+    fireEvent.keyDown(clamp, { key: "Enter" });
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    fireEvent.keyDown(clamp, { key: " " });
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("气泡内既有可点件各点各的：内层按钮 / 图片自己的 onClick 照常触发、弹窗不开；点普通正文才开", () => {
+    const innerButtonSpy = vi.fn();
+    const imgSpy = vi.fn();
+    renderFolded(
+      <>
+        <button type="button" onClick={innerButtonSpy}>内层按钮</button>
+        <img alt="附件缩略" onClick={imgSpy} />
+        <p>普通正文段</p>
+      </>,
+    );
+    fireEvent.click(screen.getByText("内层按钮"));
+    expect(innerButtonSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    fireEvent.click(screen.getByAltText("附件缩略"));
+    expect(imgSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    fireEvent.click(screen.getByText("普通正文段"));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("「查看完整消息」入口保留且仍可点（整条可点之外的冗余入口）", () => {
+    renderFolded();
+    fireEvent.click(screen.getByText("查看完整消息"));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("未折叠（短内容）不是弹窗入口：无按钮语义、无手型光标，点击 / 回车都不开", () => {
+    setup({ scrollHeight: 80, clientHeight: 80 });
+    const view = render(<FoldableUserContent><p>{LONG}</p></FoldableUserContent>);
+    const clamp = view.container.firstElementChild as HTMLElement;
+    expect(clamp.getAttribute("role")).toBeNull();
+    expect(clamp.getAttribute("tabindex")).toBeNull();
+    expect(clamp.className).not.toContain("cursor-pointer");
+    fireEvent.click(clamp);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    fireEvent.keyDown(clamp, { key: "Enter" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(screen.queryByText("查看完整消息")).toBeNull();
+  });
+
+  it("弹窗正文与多行原文逐字一致（空行、行首空格、代码块围栏都在），格式类单源挂在内容自身——折叠层与弹窗同一份", () => {
+    renderFolded(MULTI);
+    const clamp = foldedClamp();
+    const inner = clamp.firstElementChild as HTMLElement;
+    expect(inner.className).toContain("whitespace-pre-wrap");
+    expect(inner.className).toContain("break-all");
+    expect(inner.textContent).toBe(MULTI);
+    fireEvent.click(clamp);
+    const body = document.querySelector("[data-full-message-body]") as HTMLElement;
+    expect(body.className).toContain("whitespace-pre-wrap");
+    expect(body.className).toContain("break-all");
+    expect(body.textContent).toBe(MULTI);
   });
 });

@@ -8,13 +8,48 @@
  *
  * 「超长」按真实布局量：内容实际高超出限高才算（不超长时没有入口、没有
  * 浮层、也不加限高）。jsdom 没有布局，用例直接摆 scrollHeight / clientHeight。
+ *
+ * v0.10.2 需求19：①折叠态整块内容可点（按钮语义 + 选区不误开 + 键盘 + 内层
+ * 可点件各点各的，短内容不折叠时不是入口）；②弹窗按原文渲染——格式类挂到
+ * 内容自身（气泡与弹窗共用同一渲染单源），换行不再靠气泡外层祖先撑。
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState,
+  type HTMLAttributes as ReactHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { UniModal, UniModalHeader } from "@/components/ui/uni-modal";
+import { cn } from "@/lib/utils";
 
 /** 一行的高度（字号倍数）：气泡正文继承根部的 1.5 行距（Tailwind preflight）。 */
 const LINE_EM = 1.5;
+
+/**
+ * 需求19-②：正文格式类——折叠层与弹窗两处共用的渲染单源。换行/空行/行首
+ * 空格原来靠气泡外层祖先的 whitespace-pre-wrap 撑着（回放侧是正文 span 自带、
+ * 直播侧是气泡容器自带，见 message-view TextBlock dark 分支与 streaming
+ * UserBubble 容器），弹窗容器没跟——同一份 children 两种渲染，直播面的弹窗
+ * 丢换行。格式挂到内容自身后三处渲染不再依赖外层祖先。break-all 与用户
+ * 气泡现款一致。
+ */
+const CONTENT_FORMAT_CLASS = "whitespace-pre-wrap break-all";
+
+/**
+ * 需求19-①：点在气泡内既有的可点件（附件图片、工具组折叠钮、交互选项等）
+ * 上不开弹窗——各点各的。判定走目标元素的祖先链（限折叠容器之内），比给
+ * 每个可点件挨个 stopPropagation 收口稳：可点件在自己的组件里，未来新增
+ * 可点件不用记得防误开。img 在列——折叠 children 里的 <img> 只有附件缩略
+ * 一处（inline-image InlineImageDisplay），点击是开图片预览。
+ */
+const INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, summary, img, [role="button"]';
+
+/** 目标元素是否落在 host（折叠容器）之内的某个可点件上；host 自身不算。 */
+function isInnerInteractive(host: HTMLElement, target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const hit = target.closest(INTERACTIVE_SELECTOR);
+  return hit !== null && hit !== host && host.contains(hit);
+}
 
 export interface FoldableUserContentProps {
   /** 气泡（或引导占位）的正文——折叠时裁剪、浮层里完整显示同一份。 */
@@ -63,15 +98,47 @@ export function FoldableUserContent({ children, lines = 4, contentClassName }: F
     // 正文变化（编辑重发、流式落定）后重量；RO 管换行 / 字号这类纯布局变化。
   });
 
+  // 需求19-①：折叠态整块内容可点——按钮语义（role / tabIndex / aria）、手型
+  // 光标、hover 提亮；拖选文字（选区非折叠）的点击是收选区，不开弹窗；Enter /
+  // Space 开；点在内层可点件上各点各的。未折叠（短内容）不是弹窗入口，语义
+  // 一律不加（同一处开关：over 真才展开 activationProps，假时什么都不挂）。
+  const handleContentClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed) return;
+    if (isInnerInteractive(e.currentTarget, e.target)) return;
+    setOpen(true);
+  };
+  const handleContentKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (isInnerInteractive(e.currentTarget, e.target)) return;
+    e.preventDefault();
+    setOpen(true);
+  };
+  // 折叠态才挂的激活语义聚在这一个对象里（短内容一份不挂，行为与折叠前一致）。
+  const activationProps = over
+    ? ({
+        role: "button",
+        tabIndex: 0,
+        "aria-label": t("sessions.viewFullMessage", "查看完整消息"),
+        "aria-expanded": open,
+        onClick: handleContentClick,
+        onKeyDown: handleContentKeyDown,
+      }) as ReactHTMLAttributes<HTMLDivElement>
+    : {};
+
   return (
     <>
       <div
         ref={clampRef}
         data-user-fold={over ? "folded" : undefined}
-        className="relative overflow-hidden"
+        className={cn(
+          "relative overflow-hidden",
+          over && "cursor-pointer rounded-md transition-fast hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+        )}
         style={{ maxHeight: `calc(${(lines - 0.5) * LINE_EM}em)` }}
+        {...activationProps}
       >
-        <div ref={contentRef} className={contentClassName}>
+        <div ref={contentRef} className={cn(contentClassName, CONTENT_FORMAT_CLASS)}>
           {children}
         </div>
       </div>
@@ -93,7 +160,7 @@ export function FoldableUserContent({ children, lines = 4, contentClassName }: F
       >
         <UniModalHeader title={t("sessions.fullMessageTitle", "完整消息")} onClose={() => setOpen(false)} />
         <div
-          className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          className={cn("min-h-0 flex-1 overflow-y-auto px-5 py-4", CONTENT_FORMAT_CLASS)}
           style={{ fontSize: "var(--font-size-prose)" }}
           data-full-message-body=""
         >
