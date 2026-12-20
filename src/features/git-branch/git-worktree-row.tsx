@@ -92,7 +92,7 @@ export function GitWorktreeRow({
               <div
                 key={tree.path}
                 data-git-worktree-tree={tree.path}
-                className="flex flex-col gap-0.5 border-b border-border/50 px-2 py-1.5 last:border-b-0"
+                className="flex flex-col gap-0.5 border-b border-l1 px-2 py-1.5 last:border-b-0"
               >
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <FolderGit2 className="h-3.5 w-3.5 shrink-0" />
