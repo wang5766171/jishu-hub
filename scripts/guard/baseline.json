@@ -535,6 +535,7 @@
         "src-tauri/src/command_center/step_ops.rs::return Err(\"这一步还有一轮没停下来，等它收场再推进\".to_string());",
         "src-tauri/src/command_center/step_ops.rs::return Err(\"这个步骤还没开始执行，不需要推进\".to_string())",
         "src-tauri/src/command_center/step_worktree.rs::kept.push(format!(\"{branch}：任务没有记集成分支，没有动这棵树\"));",
+        "src-tauri/src/command_center/step_worktree.rs::kept.push(format!(\"{branch}：树里的会话引擎还没退干净（{e}），没有删\"));",
         "src-tauri/src/command_center/store.rs::serde_json::from_str(text).map_err(|e| format!(\"任务档案库里有一项数据读不出来：{e}\"))",
         "src-tauri/src/commands/agents.rs::\"[tool-mode] {agent_id} 有 {still_running} 个会话的回合还在跑，没有重启；下一次发送前按新档位重拉\"",
         "src-tauri/src/commands/agents.rs::format!(\"{step}没有成功（底层没有给出原因）\")",
@@ -751,12 +752,15 @@
     },
     "e2e-palette-selector": {
       "sigs": []
+    },
+    "bundled-extensions-parse": {
+      "sigs": []
     }
   },
   "migrations": {
     "command_center/schema.rs": {
-      "version": 10,
-      "steps": 10
+      "version": 11,
+      "steps": 11
     },
     "session_handoff/store.rs": {
       "version": 1,
