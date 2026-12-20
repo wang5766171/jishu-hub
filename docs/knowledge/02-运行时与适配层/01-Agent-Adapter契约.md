@@ -26,8 +26,7 @@
 |---|---|---|
 | `RawConfigStore` | raw 编辑器 | `load_raw_config` / `save_raw_config` / `config_format` |
 | `ConfigBackupStore` | 配置备份 | `list_backups` / `restore_backup` / `export_config` / `import_config` |
-| `ModelStore` | 模型库配置面 | `load_model_store` / `save_model_store` / `get_active_model` / `set_active_model` |
-| `ModelThinkingLevelConfig` | 按模型的默认思考档位 | `load_model_thinking_levels` / `set_model_thinking_level` |
+| `ModelStore` | 模型库配置面 | `load_model_store` / `save_model_store` / `get_active_model` / `set_active_model` / `picker_options` |
 | `McpIntegration` | MCP 适配 | `check_mcp` / `install_mcp` / `update_mcp` / `migrate_mcp_if_needed` |
 | `TransportBridgeDependency` | transport 桥依赖 | `check_transport_bridge` / `install_transport_bridge` |
 | `PermissionModeConfig` | 权限档位读写 | `get_permission_mode` / `set_permission_mode` |
@@ -52,7 +51,7 @@ enum TransportSurface {
 
 | Adapter | 文件 | TransportSurface | 配置 surface | 特点 |
 |---|---|---|---|---|
-| `JishuSelfAgent` | `agent/jishu_self/`（多文件子模块） | `PiRpc` | `ModelStore`（`supports_picker`，另声明 `supports_mcp`、`supports_model_thinking_level`） | 内置 jishu agent；`PI_CODING_AGENT_DIR=~/.jishu-agent` 隔离自有数据；Pi 原生 MCP client |
+| `JishuSelfAgent` | `agent/jishu_self/`（多文件子模块） | `PiRpc` | `ModelStore`（`supports_picker`，另声明 `supports_mcp`） | 内置 jishu agent；`PI_CODING_AGENT_DIR=~/.jishu-agent` 隔离自有数据；Pi 原生 MCP client |
 | `ClaudeCodeAgent` | `agent/claude_code.rs` | `AcpPreferred`（探针门控） | `Structured` | 探针发现 `claude-agent-acp` 桥才走 ACP，缺失降级 `Cli`（行为与没有桥时一致） |
 | `OpencodeAdapter` | `agent/adapters/opencode.rs` | `AcpPreferred` | `Structured` | OpenCode ACP server 直连 |
 | `CodexAdapter` | `agent/adapters/codex.rs` | `CodexAppServer` | `Structured` | GUI 流式走 app-server；阻塞路径走 CLI 形态（`run_turn_blocking` 里 CodexAppServer 分派到 CLI 分支） |

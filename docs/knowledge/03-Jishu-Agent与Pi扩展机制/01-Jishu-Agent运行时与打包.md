@@ -46,6 +46,14 @@ fork 在 `third_party/pi/packages/coding-agent/package.json` 里用 `piConfig.co
 
 安装器只带一个 `third_party/pi-runtime.zip`；主程序**首次启动**时由启动钩子把它解压安装到 `~/.jishu-agent`（备份 + 覆盖 + 回滚），并幂等登记 `jishu` 命令 shim 到 npm 全局 bin。启动钩子、环境检测页手动安装、`--install-agent` CLI 三方共用同一安装内核（`commands/agent_install.rs` 的 `install_pi_bundle_from`）。升级与卸载都不直接增删 `~/.jishu-agent`：正在运行的引擎可执行文件改名挪开，等进程退出后再清扫（规则在 `agent/jishu_self/engine_bin.rs`）。
 
+### 安装互斥：两把锁
+
+装包就是把文件写进 `~/.jishu-agent/agent/npm/node_modules/`，两个安装程序同时装同一个包会把包装坏——机枢的四条安装路（启动自愈 / 检查更新→更新 / 市场安装 / 手动安装）、预检装池、回滚卸载、完整性修复都过 `agent/jishu_self/install_gate.rs` 的闸：进程内一把 tokio 锁（管同一进程里的并发，不可重入），跨进程一把操作系统文件锁 `~/.jishu-agent/install.lock`（管开发实例与正式实例同开、安装器、命令行这些不同进程）。顺序只能「先内后外」（跨进程锁最后拿到，不会互等成环）；两把锁都有期限，等不到就报错返回、不死等，跨进程的等待放阻塞线程上。操作系统在进程退出（含崩溃、被杀）时自动释放文件锁——不做「锁文件陈旧」判定；文件里写的进程号、开始时间、哪条路只给人排障看，程序不读它做判断。拿到锁即置位「装包进行中」（并入 `pi_spawn_blocked`，装的时候不起新引擎）并清空预热池；守卫 drop 放锁放闸——装成、装败、出错、panic 都放。
+
+### 内置扩展包的完整性核对与自愈
+
+「齐不齐」以**引擎能不能装载**为准：真起一次引擎试装载，从 stderr 认坏包（复用 `pi_health` 的诊断行解析）。指纹（文件数 + 总大小，只读一遍目录）挡住「每次启动都真起引擎」：装完或核对通过时记下，之后每次启动先比——一样就过；不一样、没记录、或有「待修」才真查（`agent/jishu_self/integrity.rs`）。指纹只抓得住少了 / 多了文件；个别文件内容变了而数与大小不变抓不住——那种引擎起不来时由 pi_health 的立刻停用兜住。修复一次为限：拿安装锁 → 把坏包目录整个改名挪开 → 装回它自己的 package.json 写着的版本（读不出来才用清单钉定版，不降级手动升级过的包；走 npm 直装文件、不写注册）→ 再试装载；好了删挪走的那份、刷新指纹，没好留着并记下修时的指纹——指纹不变不再修。停用着的包修好还是停用着。记录落 hub 数据目录的 `pi-ext-fingerprints.json`（缺失 / 损坏按空处理）；「待修」由 pi_health 停用坏件时记，下次启动核对时修。
+
 ## 打包与发布链路
 
 | 产物 | 机制 | 脚本 |
@@ -65,6 +73,8 @@ fork 管理规则与改动记录：`PI_CHANGE.MD`（改 pi 前必读）。打包
 | 会话目录与编码 | `src-tauri/src/agent/jishu_self/pi_session.rs` | `pi_sessions_root`、`pi_encode_cwd`、`list_pi_sessions` | GUI/native 会话映射的文件侧 |
 | 身份提示 | `src-tauri/src/agent/jishu_self/mod.rs` | `JISHU_AGENT_IDENTITY_PROMPT`、`build_acp_command` | `--append-system-prompt` 注入与 spawn 参数 |
 | 运行时安装内核 | `src-tauri/src/commands/agent_install.rs` | `install_pi_bundle_from`、`install_pi_bundle_to` | zip 解压安装、备份回滚、shim 登记 |
+| 安装互斥闸 | `src-tauri/src/agent/jishu_self/install_gate.rs` | `InstallGuard`、`package_install_running`、`acquire_cross_process_lock` | 进程内 + 跨进程两把锁、有期限、装时不起新引擎 |
+| 内置扩展完整性 | `src-tauri/src/agent/jishu_self/integrity.rs` | `Fingerprint`、`mark_pending_repair` | 指纹核对（一样就过）与修一次为限的自愈 |
 | 打包随包 zip | `scripts/pack-pi.mjs` | `packRuntimeZip`、`dereferenceLinks`、`collectLinkEntries` | pi-bundle 烘焙、内嵌 node、pi-runtime.zip |
 | npm 别名发布 | `scripts/publish-pi.mjs` | `nameMapping`、`SCOPE_NEW` | `@earendil-works` → `@jishu-hub` 别名与 shrinkwrap 重写 |
 | fork 身份与 configDir | `third_party/pi/packages/coding-agent/package.json` | — | `piConfig.configDir = ".jishu-agent"`、`bin.jishu` |
