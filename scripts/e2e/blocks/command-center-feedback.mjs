@@ -311,7 +311,7 @@ export const commandCenterFeedbackCases = [
       await list.locator("[data-scope-search]").fill("zz-no-such-project-zz");
       await expect.poll(async () => (await options.count()), { timeout: 5000 }).toBe(1);
       // 搜索排名：名字以搜索词开头的项目排第一；只是路径里带这几个字的（放在机枢自己目录下的那些）不会排到它前面
-      const all = (await ctx.invoke("command_center_projects").catch(() => [])) || [];
+      const all = (await ctx.app.invoke("command_center_projects").catch(() => [])) || [];
       const lower = (value) => String(value ?? "").toLowerCase();
       const named = all.find(
         (project) =>

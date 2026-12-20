@@ -73,6 +73,26 @@ node scripts/check-installer.mjs --build-log <构建日志> --must-contain "<这
 
 ---
 
+## 2.3 包上冒烟
+
+打好的包不装也能验：带调试口直接启动刚构建出来的主程序，用你平时用的那份**真实数据目录**跑一遍。这一步不可逆，前后各有一件事不能省。
+
+**冒烟前——备份。** 升级会把任务档案库升到新版、不回退（装着旧包时打不开指挥台，装新包才恢复）；迁移会清掉旧的默认模型、改掉几份配置。所以先把会被动的几份拷一份留底：`~/.jishu-hub/` 下的 `command-center.db`（有 wal 一起）、`state.json`、`migrations/applied.json`、`settings.json`；智能体目录 `~/.jishu-agent/agent/` 下的 `settings.json`、`models.json`、`mcp.json`；还有 `~/.config/mcp/mcp.json`。这里面有口令——留底只比哈希、不打印内容，用完删掉。
+
+**冒烟中——不关用户的安装版。** 安装版在跑时，单实例会把直启转走，冒烟做不了：跳过并说明，不替用户关它。启动要带隔离的浏览器配置，否则网页进程会并进安装版那一个、调试口起不来：
+
+```bash
+WEBVIEW2_USER_DATA_FOLDER=<一个空目录> node scripts/e2e/start.mjs --exe src-tauri/target/release/jishu-hub.exe
+```
+
+跑什么：金丝雀一条真实对话（`run.mjs --suite conversation --only C1`，证明引擎起得来）→ `--suite smoke`（不要模型的界面层）→ 和这一次改动相关的几条（要模型的用 flash 模型）。升级清了默认模型时，输入框里要先选模型才发得出去。测完 `node scripts/e2e/start.mjs --stop`（只关本脚本启动的那个实例）。场景包的用法见 `scripts/e2e/README.md`。
+
+**冒烟后——对账还原。** 把留底的几份按字节写回去、逐份核对哈希（机枢的 `state.json`、迁移登记簿、各份配置）；档案库的升级不还原，向用户说明「装新包才恢复」。测试建的任务、会话留着不清理。
+
+**留档。** 每次打包留一份记录：源码提交号、包的路径 / 大小 / 时间 / SHA-256、`check-installer` 的结果、冒烟跑了哪些和结果、还原结果。放哪按版本管理技能 `release.md` 的约定（版本目录下的打包记录，本地留存、不进 git）。
+
+---
+
 ## 3. 打包流水线：单一依赖真相
 
 `third_party/pi/packages/coding-agent/build-bundle.mjs` 输出 `dist/runtime-deps.json`，记录所有需运行时提供（未打进 bundle）的非 `@earendil-works` 依赖（v0.85.0 起 esbuild 打包本体由上游 `scripts/build-coding-agent-bundle.mjs` 承担，本文件只保留清单生成这一 fork 独有步骤）。

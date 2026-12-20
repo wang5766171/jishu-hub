@@ -361,6 +361,7 @@ node scripts/e2e/report.mjs --plan <测试计划.md> --runs <按计划跑的输�
 - 开发模式请自己带环境变量启动：`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222" npm run tauri dev`，再跑 `run.mjs`；或者直接 `node scripts/e2e/restart-dev.mjs --start`（带调试口起、等它进到主界面；要换前端端口 / 机枢数据目录 / 智能体目录就带 `--dev-port` / `--hub-home` / `--agent-home`）。多个实例同时开时，运行器（run.mjs / 按计划跑）靠环境变量 `JISHU_CDP_URL` 认要连哪一个，实例锁也按那个调试口算。
 - **开发模式下改了源码，先确认页面真的加载了新代码再跑**：开发实例长时间运行后热更新会跟不上（页面还停在旧代码上，测出来的是旧行为）。改完代码后看一眼页面有没有重新加载；拿不准就重起：`node scripts/e2e/restart-dev.mjs`。合并了代码、或者一次动了二十几个文件之后，跑场景包之前先重起一次（热更新留下的旧模块副本会让靠上下文的组件读成空）。
 - 会话记录从**这个实例自己的智能体目录**下读：开发构建 `~/.jishu-agent-dev/agent/sessions`、正式构建 `~/.jishu-agent/agent/sessions`——运行器附着时按页面地址认（开发地址 `localhost:<端口>`、打包地址 `tauri.localhost`），取目录都走 `instance-paths.mjs`。实例另指了目录的（`restart-dev.mjs --hub-home` / `--agent-home`），运行器那边带环境变量 `JISHU_E2E_HUB_HOME` / `JISHU_E2E_AGENT_HOME`；只换会话目录用 `JISHU_AGENT_SESSIONS_DIR`。**测试脚本里不要自己拼 `~/.jishu-hub`、`~/.jishu-agent`**——实例用哪一份只有那个模块知道。
+- **用命令行的场景包**（`git-worktree` 的 GW-2、`memory` 这类）要的是按当前代码构建的 `target\debug\jishu-cli.exe`。打包以后这一份会变成另一种构建（量到过：17 MB，开发构建是 29 MB；不带环境变量时按安装版的目录读默认模型），登记一次性项目时报「还没有默认模型」、用例跳过。跑之前先停开发实例（它的 MCP 服务占着这个文件），`cargo build --manifest-path src-tauri/Cargo.toml --bin jishu-cli --features cli` 重编一份，再起实例；按当前代码构建的命令行和开发实例用的是同一套目录。
 - 未送达账本行数的核对（EC-4、EC-12）依赖 Node 的 `node:sqlite`（22.5 以上）；没有的时候这两条断言标「未核对」并写明原因。
 
 ## 副作用与还原纪律
