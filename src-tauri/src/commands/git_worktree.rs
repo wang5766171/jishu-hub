@@ -675,18 +675,35 @@ pub(crate) async fn worktree_tool_action(
                 .get("name")
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.trim().is_empty());
-            let name = match custom {
-                Some(given) => format!(
-                    "{}{}",
-                    git_worktree::session_tree_prefix(&session_id),
-                    git_worktree::sanitize_tree_name(given)
-                ),
-                None => git_worktree::next_default_tree_name(&dir, &session_id).await?,
-            };
             // 先把工作树的目录从主目录的 git 状态里藏起来，再建——建的过程里也不会多出东西
             git_worktree::ensure_excluded(&dir).await?;
-            let tree =
-                git_worktree::add_named(&dir, &name, base, SWITCH_TIMEOUT, ADD_TIMED_OUT).await?;
+            let (tree, name) = match custom {
+                Some(given) => {
+                    let name = format!(
+                        "{}{}",
+                        git_worktree::session_tree_prefix(&session_id),
+                        git_worktree::sanitize_tree_name(given)
+                    );
+                    // 带名字的：同名就是复用（任务侧共用组的语义），不用串行。
+                    (
+                        git_worktree::add_named(&dir, &name, base, SWITCH_TIMEOUT, ADD_TIMED_OUT)
+                            .await?,
+                        name,
+                    )
+                }
+                // 不带名字的：算号 + 建树走会话串行锁，成为一个不可分割的步骤——同一拍并行的
+                // 两次 create 各自建出两棵，不各自算出同一个号再「复用」成一棵。
+                None => {
+                    git_worktree::add_default_for_session(
+                        &dir,
+                        &session_id,
+                        base,
+                        SWITCH_TIMEOUT,
+                        ADD_TIMED_OUT,
+                    )
+                    .await?
+                }
+            };
             // 「从哪拉的」记在会话自己的小文件里（告知话术要说；树本身不建登记表）
             crate::session_worktrees::set_tree_base(&session_id, &name, base)?;
             let message = crate::command_center::prompt_render::render(
