@@ -23,14 +23,6 @@ async fn done_task(h: &Harness) -> (Task, String, usize) {
     (task, key, n)
 }
 
-/// 等汇报那一轮被发起（任务完成之后巡检起的后台任务），返回它是分派者的第几次调用。
-async fn await_report_call(h: &Harness, after: usize) -> usize {
-    until(|| h.dispatcher_calls() > after).await;
-    let n = h.dispatcher_calls();
-    h.await_dispatcher(n).await;
-    n
-}
-
 fn reported_event(h: &Harness, task_id: &str) -> TaskEvent {
     h.events
         .lock()
@@ -44,15 +36,18 @@ fn reported_event(h: &Harness, task_id: &str) -> TaskEvent {
 #[tokio::test]
 async fn a_finished_task_reports_once_and_never_again() {
     let h = Harness::new();
-    let (task, _, review) = done_task(&h).await;
-    // 任务完成的这一刻巡检就该请主会话汇报（不再有人为操作）。
+    let (task, _, _review) = done_task(&h).await;
+    // 这一轮汇报回话由本用例自己给（夹具默认会自动回一句，见 support.rs 的 DEFAULT_REPORT_REPLY）。
+    h.launcher.script_report(vec![None]);
+    // 任务完成的这一刻巡检就该请主会话汇报（不再有人为操作）。汇报轮是后台轮，不在
+    // dispatcher_calls 的序号里——按它的标记单独找。
     h.tick_now().await;
-    let n = await_report_call(&h, review).await;
-    h.dispatcher_reply(n, REPORT_TEXT).await;
+    h.reply_report(REPORT_TEXT).await;
     h.settle().await;
+    assert_eq!(h.report_calls(), 1, "只发起一次汇报");
 
     // 汇报轮记进 dispatcher_turns 的是 completion_report；话术考卷带标记对、保底摘要与汇报要求。
-    let prompt = h.dispatcher_send(n).message;
+    let prompt = h.report_send().message;
     assert!(prompt.contains(COMPLETION_TURN_KIND), "轮次标记带种类：{}", prompt);
     assert!(prompt.contains("<JISHU-TASK-COMPLETION-REPORT>"), "话术走标记对的后缀块");
     assert!(!prompt.starts_with("<JISHU-TASK-COMPLETION-REPORT>"), "轮次标记在前（LEAD_TURN 由 launcher 统一加），话术块在后缀位——不做前缀注入");
@@ -72,13 +67,12 @@ async fn a_finished_task_reports_once_and_never_again() {
     assert!(data["summary"]["steps"][0]["started_at"].is_i64());
     assert!(event.text.contains("主会话汇报："), "时间线写一句人话：{}", event.text);
 
-    // 之后巡检再跑、重启再读库：不再汇报（dispatcher_calls 不再涨）。
-    let calls = h.dispatcher_calls();
+    // 之后巡检再跑、重启再读库：不再汇报（report_calls 不再涨）。
     h.tick().await;
-    assert_eq!(h.dispatcher_calls(), calls);
+    assert_eq!(h.report_calls(), 1, "再巡检不再发起汇报");
     let again = h.reopen();
     again.tick().await;
-    assert_eq!(again.dispatcher_calls(), 0, "重启后不再触发");
+    assert_eq!(again.report_calls(), 0, "重启后不再触发");
     assert!(
         again
             .store

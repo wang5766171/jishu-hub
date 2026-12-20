@@ -151,6 +151,8 @@ struct FakeState {
     on_sends: Vec<Arc<dyn Fn(&SendRequest) + Send + Sync>>,
     /// 给「处置」那一轮排好的回话（按先后取；`None` = 这一次先不答，留给用例自己回）。
     handle_replies: std::collections::VecDeque<Option<String>>,
+    /// 给「完成汇报」那一轮排好的回话（同上；没排就自动回一句，见 [`DEFAULT_REPORT_REPLY`]）。
+    report_replies: std::collections::VecDeque<Option<String>>,
     /// 被扣住的几次 `send`（从 1 数）：放行之前它一直不返回。
     held_sends: std::collections::HashMap<usize, Arc<HeldSend>>,
 }
@@ -172,6 +174,32 @@ pub const DEFAULT_HANDLE_REPLY: &str =
 
 fn is_handle(req: &SendRequest) -> bool {
     strip_lead_marker(&req.message).starts_with(HANDLE_PROMPT_PREFIX)
+}
+
+/// 没排回话时，假的分派者对「完成汇报」那一轮回这一句（主会话向用户汇报的话；剥掉动作块后就是汇报文本）。
+///
+/// 批次08 第 2 件起任务一 Done 巡检就会请主会话汇报并**等它回话**（`ask_dispatcher`，几分钟的模型调用）：
+/// 存量用例把任务推到 Done 以后还会 `tick()`（内部 `settle()` 等后台任务跑完），没人回话就等到
+/// `WAIT_LIMIT` 报「等了 20s 条件仍不成立」——v0.10.2 收尾集成步 23 条跨 8 个模块同时红在这里。
+/// 和处置轮同一待遇：默认自动回，要自己驱动汇报回话的用例（`tests/completion.rs`）用
+/// `script_report(vec![None])` 声明「这一轮我先不答」。汇报轮也和处置轮一样**不计入分派者调用序号**
+/// （[`Harness::dispatcher_calls`]），存量用例按序号回话不会错位到它头上。
+pub const DEFAULT_REPORT_REPLY: &str = "（测试默认：主会话已向用户汇报）";
+
+/// 引擎问分派者那一轮的 `<JISHU-LEAD-TURN kind="…">` 标记里的 kind；不是问分派者的消息为 `None`。
+fn lead_turn_kind(message: &str) -> Option<&str> {
+    let rest = message.trim_start().strip_prefix(crate::agent::internal_prompts::LEAD_TURN_OPEN)?;
+    let rest = rest.strip_prefix(" kind=\"")?;
+    rest.split('\"').next()
+}
+
+fn is_completion_report(req: &SendRequest) -> bool {
+    lead_turn_kind(&req.message) == Some(crate::command_center::completion::COMPLETION_TURN_KIND)
+}
+
+/// 由夹具默认自动回话、不计入分派者调用序号的「后台轮」：处置、完成汇报。
+fn is_background_turn(req: &SendRequest) -> bool {
+    is_handle(req) || is_completion_report(req)
 }
 
 /// 引擎问分派者的消息开头带 `<JISHU-LEAD-TURN …>` 标记行；测试断言提示词时先把它剥掉。
@@ -230,6 +258,24 @@ impl FakeLauncher {
             return Some(DEFAULT_HANDLE_REPLY.to_string());
         }
         state.handle_replies.pop_front().flatten()
+    }
+
+    /// 给接下来的「完成汇报」各排一句回话（按先后取；`None` = 这一次先不答，留给用例自己回）。
+    pub fn script_report(&self, replies: Vec<Option<String>>) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .report_replies
+            .extend(replies);
+    }
+
+    /// 下一次「完成汇报」该怎么回：排好的回话；没排就回一句默认的汇报；排了「先不答」就不回。
+    fn next_report_reply(&self) -> Option<String> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.report_replies.is_empty() {
+            return Some(DEFAULT_REPORT_REPLY.to_string());
+        }
+        state.report_replies.pop_front().flatten()
     }
 
     pub fn calls(&self) -> Vec<Call> {
@@ -712,16 +758,21 @@ impl Harness {
         // 设置一律给默认值：用例不读真实用户目录下的插件配置面（要改由用例自己 `set_settings`）。
         svc.set_settings(CcSettings::default())
             .expect("默认设置合法");
-        // 处置那一轮默认自动回「交给人」（用例可以用 `script_handle` 另排）：
+        // 处置那一轮默认自动回「交给人」（用例可以用 `script_handle` 另排）；任务完成后的汇报那一轮
+        // 默认自动回一句汇报（用例可以用 `script_report` 另排）：
         // 引擎在发起前就已经登记好这一轮的会话键，回话早于发起返回也不会丢。
         {
             let svc = Arc::clone(&svc);
             let launcher_for_hook = Arc::clone(&launcher);
             launcher.on_send(Arc::new(move |req| {
-                if !is_handle(req) {
+                let reply = if is_handle(req) {
+                    launcher_for_hook.next_handle_reply()
+                } else if is_completion_report(req) {
+                    launcher_for_hook.next_report_reply()
+                } else {
                     return;
-                }
-                let Some(reply) = launcher_for_hook.next_handle_reply() else {
+                };
+                let Some(reply) = reply else {
                     return;
                 };
                 let key = req
@@ -896,13 +947,56 @@ impl Harness {
             .unwrap_or_else(|| panic!("没有包含「{needle}」的执行者消息"))
     }
 
-    /// 分派者到目前为止被调用了几次。
+    /// 分派者到目前为止被调用了几次（处置轮、完成汇报轮由夹具自动回话，不计入）。
     pub fn dispatcher_calls(&self) -> usize {
+        self.counted_sends().len()
+    }
+
+    fn counted_sends(&self) -> Vec<SendRequest> {
+        self.launcher
+            .sends()
+            .into_iter()
+            .filter(|req| req.agent_id == DISPATCHER && !is_background_turn(req))
+            .collect()
+    }
+
+    /// 完成汇报那一轮被发起了几次（它是后台轮，不在 [`Self::dispatcher_calls`] 的序号里）。
+    pub fn report_calls(&self) -> usize {
         self.launcher
             .sends()
             .iter()
-            .filter(|req| req.agent_id == DISPATCHER && !is_handle(req))
+            .filter(|req| is_completion_report(req))
             .count()
+    }
+
+    /// 完成汇报那一轮的发起请求（第 1 次）。
+    pub fn report_send(&self) -> SendRequest {
+        self.launcher
+            .sends()
+            .into_iter()
+            .find(|req| is_completion_report(req))
+            .unwrap_or_else(|| panic!("完成汇报那一轮还没有发起"))
+    }
+
+    /// 等完成汇报那一轮被发起并登记好会话键，返回键。
+    pub async fn report_key(&self) -> String {
+        until(|| self.report_calls() > 0).await;
+        let key = self
+            .report_send()
+            .session_id
+            .clone()
+            .or_else(|| self.report_send().pending_key.clone())
+            .unwrap_or_default();
+        until(|| self.svc.is_tracked(&key)).await;
+        key
+    }
+
+    /// 给完成汇报那一轮回话 `text`（用例先 `script_report(vec![None])` 声明自己回），等到引擎消化完。
+    pub async fn reply_report(&self, text: &str) {
+        let key = self.report_key().await;
+        let calls = self.dispatcher_calls();
+        self.push(&key, vec![text_event(text), complete_event()]);
+        until(|| self.svc.active_jobs() == 0 || self.dispatcher_calls() > calls).await;
     }
 
     /// 分派者每次调用的提示词，按调用顺序。
@@ -917,10 +1011,8 @@ impl Harness {
 
     /// 分派者第 n 次调用（从 1 数）发出的请求。
     pub fn dispatcher_send(&self, n: usize) -> SendRequest {
-        self.launcher
-            .sends()
+        self.counted_sends()
             .into_iter()
-            .filter(|req| req.agent_id == DISPATCHER && !is_handle(req))
             .nth(n - 1)
             .unwrap_or_else(|| panic!("分派者还没有被调用 {n} 次"))
     }
@@ -949,7 +1041,7 @@ impl Harness {
             .sends()
             .iter()
             .enumerate()
-            .filter(|(_, req)| req.agent_id == DISPATCHER && !is_handle(req))
+            .filter(|(_, req)| req.agent_id == DISPATCHER && !is_background_turn(req))
             .map(|(i, _)| i + 1)
             .nth(n - 1)
             .and_then(|i| self.launcher.key_of_send(i))
