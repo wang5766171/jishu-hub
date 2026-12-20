@@ -207,6 +207,198 @@ async fn landing_a_plan_names_each_steps_tree() {
     }
 }
 
+// ── 后来追加 / 插入的步骤（用户裁决：开了模式的一律默认独占一棵） ────────
+
+/// 追加 / 插入要写的新步骤内容（项目都是这个仓库）。
+fn added_content(repo: &str, title: &str) -> crate::command_center::step_edits::NewStepContent {
+    crate::command_center::step_edits::NewStepContent {
+        title: title.to_string(),
+        instruction: format!("执行：{title}"),
+        project: repo.to_string(),
+        agent_id: None,
+        provider: None,
+        model: None,
+    }
+}
+
+/// 开了 Worktree 模式的任务里，后来追加 / 插入的步骤默认独占一棵树：树名与方案落地同一套规则
+/// （步骤 id 的尾巴 u<n> 当方案 id 用、批次号按实际落的批次），路径派发前备树才写；插在共用组
+/// 中间的也不并进组——界面的表单没有选「共用 / 不用」的地方，要共用走让主智能体调整方案那条路。
+/// 没开模式的任务一个树的字段都没有。
+#[tokio::test]
+async fn appended_and_inserted_steps_default_to_their_own_tree() {
+    let Some(repo_dir) = temp_repo() else { return };
+    let repo = repo_path(&repo_dir);
+    let h = Harness::new();
+    let task = h.create_with(worktree_request(&repo)).await;
+    // 两步共用一棵（ui 组）：插在它们中间的新步骤也不并组。
+    h.dispatch_plan(
+        &task.id,
+        &wt_plan(
+            &repo,
+            &[
+                ("s1", "铺样式", "share:ui", &[]),
+                ("s2", "接行为", "share:ui", &[]),
+            ],
+        ),
+    )
+    .await;
+    let short = short_of(&task.id);
+    let s1 = h
+        .steps(&task.id)
+        .iter()
+        .find(|s| s.id.ends_with("-s1"))
+        .unwrap()
+        .clone();
+    // 先插入再追加：追加完服务端会巡检，把 s1 开跑，之后再插就要先打断它了。
+    h.svc
+        .insert_step(&task.id, &s1.id, &added_content(&repo, "中间补的"))
+        .await
+        .expect("插入");
+    let inserted = h.step(&task.id, "中间补的");
+    assert_eq!(
+        inserted.worktree_branch.as_deref(),
+        Some(format!("{short}-u1").as_str()),
+        "插入的步骤默认独占一棵（id 尾巴当方案 id 用）"
+    );
+    assert_eq!(inserted.worktree_group, None, "插在共用组中间也不并组");
+    assert_eq!(inserted.worktree_path, None, "路径第一次派发前备树才写");
+    h.svc
+        .append_step(&task.id, &added_content(&repo, "末尾补的"), None)
+        .await
+        .expect("追加");
+    let appended = h.step(&task.id, "末尾补的");
+    assert_eq!(
+        appended.worktree_branch.as_deref(),
+        Some(format!("{short}-u2").as_str()),
+        "追加的步骤默认独占一棵，和插入的那棵不重"
+    );
+    assert_eq!(appended.worktree_group, None);
+    assert_eq!(appended.worktree_path, None);
+
+    // 没开模式的任务：追加 / 插入照旧一个树的字段都没有。
+    let plain = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&plain.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    let anchor = h.steps(&plain.id)[0].clone();
+    h.svc
+        .insert_step(&plain.id, &anchor.id, &added_content(PROJECT_A, "普通插入"))
+        .await
+        .expect("插入");
+    h.svc
+        .append_step(&plain.id, &added_content(PROJECT_A, "普通追加"), None)
+        .await
+        .expect("追加");
+    for title in ["普通插入", "普通追加"] {
+        let step = h.step(&plain.id, title);
+        assert_eq!(step.worktree_branch, None, "{title}：没开模式不定树");
+        assert_eq!(step.worktree_group, None);
+        assert_eq!(step.worktree_path, None);
+    }
+}
+
+/// 追加的步骤派发前照旧备树：目录在 `.jishu-hub/worktrees/` 下、时间线说了一声；这一步
+/// 出错自动重试时复用同一棵树。
+#[tokio::test]
+async fn an_appended_step_gets_its_tree_and_retries_reuse_it() {
+    let Some(repo_dir) = temp_repo() else { return };
+    let repo = repo_path(&repo_dir);
+    let h = Harness::new();
+    let task = h.create_with(worktree_request(&repo)).await;
+    h.dispatch_plan(&task.id, &wt_plan(&repo, &[("s1", "先干的", "own", &[])]))
+        .await;
+    h.svc
+        .append_step(&task.id, &added_content(&repo, "补的活"), None)
+        .await
+        .expect("追加");
+    let short = short_of(&task.id);
+    let branch = format!("{short}-u1");
+    // s1 先做完（复核通过），追加的那一步才轮得上。
+    h.tick().await;
+    let first = h.step(&task.id, "先干的");
+    let key = h.step_key(&first).await;
+    let n = h.dispatcher_calls() + 1;
+    h.push(
+        &key,
+        vec![text_event("干完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(n, DONE).await;
+    h.tick().await; // 复核过了：下一轮巡检才轮到追加的那一步
+    let running = h
+        .wait_step_status(&task.id, "补的活", StepStatus::Running)
+        .await;
+    let expected = format!("{repo}/.jishu-hub/worktrees/{branch}");
+    assert_eq!(
+        running.worktree_path.as_deref().map(norm).as_deref(),
+        Some(expected.as_str()),
+        "追加的步骤派发前备到了自己的树"
+    );
+    assert!(Path::new(&expected).is_dir(), "树建出来了");
+    assert!(h.has_kind("step_worktree_ready"), "时间线说了声在哪儿干");
+    // 出错自动重试：复用同一棵树。
+    fail_turn(&h, &h.step_key(&running).await, "进程崩了");
+    h.tick_now().await;
+    h.wait_event("自动重试").await;
+    h.clock.advance_secs(30);
+    h.settle().await;
+    let again = h.step(&task.id, "补的活");
+    assert_eq!(again.status, StepStatus::Running, "自动重试接上了");
+    assert_eq!(
+        again.worktree_path.as_deref(),
+        running.worktree_path.as_deref(),
+        "还是同一棵树"
+    );
+}
+
+/// 让主智能体调整方案（replan）新带进来的步骤：树按方案里标的定（own / share / 不用），
+/// 不受「追加默认独占」影响——那条只管界面上人直接加的步骤。
+#[tokio::test]
+async fn replan_brought_steps_keep_the_plan_marked_trees() {
+    let Some(repo_dir) = temp_repo() else { return };
+    let repo = repo_path(&repo_dir);
+    let h = Harness::new();
+    let task = h.create_with(worktree_request(&repo)).await;
+    h.dispatch_plan(&task.id, &wt_plan(&repo, &[("s1", "先干的", "own", &[])]))
+        .await;
+    h.tick().await;
+    // 后台发起调整方案，等分派者答一份带 share / 不用 的新方案。
+    let me = h.svc.clone();
+    let (task_id, instruction) = (task.id.clone(), "再加两步".to_string());
+    let replan = tokio::spawn(async move { me.replan_task(&task_id, &instruction).await });
+    h.dispatcher_key(2).await;
+    h.dispatcher_reply(
+        2,
+        &wt_plan(
+            &repo,
+            &[
+                ("s1", "先干的", "own", &[]),
+                ("s2", "共用的", "share:ui", &[]),
+                ("s3", "不进树的", "", &[]),
+            ],
+        ),
+    )
+    .await;
+    replan.await.expect("调整收场").expect("调整成了");
+    h.settle().await;
+    let short = short_of(&task.id);
+    let by_tail = |tail: &str| {
+        h.steps(&task.id)
+            .iter()
+            .find(|s| s.id.ends_with(tail))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        by_tail("-s2").worktree_branch.as_deref(),
+        Some(format!("{short}-ui").as_str()),
+        "方案里标 share 的按组定树"
+    );
+    assert_eq!(by_tail("-s2").worktree_group.as_deref(), Some("ui"));
+    assert_eq!(by_tail("-s3").worktree_branch, None, "方案里标不用的不开树");
+    assert_eq!(by_tail("-s3").worktree_group, None);
+}
+
 // ── 派发前备树（1.3） ───────────────────────────────────────────────────
 
 #[tokio::test]

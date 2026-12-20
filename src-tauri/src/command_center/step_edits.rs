@@ -17,7 +17,7 @@ use rusqlite::{params, Connection};
 
 use super::confirm;
 use super::model::*;
-use super::plan_build::renumber_as_listed;
+use super::plan_build::{plan_worktree_columns, renumber_as_listed};
 use super::plan_revisions::{
     insert_plan_revision, plan_snapshot_json, NewPlanRevision, ACTOR_USER,
 };
@@ -326,6 +326,9 @@ impl Store {
         let batch_no = before.iter().map(|s| s.batch_no).max().unwrap_or(1);
         new.id = fresh_user_step_id(&task.id, &used_ids(&before), batch_no);
         new.batch_no = batch_no;
+        let (branch, group) = own_tree_of(&task, &new.id, new.batch_no);
+        new.worktree_branch = branch;
+        new.worktree_group = group;
         new.depends_on = match after {
             Some(ids) => ids.to_vec(),
             None => leaf_steps(&before),
@@ -383,6 +386,9 @@ impl Store {
         let mut new = fresh_step(&task, &known, content, now)?;
         new.id = fresh_user_step_id(&task.id, &used_ids(&before), anchor_batch);
         new.batch_no = anchor_batch;
+        let (branch, group) = own_tree_of(&task, &new.id, new.batch_no);
+        new.worktree_branch = branch;
+        new.worktree_group = group;
         new.depends_on = vec![anchor_id];
         let at = before
             .iter()
@@ -895,6 +901,19 @@ fn fresh_user_step_id(task_id: &str, used: &[String], batch_no: u32) -> String {
 
 fn used_ids(steps: &[Step]) -> Vec<String> {
     steps.iter().map(|s| s.id.clone()).collect()
+}
+
+/// 开了 Worktree 模式的任务：追加 / 插入的步骤默认独占一棵树（用户裁决 2026-12-20：「没标的就是
+/// 独占一棵」）。树名与方案落地同一套规则（[`plan_worktree_columns`]，`WorktreeUse::Own`）——步骤
+/// id 的尾巴（u<n>）当方案 id 用、批次号按这一步实际落的批次，和方案里的步骤不会重名（id 的尾巴
+/// 对任务里的步骤唯一）。插在共用组中间的也不并组：界面的表单没有选「共用 / 不用」的地方，要共用
+/// 走让主智能体调整方案那条路。没开模式的任务一个字段不动。
+fn own_tree_of(task: &Task, step_id: &str, batch_no: u32) -> (Option<String>, Option<String>) {
+    if !task.worktree_mode {
+        return (None, None);
+    }
+    let slug = step_id.rsplit('-').next().unwrap_or(step_id);
+    plan_worktree_columns(&task.id, slug, batch_no, &WorktreeUse::Own)
 }
 
 /// 追加 / 插入的一步先在这里成形：内容校验（标题、本步内容、项目目录）都过了才继续；
