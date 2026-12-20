@@ -4,8 +4,8 @@
 
 use super::support::*;
 use crate::command_center::completion::{
-    completion_report_prompt, completion_summary_of, report_text_of, COMPLETION_REPORTED_EVENT,
-    COMPLETION_TURN_KIND, FAILED_NOTE,
+    completion_report_prompt, completion_summary_of, report_text_of, stopped_report_message,
+    COMPLETION_REPORTED_EVENT, COMPLETION_TURN_KIND, FAILED_NOTE, STOP_REPORTED_EVENT,
 };
 use crate::command_center::model::*;
 
@@ -351,4 +351,140 @@ fn candidates_persist_until_the_event_is_written() {
             .unwrap(),
         vec!["t-retry".to_string()]
     );
+}
+
+// ── 停下等人时的主会话说明（批次08 第 4 件）──────────────────────────────
+
+/// 转告消息：引子句是 stop_note 文本（不带建议句式），话术整段包标记对走在后缀位
+///（回放剥掉后用户气泡只剩引子句）；话术要求说明为主、不直接交跳过 / 重试。
+#[test]
+fn stopped_report_message_carries_the_note_and_the_registered_prompt() {
+    let note = StopNote {
+        kind: StopKind::TurnError,
+        text: "步骤 16 在等「需求19」，它失败了。".to_string(),
+        suggestion: Some("等「需求19」重新执行，或跳过步骤 16".to_string()),
+        by: StopBy::Lead,
+        at: BASE_MS,
+    };
+    let message = stopped_report_message(16, "集成、二轮抽查与回写（主检出）", &note);
+    assert!(message.starts_with("步骤 16 在等「需求19」，它失败了。\n\n"), "引子句就是说明文本：{message}");
+    assert!(message.contains("<JISHU-TASK-STOPPED-REPORT>"), "话术走标记对的后缀块：{message}");
+    assert!(message.contains("步骤 16「集成、二轮抽查与回写（主检出）」"), "考卷里带上停的步骤：{message}");
+    assert!(message.contains("等「需求19」重新执行"), "系统建议供参考：{message}");
+    assert!(message.contains("说明为主"), "话术要求说明为主：{message}");
+    // 回放剥离：只剩引子句（用户气泡上人看得到的）。
+    let stripped = crate::agent::internal_prompts::strip_internal_prompts(&message);
+    assert_eq!(stripped, note.text);
+    // 没有建议时考卷不带建议段。
+    let bare = StopNote { suggestion: None, ..note };
+    let message = stopped_report_message(16, "集成、二轮抽查与回写（主检出）", &bare);
+    assert!(!message.contains("系统给的建议"), "{message}");
+}
+
+/// 场景：任务停下等人（步骤挂着系统 / 主会话落的说明、没有在跑的步骤）→ 巡检请主会话说明；
+/// 同一个停住事件只问一次；人自己停的不问。
+#[tokio::test]
+async fn a_stopped_task_is_reported_by_the_lead_once_and_never_again() {
+    let h = Harness::new();
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    // 执行者受阻（STEP_RESULT: blocked）→ 分派者复核判 blocked → 处置轮答「交给人」（StopBy::Lead
+    // 的说明落到步骤上，任务停在「需要你处理」）。
+    let n = h.dispatcher_calls() + 1;
+    h.push(&key, vec![text_event("卡住了\nSTEP_RESULT: blocked — 需要口令"), complete_event()]);
+    h.tick_now().await;
+    h.dispatcher_reply(n, r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#).await;
+    // 处置轮（handle 轮不计入 dispatcher_calls）：按它的会话键回「交给人」。
+    let handle_key = h.handle_key(1).await;
+    h.push(&handle_key, vec![text_event(r#"{"action": "escalate", "reason": "要用户给口令"}"#), complete_event()]);
+    h.settle().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
+    // 停下的说明在任务详情里补（list_steps 不补）。
+    let detail = h.svc.get_task(&task.id).expect("读任务详情");
+    assert!(
+        detail.steps.iter().any(|s| s.stop_note.is_some()),
+        "处置转人写了停下的说明"
+    );
+
+    // 巡检：hub 替用户在主会话里落一句转告（走 lead_pending → send_lead_messages 的发送路径，
+    // 假接入层没交发送办法时只记日志）+ 时间线里写「已请主会话说明」。
+    h.tick().await;
+    assert!(h.has_kind(STOP_REPORTED_EVENT), "时间线写了转告事件");
+
+    // 同一个停住事件不再问（巡检再跑、重启再读库都不再触发新事件）。
+    let count = h.kinds().iter().filter(|k| **k == STOP_REPORTED_EVENT).count();
+    h.tick().await;
+    assert_eq!(
+        h.kinds().iter().filter(|k| **k == STOP_REPORTED_EVENT).count(),
+        count,
+        "同一个停住事件只问一次"
+    );
+    let again = h.reopen();
+    again.tick().await;
+    assert_eq!(
+        again.kinds().iter().filter(|k| **k == STOP_REPORTED_EVENT).count(),
+        0,
+        "重启后去重事件在库里，不再重新问"
+    );
+}
+
+/// 候选判定：任务在跑的步骤（别的步还在推进）不问；人自己停的说明不问；
+/// 说明解决（步骤重新开跑）后不再问。
+#[test]
+fn stop_report_candidates_follow_the_conditions() {
+    let (store, _dir, _keep) = temp_db();
+    // ① 任务停在「需要你处理」、步骤挂着系统落的说明：在候选里。
+    let mut task = sample_task("t-stop", TaskStatus::Attention);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let mut step = sample_step("t-stop-s1", "t-stop", StepStatus::Interrupted);
+    store.insert_step(&step).unwrap();
+    store
+        .add_step_stop("t-stop", "t-stop-s1", StopKind::SystemAbort, "被系统中止", Some("重试"), StopBy::System, BASE_MS, None)
+        .unwrap();
+    assert_eq!(store.stop_report_candidates(STOP_REPORTED_EVENT).unwrap().len(), 1, "系统停的在候选里");
+    // ② 同一个停住事件写过事件后不再在候选里（按停下时刻去重）。
+    store
+        .add_event(&NewEvent::new(
+            "t-stop",
+            Some("t-stop-s1"),
+            STOP_REPORTED_EVENT,
+            "已请主会话说明".to_string(),
+            Some(serde_json::json!({ "step_at": BASE_MS })),
+            BASE_MS,
+        ))
+        .unwrap();
+    assert!(store.stop_report_candidates(STOP_REPORTED_EVENT).unwrap().is_empty(), "问过的不再问");
+    // ③ 人自己停的不问。
+    let mut task = sample_task("t-user", TaskStatus::Attention);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let mut step = sample_step("t-user-s1", "t-user", StepStatus::Interrupted);
+    store.insert_step(&step).unwrap();
+    store
+        .add_step_stop("t-user", "t-user-s1", StopKind::UserInterrupt, "你打断了这一步", None, StopBy::User, BASE_MS, None)
+        .unwrap();
+    let ids: Vec<String> = store
+        .stop_report_candidates(STOP_REPORTED_EVENT)
+        .unwrap()
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert!(!ids.contains(&"t-user".to_string()), "人停的不问：{ids:?}");
+    // ④ 任务里有在跑的步骤（还在推进）不问。
+    let mut task = sample_task("t-run", TaskStatus::Attention);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let mut stopped = sample_step("t-run-s1", "t-run", StepStatus::Interrupted);
+    stopped.position = 1;
+    store.insert_step(&stopped).unwrap();
+    let mut running = sample_step("t-run-s2", "t-run", StepStatus::Running);
+    running.position = 2;
+    store.insert_step(&running).unwrap();
+    store
+        .add_step_stop("t-run", "t-run-s1", StopKind::TurnError, "出错", None, StopBy::System, BASE_MS, None)
+        .unwrap();
+    let ids: Vec<String> = store
+        .stop_report_candidates(STOP_REPORTED_EVENT)
+        .unwrap()
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert!(!ids.contains(&"t-run".to_string()), "任务还在跑不问：{ids:?}");
 }

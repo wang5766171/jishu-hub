@@ -28,12 +28,16 @@
 
 use serde::Serialize;
 
-use super::model::{Step, StepStatus, Task};
+use super::model::{Step, StepStatus, StopBy, StopKind, StopNote, Task};
 use super::prompt_render;
 use crate::agent::internal_prompts;
 
 /// 「任务已完成并汇报过」的时间线事件种类：触发一次的判定依据，也是前端汇报卡片的数据来源。
 pub(crate) const COMPLETION_REPORTED_EVENT: &str = "task_completion_reported";
+
+/// 「停下等人已请主会话说明过」的时间线事件种类（批次08 第 4 件）：同一个停住事件只问一次
+/// 的去重依据（data 带 step_at —— 停下时刻），也是排查里「这次停有没有转告过主会话」的凭据。
+pub(crate) const STOP_REPORTED_EVENT: &str = "task_stop_reported";
 
 /// 汇报那一轮在 `dispatcher_turns` 里记的种类（与 [`super::model::DispatcherTurn`] 的既有常量同族）。
 pub(crate) const COMPLETION_TURN_KIND: &str = "completion_report";
@@ -236,6 +240,40 @@ pub(crate) fn report_text_of(reply: &str) -> String {
     out.trim().to_string()
 }
 
+// ── 停下等人时的主会话说明（批次08 第 4 件）────────────────────────────────
+
+/// hub 替用户落在主会话里的那条转告：引子句（系统事实，stop_note 文本，不带建议句式——
+/// 用户原话要求去掉建议句式的浮条）+ 后缀话术块（给主会话的说明要求，回放剥掉）。
+/// 发送走「用户在主会话里说话」的正常路径（`send_lead_messages` → 接入层的人说话链），
+/// 主会话的回答是一轮普通轮次，自然落在对话里——不再飘在胶囊上方。
+pub(crate) fn stopped_report_message(
+    step_position: u32,
+    step_title: &str,
+    stop_note: &StopNote,
+) -> String {
+    let position = format!("步骤 {}", step_position);
+    let body = prompt_render::render(
+        &internal_prompts::PROMPT_TASK_STOPPED_REPORT,
+        &[("has_suggestion", stop_note.suggestion.is_some())],
+        &[
+            ("step_position", position.as_str()),
+            ("step_title", step_title),
+            ("stop_text", stop_note.text.as_str()),
+            (
+                "stop_suggestion",
+                stop_note.suggestion.as_deref().unwrap_or(""),
+            ),
+        ],
+    );
+    format!(
+        "{}\n\n{}\n{}\n{}",
+        stop_note.text,
+        internal_prompts::TASK_STOPPED_REPORT_OPEN,
+        body,
+        internal_prompts::TASK_STOPPED_REPORT_CLOSE
+    )
+}
+
 // ── 引擎方法 ────────────────────────────────────────────────────────────
 
 use std::sync::Arc;
@@ -336,6 +374,89 @@ impl CommandCenterService {
             }
         }
         self.lock_rt().completion_reporting.remove(&task_id);
+        self.task_changed(&task_id);
+    }
+
+    /// 巡检里的一步：找出该请主会话说明「为什么停」的任务（批次08 第 4 件），各起一个后台任务
+    /// 去落话。候选一般没有。
+    pub(super) async fn check_stop_reports(self: &Arc<Self>) {
+        let candidates = match self
+            .db(move |s| s.stop_report_candidates(STOP_REPORTED_EVENT))
+            .await
+        {
+            Ok(rows) => rows,
+            Err(e) => {
+                self.record_error(format!("停住说明候选查询失败：{e}"));
+                return;
+            }
+        };
+        // 同一任务只落一句（取停下最晚的那条说明）：几步同时挂着说明时，主会话一口气把情况说清。
+        let mut latest: std::collections::HashMap<String, (i64, String, String, Option<String>, String, u32, String)> =
+            std::collections::HashMap::new();
+        for (task_id, at, kind, text, suggestion, by, position, title) in candidates {
+            let entry = latest.entry(task_id);
+            match entry {
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert((at, kind, text, suggestion, by, position, title));
+                }
+                std::collections::hash_map::Entry::Occupied(mut o) => {
+                    if o.get().0 < at {
+                        o.insert((at, kind, text, suggestion, by, position, title));
+                    }
+                }
+            }
+        }
+        for (task_id, row) in latest {
+            // 先写去重事件再发：防巡检重复落话（发送失败只丢这一次转告，下次新的停下再问）。
+            let data = serde_json::json!({ "step_at": row.0 });
+            let event = super::model::NewEvent::new(
+                &task_id,
+                None,
+                STOP_REPORTED_EVENT,
+                "已请主会话说明停住情况".to_string(),
+                Some(data),
+                self.now(),
+            );
+            if self.push_event(event).await.is_err() {
+                continue;
+            }
+            self.spawn_job(self.clone().run_stop_report(task_id, row));
+        }
+    }
+
+    /// 把停住的情况落进主会话的对话：组装转告消息（引子句 + 后缀话术块），按「用户在主会话里
+    /// 说话」的正常路径送出——主会话的回答是普通轮次，自然落在对话里。发送前再确认情况没变
+    /// （说明还挂着、任务还在「需要你处理」、没有在跑的步骤）；变了就不打扰。
+    pub(super) async fn run_stop_report(
+        self: Arc<Self>,
+        task_id: String,
+        row: (i64, String, String, Option<String>, String, u32, String),
+    ) {
+        let (stop_at, stop_kind, stop_text, stop_suggestion, stop_by, position, title) = row;
+        let detail = match self.get_task(&task_id) {
+            Ok(detail) => detail,
+            Err(e) => {
+                self.record_error(format!("停住说明读不到任务 {task_id}：{e}"));
+                return;
+            }
+        };
+        if detail.task.status != super::model::TaskStatus::Attention
+            || detail.steps.iter().any(|s| s.status == StepStatus::Running)
+            || !detail.steps.iter().any(|s| {
+                s.position == position && s.title == title && s.stop_note.is_some()
+            })
+        {
+            return;
+        }
+        let note = StopNote {
+            kind: StopKind::parse(&stop_kind).unwrap_or(StopKind::TurnError),
+            text: stop_text,
+            suggestion: stop_suggestion,
+            by: StopBy::parse(&stop_by).unwrap_or(StopBy::System),
+            at: stop_at,
+        };
+        let message = stopped_report_message(position, &title, &note);
+        self.send_lead_messages(&task_id, vec![message]);
         self.task_changed(&task_id);
     }
 }

@@ -362,28 +362,14 @@ describe("方案胶囊（默认折叠、点了在胶囊上方展开、Esc 收起
     expect(active.className).toContain("text-primary-ink");
   });
 
-  it("和任务有关的小条浮在胶囊上方（有才画）：任务停下来等你的一条在上面，没有不画", () => {
-    const withStop = mountFloating({
-      steps: [
-        makeStep({
-          id: "task-1-s1",
-          position: 1,
-          title: "停下的那步",
-          status: "failed",
-          stop_note: { kind: "turn_error", text: "出错了。", suggestion: "重试", by: "system", at: 1 },
-        }),
-        makeStep({ id: "task-1-s2", position: 2, title: "等着的一步", status: "queued" }),
-      ],
-    });
-    const note = withStop.container.querySelector("[data-lead-stop-note]") as HTMLElement;
-    expect(note).not.toBeNull();
-    expect(note.textContent).toContain("任务停下来了：出错了。");
-    // 小条在胶囊上面（同一列浮动，小条在前）。
-    const capsuleNode = withStop.container.querySelector("[data-lead-plan-capsule]") as HTMLElement;
-    expect(capsuleNode.previousElementSibling?.contains(note)).toBe(true);
-    withStop.unmount();
-
-    const plain = mountFloating({});
-    expect(plain.container.querySelector("[data-lead-stop-note]")).toBeNull();
+  it("和任务有关的小条浮在胶囊上方（有才画，批次08 第 4 件起只剩「调整没成功」一条）；停住的浮条已退役不画", () => {
+    const withIssue = mountFloating({});
+    // 这套 fixtures 没带 last_plan_issue：不画任何小条（停住浮条也已退役，带 stop_note 的步骤
+    // 不再让胶囊上方出现小条——情况改由主会话在对话里反馈）。
+    expect(withIssue.container.querySelector("[data-lead-stop-note]")).toBeNull();
+    expect(withIssue.container.querySelector("[data-lead-plan-issue]")).toBeNull();
+    const capsuleNode = withIssue.container.querySelector("[data-lead-plan-capsule]") as HTMLElement;
+    expect(capsuleNode).not.toBeNull();
+    withIssue.unmount();
   });
 });

@@ -20,7 +20,7 @@ impl CommandCenterService {
 
     /// 把待发的话交给接入层交来的发送办法（[`Self::set_lead_message_sender`]）。没交 = 送不出去，
     /// 记日志（引擎内部的事，不丢给界面）。
-    fn send_lead_messages(&self, task_id: &str, messages: Vec<String>) {
+    pub(in crate::command_center) fn send_lead_messages(&self, task_id: &str, messages: Vec<String>) {
         if messages.is_empty() {
             return;
         }
