@@ -587,6 +587,137 @@ async fn dirty_or_unmerged_trees_are_kept_and_listed() {
     }
 }
 
+/// 树里住着的进程（1.9 真机 WTM-3：任务收场后步骤会话的引擎还活着、当前目录就在树里，Windows
+/// 占着目录 git 删不掉）。清一棵树之前要**先**叫住在里面的会话引擎退出、等到退了才去删——停的
+/// 办法由接入层装进来（删会话「立即停引擎」同一套，`set_engine_stopper`）。这里用假运行时摆时序：
+/// 一个真进程停在树里当「引擎」，停法把它收掉并等它退出；断言停法被叫到、被叫时树还在（先停后删）、
+/// 退了以后树删掉了、时间线如实写「已清理」。
+#[tokio::test]
+async fn sweep_stops_engines_living_in_a_tree_before_removing_it() {
+    let Some(repo_dir) = temp_repo() else { return };
+    let repo = repo_path(&repo_dir);
+    let h = Harness::new();
+    let (task, _) = start_in_tree(&h, &repo, &[("s1", "干活", "own", &[])]).await;
+    let step = h.step(&task.id, "干活");
+    let tree = step.worktree_path.clone().expect("树备好了");
+    // 会话号是运行时把会话建起来、发了 SessionResolved 才落进步骤行的——「住在树里」要有号才收得到。
+    let key = h.step_key(&step).await;
+    let native = "01a28e81-8667-4a1c-9c3d-111111111111".to_string();
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: native.clone(),
+        }],
+    );
+    h.tick_now().await;
+    let session = h
+        .step(&task.id, "干活")
+        .session_id
+        .clone()
+        .expect("步骤的会话号记在档案里");
+    assert_eq!(session, native);
+    // 「引擎」：一个真进程，当前目录就在树里（Windows 上这就占住了目录）。
+    let mut park = if cfg!(windows) {
+        std::process::Command::new("cmd")
+    } else {
+        std::process::Command::new("sleep")
+    };
+    if cfg!(windows) {
+        park.args(["/c", "ping -n 60 127.0.0.1 > nul"]);
+    } else {
+        park.arg("60");
+    }
+    let squatter = park.current_dir(&tree).spawn().expect("往树里停一个进程");
+    let squatter = std::sync::Arc::new(tokio::sync::Mutex::new(Some(squatter)));
+    // 停法：记录被叫的会话，确认被叫时树还在（先停、后删），把住着的进程连树收掉、等它退出。
+    let stopped: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tree_when_called = tree.clone();
+    let recorder = stopped.clone();
+    h.svc
+        .set_engine_stopper(std::sync::Arc::new(move |targets| {
+            let recorder = recorder.clone();
+            let squatter = squatter.clone();
+            let tree = tree_when_called.clone();
+            let targets = targets.to_vec();
+            Box::pin(async move {
+                {
+                    let mut seen = recorder.lock().unwrap();
+                    seen.extend(targets.iter().cloned());
+                }
+                // 先停后删：被叫到的时候目录必须还在。
+                assert!(Path::new(&tree).is_dir(), "停引擎的时候树还在：{tree}");
+                if let Some(mut child) = squatter.lock().await.take() {
+                    let _ = crate::process_control::terminate_process_tree(child.id());
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                    while matches!(child.try_wait(), Ok(None)) {
+                        if std::time::Instant::now() > deadline {
+                            let _ = child.kill();
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    }
+                }
+                Ok(())
+            })
+        }));
+    run_to_settled(&h, &task).await;
+    assert!(
+        !Path::new(&tree).exists(),
+        "住在里面的引擎退了以后，树删掉了：{}",
+        h.texts().join("\n")
+    );
+    assert!(
+        h.has_event("已清理 1 棵"),
+        "时间线如实写收拾的结果：{}",
+        h.texts().join("\n")
+    );
+    let seen = stopped.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "停法被叫了一次，带的是住在树里的那个会话");
+    assert_eq!(seen[0].1, session, "会话号对得上：{:?}", seen);
+    assert!(!seen[0].0.trim().is_empty(), "智能体号也带上了：{:?}", seen);
+}
+
+/// 引擎没在限期内退干净：树不删，如实写明原因留着（分支也留着）。
+#[tokio::test]
+async fn a_tree_is_kept_when_its_engine_does_not_exit_in_time() {
+    let Some(repo_dir) = temp_repo() else { return };
+    let repo = repo_path(&repo_dir);
+    let h = Harness::new();
+    let (task, _) = start_in_tree(&h, &repo, &[("s1", "干活", "own", &[])]).await;
+    let step = h.step(&task.id, "干活");
+    let tree = step.worktree_path.clone().expect("树备好了");
+    let branch = step.worktree_branch.clone().expect("有分支");
+    // 会话号落库（同上一条：住在树里的会话要有号，清树才会去收它）。
+    let key = h.step_key(&step).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "01a28e81-8667-4a1c-9c3d-222222222222".to_string(),
+        }],
+    );
+    h.tick_now().await;
+    let called = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+    let counter = called.clone();
+    h.svc
+        .set_engine_stopper(std::sync::Arc::new(move |_targets| {
+            let counter = counter.clone();
+            Box::pin(async move {
+                *counter.lock().unwrap() += 1;
+                Err("会话的引擎还没退干净".to_string())
+            })
+        }));
+    run_to_settled(&h, &task).await;
+    assert!(Path::new(&tree).exists(), "引擎没退，树不删");
+    assert!(
+        h.has_event("还没退干净"),
+        "时间线写明为什么留着：{}",
+        h.texts().join("\n")
+    );
+    git_in(Path::new(&repo), &["rev-parse", "--verify", &branch]);
+    assert_eq!(*called.lock().unwrap(), 1, "停法被叫过");
+}
+
 // ── 一个步骤一个执行者（1.5） ───────────────────────────────────────────
 
 #[tokio::test]

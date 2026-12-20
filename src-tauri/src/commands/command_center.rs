@@ -307,6 +307,32 @@ pub(crate) fn setup(app: &AppHandle) {
                     },
                 ));
             }
+            // 会话的引擎怎么停掉并等退出（v0.10.2 需求16，1.9 真机 WTM-3）：收场清树删一棵树之前，
+            // 先收掉工作目录在那棵树里的步骤会话——Windows 上进程把树当当前目录，git 删不掉。停法
+            // 与删会话「立即停引擎」、切工作树「停用并清理」同一套（`chat::stop_session_engine`：
+            // 连接型发 Shutdown 限时等收尾，命令行通道结束进程树——引擎带的孩子进程一并收）。
+            {
+                let app_for_stop = app.clone();
+                service.set_engine_stopper(Arc::new(move |targets: &[(String, String)]| {
+                    let app = app_for_stop.clone();
+                    let targets = targets.to_vec();
+                    Box::pin(async move {
+                        for (agent_id, session_id) in &targets {
+                            match crate::chat::stop_session_engine(&app, agent_id, session_id).await
+                            {
+                                crate::chat::SessionEngineStop::NoProcess
+                                | crate::chat::SessionEngineStop::Stopped
+                                | crate::chat::SessionEngineStop::Terminated => {}
+                                crate::chat::SessionEngineStop::StillFinishing
+                                | crate::chat::SessionEngineStop::TerminateFailed => {
+                                    return Err(format!("会话 {session_id} 的引擎还没退干净"));
+                                }
+                            }
+                        }
+                        Ok(())
+                    }) as _
+                }));
+            }
             backfill_lead_marks_once(&service);
             crate::acp_runtime::set_event_gate(Some(command_center_gate(
                 service.clone(),
