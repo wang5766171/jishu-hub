@@ -6,7 +6,8 @@
 //! 推导状态的逻辑在别的文件里，都是同一个类型的 `impl` 块：`engine.rs`
 //! （调度 / 执行 / 复核）、`caretaker.rs`（看护）、`approval.rs`（三档审批）、
 //! 本目录的 `mod.rs`（出方案、任务级操作、人的介入）。回合追踪的数据结构与
-//! 事件吸收在 `launcher.rs`。
+//! 事件吸收在 `launcher.rs`；主会话的排队消息和实例保活在子模块
+//! `service/lead_queue.rs`、`service/keepalive.rs`。
 //!
 //! ## 一个步骤的一生
 //!
@@ -62,6 +63,13 @@ use super::model::*;
 use super::recover::recover_in_store;
 use super::store::Store;
 
+/// 主会话的排队消息：引擎问着分派者的那一轮还活着时，人在主会话里说的话先排队、收场时送出去
+///（v0.10.2 需求15 批次02）。函数体原样从本文件搬过去的（收尾项 D20）。
+mod lead_queue;
+
+/// 实例保活：登记 / 心跳、清掉过期了的实例、档案被哪个别的活实例占着（v0.10.2 需求16）。
+/// 函数体原样从本文件搬过去的（收尾项 D20）。
+mod keepalive;
 /// 事件门留下、等巡检落库的事。
 #[derive(Debug, Clone)]
 pub(super) enum Work {
@@ -660,16 +668,6 @@ impl CommandCenterService {
             .clone()
     }
 
-    /// 告诉引擎「怎么把一句排队的话按用户的正常路径送进主会话」（接入层建服务之后调用，
-    /// v0.10.2 需求15 批次02，02 的 17.4 / E48）：那一轮收场时待发队列靠它冲出去。发送办法
-    /// 必须立刻返回——IO 自己起任务做（事件门在收场的路上调它，不做 IO）。
-    pub fn set_lead_message_sender(&self, sender: LeadMessageSender) {
-        *self
-            .lead_message_sender
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(sender);
-    }
-
     /// 告诉引擎「怎么把会话的引擎停掉并等退出」（接入层建服务之后调用，v0.10.2 需求16）：
     /// 收场清树删一棵树之前，先收掉工作目录在那棵树里的进程（见 [`EngineStopper`]）。
     pub fn set_engine_stopper(&self, stopper: EngineStopper) {
@@ -685,80 +683,6 @@ impl CommandCenterService {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-    }
-
-    /// 把待发的话交给接入层交来的发送办法（[`Self::set_lead_message_sender`]）。没交 = 送不出去，
-    /// 记日志（引擎内部的事，不丢给界面）。
-    fn send_lead_messages(&self, task_id: &str, messages: Vec<String>) {
-        if messages.is_empty() {
-            return;
-        }
-        let sender = self
-            .lead_message_sender
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        match sender {
-            Some(sender) => {
-                for message in messages {
-                    sender(task_id, &message);
-                }
-            }
-            None => log::warn!(
-                "[command-center] 任务 {task_id} 有 {} 句在主会话里排队的话要送，但接入层没有交发送的办法",
-                messages.len()
-            ),
-        }
-    }
-
-    /// 引擎问分派者的那一轮收场了：把这个任务排队的话按「用户在主会话里说话」的正常路径送出去
-    /// （02 的 17.4 / E48）。只动内存（取队列）+ 调接入层的发送办法（它自己起任务做 IO）。
-    pub(super) fn flush_lead_pending(&self, task_id: &str) {
-        let drained = self
-            .lock_rt()
-            .lead_pending_messages
-            .remove(task_id)
-            .unwrap_or_default();
-        self.send_lead_messages(task_id, drained);
-    }
-
-    /// 人在主会话里点了「引导」（`chat.rs` 的 `steer_chat`）先问这里（v0.10.2 需求15 批次02，
-    /// 02 的 17.4 / E48）：这个会话若是某个任务的分派者会话、而且引擎问着的那一轮还活着，这句话
-    /// 不能转发给运行时——一转出去那一轮的收场就被搅了（运行时收不到收场，引擎等的结果一直
-    /// 扣着直到超时）。排进这个任务的待发队列，那一轮收场时送出去（[`Self::flush_lead_pending`]）；
-    /// 任务取消时丢弃并记时间线（`step_ops.rs` 的 `cancel_task`）。返回给前端的回执带
-    /// [`LEAD_ENGINE_TURN_PREFIX`] 前缀，意思是「已排队，等主会话出完方案再送」。别的情况
-    /// （不是分派者会话、引擎没在问）返回 `None`，照旧转发。
-    pub fn queue_lead_steer(&self, session_key: &str, message: &str) -> Option<String> {
-        let mut rt = self.lock_rt();
-        let task_id = rt
-            .canonical_key(session_key)
-            .and_then(|key| rt.sessions.get(&key))
-            .filter(|tracked| tracked.role == Role::Dispatcher)
-            .filter(|tracked| rt.pending_dispatch.contains_key(&tracked.task_id))
-            .map(|tracked| tracked.task_id.clone())?;
-        rt.lead_pending_messages
-            .entry(task_id)
-            .or_default()
-            .push(message.to_string());
-        Some(format!(
-            "{LEAD_ENGINE_TURN_PREFIX} 分派者正被引擎调用（出方案 / 复核 / 处置），\
-             这句话已经排队，等那一轮结束就发出去。"
-        ))
-    }
-
-    /// 主会话此刻忙不忙（只读内存；`commands::command_center` 的 `command_center_lead_busy`
-    /// 用它给前端显示「正在出方案 / 调整方案，你的话已排队」）：引擎问着的那一轮活着吗、
-    /// 是哪一种、排队等送的话有几句。
-    pub fn lead_busy(&self, task_id: &str) -> LeadBusy {
-        let rt = self.lock_rt();
-        let pending = rt.pending_dispatch.get(task_id);
-        LeadBusy {
-            busy: pending.is_some(),
-            kind: pending.map(|p| p.kind.clone()),
-            timed_out: pending.is_some_and(|p| p.timed_out),
-            queued_messages: rt.lead_pending_messages.get(task_id).map_or(0, Vec::len),
-        }
     }
 
     /// 自己不按身份认任何一家智能体。
@@ -830,13 +754,6 @@ impl CommandCenterService {
     #[cfg(test)]
     pub fn active_jobs(&self) -> usize {
         self.jobs.load(Ordering::SeqCst)
-    }
-
-    /// 本实例的实例号（测试用：模拟「第二个实例打开同一份档案」时，把第一个实例的号当成
-    /// 别的活实例登记进心跳表）。
-    #[cfg(test)]
-    pub fn instance_id(&self) -> &str {
-        &self.instance_id
     }
 
     /// 测试用：这个任务此刻等着回音的那一次提问——它的号、是不是引擎已经不等的了；没有在等的 → `None`。
@@ -1394,59 +1311,6 @@ impl CommandCenterService {
     }
 
     // ── 生命周期 ────────────────────────────────────────────────────────
-
-    /// 心跳多久没到就算这个实例死了（巡检循环每 2 秒一次心跳，10 次没到 = 进程已经不在）。
-    pub(crate) const INSTANCE_STALE_MS: i64 = 20_000;
-
-    /// 一次实例保活：登记（第一次）或心跳自己，顺手把过期了的实例清掉。返回此刻**别的**活实例——
-    /// 有它就说明这份档案正被另一个机枢进程使用（v0.10.2 需求16 的「一个步骤一个执行者」）。
-    async fn instance_keepalive(&self) -> Option<String> {
-        let now = self.now();
-        let me = self.instance_id.clone();
-        let others = self
-            .db(move |s| {
-                s.touch_instance(&me, now)?;
-                s.prune_dead_instances(now, Self::INSTANCE_STALE_MS)?;
-                Ok(s.list_instances()?)
-            })
-            .await
-            .ok()?;
-        others.into_iter().find(|id| id != &self.instance_id)
-    }
-
-    /// 档案此刻被哪个别的活实例占着（`None` = 没被占）。指挥台顶部的「档案被占用」提示读它
-    /// （`commands::command_center` 的 `command_center_archive_held`）。
-    pub fn archive_held_by(&self) -> Option<String> {
-        self.archive_held
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    /// 本实例要退出了：把自己从 `live_instances` 里删掉，不用等心跳过期——下一个实例保活的
-    /// 那一轮就能立刻接管。失败只记日志：删不掉也只是接管晚最多一个心跳过期（20 秒）。
-    /// `window_lifecycle` 的各个退出路径在 `app.exit(0)` 前调（`commands::command_center::note_app_exiting`）。
-    pub fn note_exiting(&self) {
-        if let Err(error) = self.store.remove_instance(&self.instance_id) {
-            log::warn!(
-                "[command-center] 退出时没能把自己从活实例表里删掉（接管最多晚 {} 秒）：{error}",
-                Self::INSTANCE_STALE_MS / 1000
-            );
-        }
-    }
-
-    fn note_archive_held(&self, held: &Option<String>) {
-        let mut slot = self.archive_held.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.as_deref() != held.as_deref() {
-            match &held {
-                Some(other) => log::info!(
-                    "[command-center] 这份任务档案正被另一个机枢进程（{other}）使用：不恢复、不巡检，等它退出"
-                ),
-                None => log::info!("[command-center] 档案空闲了，本实例接管调度"),
-            }
-        }
-        *slot = held.clone();
-    }
 
     /// 启动恢复 + 巡检循环（每 2 秒一次，事件门有新东西时立刻加一次）。
     /// 只能从接入层、在异步运行时里调用一次。
