@@ -245,8 +245,9 @@ export function PlanCardBody({ title }: { title: string }) {
         </p>
       )}
       {/* 窄卡片 + 多列（用户：「太丑了，优化下，应该窄一些，有效区域占比大一些，可以多列展示」）。列数跟卡片自己的宽度走
-         （容器查询，和新建表单同一个写法）：右侧栏打开把卡片挤窄时列数跟着减。同一行的卡按行拉伸等高（批次03 F1：
-         不再出现一高一矮、矮卡下面空出一大块）。 */}
+         （容器查询，和新建表单同一个写法）：右侧栏打开把卡片挤窄时列数跟着减。两列的门槛是内容宽 42rem——胶囊的面板
+         按方案给宽度、再被会话区域截住（`plan-capsule.tsx`），窗口不宽的时候面板落在 600 ~ 700px 之间，这时候
+         两列比一列省地方。同一行的卡按行拉伸等高（批次03 F1：不再出现一高一矮、矮卡下面空出一大块）。 */}
       <PlanCardStepGrid steps={steps} task={task} executorAgentId={executorAgentId} />
       {state !== null && stateText[state] !== null && <p className="text-xs text-muted-foreground">{stateText[state]}</p>}
       {canStart && (
@@ -449,7 +450,7 @@ function PlanCardStepGrid({
   const multiBatch = new Set(stableSteps.map((step) => step.batch_no)).size > 1;
   return (
     <div className="flex w-full flex-col gap-2">
-      <div className="grid grid-cols-1 items-stretch gap-1.5 @3xl:grid-cols-2 @4xl:grid-cols-3" data-plan-card-steps="">
+      <div className="grid grid-cols-1 items-stretch gap-1.5 @2xl:grid-cols-2 @4xl:grid-cols-3" data-plan-card-steps="">
         {stableSteps.flatMap((step, index, all) => {
           const startsBatch = index === 0 || all[index - 1]!.batch_no !== step.batch_no;
           return [

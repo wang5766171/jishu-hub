@@ -80,14 +80,15 @@ const planPanel = (ctx, id) => ctx.page.locator(`section[data-plan-confirm="${id
 const planFailedCard = (ctx) => ctx.page.locator("[data-plan-failed]");
 const taskPopup = (ctx) => ctx.page.locator('[data-panel="command-center-step"]');
 const latestPlanCard = (ctx) => ctx.page.locator('[data-plan-card][data-plan-card-latest="true"]');
-/** 主会话的方案卡收进了输入框上方的胶囊：默认折叠，点胶囊居中展开面板。
+/** 主会话的方案卡收进了输入框上方的胶囊：默认折叠，点胶囊在胶囊上方展开面板。
  *  返回面板里的那张卡；面板已开着就直接给。 */
 async function openLeadPlan(ctx) {
   const capsule = ctx.page.locator("[data-lead-plan-capsule]");
   await expect(capsule).toBeVisible({ timeout: 30000 });
   // 只认面板里的那张卡：方案刚落地那一拍，消息里可能短暂画着一张只有标题的卡（详情还没到），
   // 按「页面上有没有卡」判会误以为面板开着、不去点胶囊。
-  const panel = ctx.page.locator("[data-lead-plan-panel]");
+  // 只认「开着」的那一块（data-open="true"）：面板收起时有一段收走的动效，那半秒里它还在页面上。
+  const panel = ctx.page.locator('[data-lead-plan-panel][data-open="true"]');
   if (!(await panel.count())) {
     await capsule.click();
     await expect(panel).toBeVisible({ timeout: 15000 });

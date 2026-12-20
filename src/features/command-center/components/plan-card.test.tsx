@@ -172,7 +172,7 @@ describe("方案卡片：画出来什么", () => {
     expect(section.className.split(/\s+/)).toEqual(expect.arrayContaining(["flex", "w-full", "flex-col", "@container"]));
     const grid = section.querySelector("[data-plan-card-steps]") as HTMLElement;
     expect(grid.className.split(/\s+/)).toEqual(
-      expect.arrayContaining(["grid", "grid-cols-1", "@3xl:grid-cols-2", "@4xl:grid-cols-3"]),
+      expect.arrayContaining(["grid", "grid-cols-1", "@2xl:grid-cols-2", "@4xl:grid-cols-3"]),
     );
   });
 

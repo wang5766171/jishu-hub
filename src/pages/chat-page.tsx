@@ -2039,8 +2039,8 @@ export function ChatPage({
       />
       )}
 
-      {/* Right: Chat area */}
-      <div className="relative flex-1 flex flex-col min-w-0 bg-background">
+      {/* Right: Chat area。`data-chat-column`：会话区域（消息 + 输入框）的边界——输入框上方方案胶囊的面板按它定高度的上限 */}
+      <div className="relative flex-1 flex flex-col min-w-0 bg-background" data-chat-column="">
         {/* v0.9.2 需求1 P4 + v0.9.4 需求7 测试期（用户裁决）：贴边挂件宿主
             定位于「标题以下会话区」（top 避开标题栏、上下留固定间隔）——
             导航条在该区间居中，不顶格。 */}

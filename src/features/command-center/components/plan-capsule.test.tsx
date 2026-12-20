@@ -2,15 +2,24 @@
  * 主会话输入框上方的方案胶囊（v0.10.2 需求15 批次03 F3，用户 2026-12-19 上午：「固定的整个任务卡片
  * 现在占据太大的会话区域了……增加一个会话上的悬浮胶囊，默认折叠，用户点击再居中展开」）。
  *
- * 覆盖：默认折叠成一枚一行摘要；点了在窗口正中展开面板（面板里就是方案卡的全部）；Esc / 点面板外收起；
+ * 覆盖：默认折叠成一枚一行摘要；点了在胶囊正上方展开面板（面板里就是方案卡的全部）；落位——竖中线对准胶囊、
+ * 下沿离胶囊上方那一组 8px、宽度按列数给再被会话区域截住、高度上限是到会话区域顶上；展开 / 收起的动效——
+ * 收起时先换成收起的样子、动效走完才从页面上拿掉，收走的那一小会儿不接指针；Esc / 点面板外收起；
  * 「方案待确认」时醒目描边、文字写「方案待确认 · 点开确认」；任务还没出方案不显示；和任务有关的小条
  * 浮在胶囊上方。改一步只重画一张卡在 plan-card.test.tsx。
  */
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import { LeadTaskContext } from "./plan-card";
-import { capsuleSummaryOf, LeadPlanFloating } from "./plan-capsule";
+import {
+  capsuleSummaryOf,
+  LeadPlanFloating,
+  PLAN_PANEL_EXIT_MS,
+  planPanelColumns,
+  planPanelGeometry,
+  type Box,
+} from "./plan-capsule";
 import { installBackend } from "../__fixtures__/mock-backend";
 import { makeBatch, makeDetail, makeStep, makeTask } from "../__fixtures__/test-data";
 import type { CommandCenterStep, TaskStatus } from "../types";
@@ -30,12 +39,12 @@ interface MountOptions {
   steps?: CommandCenterStep[] | null;
 }
 
-function mountFloating({ taskId = "task-1", status = "active", steps }: MountOptions = {}) {
+function stateFor({ taskId = "task-1", status = "active", steps }: MountOptions = {}) {
   installBackend(invokeMock, {
     planRevisions: { [taskId]: [] },
     planRevisionPlan: () => [],
   });
-  const state = {
+  return {
     startTask: vi.fn(async () => {}),
     setStepAgent: vi.fn(async () => {}),
     retryPlan: vi.fn(async () => {}),
@@ -51,13 +60,59 @@ function mountFloating({ taskId = "task-1", status = "active", steps }: MountOpt
           })
         : null,
   } as unknown as CommandCenterState;
-  return render(
-    <CommandCenterContext.Provider value={state}>
-      <LeadTaskContext.Provider value={{ taskId, taskStatus: status, detailReady: true }}>
-        <LeadPlanFloating taskId={taskId} />
-      </LeadTaskContext.Provider>
-    </CommandCenterContext.Provider>,
+}
+
+/** 会话页把胶囊挂在「输入框上方」那一条里，这一条又在会话区域（`data-chat-column`）里——照这个结构挂。 */
+function floatingOf(state: CommandCenterState, taskId: string, status: TaskStatus) {
+  return (
+    <div data-chat-column="">
+      <div data-composer-above="">
+        <CommandCenterContext.Provider value={state}>
+          <LeadTaskContext.Provider value={{ taskId, taskStatus: status, detailReady: true }}>
+            <LeadPlanFloating taskId={taskId} />
+          </LeadTaskContext.Provider>
+        </CommandCenterContext.Provider>
+      </div>
+    </div>
   );
+}
+
+function mountFloating(options: MountOptions = {}) {
+  const taskId = options.taskId ?? "task-1";
+  const status = options.status ?? "active";
+  return render(floatingOf(stateFor(options), taskId, status));
+}
+
+/** 一块地方按给定的矩形量（jsdom 没有排版；数字取自开发实例 1280×814 上的实测）。 */
+const LIVE = {
+  capsule: { left: 673, top: 586, right: 826, bottom: 610 },
+  group: { left: 225, top: 586, right: 1274, bottom: 610 },
+  column: { left: 225, top: 40, right: 1280, bottom: 792 },
+};
+
+function mountInLayout({
+  steps = defaultSteps(),
+  rects = LIVE,
+  viewportHeight = 814,
+  remPx = 15,
+}: {
+  steps?: CommandCenterStep[];
+  rects?: { capsule: Box; group: Box; column: Box };
+  viewportHeight?: number;
+  remPx?: number;
+} = {}) {
+  document.documentElement.style.fontSize = `${remPx}px`;
+  Object.defineProperty(window, "innerHeight", { value: viewportHeight, configurable: true });
+  const view = mountFloating({ steps });
+  const stub = (selector: string, box: Box) => {
+    const element = document.querySelector(selector) as HTMLElement;
+    element.getBoundingClientRect = () =>
+      ({ ...box, x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top, toJSON: () => ({}) }) as DOMRect;
+  };
+  stub("[data-lead-plan-capsule]", rects.capsule);
+  stub("[data-composer-above]", rects.group);
+  stub("[data-chat-column]", rects.column);
+  return view;
 }
 
 const defaultSteps = (): CommandCenterStep[] => [
@@ -67,6 +122,27 @@ const defaultSteps = (): CommandCenterStep[] => [
 ];
 
 const capsule = () => screen.getByRole("button", { name: /给登录页加验证码|方案待确认/ }) as HTMLButtonElement;
+const panel = () => document.querySelector("[data-lead-plan-panel]") as HTMLElement | null;
+
+/** 点胶囊，等面板换成展开的样子（挂上以后隔两帧才换——过渡才有得走）。 */
+async function openPanel() {
+  fireEvent.click(capsule());
+  await waitFor(() => expect(panel()).toHaveAttribute("data-open", "true"));
+}
+
+/** 动效走完那一拍（面板上 transform 的过渡结束）。 */
+function finishMotion() {
+  fireEvent.transitionEnd(panel() as HTMLElement, { propertyName: "transform" });
+}
+/** 透明度那一程先结束（收起时 280ms，位移那一程 500ms）：这时候面板还在往回缩，不能就此拿掉。 */
+function opacityMotionEnded() {
+  fireEvent.transitionEnd(panel() as HTMLElement, { propertyName: "opacity" });
+}
+
+afterEach(() => {
+  document.documentElement.style.fontSize = "";
+  Object.defineProperty(window, "innerHeight", { value: 768, configurable: true });
+});
 
 describe("胶囊摘要（纯函数）", () => {
   const t = (key: string, options?: Record<string, string>) => i18n.t(key, options);
@@ -84,7 +160,53 @@ describe("胶囊摘要（纯函数）", () => {
   });
 });
 
-describe("方案胶囊（默认折叠、点了展开、Esc 收起）", () => {
+describe("落位（纯计算）", () => {
+  const remPx = 15;
+  const viewportHeight = 814;
+
+  it("几步用几列：一到三步一步一列，四步两列，五步以上三列", () => {
+    expect([0, 1, 2, 3, 4, 5, 8, 25].map(planPanelColumns)).toEqual([1, 1, 2, 3, 2, 3, 3, 3]);
+  });
+
+  it("胶囊在正中：竖中线对准胶囊，下沿离胶囊上方那一组 8px，高度上限到会话区域顶上", () => {
+    const geometry = planPanelGeometry({ ...LIVE, viewportHeight, remPx, stepCount: 2 });
+    // 两列 51rem = 765px；胶囊中线 749.5 → 左沿 749.5 − 765/2 = 367。
+    expect(geometry).toMatchObject({ left: 367, bottom: 236, width: 765, maxHeight: 530, columns: 2, originX: 382.5 });
+    expect(planPanelGeometry({ ...LIVE, viewportHeight, remPx, stepCount: 1 }).width).toBe(450);
+    expect(planPanelGeometry({ ...LIVE, viewportHeight, remPx, stepCount: 3 }).width).toBe(915);
+    // 字号变了（根字号 18px），想要的宽度跟着 rem 走（61rem = 1098）；会话区域只放得下 1049 − 24 = 1025 时被它截住。
+    expect(planPanelGeometry({ ...LIVE, viewportHeight, remPx: 18, stepCount: 3 }).width).toBe(1025);
+    expect(
+      planPanelGeometry({ ...LIVE, group: { ...LIVE.group, right: 2000 }, viewportHeight, remPx: 18, stepCount: 3 }).width,
+    ).toBe(1098);
+  });
+
+  it("会话区域不够宽：取能放下的宽度，贴着边缘也不伸出去；锚点仍是胶囊的中线", () => {
+    const group = { left: 225, top: 586, right: 825, bottom: 610 };
+    const geometry = planPanelGeometry({ capsule: LIVE.capsule, group, column: LIVE.column, viewportHeight, remPx, stepCount: 3 });
+    // 能放下 600 − 24 = 576；按中线算左沿是 749.5 − 288 = 461.5，右沿会到 1037.5、伸出去 → 截到区域里能放下的位置。
+    expect(geometry.width).toBe(576);
+    expect(geometry.left).toBeGreaterThanOrEqual(237);
+    expect(geometry.left + geometry.width).toBeLessThanOrEqual(813);
+    expect(geometry.originX).toBe(749.5 - geometry.left);
+  });
+
+  it("胶囊靠边：面板被会话区域的边截住，中线对不准时锚点还落在胶囊中线上", () => {
+    const geometry = planPanelGeometry({ ...LIVE, capsule: { left: 1100, top: 586, right: 1250, bottom: 610 }, viewportHeight, remPx, stepCount: 2 });
+    expect(geometry.left).toBe(1274 - 12 - 765);
+    expect(geometry.originX).toBe(1175 - geometry.left);
+  });
+
+  it("胶囊上面有小条、会话区域矮：面板从小条顶上起，高度上限跟着变小；再矮也给留一截", () => {
+    const withNote = planPanelGeometry({ ...LIVE, group: { ...LIVE.group, top: 540 }, viewportHeight, remPx, stepCount: 2 });
+    expect(withNote.bottom).toBe(814 - 540 + 8);
+    expect(withNote.maxHeight).toBe(540 - 8 - 40 - 8);
+    const short = planPanelGeometry({ ...LIVE, column: { ...LIVE.column, top: 700 }, viewportHeight, remPx, stepCount: 2 });
+    expect(short.maxHeight).toBe(120);
+  });
+});
+
+describe("方案胶囊（默认折叠、点了在胶囊上方展开、Esc 收起）", () => {
   it("默认折叠成一枚：一行摘要（任务名 · 进度 · 状态段）；面板和方案卡都不在页面上", () => {
     mountFloating({});
     const button = capsule();
@@ -92,48 +214,103 @@ describe("方案胶囊（默认折叠、点了展开、Esc 收起）", () => {
     expect(button).toHaveAttribute("data-plan-state", "running");
     expect(button).toHaveAttribute("aria-expanded", "false");
     expect(button.textContent).toBe("给登录页加验证码 · 1/3 · 进行中 1");
-    expect(document.querySelector("[data-lead-plan-panel]")).toBeNull();
+    expect(panel()).toBeNull();
     expect(document.querySelector("[data-plan-card]")).toBeNull();
   });
 
-  it("点胶囊展开：窗口正中的面板里是那张方案卡的全部（标题、步骤、「＋ 追加步骤」）；再点胶囊外收不起、Esc 收起", () => {
+  it("点胶囊展开：面板里是那张方案卡的全部（标题、步骤、「＋ 追加步骤」）；Esc 收起，动效走完才从页面上拿掉", async () => {
     mountFloating({});
-    fireEvent.click(capsule());
+    await openPanel();
     expect(capsule()).toHaveAttribute("aria-expanded", "true");
-    const panel = document.querySelector("[data-lead-plan-panel]") as HTMLElement;
-    expect(panel).not.toBeNull();
-    const section = panel.querySelector("[data-plan-card]") as HTMLElement;
+    const section = panel()?.querySelector("[data-plan-card]") as HTMLElement;
     expect(section).toHaveAttribute("data-plan-card-state", "running");
     expect(section).toHaveTextContent("步骤 1 · 写接口");
     expect(section).toHaveTextContent("共 3 步");
-    expect(panel.querySelector('[data-step-append]')).not.toBeNull();
-    // Esc 收起。
+    expect(panel()?.querySelector('[data-step-append]')).not.toBeNull();
+    // Esc：先换成收起的样子（动效倒着走），面板还在页面上。
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(document.querySelector("[data-lead-plan-panel]")).toBeNull();
+    expect(panel()).toHaveAttribute("data-open", "false");
     expect(capsule()).toHaveAttribute("aria-expanded", "false");
+    // 透明度那一程先走完，面板还在页面上；位移那一程走完才拿掉。
+    opacityMotionEnded();
+    expect(panel()).not.toBeNull();
+    finishMotion();
+    await waitFor(() => expect(panel()).toBeNull());
   });
 
-  it("点面板外面（透明的那一层）也收起；点面板里面不收", () => {
+  it("收走的动效没等到那一拍：到时间上限也从页面上拿掉", async () => {
     mountFloating({});
-    fireEvent.click(capsule());
-    const overlay = document.querySelector("[data-lead-plan-overlay]") as HTMLElement;
-    const panel = document.querySelector("[data-lead-plan-panel]") as HTMLElement;
-    fireEvent.pointerDown(panel);
-    expect(document.querySelector("[data-lead-plan-panel]")).not.toBeNull();
-    fireEvent.pointerDown(overlay);
-    expect(document.querySelector("[data-lead-plan-panel]")).toBeNull();
+    await openPanel();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(panel()).not.toBeNull();
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: PLAN_PANEL_EXIT_MS + 600 });
   });
 
-  it("「方案待确认」：胶囊用醒目描边，文字写「方案待确认 · 点开确认」；面板里有「开始执行」", () => {
+  it("收走的那一小会儿不接指针：外头那一层放行，底下的胶囊点得到；这时再点胶囊重新展开", async () => {
+    mountFloating({});
+    await openPanel();
+    const outer = document.querySelector("[data-lead-plan-overlay]") as HTMLElement;
+    expect(outer.className).toContain("pointer-events-auto");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(outer.className).toContain("pointer-events-none");
+    // 动效还没走完就再点胶囊：回到展开的样子，不会被上一轮的收走拿掉。
+    fireEvent.click(capsule());
+    await waitFor(() => expect(panel()).toHaveAttribute("data-open", "true"));
+    await new Promise((resolve) => setTimeout(resolve, PLAN_PANEL_EXIT_MS + 150));
+    expect(panel()).toHaveAttribute("data-open", "true");
+    expect(document.querySelector("[data-lead-plan-overlay]")?.className).toContain("pointer-events-auto");
+  });
+
+  it("点面板外面（透明的那一层）也收起；点面板里面不收", async () => {
+    mountFloating({});
+    await openPanel();
+    const overlay = document.querySelector("[data-lead-plan-overlay]") as HTMLElement;
+    fireEvent.pointerDown(panel() as HTMLElement);
+    expect(panel()).toHaveAttribute("data-open", "true");
+    fireEvent.pointerDown(overlay);
+    expect(panel()).toHaveAttribute("data-open", "false");
+    finishMotion();
+    await waitFor(() => expect(panel()).toBeNull());
+  });
+
+  it("面板落在胶囊正上方：中线、间距、宽度、高度上限都是量出来写上去的（三步三列）", async () => {
+    mountInLayout();
+    await openPanel();
+    const element = panel() as HTMLElement;
+    expect(element.style.left).toBe("292px");
+    expect(element.style.bottom).toBe("236px");
+    expect(element.style.width).toBe("915px");
+    expect(element.style.maxHeight).toBe("530px");
+    expect(element.style.getPropertyValue("--plan-panel-origin-x")).toBe("457.5px");
+    expect(element).toHaveAttribute("data-plan-panel-columns", "3");
+  });
+
+  it("宽度跟着方案走：一步 450px 一列；会话区域不够宽时被它截住", async () => {
+    const one = mountInLayout({ steps: [defaultSteps()[0]] });
+    await openPanel();
+    expect(panel()?.style.width).toBe("450px");
+    expect(panel()).toHaveAttribute("data-plan-panel-columns", "1");
+    expect(panel()?.style.left).toBe("524.5px");
+    one.unmount();
+
+    const narrow = mountInLayout({
+      rects: { capsule: LIVE.capsule, group: { left: 225, top: 586, right: 825, bottom: 610 }, column: LIVE.column },
+    });
+    await openPanel();
+    expect(panel()?.style.width).toBe("576px");
+    expect(Number.parseFloat(panel()?.style.left ?? "0") + 576).toBeLessThanOrEqual(1274 - 12);
+    narrow.unmount();
+  });
+
+  it("「方案待确认」：胶囊用醒目描边，文字写「方案待确认 · 点开确认」；面板里有「开始执行」", async () => {
     mountFloating({ status: "confirming" });
     const button = capsule();
     expect(button).toHaveAttribute("data-plan-state", "awaiting");
     expect(button.textContent).toBe("方案待确认 · 点开确认");
     // 醒目描边：胶囊的类名里带着主色描边那一档。
     expect(button.className).toContain("border-primary");
-    fireEvent.click(button);
-    const panel = document.querySelector("[data-lead-plan-panel]") as HTMLElement;
-    expect(panel.querySelector('[data-plan-card]')).toHaveAttribute("data-plan-card-state", "awaiting");
+    await openPanel();
+    expect(panel()?.querySelector('[data-plan-card]')).toHaveAttribute("data-plan-card-state", "awaiting");
     expect(screen.getByRole("button", { name: "开始执行" })).toBeInTheDocument();
   });
 

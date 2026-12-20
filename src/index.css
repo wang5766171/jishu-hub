@@ -532,6 +532,27 @@ select option {
   animation: breathing 2.5s ease-in-out infinite;
 }
 
+/* 主会话方案胶囊的面板（`plan-capsule.tsx`）：从胶囊上方放大展开、收起时缩回去。锚点是面板底边上正对胶囊竖中线的
+   那一点（组件把「离面板左沿多远」写进 --plan-panel-origin-x）。
+   只动 transform 和 opacity（不触发重排）。展开时透明度 160ms 先到位，放大途中不出半透明重影；收起时放慢到
+   280ms，边缩边淡；收完才 visibility: hidden——透明的面板还会拦点击、留在焦点链里。落位和尺寸由组件按量好的
+   像素写进行内样式。系统开了「减少动效」时走文件开头那条全站规则，一瞬间到位。 */
+.lead-plan-panel {
+  transform-origin: var(--plan-panel-origin-x, 50%) 100%;
+  transform: translateY(26px) scale(0.32);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 0.5s cubic-bezier(0.2, 1.06, 0.3, 1), opacity 0.28s ease, visibility 0s linear 0.5s;
+}
+.lead-plan-panel[data-open="true"] {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform 0.5s cubic-bezier(0.2, 1.06, 0.3, 1), opacity 0.16s ease, visibility 0s;
+}
+
 /* v0.8.0 需求6：ActivitySpinner 的单根竖线——12 根围成圆圈，1.2s 周期
    渐隐，组件侧按索引错开 delay 形成绕圈亮段。 */
 @keyframes activity-spinner-bar {

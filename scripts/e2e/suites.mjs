@@ -110,6 +110,7 @@ import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
 // 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
+import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -404,5 +405,10 @@ export const SUITES = {
     name: "任务指挥台 Worktree 模式·真实路径（v0.10.2 需求16）",
     desc: "三条都要模型（一律 flash）和已构建的 jishu-cli：每条各登记一个一次性 git 项目（真实命令登记占一次 flash、git init 一次提交，仓库身份只挂在那一趟 git -c 上，只在里面建 / 删任务的工作树）。WTM-1 勾「Worktree 模式」建任务（停在待确认方案）：任务记着模式与集成分支，「执行设置」面板多一节、主会话输入框那一排多一枚 Worktree 徽标，点开写集成分支与每一步的树（还没派发的写「树还没备好」）；WTM-2 开始执行后步骤备树：目录在 <项目>/.jishu-hub/worktrees/ 下、git worktree list 列着、同名分支在、时间线 step_worktree_ready、看板步骤卡与徽标浮层写树名（步骤跑一条约 1 分钟的命令）；WTM-3 任务做完收场清树：已合并、干净的树目录被清掉（分支留着）、时间线 worktrees_swept 写清了几棵。方案里没标 worktree 的步骤默认独占一棵（D7 甲）；share 组、重派 / 重试复用、脏树附注在 Rust 单测里，双实例占用、脏树附注、退出接管三条人工核对（blocks/worktree-mode.mjs 文末），先不跑。会把「自动执行」默认临时改成不勾（收尾经 ccRestore 调回）；测试建的任务、一次性项目默认留着（要删写 --cleanup），没结束的任务收尾经界面取消",
     cases: worktreeModeCases,
+  },
+  "plan-capsule-live": {
+    name: "方案面板在胶囊上方展开·真实路径",
+    desc: "两条都要模型（任务走分派模型默认挑 flash），各登记一个一次性项目、经表单建一个不开始执行的任务。PC-1 点胶囊，面板在胶囊正上方展开：竖中线对准胶囊、下沿离胶囊 8px、左右不伸出会话区域、宽度按方案给（三步三列），面板里是方案卡；视口拉窄到 880 以后被会话区域截住、还原后回去；Esc 收起后面板从页面上拿掉，再点开、点面板外也收起。PC-2 二十四步的方案：视口按量到的内容高调矮到「装不下」以后，面板到最大高度就停、里面能滚到底（步骤少到量不出滚动时如实跳过）",
+    cases: planCapsuleCases,
   },
 };
