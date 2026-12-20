@@ -465,8 +465,7 @@ export interface CreateTaskInput {
 //
 // 方案是任务名下的记录：每改一次记一版（谁、什么时候、为什么、改了什么、当时的完整方案）。
 // 摘要走 `command_center_plan_revisions`，某一版的完整方案走 `command_center_plan_revision_plan`（只读）。
-// 这两个新返回结构按契约是 camelCase（Rust 侧 `#[serde(rename_all = "camelCase")]`），
-// 与 Task / Step 那些原有的 snake_case 字段不同。
+// 字段与 Task / Step 一样按跨端约定 snake_case（评审修复 D25：上线时曾用 camelCase，已改回）。
 
 /** 方案是因哪种改动记的这一版。`skip` = 主会话或用户跳过一步也记一版（批次02 补的取值）。 */
 export type PlanRevisionSource =
@@ -488,7 +487,7 @@ export type PlanRevisionActor = "lead" | "user" | "system";
 export interface PlanRevisionSummary {
   /** 第几版，从 1 起。 */
   revision: number;
-  createdAt: number;
+  created_at: number;
   source: PlanRevisionSource;
   actor: PlanRevisionActor;
   /** 你或主智能体说的调整要求；初次出方案没有 → null。 */
@@ -504,8 +503,8 @@ export interface PlanStep {
   title: string;
   instruction: string;
   project: string;
-  dependsOn: string[];
-  agentId?: string | null;
+  depends_on: string[];
+  agent_id?: string | null;
   provider?: string | null;
   model?: string | null;
 }
@@ -513,35 +512,36 @@ export interface PlanStep {
 // ── 执行设置的「开启时」快照（v0.10.2 需求15 批次02，只读面板用）─────────────
 //
 // 「开始执行」那一刻任务行上的执行设置（升级前就开始的任务、还没点过开始执行的 → null）。
-// 按前后端约定是 camelCase（Rust 侧 `#[serde(rename_all = "camelCase")]`）。
+// 字段与任务行同构，按跨端约定 snake_case（评审修复 D25）。
 
 export interface ExecutionSettingsSnapshot {
-  executorMode: ExecutorMode;
-  executorAgentId: string | null;
-  executorProvider: string | null;
-  executorModel: string | null;
-  autoRun: boolean;
-  projectScope: string[];
+  executor_mode: ExecutorMode;
+  executor_agent_id: string | null;
+  executor_provider: string | null;
+  executor_model: string | null;
+  auto_run: boolean;
+  project_scope: string[];
   tier: Tier;
-  dispatcherAgentId: string | null;
-  dispatcherProvider: string | null;
-  dispatcherModel: string | null;
+  dispatcher_agent_id: string | null;
+  dispatcher_provider: string | null;
+  dispatcher_model: string | null;
 }
 
 /** 主会话忙不忙（v0.10.2 需求15 批次02，只读）：引擎问着的那一轮还活着时，
- * 人在主会话里发的话会排队。前端暂不调用，封装按契约先备着（命令清单的锚定里有它）。 */
+ * 人在主会话里发的话会排队。前端暂不调用，封装按契约先备着（命令清单的锚定里有它）。
+ * 字段按跨端约定 snake_case（评审修复 D25）。 */
 export interface LeadBusy {
   busy: boolean;
   /** 那一轮是什么（`DispatcherTurn` 的 kind：dispatch / replan / review / decide / relay / batch / handle）。 */
   kind: string | null;
   /** 引擎已经等到超时、不再等了（那一轮还在跑）。 */
-  timedOut: boolean;
+  timed_out: boolean;
   /** 排队等送的话的句数。 */
-  queuedMessages: number;
+  queued_messages: number;
 }
 
 /** 这条会话是不是任务会话（v0.10.2 需求15 批次04）：会话页的访问权限按钮问它——任务模式
- *  （发起页 / 主会话 / 步骤会话）下选项里没有「只读模式」。字段按 camelCase（后端 rename_all）。 */
+ *  （发起页 / 主会话 / 步骤会话）下选项里没有「只读模式」。字段按跨端约定 snake_case（评审修复 D25）。 */
 export interface TaskContextInfo {
-  isTaskSession: boolean;
+  is_task_session: boolean;
 }

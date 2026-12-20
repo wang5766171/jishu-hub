@@ -82,6 +82,12 @@ bitflags::bitflags! {
         /// 并按引擎原生命名机制把标题落回（pi 原生 `session_info` 条目）。会话
         /// 不具备这种「可读 + 可命名落回」存储形态的通道不声明。仅 pi 通道声明。
         const SESSION_TITLE_GENERATION = 1 << 55;
+        /// 这个智能体的会话有原始记录文件（v0.10.2 需求13 评审修复 D26）：由
+        /// `SessionAdapter::session_record_location` 这一口子推导——会话记录是
+        /// 一个能定位到磁盘文件的形态时才声明，界面上的「导出会话文件」「打开
+        /// 会话原始目录」两个入口按能力位显示，不按智能体身份判断。记录存库
+        /// 不是文件形态的通道（Open Code：所有会话在一个 SQLite 库里）不声明。
+        const SESSION_RECORD_FILE = 1 << 56;
 
         const RPC_BIDIRECTIONAL    = 1 << 60;
     }

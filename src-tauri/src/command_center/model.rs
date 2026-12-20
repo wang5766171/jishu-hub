@@ -1153,9 +1153,8 @@ impl DispatcherTurn {
 /// 主会话（分派者的会话）此刻忙不忙（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的
 /// 那一轮活着时，人在主会话里说的话会排队——前端用这个只读状态显示「正在出方案 / 调整方案，
 /// 你的话已排队」（`commands::command_center` 的 `command_center_lead_busy`）。
-/// 字段名按前后端约定是 camelCase（`timedOut` / `queuedMessages`，见 contract）。
+/// 字段名按前后端约定是 snake_case（评审修复 D25：跨端字段一律 snake_case，禁止 camelCase）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
 pub struct LeadBusy {
     /// 引擎问着的那一轮还活着（这时人在主会话里发话 / 引导会排队）。
     pub busy: bool,
@@ -1170,9 +1169,8 @@ pub struct LeadBusy {
 /// 这条会话是不是任务会话（v0.10.2 需求15 批次04，D19「任务模式下不提供只读模式」）：主会话与
 /// 步骤会话的访问权限按钮问它（`commands::command_center` 的 `command_center_task_context`）——
 /// 任务模式下选不到只读、只读档下按钮显示的是完全访问。判定口径与发送入口 / 审批链同一个
-/// （`CommandCenterService::is_task_session`）。字段名按前后端约定是 camelCase（见 contract）。
+/// （`CommandCenterService::is_task_session`）。字段名按前后端约定是 snake_case（评审修复 D25）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
 pub struct TaskContextInfo {
     /// 这条会话是不是任务会话（主智能体工作目录里的会话，或某一步骤的会话）。
     pub is_task_session: bool,

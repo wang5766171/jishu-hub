@@ -99,7 +99,7 @@ pub fn spawn_codex_app_server_session(
     on_session_resolved: impl Fn(&str) + Send + Sync + 'static,
 ) -> AcpControl {
     let policy = crate::agent::policy::for_interactive_session(&pending_session_id);
-    // 决策清单 D29：界面错误文案要用显示名——趁 app 还没被 emitter 拿走先取（登记簿
+    // v0.10.1 决策清单 D29（第三方启动失败统一中文三段式）：界面错误文案要用显示名——趁 app 还没被 emitter 拿走先取（登记簿
     // 取法，先例见 crate::agent_runtime::agent_display_name）。
     let agent_label = crate::agent_runtime::agent_display_name(&app, &agent_id);
     let emit = tauri_event_emitter(app, agent_id);
@@ -178,7 +178,7 @@ fn spawn_codex_app_server_session_inner(
     // v0.9.0 需求5：连接循环与错误出口共享的用量累积器。
     let usage_cell = Arc::new(UsageCell::new(None));
     let usage_cell_for_loop = usage_cell.clone();
-    // 决策清单 D29 补充轮：错误出口要区分「握手没完成」与「会话已建立」——
+    // v0.10.1 决策清单 D29 补充轮（第三方启动失败统一中文三段式）：错误出口要区分「握手没完成」与「会话已建立」——
     // 会话号在握手拿到 sessionId 时才置上，错误发生时仍是 None = 启动阶段。
     let acp_session_id_for_exit = acp_session_id.clone();
 
@@ -214,7 +214,7 @@ fn spawn_codex_app_server_session_inner(
                 err.clone()
             };
             // 日志侧保留 stderr 富化（取证用）；界面只发中文三段式主文案——
-            // 决策清单 D29（2026-12-11）：stderr 原文（英文堆栈 / 本机路径 / 系统码）
+            // v0.10.1 决策清单 D29（2026-12-11，第三方启动失败统一中文三段式）：stderr 原文（英文堆栈 / 本机路径 / 系统码）
             // 直出会话违反「说人话」，且尾部窗口截得残缺（真机 Codex 坏件
             // 实测）。判型见 codex_failure_kind，句子单源见
             // crate::agent::third_party_error。先例：pi 需求15-F1。
@@ -279,8 +279,8 @@ fn spawn_codex_app_server_session_inner(
     control_clone
 }
 
-/// 决策清单 D29：按连接循环的错误串判失败情形（标记常量在
-/// `crate::agent::third_party_error`，产错的连接循环与这里的判型共用同一份）。
+/// v0.10.1 决策清单 D29（第三方启动失败统一中文三段式）的判型：按连接循环的错误串判失败
+/// 情形（标记常量在 `crate::agent::third_party_error`，产错的连接循环与这里的判型共用同一份）。
 /// 匹配不到归 Unknown（不确定就说不确定，界面文案永远不转述 err/stderr 原文）。
 /// 判定顺序即优先级：管道断（进程死）优先于包着它的 request 失败标记，
 /// 「启动期退出」优先于「握手失败」（同一错误串两者都出现时按更可操作的报）。
@@ -2146,7 +2146,7 @@ mod tests {
         assert!(cell.lock().unwrap().is_some());
     }
 
-    // ── 决策清单 D29（2026-12-11）：起不来 / 断开的界面文案 ──
+    // ── v0.10.1 决策清单 D29（第三方启动失败统一中文三段式）：起不来 / 断开的界面文案 ──
 
     /// 真实故障形状（真机 Codex 坏件实测：全局包没了，spawn 后立刻死）。
     /// err 是管道断的系统报错；堆栈/路径走 stderr（见下方连接级用例的假引擎）。
@@ -2199,7 +2199,7 @@ mod tests {
         assert_eq!(codex_failure_kind("什么都不是", Some(true)), K::Unknown);
     }
 
-    /// 决策清单 D29 补充轮裁定：错误发生时会话号还没置上（握手没完成）=
+    /// v0.10.1 决策清单 D29 补充轮（第三方启动失败统一中文三段式）裁定：错误发生时会话号还没置上（握手没完成）=
     /// 启动阶段，此时的「管道断 / 进程退出」应判「启动后立刻退出」，不是
     /// 「连接断开」——真机 Codex 坏件的样本（握手第一步 stdin flush failed，
     /// os error 232）重发消息救不了，该给「重装或更新」的指引。锁毒化
@@ -2233,7 +2233,8 @@ mod tests {
         assert_eq!(codex_failure_kind(REAL_WORLD_ERR, None), K::Disconnected);
     }
 
-    /// 守卫（D29 主张）：给定带英文堆栈和本机路径的 stderr、带系统码的 err，
+    /// 守卫（v0.10.1 决策清单 D29 主张——第三方启动失败统一中文三段式，界面不转述 err/stderr 原文）：
+    /// 给定带英文堆栈和本机路径的 stderr、带系统码的 err，
     /// 发往界面的消息里**没有**堆栈特征串（at defaultResolveImplForCJSLoading /
     /// MODULE_NOT_FOUND / C:\Users\ / os error），**有**显示名和「怎么办」+
     /// 日志指引。撤掉退出任务里「界面只发 user_message」的接线（改回直发
@@ -2355,7 +2356,7 @@ process.exit(1);
             error_message.contains("日志中心"),
             "缺日志指引：{error_message}"
         );
-        // 决策清单 D29 补充轮：假引擎死在握手阶段（会话号从未置上）——界面
+        // v0.10.1 决策清单 D29 补充轮（第三方启动失败统一中文三段式）：假引擎死在握手阶段（会话号从未置上）——界面
         // 消息必须是「启动后立刻退出」（重装/更新指引），不是「连接断开」
         //（重发消息对坏件没用）。去掉判型里的握手层，本用例必红。
         assert!(

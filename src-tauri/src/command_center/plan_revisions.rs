@@ -21,10 +21,11 @@ pub(crate) const ACTOR_LEAD: &str = "lead";
 pub(crate) const ACTOR_USER: &str = "user";
 
 /// 方案修订记录里存的一步快照（`plan_json` 的 `steps[]`）：当时这一步在方案里的样子。
-/// `command_center_plan_revision_plan` 把它原样返回给界面（camelCase，前后端约定见 contract.md）。
+/// `command_center_plan_revision_plan` 把它原样返回给界面；字段名 snake_case（评审修复 D25：跨端
+/// 字段一律 snake_case）。存量行是 camelCase 时代写库的（v9→v10 迁移回填与 v0.10.2 前半版的运行时
+/// 行都按 camelCase 键写），多词字段带旧键名 alias，读旧写新。
 /// 存量回填的旧版本里 `id` 是方案 id（事件记录里只有它）、`provider` / `model` 为空（那时还没有这两列）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct PlanSnapshotStep {
     pub id: String,
     /// 当时在方案里的次号。
@@ -32,9 +33,9 @@ pub struct PlanSnapshotStep {
     pub title: String,
     pub instruction: String,
     pub project: String,
-    #[serde(default)]
+    #[serde(default, alias = "dependsOn")]
     pub depends_on: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "agentId", skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -58,9 +59,9 @@ impl From<&Step> for PlanSnapshotStep {
     }
 }
 
-/// 方案修订记录的摘要一行（`command_center_plan_revisions` 返回，旧前新后；camelCase）。
+/// 方案修订记录的摘要一行（`command_center_plan_revisions` 返回，旧前新后）；字段名
+/// snake_case（评审修复 D25）。仅命令返回，不从 JSON 反序列化存量，不需要旧键 alias。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct PlanRevisionSummary {
     pub revision: u32,
     pub created_at: i64,
@@ -93,30 +94,30 @@ pub(crate) fn plan_snapshot_json(steps: &[Step]) -> String {
         .unwrap_or_else(|_| "{\"steps\":[]}".to_string())
 }
 
-/// 「执行设置」面板读的那一份（v0.10.2 需求15，02 第 9 条；contract.md 的「补充」，camelCase 上线）。
+/// 「执行设置」面板读的那一份（v0.10.2 需求15，02 第 9 条；contract.md 的「补充」）。
 /// `started` 是点「开始执行」那一刻存进当前一版修订 `settings_json` 的快照、`current` 是任务行
-/// 上的现值。读旧库存的快照时键名换算：地基那一步存的是 snake_case，每个字段都带旧键名的别名。
+/// 上的现值。字段名 snake_case（评审修复 D25：跨端字段一律 snake_case）；存量快照是 camelCase
+/// 时代写库的（v0.10.2 前半版），多词字段带旧 camelCase 键名 alias，读旧写新。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ExecutionSettings {
-    #[serde(alias = "executor_mode")]
+    #[serde(alias = "executorMode")]
     pub executor_mode: ExecutorMode,
-    #[serde(default, alias = "executor_agent_id")]
+    #[serde(default, alias = "executorAgentId")]
     pub executor_agent_id: Option<String>,
-    #[serde(default, alias = "executor_provider")]
+    #[serde(default, alias = "executorProvider")]
     pub executor_provider: Option<String>,
-    #[serde(default, alias = "executor_model")]
+    #[serde(default, alias = "executorModel")]
     pub executor_model: Option<String>,
-    #[serde(default, alias = "auto_run")]
+    #[serde(default, alias = "autoRun")]
     pub auto_run: bool,
-    #[serde(default, alias = "project_scope")]
+    #[serde(default, alias = "projectScope")]
     pub project_scope: Vec<String>,
     pub tier: Tier,
-    #[serde(default, alias = "dispatcher_agent_id")]
+    #[serde(default, alias = "dispatcherAgentId")]
     pub dispatcher_agent_id: Option<String>,
-    #[serde(default, alias = "dispatcher_provider")]
+    #[serde(default, alias = "dispatcherProvider")]
     pub dispatcher_provider: Option<String>,
-    #[serde(default, alias = "dispatcher_model")]
+    #[serde(default, alias = "dispatcherModel")]
     pub dispatcher_model: Option<String>,
 }
 
@@ -149,9 +150,9 @@ impl ExecutionSettings {
     }
 }
 
-/// `command_center_execution_settings` 的返回（contract.md 的「补充」；camelCase 上线）。
+/// `command_center_execution_settings` 的返回（contract.md 的「补充」；字段名 snake_case，
+/// 评审修复 D25）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ExecutionSettingsView {
     /// 点「开始执行」那一刻的快照；升级前就开始的任务、或还没点过 → `null`。
     pub started: Option<ExecutionSettings>,
@@ -161,7 +162,7 @@ pub struct ExecutionSettingsView {
 
 /// 点「开始执行」那一刻任务上的设置整份（02 第 9 条第 3 点）：执行者方式、默认执行者与模型、
 /// 自动执行、项目范围、分派者与模型、审批档（开启时的）。键名照 contract.md 的
-/// [`ExecutionSettings`]（camelCase）；只读的「执行设置」面板读这一份，升级前就开始的任务没有
+/// [`ExecutionSettings`]（snake_case）；只读的「执行设置」面板读这一份，升级前就开始的任务没有
 /// 这一份，回落到任务行上的现值。
 pub(crate) fn start_settings_json(task: &Task) -> String {
     serde_json::to_string(&ExecutionSettings::of_task(task)).unwrap_or_else(|_| "{}".to_string())

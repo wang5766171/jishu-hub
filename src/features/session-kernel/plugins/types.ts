@@ -102,6 +102,11 @@ export interface PluginSessionMeta {
   projectPath: string | null;
   /** 项目编码名（get_session_messages 的 encodedName 键；插件按编码名跨会话读取用）。 */
   projectEncodedName: string | null;
+  /** 这个会话有没有原始记录文件（v0.10.2 需求13 评审修复 D26）：按智能体能力位
+   *  `SESSION_RECORD_FILE` 下发（session_record_location 口子推导），插件据此决定
+   *  「导出会话文件」「打开会话原始目录」显隐，不再按 agentId 判断。可选段（纯加法，
+   *  不 bump 契约版本）；旧宿主不给时插件按 false 处理。 */
+  hasSessionRecordFile?: boolean;
 }
 
 /** 消息搜索结果。 */

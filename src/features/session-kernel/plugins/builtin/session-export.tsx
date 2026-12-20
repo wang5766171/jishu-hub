@@ -16,7 +16,9 @@ import { composeSessionMarkdown } from "../../capabilities/sources/export-engine
  * 路径为本地绝对路径，源文件保留时查看器可直接显示）。
  *
  * v0.10.2 需求13（确认42：与「导出会话」并列的按钮）：名下再挂两个头部动作，
- * 只在内置引擎 jishu-agent 的会话上显示（确认43，后端命令内还有同一道闸）：
+ * 在有原始记录文件的会话上显示（评审修复 D26：按智能体能力位 SESSION_RECORD_FILE
+ * 下发的 ctx.sessionMeta.hasSessionRecordFile 判定，不再按 agentId 写死；确认43，
+ * 后端命令内还有同一道闸）：
  * ①「导出会话文件」——选目录 → 以会话标题建文件夹 → 后端复制原始会话文件
  *   和两个伴生文件（确认41/44）；
  * ②「打开会话原始目录」——后端答出原始文件路径 → 复用现成的
@@ -25,14 +27,6 @@ import { composeSessionMarkdown } from "../../capabilities/sources/export-engine
 
 const t = (key: string, fallback: string, vars?: Record<string, unknown>) =>
   i18next.t(key, { defaultValue: fallback, ...vars });
-
-// v0.10.2 需求13（确认20/43）：与后端 agent::JISHU_SELF_AGENT_ID 对齐的同一
-// 个值。插件不 import 页面/内核模块，这里按契约约定写同值；两边不一致时以后
-// 端命令的闸为准。
-const JISHU_SELF_AGENT_ID = "jishu-self";
-
-const isJishuSelfSession = (ctx: SessionKernelContext): boolean =>
-  ctx.sessionMeta.agentId === JISHU_SELF_AGENT_ID;
 
 /** 后端 export_session_files 的返回形状。 */
 interface ExportSessionFilesResult {
@@ -164,7 +158,9 @@ export const sessionExportPlugin: SessionPluginDescriptor = {
       labelKey: "sessionPlugins.export.exportFileAction",
       labelFallback: "导出会话文件",
       icon: FolderDown,
-      visible: isJishuSelfSession,
+      // 评审修复 D26：显隐问能力位（宿主按智能体能力位 SESSION_RECORD_FILE 下发），
+      // 不按 agentId 判断；旧宿主没下发这个可选段时按 false 隐藏。
+      visible: (ctx) => ctx.sessionMeta.hasSessionRecordFile === true,
       onClick: (ctx) => {
         void exportSessionRecord(ctx).catch((error) => {
           devLog("ipc", "export session record failed:", error);
@@ -183,7 +179,8 @@ export const sessionExportPlugin: SessionPluginDescriptor = {
       labelKey: "sessionPlugins.export.openRecordFolderAction",
       labelFallback: "打开会话原始目录",
       icon: FolderSearch,
-      visible: isJishuSelfSession,
+      // 评审修复 D26：同上，问能力位不问身份。
+      visible: (ctx) => ctx.sessionMeta.hasSessionRecordFile === true,
       onClick: (ctx) => {
         void revealSessionRecord(ctx).catch((error) => {
           devLog("ipc", "reveal session record failed:", error);

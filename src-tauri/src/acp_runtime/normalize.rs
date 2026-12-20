@@ -194,7 +194,7 @@ pub(super) fn acp_unexpected_eof_error(
     }
 }
 
-/// 决策清单 D29：按连接循环的错误串判失败情形（标记常量在 `crate::agent::third_party_error`，
+/// v0.10.1 决策清单 D29（第三方启动失败统一中文三段式）：按连接循环的错误串判失败情形（标记常量在 `crate::agent::third_party_error`，
 /// 产错的连接循环与这里的判型共用同一份）。唯一消费方是 spawn_acp_session_with_policy
 /// 的退出任务；匹配不到归 Unknown（不确定就说不确定，
 /// 界面文案永远不转述 err 原文——握手错误串里内嵌的 stderr 摘录也到不了界面）。

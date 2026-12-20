@@ -79,25 +79,25 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
   );
   const dispatcherModel = dispatcherModelLabel ?? t("commandCenter.detail.modelDefault");
   // 「开启时」那份里的执行者 / 分派者也要写名字和模型（快照还没有时按空算，不参与比较）。
-  const startedExecutorName = started?.executorAgentId
-    ? (agentLabelOf(started.executorAgentId) ?? t("commandCenter.unknown.agent"))
+  const startedExecutorName = started?.executor_agent_id
+    ? (agentLabelOf(started.executor_agent_id) ?? t("commandCenter.unknown.agent"))
     : started
       ? t("commandCenter.detail.executorUnspecified")
       : null;
   const startedExecutorModelLabel = useModelLabel(
-    started?.executorAgentId ?? null,
-    started?.executorProvider ?? null,
-    started?.executorModel ?? null,
+    started?.executor_agent_id ?? null,
+    started?.executor_provider ?? null,
+    started?.executor_model ?? null,
   );
-  const startedDispatcherName = started?.dispatcherAgentId
-    ? (agentLabelOf(started.dispatcherAgentId) ?? t("commandCenter.unknown.agent"))
+  const startedDispatcherName = started?.dispatcher_agent_id
+    ? (agentLabelOf(started.dispatcher_agent_id) ?? t("commandCenter.unknown.agent"))
     : started
       ? t("commandCenter.detail.executorUnspecified")
       : null;
   const startedDispatcherModelLabel = useModelLabel(
-    started?.dispatcherAgentId ?? null,
-    started?.dispatcherProvider ?? null,
-    started?.dispatcherModel ?? null,
+    started?.dispatcher_agent_id ?? null,
+    started?.dispatcher_provider ?? null,
+    started?.dispatcher_model ?? null,
   );
   // 一项的两个写法：改过（快照有、且和现在不一样）→「开启时 X · 现在 Y」；其余只写现在的那份。
   const line = (nowText: string, startedText: string | null) =>
@@ -121,13 +121,13 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
     started === null || started === undefined
       ? null
       : {
-          mode: t(started.executorMode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified"),
+          mode: t(started.executor_mode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified"),
           executor:
             startedExecutorName !== null
               ? `${startedExecutorName} · ${startedExecutorModelLabel ?? t("commandCenter.detail.executorModelFollowsGlobal")}`
               : "",
-          autoRun: t(started.autoRun ? "commandCenter.taskSettings.autoRunOn" : "commandCenter.taskSettings.autoRunOff"),
-          scope: scopeText(started.projectScope),
+          autoRun: t(started.auto_run ? "commandCenter.taskSettings.autoRunOn" : "commandCenter.taskSettings.autoRunOff"),
+          scope: scopeText(started.project_scope),
           dispatcher:
             startedDispatcherName !== null
               ? `${startedDispatcherName} · ${startedDispatcherModelLabel ?? t("commandCenter.detail.modelDefault")}`
@@ -163,7 +163,7 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
             {line(
               t(task.executor_mode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified"),
               started
-                ? t(started.executorMode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified")
+                ? t(started.executor_mode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified")
                 : null,
             )}
           </Section>
@@ -178,7 +178,7 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
           <Section title={t("commandCenter.taskSettings.autoRun")}>
             {line(
               t(task.auto_run ? "commandCenter.taskSettings.autoRunOn" : "commandCenter.taskSettings.autoRunOff"),
-              started ? t(started.autoRun ? "commandCenter.taskSettings.autoRunOn" : "commandCenter.taskSettings.autoRunOff") : null,
+              started ? t(started.auto_run ? "commandCenter.taskSettings.autoRunOn" : "commandCenter.taskSettings.autoRunOff") : null,
             )}
           </Section>
           {/* Worktree 模式（v0.10.2 需求16）：建任务时定、之后不改，只有现在的一份。 */}
@@ -193,7 +193,7 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
           <Section title={t("commandCenter.detail.projectScope")}>
             {line(
               scopeText(task.project_scope),
-              started ? scopeText(started.projectScope) : null,
+              started ? scopeText(started.project_scope) : null,
             )}
           </Section>
           <Section title={t("commandCenter.taskSettings.dispatcher")}>

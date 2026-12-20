@@ -102,7 +102,7 @@ export function PlanRevisionsArea({ taskId, revision }: { taskId: string | null;
     latest !== null
       ? t("commandCenter.planCard.revision.line", {
           revision: String(current),
-          time: formatRevisionTime(latest.createdAt),
+          time: formatRevisionTime(latest.created_at),
           who: revisionWhoPhrase(t, latest),
         })
       : t("commandCenter.planCard.revision.onlyLine", { revision: String(current) });
@@ -140,7 +140,7 @@ function RevisionEntry({ taskId, summary }: { taskId: string; summary: PlanRevis
         title={summary.reason ?? summary.summary}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="tabular-nums">{formatRevisionTime(summary.createdAt)}</span>
+        <span className="tabular-nums">{formatRevisionTime(summary.created_at)}</span>
         <span>·</span>
         <span>{revisionWhoPhrase(t, summary)}</span>
         <span>·</span>

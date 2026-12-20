@@ -1578,8 +1578,11 @@ export function ChatPage({
       projectPath: currentProject?.path ?? null,
       // 插件按编码名跨会话读取（get_session_messages 的 encodedName 键）。
       projectEncodedName: currentProject?.encoded_name ?? null,
+      // v0.10.2 需求13 评审修复 D26：会话有原始记录文件（按当前智能体能力位推导，
+      // session_record_location 口子）——「导出会话文件」「打开会话原始目录」按它显隐。
+      hasSessionRecordFile: capabilities?.has("SESSION_RECORD_FILE") ?? false,
     }),
-    [chatAgentId, chatAgent, activeModelValue, thinkingLevelValue, selectedSession, currentProject],
+    [chatAgentId, chatAgent, activeModelValue, thinkingLevelValue, selectedSession, currentProject, capabilities],
   );
 
   // v0.9.2 底座增强：消息搜索（搜索插件消费）。
