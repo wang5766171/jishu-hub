@@ -1425,8 +1425,6 @@ mod tests {
         );
     }
 
-    use super::*;
-
     /// 第三步：子代理的树列得出来——按项目的 `git worktree list` 认（路径在 `<hub home>/worktrees`
     /// 下面、叶子以 `pi-worktree-` 开头）；别的仓库的、不长那样的、空目录、hub 自己建的树都不列；
     /// 在树 B 里派的子代理（第二层是 B 的目录名，不是仓库目录名）也要列。列出来的树 hub 不删

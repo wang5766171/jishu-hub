@@ -97,7 +97,7 @@ mod tests {
     /// hub home 与 agent home 都落在一次性临时目录里，不碰用户真实文件。
     #[test]
     fn clears_old_defaults_and_keeps_channels() {
-        let home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
         let hub = tempfile::tempdir().unwrap();
         let hub_settings = hub.path().join("settings.json");
         std::fs::write(
@@ -113,7 +113,8 @@ mod tests {
         )
         .unwrap();
         let models_path = crate::agent::jishu_self::paths::models_path().unwrap();
-        let models_raw = "{\"providers\":{\"zhipu\":{\"baseUrl\":\"https://x\",\"apiKey\":\"sk-keep\",\"models\":[{\"id\":\"glm-5.3\"}]}}}";
+        // 渠道夹具（含 apiKey）放夹具文件（P1-1：sk- 字面量不留进 .rs 源码）。
+        let models_raw = include_str!("../../tests/fixtures/migrations/models-with-api-key.json");
         std::fs::write(&models_path, models_raw).unwrap();
 
         let ctx = MigrationCtx {

@@ -19,7 +19,8 @@
 //! 有本进程的 tokio 锁，等它不构成环。反过来（先外后内）会同进程内互等。
 //!
 //! 两把锁都**有期限**（与安装命令同口径 [`super::install::install_command_timeout`]，
-//! 测试可缩短）：等不到就报错返回，不死等。跨进程的等待放在阻塞线程
+//! 测试可缩短）：每把锁各计满这一个期限，等不到就报错返回，不死等——两把
+//! 锁叠加等待时最坏总等待是两倍期限。跨进程的等待放在阻塞线程
 //! （`spawn_blocking`）上，不攥主线程会读的锁去等。拿到即置位装机标志（并入
 //! [`crate::agent_runtime_init::pi_spawn_blocked`]）并清空预热池
 //! （[`crate::preconnect::drain`]）；守卫 drop 放锁放闸——装成、装败、出错、
@@ -132,7 +133,7 @@ impl InstallGuard {
     }
 
     /// [`Self::acquire`] 的期限参数化形态（测试用短期限验证「等不到就报错」）。
-    /// 两把锁共用这一个期限。
+    /// 每把锁各有此期限（先内后外各计满），最坏总等待是两倍期限。
     pub(crate) async fn acquire_with_wait(
         what: &str,
         wait: std::time::Duration,
