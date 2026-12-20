@@ -237,6 +237,8 @@ impl CommandCenterService {
             let id = next.id.clone();
             return Err(self.landing_refused(&id, "方案").await);
         };
+        // 新一批的方案落地 = 任务又动起来了：从「已清过树」的名单里拿出去，这一批收场时照常再清。
+        self.rearm_worktree_sweep(&next.id);
         self.emit_all(&written);
         Ok(next)
     }

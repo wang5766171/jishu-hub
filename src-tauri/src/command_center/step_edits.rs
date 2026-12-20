@@ -146,6 +146,8 @@ impl CommandCenterService {
         let Some(landed) = landed else {
             return Err("没有找到这个任务".to_string());
         };
+        // 追加了一步 = 任务又动起来了：从「已清过树」的名单里拿出去，收场时照常再清。
+        self.rearm_worktree_sweep(task_id);
         self.emit_all(&landed.events);
         self.tick().await;
         Ok(landed.step)
@@ -180,6 +182,8 @@ impl CommandCenterService {
         let Some(landed) = landed else {
             return Err("没有找到这个任务".to_string());
         };
+        // 插入了一步 = 任务又动起来了：从「已清过树」的名单里拿出去，收场时照常再清。
+        self.rearm_worktree_sweep(task_id);
         self.emit_all(&landed.events);
         self.tick().await;
         Ok(landed.step)

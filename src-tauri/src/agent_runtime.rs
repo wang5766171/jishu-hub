@@ -85,6 +85,13 @@ pub fn hub_context_envs(
     if !is_lead_workspace(project_path) {
         envs.push(("JISHU_STEP_RESULT_TOOL".to_string(), "1".to_string()));
     }
+    // v0.10.2 需求16 第二步：开了 Worktree 模式的会话带「工作树工具」的标记——随包扩展
+    // jishu-worktree.ts 只在带了这个标记的进程里注册 jishu_worktree（建 / 列 / 进入 / 删）。
+    // 第三方智能体的扩展目录里没有那个文件，标记对它们没有作用（门同 JISHU_STEP_RESULT_TOOL，
+    // 按进程给；还开着的旧版本应用的新会话里文件在但标记不带，和旧 hub 互配不炸）。
+    if session_id.is_some_and(|sid| crate::session_worktrees::mode_on(sid)) {
+        envs.push(("JISHU_WORKTREE_TOOL".to_string(), "1".to_string()));
+    }
     envs
 }
 
@@ -1392,6 +1399,37 @@ mod tests {
             }
             other => panic!("期望 Error 事件，得到 {other:?}"),
         }
+    }
+
+    /// v0.10.2 需求16：开了 Worktree 模式的会话才带「工作树工具」的标记（随包扩展 jishu-worktree.ts
+    /// 见到它才注册 jishu_worktree）。没开模式的会话不带：它进了进程签名，多带一个变量，池里
+    /// 预连的进程就对不上。
+    #[test]
+    fn only_mode_on_sessions_get_the_worktree_envs() {
+        let _guard = crate::agent::manifest::env_test_lock().lock().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", home.path());
+        crate::session_worktrees::set_mode("s-mode", true).unwrap();
+
+        let envs = super::hub_context_envs("jishu-self", "D:/work/app", Some("s-mode"));
+        let value_of = |key: &str| {
+            envs.iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(value_of("JISHU_WORKTREE_TOOL"), "1");
+
+        // 没开模式的会话（没有会话号 / 有号没开）：一个都不带。
+        for sid in [None, Some("s-plain"), Some("")] {
+            let envs = super::hub_context_envs("jishu-self", "D:/work/app", sid);
+            assert!(
+                !envs.iter().any(|(k, _)| k == "JISHU_WORKTREE_TOOL"),
+                "{sid:?} 不该带工具标记"
+            );
+        }
+        let _ = crate::session_worktrees::set_mode("s-mode", false);
+        std::env::remove_var("JISHU_HUB_HOME");
     }
 
     /// v0.10.0 需求2 装包后：只有主智能体工作目录里的会话带「交动作」工具的标记（随包扩展

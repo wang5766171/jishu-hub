@@ -1,15 +1,23 @@
-//! v0.10.1 需求2：git 分支浮层最下面一栏「Worktree」的后端命令。
+//! v0.10.2 需求16 第二步：会话的 Worktree 模式（git 分支浮层最下面一栏）。
 //!
-//! git 的事在 `crate::git_worktree`，会话记录的事在各家智能体的 `WorktreeSessionAdapter`；这里只做
-//! 编排，给前端三个命令：
-//! - [`git_worktree_info`]：这个会话在不在工作树里、新对话的开关是不是已经打开。不是 git 项目、或
-//!   这家智能体不支持会话级工作树 → `None`（界面不画这一栏，和徽标同一规则）。
-//! - [`git_worktree_add`]：打开开关——给下一个新对话备一个工作树（已经有没人用的就用它）。
-//! - [`git_worktree_remove`]：「停用并清理」——用着这个工作树的会话回到主目录，再删工作树。
+//! v0.10.1 需求2 的「打开开关 = 备一棵树给下一个新对话」改成「Worktree 模式」：打开只记模式
+//! （hub 侧小文件，[`crate::session_worktrees`]），**起手不建树**——对话从项目主目录里跑，建几棵、
+//! 什么时候换由智能体经工具定（内置扩展 `jishu-worktree.ts`，走 hub_invoke 桥的 [`worktree_tool_action`]）。
+//! 「进入」一棵树 = 本回合还在原目录，下一回合起在新树里（引擎按漂移回收重拉）。
 //!
-//! 两条硬规矩和切分支同一处：这个项目里有会话的回合在跑就不动（`refuse_while_running`）；工作树里
-//! 有没提交的改动时不删，回 `[worktree_dirty]`，工作树原样留着。结构化错误都带稳定前缀，前端按
-//! 前缀换成界面语言的说明。
+//! git 的事在 `crate::git_worktree`，会话记录的事在各家智能体的 `WorktreeSessionAdapter`；这里给前端
+//! 的命令：
+//! - [`git_worktree_info`]：模式开没开、这个会话此刻在哪棵树、它名下的一组树各是什么样子。不是 git
+//!   项目、或这家智能体不支持会话级工作树 → `None`（界面不画这一栏，和徽标同一规则）。
+//! - [`git_worktree_mode`]：新对话页上的开关——记 / 撤「下一个新对话开模式」的一次性意图，不建树。
+//! - [`git_worktree_enter`]：这个会话换到那棵树里干活（下一回合起）。
+//! - [`git_worktree_remove_tree`]：一行上的「清理」——删一棵；脏则拒绝；这棵树里有回合在跑则等一等。
+//! - [`git_worktree_remove`]：「停用并清理」——按整组算：模式关掉、会话回主目录、干净的树删掉，
+//!   脏的留着并说明。
+//!
+//! 闸门按树（02 第 1.4 节）：删一棵树只看「这棵树里有没有回合在跑」，别的树在跑不影响
+//! （[`refuse_while_running_in_tree`]）；分支主目录那几个闸不动。工作树里有没提交的改动时不删，
+//! 回 `[worktree_dirty]`，工作树原样留着。结构化错误都带稳定前缀，前端按前缀换成界面语言的说明。
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -19,17 +27,30 @@ use tauri::AppHandle;
 
 use crate::agent::{AgentRegistry, WorktreeSession, WorktreeSessionAdapter};
 use crate::chat::SessionEngineStop;
-use crate::commands::git_branch::{is_git_repo, refuse_while_running, resolve_dir, SWITCH_TIMEOUT};
-use crate::git_worktree::{self, GitWorktree, SessionWorktree, ADD_TIMED_OUT, REMOVE_TIMED_OUT};
+use crate::commands::git_branch::{is_git_repo, resolve_dir, SWITCH_TIMEOUT};
+use crate::git_worktree::{self, GitWorktree, ADD_TIMED_OUT, REMOVE_TIMED_OUT};
 use crate::AppState;
 
 /// 浮层里那一栏要的东西。字段名跨端原样序列化（前端 `GitWorktreeInfo` 同名）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GitWorktreeInfo {
-    /// 当前会话正在用的工作树（会话已经有号、它的记录指向一个工作树）。
+    /// 这个会话开了 Worktree 模式（新对话：开关拨开了）。
+    pub mode: bool,
+    /// 当前会话正在用的工作树（「进入」记下的目的地，或会话记录指向的那棵）；在主目录 → `None`。
     pub active: Option<GitWorktree>,
-    /// 新对话的开关已经打开：下一个新对话用这个工作树（还没有会话在用）。
-    pub pending: Option<GitWorktree>,
+    /// 这个会话名下的一组树（一行一棵）。谁在用：`main`（本会话）/ `session`（别的会话）/
+    /// `free`（没人用）/ `subagent`（子代理的树，hub 只列不删）。
+    pub trees: Vec<GitWorktreeTree>,
+}
+
+/// 一行一棵的树。字段名跨端原样序列化（前端 `GitWorktreeTree` 同名）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GitWorktreeTree {
+    pub path: String,
+    /// 工作树所在的分支；游离 HEAD 时是 `None`。
+    pub branch: Option<String>,
+    pub used_by: String,
+    pub dirty: bool,
 }
 
 /// 没删掉的工作树和原因。
@@ -40,7 +61,7 @@ pub struct GitWorktreeKept {
     pub reason: String,
 }
 
-/// 「停用并清理」的结果：收拾完之后那一栏的样子 + 做成了什么。
+/// 「停用并清理」/「清理一棵」的结果：收拾完之后那一栏的样子 + 做成了什么。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GitWorktreeRemoveResult {
     #[serde(flatten)]
@@ -81,7 +102,7 @@ fn worktree_registry(state: &Mutex<AppState>, agent_id: &str) -> Option<Arc<Agen
     Some(registry)
 }
 
-/// 同上，但不支持时按「不支持」报（给会改东西的两个命令用）。
+/// 同上，但不支持时按「不支持」报（给会改东西的命令用）。
 fn require_worktree_registry(
     state: &Mutex<AppState>,
     agent_id: &str,
@@ -105,7 +126,26 @@ async fn git_project_dir(project_path: &str, not_repo: &str) -> Result<std::path
     Ok(dir)
 }
 
-/// 现在这一栏的样子。调用方已经确认过：是 git 项目、这家智能体支持工作树。
+/// 这棵树现在被谁用着：本会话（`main`）/ 别的会话（`session`）/ 没人用（`free`）。
+/// 「子代理」（`subagent`）在第三步列子代理树的时候才出现。
+fn used_by_of(
+    role: &dyn WorktreeSessionAdapter,
+    project: &str,
+    sid: &str,
+    path: &str,
+) -> &'static str {
+    let users = git_worktree::sessions_using(role, project, path);
+    if users.iter().any(|session| session.session_id == sid) {
+        "main"
+    } else if users.is_empty() {
+        "free"
+    } else {
+        "session"
+    }
+}
+
+/// 现在这一栏的样子（调用方已经确认过：是 git 项目、这家智能体支持工作树）。新对话：开关的
+/// 一次性意图；已有的会话：模式标记 + 此刻在哪棵树 + 名下的一组树。
 async fn worktree_info(
     app: &AppHandle,
     state: &Mutex<AppState>,
@@ -115,43 +155,53 @@ async fn worktree_info(
     session_id: Option<&str>,
 ) -> Result<GitWorktreeInfo, String> {
     let role = git_worktree::role_of(registry, agent_id);
-    let Some(role) = role else {
-        return Ok(GitWorktreeInfo {
-            active: None,
-            pending: None,
-        });
-    };
     let project = dir.to_string_lossy().to_string();
     if is_new_conversation(session_id) {
-        let pending = git_worktree::standby(dir, role).await?;
+        let mode = crate::session_worktrees::next_session_armed(agent_id, &project);
         return Ok(GitWorktreeInfo {
+            mode,
             active: None,
-            pending,
+            trees: Vec::new(),
         });
     }
-    // 已有的会话：在不在工作树里看它自己的记录。记录指向的工作树已经不在了，这一问会顺手让它回到
-    // 主目录（引擎不在跑的时候），所以这里回的永远是「还在的那个」。
-    let active = match crate::chat::session_worktree_dir(
-        app,
-        state,
-        agent_id,
-        &project,
-        session_id.unwrap_or_default(),
-        true,
-    )
-    .await
-    {
-        Some(path) => Some(git_worktree::describe(Path::new(&path)).await?),
-        None => None,
-    };
+    let sid = session_id.unwrap_or_default();
+    // 已有的会话：在不在工作树里先问「进入」记下的目的地、再问它自己的记录（记录指向的工作树已经
+    // 不在了，这一问会顺手让它回到主目录——引擎不在跑的时候）。
+    let active =
+        match crate::chat::session_worktree_dir(app, state, agent_id, &project, sid, true).await {
+            Some(path) => Some(git_worktree::describe(Path::new(&path)).await?),
+            None => None,
+        };
+    let mut trees = git_worktree::trees_of_session(dir, sid).await?;
+    // 现在用的这棵要是名字没带会话短号（别的名字建的那种），也归进这一组：它显然是这个会话的。
+    if let Some(active) = active.as_ref() {
+        if !trees
+            .iter()
+            .any(|tree| git_worktree::same_path(&tree.path, &active.path))
+        {
+            trees.push(active.clone());
+        }
+    }
+    let mut rows = Vec::new();
+    for tree in &trees {
+        let dirty = git_worktree::is_dirty(Path::new(&tree.path)).await?;
+        let used_by = role.map(|role| used_by_of(role, &project, sid, &tree.path));
+        rows.push(GitWorktreeTree {
+            path: tree.path.clone(),
+            branch: tree.branch.clone(),
+            used_by: used_by.unwrap_or("free").to_string(),
+            dirty,
+        });
+    }
     Ok(GitWorktreeInfo {
+        mode: crate::session_worktrees::mode_on(sid),
         active,
-        pending: None,
+        trees: rows,
     })
 }
 
 /// 这一栏此刻的样子。不是 git 项目、或者这家智能体不支持会话级工作树 → `None`（界面不画）。
-/// `session_id` 空 / 临时号 = 新对话：看的是「开关打没打开」；已有的会话：看它在不在工作树里。
+/// `session_id` 空 / 临时号 = 新对话：看的是「开关拨开了没」；已有的会话：模式 + 此刻在哪 + 一组树。
 #[tauri::command]
 pub(crate) async fn git_worktree_info(
     app: AppHandle,
@@ -171,12 +221,18 @@ pub(crate) async fn git_worktree_info(
         return Ok(None);
     };
     // 绝大多数项目从来没建过工作树：放工作树的目录都不存在。这一问徽标每次挂载都要发，
-    // 走到这儿就回——不起 git、不读会话记录。（不是 git 项目时回的也是这一份空答案：那一栏只画在
+    // 走到这儿就回——不起 git、不读会话记录。（不是 git 项目时回的也是这一份答案：那一栏只画在
     // 浮层里，而浮层只有 git 项目才有。）
     if !git_worktree::managed_root(&dir).is_dir() {
+        let mode = if is_new_conversation(session_id.as_deref()) {
+            crate::session_worktrees::next_session_armed(&agent_id, &dir.to_string_lossy())
+        } else {
+            crate::session_worktrees::mode_on(session_id.as_deref().unwrap_or_default())
+        };
         return Ok(Some(GitWorktreeInfo {
+            mode,
             active: None,
-            pending: None,
+            trees: Vec::new(),
         }));
     }
     let Ok(dir) = git_project_dir(&project_path, "").await else {
@@ -194,110 +250,161 @@ pub(crate) async fn git_worktree_info(
     .map(Some)
 }
 
-/// 打开「本次使用 Worktree」：给下一个新对话备一个工作树——已经有没人用的就用它，没有就新建
-/// （新分支从当前的 HEAD 拉，主目录一个文件不动）。已有的会话不能改用工作树（`[worktree_started]`）：
-/// 它的记录里记着项目目录，引擎做不到带着记录换目录。
+/// 开关「Worktree 模式」（只在 new 对话页上能拨）。打开**不建树**：只记「下一个新对话开模式」的
+/// 一次性意图（按智能体 + 项目记在进程内），第一句话发出去的时候落到会话号下
+/// （`chat::send_message` 取走）。已有的会话不能中途改模式（开始了的对话不在模式里就在主目录里；
+/// 模式里换树走 `git_worktree_enter`）。
 #[tauri::command]
-pub(crate) async fn git_worktree_add(
+pub(crate) async fn git_worktree_mode(
     app: AppHandle,
     state: tauri::State<'_, Mutex<AppState>>,
     project_path: String,
     agent_id: String,
     session_id: Option<String>,
+    enabled: bool,
 ) -> Result<GitWorktreeInfo, String> {
     let registry = require_worktree_registry(state.inner(), &agent_id)?;
     let dir = git_project_dir(&project_path, "这个项目不是 git 仓库，用不了工作树。").await?;
-    let role = worktree_role(&registry, &agent_id)?;
     let project = dir.to_string_lossy().to_string();
 
-    if !is_new_conversation(session_id.as_deref()) {
-        // 已经有号的会话：本来就在工作树里的不用再打开；不在的不能改用
-        return match git_worktree::session_worktree(
-            Some(role),
-            &project,
-            session_id.as_deref().unwrap_or_default(),
-        ) {
-            SessionWorktree::Live(path) => Ok(GitWorktreeInfo {
-                active: Some(git_worktree::describe(Path::new(&path)).await?),
-                pending: None,
-            }),
-            _ => Err(format!(
-                "{}这个对话已经开始，不能改用工作树；新建对话时可以打开这个开关。",
-                git_worktree::STARTED_PREFIX
-            )),
-        };
+    if is_new_conversation(session_id.as_deref()) {
+        if enabled {
+            crate::session_worktrees::arm_next_session(&agent_id, &project);
+        } else {
+            crate::session_worktrees::disarm_next_session(&agent_id, &project);
+        }
+    } else if enabled {
+        return Err(format!(
+            "{}这个对话已经开始，不能中途改成 Worktree 模式；新建对话时可以打开这个开关。",
+            git_worktree::STARTED_PREFIX
+        ));
+    } else {
+        // 已有的会话把模式关掉：不删树，只是从这一刻起不再按模式对待（「停用并清理」才删树）。
+        let _ =
+            crate::session_worktrees::set_mode(session_id.as_deref().unwrap_or_default(), false);
     }
-
-    refuse_while_running(&app, &dir)?;
-    // 先把工作树的目录从主目录的 git 状态里藏起来，再建——建的过程里也不会多出东西
-    git_worktree::ensure_excluded(&dir).await?;
-    let pending = match git_worktree::standby(&dir, role).await? {
-        Some(ready) => ready,
-        None => git_worktree::add(&dir, SWITCH_TIMEOUT, ADD_TIMED_OUT).await?,
-    };
-    Ok(GitWorktreeInfo {
-        active: None,
-        pending: Some(pending),
-    })
+    worktree_info(
+        &app,
+        state.inner(),
+        &registry,
+        &agent_id,
+        &dir,
+        session_id.as_deref(),
+    )
+    .await
 }
 
-/// 「停用并清理」的编排本体（评审 C6 / P2-6）：算要收拾的工作树和会话 → **先**查脏（脏就原样
-/// 回 `[worktree_dirty]`，引擎的退出一次都不调——原来先停引擎再查脏，查完是脏的话引擎已经
-/// 白停了，这个会话下一句话要冷启动）→ 叫引擎退出（`stop_engines`，命令层给的是
-/// `chat::stop_session_engine`；报 Err 就整体不动，让人稍后再试）→ 改记录、删工作树。
-/// 返回：回到主目录的会话数 + 没删掉的工作树和原因。这一段不碰 AppHandle——闸门（回合在跑
-/// 不动）和「这一栏的样子」的组装留在命令壳里，这一段好直接测。
+/// 这个会话换到那棵树里干活：记下目的地（hub 侧小文件），**本回合还在原目录里跑，下一回合起
+/// 命令在新树里跑**——下一次发送时按目的地算启动签名，现有的漂移回收把旧进程收掉、在新树里
+/// 重拉；引擎的会话头也在那一刻改到新树。工具的回话里同样写明这一句。
+#[tauri::command]
+pub(crate) async fn git_worktree_enter(
+    app: AppHandle,
+    state: tauri::State<'_, Mutex<AppState>>,
+    project_path: String,
+    agent_id: String,
+    session_id: String,
+    path: String,
+) -> Result<GitWorktreeInfo, String> {
+    let registry = require_worktree_registry(state.inner(), &agent_id)?;
+    let dir = git_project_dir(&project_path, "这个项目不是 git 仓库，用不了工作树。").await?;
+
+    let tree = validate_managed_tree(&dir, &path).await?;
+    crate::session_worktrees::set_tree_with_base(&session_id, Some(&tree.path), None)?;
+    worktree_info(
+        &app,
+        state.inner(),
+        &registry,
+        &agent_id,
+        &dir,
+        Some(&session_id),
+    )
+    .await
+}
+
+/// 前端随命令传上来的工作树路径只认「这个项目里 hub 建的」那一种；顺手描述它（分支读不出来
+/// 的工作树不算数）。
+async fn validate_managed_tree(dir: &Path, path: &str) -> Result<GitWorktree, String> {
+    let tree = Path::new(path);
+    if !git_worktree::is_managed_under(dir, tree) || !tree.is_dir() {
+        return Err(format!("这个路径（{path}）不是本项目里 hub 建的工作树。"));
+    }
+    git_worktree::describe(tree).await
+}
+
+/// 闸门按树（02 第 1.4 节）：这棵树里有回合在跑 → 不删它（别的树、主目录里的回合不拦这里）。
+/// 「这棵树里」= 有回合在跑的会话此刻的工作目录就是它（按 [`crate::chat::session_worktree_dir`] 算，
+/// 「进入」记下的目的地也算——别把人家下一回合就要搬进去的树拆了）。
+async fn refuse_while_running_in_tree(
+    app: &AppHandle,
+    state: &Mutex<AppState>,
+    project: &str,
+    tree_path: &str,
+) -> Result<(), String> {
+    for session in crate::chat::running_turn_sessions(app) {
+        let Some(where_now) = crate::chat::session_worktree_dir(
+            app,
+            state,
+            &session.agent_id,
+            project,
+            &session.session_id,
+            false,
+        )
+        .await
+        else {
+            continue;
+        };
+        if git_worktree::same_path(&where_now, tree_path) {
+            return Err(format!(
+                "{}这棵工作树里有会话的回合还在进行（{}），等它结束（或先停止）再清理。",
+                crate::commands::git_branch::TURN_RUNNING_PREFIX,
+                session.session_id
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 「删掉这些树」的编排本体（评审 C6 / P2-6 的顺序不变）：**先**把每棵都查一遍脏（脏的进
+/// `kept`、引擎的退出一次都不调——先停了引擎再发现是脏的，那个会话下一句话要白冷启动一次）→
+/// 叫用着**干净的那些**树的会话的引擎退出（命令层给的是 `chat::stop_session_engine`；报 Err 就
+/// 整体不动，让人稍后再试）→ 改记录、删树。返回：回到主目录的会话数 + 没删掉的工作树和原因。
+/// 这一段不碰 AppHandle——闸门（树里有回合在跑不动）和「这一栏的样子」的组装留在命令壳里。
 pub(crate) async fn remove_worktree_targets<Stop, StopFut>(
     dir: &Path,
     project: &str,
     role: &dyn WorktreeSessionAdapter,
-    session_id: Option<&str>,
+    targets: &[GitWorktree],
     stop_engines: Stop,
 ) -> Result<(usize, Vec<GitWorktreeKept>), String>
 where
     Stop: Fn(&[WorktreeSession]) -> StopFut,
     StopFut: std::future::Future<Output = Result<(), String>>,
 {
-    // 要收拾哪些工作树、哪些会话在用着它们
-    let mut bound: Vec<WorktreeSession> = Vec::new();
-    let targets: Vec<GitWorktree> = if is_new_conversation(session_id) {
-        git_worktree::standbys(dir, role).await?
-    } else {
-        match git_worktree::session_worktree(Some(role), project, session_id.unwrap_or_default()) {
-            SessionWorktree::Live(path) => {
-                // 只收拾这个项目里建的工作树：会话记录指向别处（别的项目的工作树）的不在这里碰
-                if !git_worktree::is_managed_under(dir, Path::new(&path)) {
-                    return Err(format!(
-                        "这个会话用的工作树（{path}）不是本项目里建的，不能在这里停用它。"
-                    ));
-                }
-                let target = git_worktree::describe(Path::new(&path)).await?;
-                bound = git_worktree::sessions_using(role, project, &path);
-                vec![target]
-            }
-            // 记录还指着它、目录已经不在了：只要让会话回到主目录
-            SessionWorktree::Lost(session) => {
-                bound = git_worktree::sessions_using(role, project, &session.worktree_path);
-                Vec::new()
-            }
-            // 已有的会话本来就不在工作树里：没有东西要收拾
-            SessionWorktree::Main => Vec::new(),
-        }
-    };
-
-    // 有没提交的改动：什么都先不动（git 自己删工作树前也是这么查的）
-    for target in &targets {
+    // 有没提交的改动：这一棵不删（别的照删），先什么都别动它
+    let mut clean = Vec::new();
+    let mut kept = Vec::new();
+    for target in targets {
         if git_worktree::is_dirty(Path::new(&target.path)).await? {
-            return Err(format!("{}{}", git_worktree::DIRTY_PREFIX, target.path));
+            kept.push(GitWorktreeKept {
+                path: target.path.clone(),
+                reason: format!("{}{}", git_worktree::DIRTY_PREFIX, target.path),
+            });
+        } else {
+            clean.push(target.clone());
         }
     }
-    // 用着这些工作树的会话：先叫它们的引擎退出——Windows 上进程占着目录 git 删不掉，引擎还在写
-    // 记录的时候也不能改它的记录。限时内没退干净就什么都不动，让人稍后再试。
+    // 用着这些（干净的）工作树的会话：先叫它们的引擎退出——Windows 上进程占着目录 git 删不掉，
+    // 引擎还在写记录的时候也不能改它的记录。限时内没退干净就什么都不动，让人稍后再试。
+    let mut bound = Vec::new();
+    for target in &clean {
+        bound.extend(git_worktree::sessions_using(role, project, &target.path));
+    }
     stop_engines(&bound).await?;
 
     git_worktree::release_sessions(role, project, &bound)?;
-    let mut kept = Vec::new();
-    for target in &targets {
+    let released = bound.len();
+    for target in &clean {
         if let Err(reason) = git_worktree::remove(
             dir,
             Path::new(&target.path),
@@ -311,15 +418,85 @@ where
                 reason,
             });
         }
-        git_worktree::forget_claim(&target.path);
+        crate::session_worktrees::forget_tree(&target.path);
     }
-    Ok((bound.len(), kept))
+    Ok((released, kept))
 }
 
-/// 「停用并清理」。新对话：把给它备着的工作树删掉。已有的会话：让用着这个工作树的会话（它自己，
-/// 加上从它分叉出来、记录也指向同一个工作树的那些）回到主目录，再删工作树。
-/// 有没提交的改动时什么都不动；删到一半被别的程序占着之类的原因删不掉，会话照旧回到主目录，
-/// 工作树留在 `kept` 里说明原因。
+/// 「清理一棵」（浮层一行上的按钮）。脏则拒绝（`[worktree_dirty]`）；这棵树里有回合在跑则
+/// 等一等；用着它的会话回到主目录，树删掉。
+#[tauri::command]
+pub(crate) async fn git_worktree_remove_tree(
+    app: AppHandle,
+    state: tauri::State<'_, Mutex<AppState>>,
+    project_path: String,
+    agent_id: String,
+    session_id: Option<String>,
+    path: String,
+) -> Result<GitWorktreeRemoveResult, String> {
+    let registry = require_worktree_registry(state.inner(), &agent_id)?;
+    let dir = git_project_dir(&project_path, "这个项目不是 git 仓库，用不了工作树。").await?;
+    let role = worktree_role(&registry, &agent_id)?;
+    let project = dir.to_string_lossy().to_string();
+
+    let target = validate_managed_tree(&dir, &path).await?;
+    refuse_while_running_in_tree(&app, state.inner(), &project, &target.path).await?;
+
+    let (released, kept) =
+        stop_and_remove(&app, &agent_id, &dir, &project, role, &[target]).await?;
+    let info = worktree_info(
+        &app,
+        state.inner(),
+        &registry,
+        &agent_id,
+        &dir,
+        session_id.as_deref(),
+    )
+    .await?;
+    Ok(GitWorktreeRemoveResult {
+        info,
+        released,
+        kept,
+    })
+}
+
+/// 停引擎 + 改记录 + 删树的公共段（「清理一棵」和「停用并清理」共用；先查脏在
+/// [`remove_worktree_targets`] 里已经做了）。
+async fn stop_and_remove(
+    app: &AppHandle,
+    agent_id: &str,
+    dir: &Path,
+    project: &str,
+    role: &dyn WorktreeSessionAdapter,
+    targets: &[GitWorktree],
+) -> Result<(usize, Vec<GitWorktreeKept>), String> {
+    let agent_for_stop = agent_id.to_string();
+    let app_for_stop = app.clone();
+    remove_worktree_targets(dir, project, role, targets, |sessions| {
+        let app = app_for_stop.clone();
+        let agent_id = agent_for_stop.clone();
+        // 会话号先抄出来：交给引擎退出那一步的将来不借调用方的东西
+        let session_ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
+        async move {
+            for session_id in &session_ids {
+                match crate::chat::stop_session_engine(&app, &agent_id, session_id).await {
+                    SessionEngineStop::NoProcess
+                    | SessionEngineStop::Stopped
+                    | SessionEngineStop::Terminated => {}
+                    SessionEngineStop::StillFinishing | SessionEngineStop::TerminateFailed => {
+                        return Err("这个会话的引擎还没退干净，稍等一下再试。".to_string());
+                    }
+                }
+            }
+            Ok(())
+        }
+    })
+    .await
+}
+
+/// 「停用并清理」：按整组算。新对话：把拨开的开关撤掉。已有的会话：模式关掉，它名下**干净**的
+/// 树全删（用着那些树的会话——它自己和从它分叉出来的——回到主目录）；脏的留着、原因说明。
+/// 有回合正在哪棵树里跑 → 那一棵不动也不删（别的照做），闸按树不按项目。
 #[tauri::command]
 pub(crate) async fn git_worktree_remove(
     app: AppHandle,
@@ -333,31 +510,63 @@ pub(crate) async fn git_worktree_remove(
     let role = worktree_role(&registry, &agent_id)?;
     let project = dir.to_string_lossy().to_string();
 
-    refuse_while_running(&app, &dir)?;
-
-    let agent_for_stop = agent_id.clone();
-    let app_for_stop = app.clone();
-    let (released, kept) =
-        remove_worktree_targets(&dir, &project, role, session_id.as_deref(), |sessions| {
-            let app = app_for_stop.clone();
-            let agent_id = agent_for_stop.clone();
-            // 会话号先抄出来：交给引擎退出那一步的将来不借调用方的东西
-            let session_ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
-            async move {
-                for session_id in &session_ids {
-                    match crate::chat::stop_session_engine(&app, &agent_id, session_id).await {
-                        SessionEngineStop::NoProcess
-                        | SessionEngineStop::Stopped
-                        | SessionEngineStop::Terminated => {}
-                        SessionEngineStop::StillFinishing | SessionEngineStop::TerminateFailed => {
-                            return Err("这个会话的引擎还没退干净，稍等一下再试。".to_string());
-                        }
-                    }
-                }
-                Ok(())
-            }
-        })
+    if is_new_conversation(session_id.as_deref()) {
+        crate::session_worktrees::disarm_next_session(&agent_id, &project);
+        let info = worktree_info(
+            &app,
+            state.inner(),
+            &registry,
+            &agent_id,
+            &dir,
+            session_id.as_deref(),
+        )
         .await?;
+        return Ok(GitWorktreeRemoveResult {
+            info,
+            released: 0,
+            kept: Vec::new(),
+        });
+    }
+    let sid = session_id.as_deref().unwrap_or_default();
+
+    // 这一组的树：名字带会话短号的那些，加上此刻正在用的这一棵（别的名字建的也算它的）。
+    let mut targets = git_worktree::trees_of_session(&dir, sid).await?;
+    if let Some(active) =
+        crate::chat::session_worktree_dir(&app, state.inner(), &agent_id, &project, sid, false)
+            .await
+    {
+        if git_worktree::is_managed_under(&dir, Path::new(&active))
+            && !targets
+                .iter()
+                .any(|tree| git_worktree::same_path(&tree.path, &active))
+        {
+            targets.push(git_worktree::describe(Path::new(&active)).await?);
+        }
+    }
+    // 有回合正在跑的树这一回不动（不拆人家脚下的台）；其余的照常收拾。
+    let mut to_clean = Vec::new();
+    let mut kept_busy = Vec::new();
+    for target in &targets {
+        if refuse_while_running_in_tree(&app, state.inner(), &project, &target.path)
+            .await
+            .is_err()
+        {
+            kept_busy.push(GitWorktreeKept {
+                path: target.path.clone(),
+                reason: format!(
+                    "{}这棵树里有回合还在跑，这一回没动它。",
+                    crate::commands::git_branch::TURN_RUNNING_PREFIX
+                ),
+            });
+        } else {
+            to_clean.push(target.clone());
+        }
+    }
+    let (released, mut kept) =
+        stop_and_remove(&app, &agent_id, &dir, &project, role, &to_clean).await?;
+    kept.extend(kept_busy);
+    // 模式关掉（连目的地一起清）；先删树再关——删树那一步会把指向它们的目的地清掉。
+    let _ = crate::session_worktrees::set_mode(sid, false);
 
     let info = worktree_info(
         &app,
@@ -375,6 +584,195 @@ pub(crate) async fn git_worktree_remove(
     })
 }
 
+// ── 智能体的工具（jishu-worktree.ts 经 hub_invoke 桥调这里；建 / 列 / 进入 / 删）──
+
+/// 智能体经工具对它这个会话的工作树做的事。`params` 从扩展来：
+/// `{ session_id, cwd, action, name?, base? }`——`cwd` 是引擎进程的工作目录（主目录，或它正待着
+/// 的那棵树），项目从这里归算。回 `Ok(json)`，其中 `message` 是给智能体看的回话。
+pub(crate) async fn worktree_tool_action(
+    app: AppHandle,
+    state: &Mutex<AppState>,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let session_id = params
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("worktree_action 参数缺少 session_id")?
+        .to_string();
+    let cwd = params
+        .get("cwd")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("worktree_action 参数缺少 cwd")?;
+    let action = params
+        .get("action")
+        .and_then(|v| v.as_str())
+        .ok_or("worktree_action 参数缺少 action")?;
+    // 项目：在树里就从树归算回项目；在主目录就是主目录。
+    let cwd_path = Path::new(cwd);
+    let project_dir = git_worktree::project_of_managed(cwd_path)
+        .or_else(|| {
+            // 主目录下面一点的子目录也归这个项目（找 .git 往上走由 is_git_repo 兜）
+            Some(cwd_path.to_path_buf())
+        })
+        .ok_or_else(|| format!("认不出项目目录（{cwd}）"))?;
+    let dir = git_project_dir(
+        &project_dir.to_string_lossy(),
+        "这个目录不在 git 仓库里，用不了工作树。",
+    )
+    .await?;
+    let project = dir.to_string_lossy().to_string();
+    let registry = {
+        state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?
+            .registry
+            .clone()
+    };
+    let role =
+        worktree_role(&registry, "jishu-self").map_err(|_| "这家智能体不支持工作树".to_string())?;
+
+    match action {
+        // 建：起名（默认 wt-<会话短号>-<序号>；给了名字也带上会话前缀，谁的树归谁）、选基点
+        //（默认主目录当前的 HEAD）。建完不进——「进入」是另一个动作。
+        "create" => {
+            let base = params
+                .get("base")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("HEAD");
+            let custom = params
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty());
+            let name = match custom {
+                Some(given) => format!(
+                    "{}{}",
+                    git_worktree::session_tree_prefix(&session_id),
+                    git_worktree::sanitize_tree_name(given)
+                ),
+                None => git_worktree::next_default_tree_name(&dir, &session_id).await?,
+            };
+            // 先把工作树的目录从主目录的 git 状态里藏起来，再建——建的过程里也不会多出东西
+            git_worktree::ensure_excluded(&dir).await?;
+            let tree =
+                git_worktree::add_named(&dir, &name, base, SWITCH_TIMEOUT, ADD_TIMED_OUT).await?;
+            // 「从哪拉的」记在会话自己的小文件里（告知话术要说；树本身不建登记表）
+            crate::session_worktrees::set_tree_base(&session_id, &name, base)?;
+            Ok(serde_json::json!({
+                "message": format!(
+                    "工作树建好了：{}（分支 {}，从 {} 拉）。还没有进去——要进去用 enter，本轮就要在它里面干活的话，命令前面带 cd。",
+                    tree.path,
+                    tree.branch.as_deref().unwrap_or("（游离 HEAD）"),
+                    base
+                ),
+                "path": tree.path,
+                "branch": tree.branch,
+            }))
+        }
+        // 列：这个会话名下的树，一行一棵（路径、分支、谁在用、脏不脏）。
+        "list" => {
+            let info = worktree_info(
+                &app,
+                state,
+                &registry,
+                "jishu-self",
+                &dir,
+                Some(&session_id),
+            )
+            .await?;
+            let lines: Vec<String> = info
+                .trees
+                .iter()
+                .map(|tree| {
+                    format!(
+                        "- {}（分支 {}，{}，{}）",
+                        tree.path,
+                        tree.branch.as_deref().unwrap_or("（游离 HEAD）"),
+                        match tree.used_by.as_str() {
+                            "main" => "本会话在用",
+                            "session" => "别的会话在用",
+                            "subagent" => "子代理在用",
+                            _ => "没人用",
+                        },
+                        if tree.dirty {
+                            "有没提交的改动"
+                        } else {
+                            "干净"
+                        },
+                    )
+                })
+                .collect();
+            let message = if lines.is_empty() {
+                "这个会话名下还没有工作树。".to_string()
+            } else {
+                format!("这个会话名下的工作树：\n{}", lines.join("\n"))
+            };
+            Ok(serde_json::json!({
+                "message": message,
+                "trees": info.trees,
+                "active": info.active,
+            }))
+        }
+        // 进入：本回合还在原目录，下一回合起在新树里跑。
+        "enter" => {
+            let path = params
+                .get("path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or("enter 参数缺少 path")?;
+            let tree = validate_managed_tree(&dir, path).await?;
+            let base =
+                crate::session_worktrees::tree_base_of(&session_id, &tree_path_name(&tree.path));
+            crate::session_worktrees::set_tree_with_base(
+                &session_id,
+                Some(&tree.path),
+                base.as_deref(),
+            )?;
+            Ok(serde_json::json!({
+                "message": format!(
+                    "下一回合起在工作树 {}（分支 {}{}）里干活；本轮还在原来的目录里——本轮就要在那棵树里干活的话，命令前面带 cd {}。",
+                    tree.path,
+                    tree.branch.as_deref().unwrap_or("（游离 HEAD）"),
+                    base.map(|b| format!("，从 {b} 拉")).unwrap_or_default(),
+                    tree.path
+                ),
+            }))
+        }
+        // 删一棵：脏则拒绝；有回合在里面跑则等它结束。
+        "delete" => {
+            let path = params
+                .get("path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or("delete 参数缺少 path")?;
+            let target = validate_managed_tree(&dir, path).await?;
+            refuse_while_running_in_tree(&app, state, &project, &target.path).await?;
+            let (released, kept) =
+                stop_and_remove(&app, "jishu-self", &dir, &project, role, &[target]).await?;
+            if let Some(kept) = kept.first() {
+                return Ok(serde_json::json!({
+                    "message": format!("没删掉：{}", kept.reason),
+                }));
+            }
+            Ok(serde_json::json!({
+                "message": format!("工作树删掉了（分支留着）；{} 个会话回到了主目录。", released),
+            }))
+        }
+        other => Err(format!("认不出的 action：{other}")),
+    }
+}
+
+/// 树路径最后一段的名字（建树时定的名字）。
+fn tree_path_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,14 +787,42 @@ mod tests {
         assert!(!is_new_conversation(Some("01a2439e-b84b-71ad")));
     }
 
-    /// C6（评审 P2-6）：工作树里有没提交的改动时，「停用并清理」要**先**回
-    /// `[worktree_dirty]`、引擎的退出一次都不能被调（编排本体把「叫引擎退出」作为注入的一步——
-    /// 计数器是 0 就是没调过）。目录原样留着。干净的照旧删得掉，注入的那一步真的会被调到。
+    /// 返回形状：停用结果摊平了那一栏的样子，另加做成了什么（前端 `GitWorktreeRemoveResult` 同名）。
+    #[test]
+    fn remove_result_flattens_the_worktree_info() {
+        let kept = GitWorktreeKept {
+            path: "D:/p/.jishu-hub/worktrees/wt-x".to_string(),
+            reason: "[worktree_dirty] D:/p/.jishu-hub/worktrees/wt-x".to_string(),
+        };
+        let json = serde_json::to_value(GitWorktreeRemoveResult {
+            info: GitWorktreeInfo {
+                mode: false,
+                active: None,
+                trees: Vec::new(),
+            },
+            released: 2,
+            kept: vec![kept],
+        })
+        .unwrap();
+        let keys: Vec<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, vec!["active", "kept", "mode", "released", "trees"]);
+        assert_eq!(json["released"], 2);
+        assert_eq!(json["kept"][0]["path"], "D:/p/.jishu-hub/worktrees/wt-x");
+    }
+
+    /// C6（评审 P2-6，按整组重述）：工作树里有没提交的改动时它在 `kept` 里、引擎的退出一次都
+    /// 不能被调（编排本体把「叫引擎退出」作为注入的一步——计数器是 0 就是没调过）；**干净**的
+    /// 那几棵照删。目录原样留着。注入的那一步真的会被调到。
     ///
     /// 全程临时 home + 临时仓库：会话记录写在临时 home 的项目会话目录下（工作目录指向工作树），
     /// 「引擎退出」注入一个带计数器的替身。
     #[test]
-    fn a_dirty_worktree_is_refused_before_any_engine_is_stopped() {
+    fn a_dirty_worktree_is_kept_while_clean_ones_are_removed() {
         use crate::agent::jishu_self::JishuSelfAgent;
         use crate::agent::traits::TransportAdapter as _;
         use crate::git_worktree::{ADD_TIMED_OUT, DIRTY_PREFIX};
@@ -413,40 +839,52 @@ mod tests {
         let repo = temp_repo_with_commit();
         let project = repo.path();
         let project_string = project.to_string_lossy().to_string();
-        let added = block_on(git_worktree::add(
+        let dirty = block_on(git_worktree::add(
             project,
             std::time::Duration::from_secs(60),
             ADD_TIMED_OUT,
         ))
-        .expect("add");
-        // 工作树是脏的：一个没跟踪的新文件
-        std::fs::write(Path::new(&added.path).join("uncommitted.txt"), "dirty\n").expect("write");
+        .expect("add dirty");
+        let clean = block_on(git_worktree::add(
+            project,
+            std::time::Duration::from_secs(60),
+            ADD_TIMED_OUT,
+        ))
+        .expect("add clean");
+        // 脏的那棵：一个没跟踪的新文件
+        std::fs::write(Path::new(&dirty.path).join("uncommitted.txt"), "dirty\n").expect("write");
 
-        // 会话记录：临时 home 的项目会话目录下，会话头的工作目录指向工作树
+        // 会话记录：临时 home 的项目会话目录下。sess-w 用着**干净**的那棵（它要被停引擎、回主目录）；
+        // sess-d 用着脏的那棵（那棵不删，它一个指头都不动）。
         let session_dir = crate::agent::jishu_self::pi_session::pi_session_dir_for_home(
             _home.path(),
             &project_string,
         );
         std::fs::create_dir_all(&session_dir).expect("mkdir session dir");
-        let header = serde_json::json!({
-            "type": "session",
-            "id": "sess-w",
-            "cwd": added.path,
-        })
-        .to_string();
-        std::fs::write(
-            session_dir.join("2026-12-10T00-00-00-000Z_sess-w.jsonl"),
-            format!("{header}\n{{\"type\":\"message\",\"id\":\"m\"}}\n"),
-        )
-        .expect("write session");
+        for (stamp, id, cwd) in [
+            ("2026-12-10T00-00-01-000Z", "sess-w", &clean.path),
+            ("2026-12-10T00-00-02-000Z", "sess-d", &dirty.path),
+        ] {
+            let header = serde_json::json!({
+                "type": "session",
+                "id": id,
+                "cwd": cwd,
+            })
+            .to_string();
+            std::fs::write(
+                session_dir.join(format!("{stamp}_{id}.jsonl")),
+                format!("{header}\n{{\"type\":\"message\",\"id\":\"m\"}}\n"),
+            )
+            .expect("write session");
+        }
 
         let stopped = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
         let recorder = stopped.clone();
-        let error = block_on(remove_worktree_targets(
+        let (released, kept) = block_on(remove_worktree_targets(
             project,
             &project_string,
             role,
-            Some("sess-w"),
+            &[dirty.clone(), clean.clone()],
             |sessions| {
                 let recorder = recorder.clone();
                 let ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
@@ -456,42 +894,29 @@ mod tests {
                 }
             },
         ))
-        .expect_err("脏的工作树不该删");
-        assert!(error.starts_with(DIRTY_PREFIX), "{error}");
-        assert!(Path::new(&added.path).is_dir(), "目录要原样留着");
+        .expect("整组里干净的那棵照删");
+        assert!(Path::new(&dirty.path).is_dir(), "脏的目录要原样留着");
+        assert!(!Path::new(&clean.path).exists(), "干净的照旧删得掉");
+        assert_eq!(kept.len(), 1, "脏的那一棵进了 kept：{kept:?}");
         assert!(
-            stopped.borrow().is_empty(),
-            "引擎的退出一次都不能被调（被调到的是 {:?}）",
-            stopped.borrow()
+            kept[0].reason.starts_with(DIRTY_PREFIX),
+            "{:?}",
+            kept[0].reason
         );
-
-        // 对照：干净的工作树照旧删得掉，注入的「叫引擎退出」这一步真的会被调到（sess-w 一条）。
-        // 把那个没跟踪的文件处理掉，工作树就干净了（第一次没动任何东西，记录还指着它）
-        std::fs::remove_file(Path::new(&added.path).join("uncommitted.txt")).expect("clean");
-        let stopped_clean = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
-        let recorder_clean = stopped_clean.clone();
-        let (released, kept) = block_on(remove_worktree_targets(
-            project,
-            &project_string,
-            role,
-            Some("sess-w"),
-            |sessions| {
-                let recorder = recorder_clean.clone();
-                let ids: Vec<String> = sessions.iter().map(|s| s.session_id.clone()).collect();
-                async move {
-                    recorder.borrow_mut().extend(ids);
-                    Ok(())
-                }
-            },
-        ))
-        .expect("干净的照旧删得掉");
-        assert!(!Path::new(&added.path).exists(), "干净了就该删掉");
+        assert_eq!(kept[0].path, dirty.path);
+        // 用着干净那棵的 sess-w 被叫停、回了主目录；用着脏那棵的 sess-d 一次都不碰
+        //（脏的那棵不删，停了它的引擎是白停——下一句话要冷启动）。
         assert_eq!(released, 1, "sess-w 回到主目录");
-        assert!(kept.is_empty());
         assert_eq!(
-            stopped_clean.borrow().as_slice(),
+            stopped.borrow().as_slice(),
             ["sess-w"],
-            "叫引擎退出被调了一次、带的正是这个会话"
+            "叫引擎退出只被调了 sess-w 这一次"
+        );
+        // sess-d 的记录原样指着脏的那棵。
+        assert_eq!(
+            role.session_worktree("sess-d", &project_string)
+                .map(|s| s.worktree_path),
+            Some(dirty.path.clone())
         );
     }
 
@@ -539,32 +964,5 @@ mod tests {
         git(&["add", "a.txt"]);
         git(&["commit", "--quiet", "-m", "init"]);
         dir
-    }
-
-    /// 返回形状：停用结果摊平了那一栏的样子，另加做成了什么（前端 `GitWorktreeRemoveResult` 同名）。
-    #[test]
-    fn remove_result_flattens_the_worktree_info() {
-        let kept = GitWorktreeKept {
-            path: "D:/p/.jishu-hub/worktrees/wt-x".to_string(),
-            reason: "[worktree_dirty] D:/p/.jishu-hub/worktrees/wt-x".to_string(),
-        };
-        let json = serde_json::to_value(GitWorktreeRemoveResult {
-            info: GitWorktreeInfo {
-                active: None,
-                pending: None,
-            },
-            released: 2,
-            kept: vec![kept],
-        })
-        .unwrap();
-        let keys: Vec<&str> = json
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(keys, vec!["active", "kept", "pending", "released"]);
-        assert_eq!(json["released"], 2);
-        assert_eq!(json["kept"][0]["path"], "D:/p/.jishu-hub/worktrees/wt-x");
     }
 }

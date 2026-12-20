@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { userFacingError } from "@/lib/user-facing-error";
 import { explainGitFailure } from "./git-failure";
-import { addGitWorktree, removeGitWorktree } from "./api";
+import { enterGitWorktree, removeGitWorktree, removeGitWorktreeTree, setGitWorktreeMode } from "./api";
 import { GitWorktreeRow } from "./git-worktree-row";
 import { refreshGitBranch, useGitBranch } from "./use-git-branch";
 import { useGitWorktree } from "./use-git-worktree";
@@ -51,7 +51,7 @@ export interface GitBranchBadgeProps {
 const itemClass =
   "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-fast hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent";
 
-type Busy = null | "switch" | "create" | "pull" | "worktreeAdd" | "worktreeRemove";
+type Busy = null | "switch" | "create" | "pull" | "worktreeMode" | "worktreeEnter" | "worktreeClean" | "worktreeRemove";
 
 export function GitBranchBadge({
   projectPath,
@@ -60,12 +60,10 @@ export function GitBranchBadge({
   agentId = null,
 }: GitBranchBadgeProps) {
   const { t } = useTranslation();
-  // v0.10.1 需求2：先问这个会话在不在工作树里——在的话 git 都去工作树里问
+  // v0.10.1 需求2 / v0.10.2 需求16：先问这个会话在不在工作树里——在的话 git 都去工作树里问。
+  // 「进入」记下的目的地（下一回合生效）也算：从那一刻起切换 / 新建 / 拉取对着将要进去的那棵树。
   const worktree = useGitWorktree(projectPath, agentId, sessionId);
-  // 新对话已经打开开关、给它备好的那一个也算：开关一打开，这个对话的命令就在工作树里跑了，徽标和切换 / 新建 / 拉取
-  // 都该对着工作树（约定行为：打开开关 → 本会话的工作目录切到工作树）。真机上看到：开关打开之后、
-  // 第一句话发出去之前徽标还是项目目录的分支，这时候切分支改的是主目录。已有的会话后端不给备着的（pending 为空），不受影响。
-  const worktreePath = worktree.info?.active?.path ?? worktree.info?.pending?.path ?? null;
+  const worktreePath = worktree.info?.active?.path ?? null;
   const { visible, info, readError, switchBranch, createBranch, pull } = useGitBranch(
     projectPath,
     turnActive,
@@ -165,14 +163,40 @@ export function GitBranchBadge({
     });
   };
 
-  // v0.10.1 需求2：打开「本次使用 Worktree」——给这个新对话备一个工作树
-  const enableWorktree = () =>
-    void run("worktreeAdd", async () => {
-      await addGitWorktree(projectPath ?? "", agentId ?? "", sessionId);
+  // v0.10.2 需求16：开关「Worktree 模式」（新对话页上拨）——打开不建树，只记模式。
+  const setWorktreeMode = (next: boolean) =>
+    void run("worktreeMode", async () => {
+      await setGitWorktreeMode(projectPath ?? "", agentId ?? "", sessionId, next);
       await worktree.refresh();
     });
 
-  // 「停用并清理」：会话回到主目录（徽标换回项目目录那份分支），工作树删掉。没删掉的把原因说出来。
+  // 「进入」：这个会话换到那棵树里干活（下一回合起生效）。
+  const enterTree = (path: string) =>
+    void run("worktreeEnter", async () => {
+      if (!sessionId) return;
+      await enterGitWorktree(projectPath ?? "", agentId ?? "", sessionId, path);
+      await worktree.refresh();
+      if (projectPath) void refreshGitBranch(projectPath, path);
+      setNotice(t("gitBranch.worktree.enterDone"));
+    });
+
+  // 「清理」（一行一棵）：删这一棵。删不掉的把原因说出来。
+  const cleanTree = (path: string) =>
+    void run("worktreeClean", async () => {
+      const result = await removeGitWorktreeTree(projectPath ?? "", agentId ?? "", sessionId, path);
+      await worktree.refresh();
+      if (result.kept.length > 0) {
+        const reasons = result.kept.map((kept) =>
+          worktreeMessage(kept.reason) ?? userFacingError(kept.reason),
+        );
+        setNotice(`${t("gitBranch.worktree.kept")}\n${reasons.join("\n")}`);
+      } else {
+        setNotice(t("gitBranch.worktree.cleared"));
+      }
+    });
+
+  // 「停用并清理」：按整组算——模式关掉、会话回主目录（徽标换回项目目录那份分支），干净的树删掉。
+  // 没删掉的把原因说出来。
   const stopWorktree = () =>
     void run("worktreeRemove", async () => {
       const result = await removeGitWorktree(projectPath ?? "", agentId ?? "", sessionId);
@@ -193,6 +217,21 @@ export function GitBranchBadge({
   // 工作树那一栏的答案还没回来时不画：在不在工作树里决定 git 去哪儿问，先画会闪一下错的分支
   if (!worktree.ready || !visible || !info) return null;
 
+  // v0.10.2 需求16（D6 / E26）：开了模式的会话，分支位置不显示主分支——还在主目录只显示
+  // 「Worktree」，进了树显示「Worktree · <那棵树的分支>」（主目录是哪条分支，点开浮层看得到）。
+  // 没开模式但在树里的（v0.10.1 那些会话）照旧显示分支名。
+  const modeOn = worktree.info?.mode === true;
+  const activeTree = worktree.info?.active ?? null;
+  const badgeText = modeOn
+    ? activeTree
+      ? t("gitBranch.worktree.modeBranchBadge", {
+          branch: activeTree.branch ?? t("gitBranch.worktree.detachedShort"),
+        })
+      : t("gitBranch.worktree.modeBadge")
+    : info.detached
+      ? t("gitBranch.detached", { name: info.current })
+      : info.current;
+
   return (
     <Popover
       open={open}
@@ -205,7 +244,8 @@ export function GitBranchBadge({
         <button
           type="button"
           data-git-branch=""
-          title={t("gitBranch.badgeTitle", { name: info.current })}
+          data-git-branch-mode={modeOn ? "on" : undefined}
+          title={t("gitBranch.badgeTitle", { name: badgeText })}
           className={cn(
             "flex max-w-56 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
             COMPOSER_CHIP_HEIGHT_CLASS,
@@ -213,8 +253,8 @@ export function GitBranchBadge({
           )}
         >
           <GitBranchIcon className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate @max-[559px]:hidden">
-            {info.detached ? t("gitBranch.detached", { name: info.current }) : info.current}
+          <span className="truncate @max-[559px]:hidden" data-git-branch-label="">
+            {badgeText}
           </span>
           <ChevronDown className="h-3 w-3 shrink-0 @max-[559px]:hidden" />
         </button>
@@ -317,15 +357,22 @@ export function GitBranchBadge({
             </div>
           )}
         </div>
-        {/* v0.10.1 需求2：最下面一栏「Worktree」。这家智能体不支持、或者不是 git 项目时后端回 null，不画。 */}
+        {/* v0.10.2 需求16：最下面一栏「Worktree 模式」。这家智能体不支持、或者不是 git 项目时后端回 null，不画。 */}
         {worktree.info && (
           <GitWorktreeRow
             projectPath={projectPath ?? ""}
             sessionId={sessionId}
             info={worktree.info}
             locked={locked}
-            working={busy === "worktreeAdd" || busy === "worktreeRemove"}
-            onEnable={enableWorktree}
+            working={
+              busy === "worktreeMode" ||
+              busy === "worktreeEnter" ||
+              busy === "worktreeClean" ||
+              busy === "worktreeRemove"
+            }
+            onEnable={setWorktreeMode}
+            onEnter={enterTree}
+            onCleanTree={cleanTree}
             onStop={stopWorktree}
           />
         )}

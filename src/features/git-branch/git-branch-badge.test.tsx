@@ -22,9 +22,7 @@ const info = (current: string, names: string[], detached = false): GitBranchInfo
   running_turns: 0,
 });
 
-/** hub 给这个对话建的工作树（Windows 写法，和后端给的一样）。 */
-const WT = "D:\\repo\\.jishu-hub\\worktrees\\wt-1";
-const noWorktree = (): GitWorktreeInfo => ({ active: null, pending: null });
+const noWorktree = (): GitWorktreeInfo => ({ mode: false, active: null, trees: [] });
 
 /**
  * 一个假的仓库：记着当前分支，按命令名应答。
@@ -45,8 +43,8 @@ function fakeRepo(initial: GitBranchInfo) {
     const current = () => (inWorktree ? repo.worktreeInfo : repo.info);
     if (command === "git_branch_info") return current();
     if (command === "git_worktree_info") return repo.worktree;
-    if (command === "git_worktree_add") {
-      repo.worktree = { active: null, pending: { path: WT, branch: "wt-1" } };
+    if (command === "git_worktree_mode") {
+      repo.worktree = { mode: Boolean(args?.enabled), active: null, trees: [] };
       return repo.worktree;
     }
     if (command === "git_worktree_remove") {

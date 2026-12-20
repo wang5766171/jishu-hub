@@ -1688,6 +1688,14 @@ impl CommandCenterService {
         }
     }
 
+    /// 任务又动起来了（新一批方案落地 / 追加、插入步骤）：把它从「这一轮应用里已经清过树」的
+    /// 名单里拿出去——设计是「任务完成、安排下一批时清理」，一个任务跑几批就得清几遍；不拿
+    /// 出去的话，第一批收场清过一次、记下了，第二批收场就不再清（只增不减的集合，评审查出）。
+    /// 在方案 / 步骤**落地成功之后**调（落不了地任务没动，名单不动）。
+    pub(super) fn rearm_worktree_sweep(&self, task_id: &str) {
+        self.lock_rt().swept_worktree_tasks.remove(task_id);
+    }
+
     /// 把事件门留下的落盘工作做掉。
     async fn flush_work(self: &Arc<Self>) -> Result<(), String> {
         let batch: Vec<Work> = {

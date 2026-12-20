@@ -69,6 +69,11 @@ pub const LEAD_TURN_CLOSE: &str = "</JISHU-LEAD-TURN>";
 /// 会话里不渲染——想看发了什么，点那条消息上方的「智能体切换说明卡」。
 pub const HANDOFF_OPEN: &str = "<JISHU-AGENT-HANDOFF>";
 pub const HANDOFF_CLOSE: &str = "</JISHU-AGENT-HANDOFF>";
+/// v0.10.2 需求16 第二步：开了 Worktree 模式的会话**每一回合**的告知（模式已开、此刻在哪、怎么换，
+/// 02 第 1.2 节 / E29）。它和别的块不一样，是用户消息的**前缀**（要在最前面先说清楚再做事）；
+/// 回放时照标记剥掉。
+pub const WORKTREE_NOTICE_OPEN: &str = "<JISHU-WORKTREE-NOTICE>";
+pub const WORKTREE_NOTICE_CLOSE: &str = "</JISHU-WORKTREE-NOTICE>";
 
 // ---------------------------------------------------------------------------
 // 话术版本登记（resources/prompts/，台账见该目录 CHANGELOG.md）
@@ -611,6 +616,18 @@ pub const PROMPT_AGENT_HANDOFF_RETURN: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/agent-handoff-return.md"),
 };
 
+/// 开了 Worktree 模式的会话每一回合的告知（v0.10.2 需求16 第二步，02 第 1.2 节 / E29）。
+/// 占位符由 `chat.rs worktree_notice_block` 填：`{{dir}}`（此刻在哪）、`{{branch}}`、`{{base}}`
+/// （树从哪拉的，`{{#has_base}}` 知道才说）、`{{merge_back}}`（做完合回哪条）、`{{root}}` /
+/// `{{short}}`（第三方的约定：树的根目录和命名规矩）；裁剪片段 `{{#in_main}}` / `{{#in_tree}}`
+/// （还在主目录 / 进了树，互斥）、`{{#tool}}` / `{{#cli}}`（内置智能体的工具 / 第三方自己的
+/// 命令行，互斥——02 第 4 节）。注入形态是用户消息的**前缀**（见 [`WORKTREE_NOTICE_OPEN`]）。
+pub const PROMPT_WORKTREE_TURN_NOTICE: VersionedPrompt = VersionedPrompt {
+    id: "worktree-turn-notice",
+    version: 1,
+    body: include_str!("../../resources/prompts/worktree-turn-notice.md"),
+};
+
 /// 登记在册的全部内部提示词。启动时的版本锚点日志、登记健全性测试、台账
 /// 对账都从这里取——新增话术只改这一处。
 ///
@@ -675,6 +692,8 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         // v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（接手 / 切回两种）。
         &PROMPT_AGENT_HANDOFF,
         &PROMPT_AGENT_HANDOFF_RETURN,
+        // v0.10.2 需求16 第二步：开了 Worktree 模式的会话每一回合的告知。
+        &PROMPT_WORKTREE_TURN_NOTICE,
     ]
 }
 
@@ -712,13 +731,20 @@ pub fn version_anchor_line() -> String {
 /// 工具块。各类块互不嵌套，顺序不改变结果——按逆序写只是让阅读顺序与
 /// chat.rs compose_tool_message 的追加顺序一一对应。
 pub fn strip_internal_prompts(text: &str) -> String {
-    strip_handoff_block(&strip_lead_turn_marker(&strip_task_talk_block(
-        &strip_equip_catalog_block(&strip_image_dispatch_block(&strip_mcp_hint_block(
-            &strip_plugins_block(&strip_exec_contract_block(&strip_session_pinned_block(
-                &strip_memory_guide_block(text),
+    strip_worktree_notice_block(&strip_handoff_block(&strip_lead_turn_marker(
+        &strip_task_talk_block(&strip_equip_catalog_block(&strip_image_dispatch_block(
+            &strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
+                &strip_session_pinned_block(&strip_memory_guide_block(text)),
             ))),
         ))),
     )))
+}
+
+/// 剥离 <JISHU-WORKTREE-NOTICE>…</JISHU-WORKTREE-NOTICE>（Worktree 模式的每回合告知，
+/// v0.10.2 需求16）：它在用户消息的**前缀**，剥掉后留消息本身。
+fn strip_worktree_notice_block(text: &str) -> String {
+    strip_block(text, WORKTREE_NOTICE_OPEN, WORKTREE_NOTICE_CLOSE, false)
+        .unwrap_or_else(|| text.to_string())
 }
 
 /// 剥离 <JISHU-AGENT-HANDOFF>…</JISHU-AGENT-HANDOFF>（切换智能体时附在新一段第一条消息后面的那段
@@ -1571,6 +1597,163 @@ mod tests {
         // 标记对成对、与别的标记互不为前缀。
         assert_eq!(HANDOFF_CLOSE, HANDOFF_OPEN.replacen('<', "</", 1));
         assert!(HANDOFF_OPEN.starts_with("<JISHU-") && HANDOFF_OPEN.ends_with('>'));
+    }
+
+    /// v0.10.2 需求16 第二步：每回合告知的占位符 / 裁剪片段在位；渲染出四种形态（主目录 / 在树 ×
+    /// 工具 / 命令行）各自成句、不漏 `{{`；前缀注入形态的剥离。
+    #[test]
+    fn worktree_turn_notice_variants_and_stripping() {
+        let body = PROMPT_WORKTREE_TURN_NOTICE.body();
+        for needle in [
+            "{{#in_main}}",
+            "{{#in_tree}}",
+            "{{#tool}}",
+            "{{#cli}}",
+            "{{#has_base}}",
+            "{{dir}}",
+            "{{branch}}",
+            "{{base}}",
+            "{{merge_back}}",
+            "{{root}}",
+            "{{short}}",
+        ] {
+            assert!(body.contains(needle), "缺 {needle}");
+        }
+        let render = |clips: &[(&str, bool)], fills: &[(&str, &str)]| {
+            crate::command_center::prompt_render::render(&PROMPT_WORKTREE_TURN_NOTICE, clips, fills)
+                .trim()
+                .to_string()
+        };
+        fn fills<'a>(
+            dir: &'a str,
+            branch: &'a str,
+            base: &'a str,
+            merge_back: &'a str,
+            root: &'a str,
+        ) -> Vec<(&'a str, &'a str)> {
+            vec![
+                ("dir", dir),
+                ("branch", branch),
+                ("base", base),
+                ("merge_back", merge_back),
+                ("root", root),
+                ("short", "01a2b3c4"),
+            ]
+        }
+        // 主目录 × 工具：说的三件事——模式开着、在主目录哪条分支、先建树再进去。
+        let main_tool = render(
+            &[
+                ("in_main", true),
+                ("in_tree", false),
+                ("tool", true),
+                ("cli", false),
+            ],
+            &fills(
+                "D:/work/app",
+                "feature_v0.10.2",
+                "",
+                "feature_v0.10.2",
+                "D:/work/app/.jishu-hub/worktrees",
+            ),
+        );
+        assert!(main_tool.starts_with("Worktree 模式已开。你现在在项目主目录 D:/work/app（分支 feature_v0.10.2），还没有建工作树。"));
+        assert!(main_tool.contains("先用工作树工具"));
+        assert!(
+            !main_tool.contains("git worktree add"),
+            "带工具的不给命令行约定"
+        );
+        assert!(main_tool.ends_with("做完合回 feature_v0.10.2。"));
+        // 主目录 × 命令行（第三方）：给根目录和命名规矩（02 第 4 节）。
+        let main_cli = render(
+            &[
+                ("in_main", true),
+                ("in_tree", false),
+                ("tool", false),
+                ("cli", true),
+            ],
+            &fills(
+                "D:/work/app",
+                "feature_v0.10.2",
+                "",
+                "feature_v0.10.2",
+                "D:/work/app/.jishu-hub/worktrees",
+            ),
+        );
+        assert!(
+            main_cli.contains("wt-01a2b3c4-<序号>"),
+            "命名规矩带着会话短号：{main_cli}"
+        );
+        assert!(
+            main_cli.contains("D:/work/app/.jishu-hub/worktrees"),
+            "给树的根目录"
+        );
+        assert!(!main_cli.contains("工作树工具"));
+        // 在树 × 工具：说清在哪棵树、哪条分支、从哪拉（不知道「从哪拉」就不说那半句）。
+        let tree_tool_known = render(
+            &[
+                ("in_tree", true),
+                ("in_main", false),
+                ("tool", true),
+                ("cli", false),
+                ("has_base", true),
+            ],
+            &fills(
+                "D:/work/app/.jishu-hub/worktrees/wt-01a2b3c4-1",
+                "wt-01a2b3c4-1",
+                "feature_v0.10.2",
+                "feature_v0.10.2",
+                "",
+            ),
+        );
+        assert!(tree_tool_known.contains("你现在在工作树 D:/work/app/.jishu-hub/worktrees/wt-01a2b3c4-1（分支 wt-01a2b3c4-1，从 feature_v0.10.2 拉）"), "{tree_tool_known}");
+        let tree_tool_unknown = render(
+            &[
+                ("in_tree", true),
+                ("in_main", false),
+                ("tool", true),
+                ("cli", false),
+                ("has_base", false),
+            ],
+            &fills(
+                "D:/work/app/.jishu-hub/worktrees/wt-01a2b3c4-1",
+                "wt-01a2b3c4-1",
+                "",
+                "feature_v0.10.2",
+                "",
+            ),
+        );
+        assert!(
+            tree_tool_unknown.contains("（分支 wt-01a2b3c4-1）"),
+            "不知道从哪拉就不说那半句：{tree_tool_unknown}"
+        );
+        assert!(!tree_tool_unknown.contains("从  拉"));
+        // 四种形态都渲染完整（没有漏填的占位符）。
+        for text in [&main_tool, &main_cli, &tree_tool_known, &tree_tool_unknown] {
+            assert!(!text.contains("{{"), "漏填：{text}");
+            assert!(
+                text.starts_with("Worktree 模式已开。"),
+                "三件事的头一件（模式开着）：{text}"
+            );
+        }
+        // 前缀注入形态：剥掉标记和正文，只留用户的话（中间、出现两次也剥——缓冲合并的形态）。
+        let block = |text: &str| format!("{WORKTREE_NOTICE_OPEN}\n{text}\n{WORKTREE_NOTICE_CLOSE}");
+        assert_eq!(
+            strip_internal_prompts(&format!("{}\n\n用户的话", block(&main_tool))),
+            "用户的话"
+        );
+        assert_eq!(
+            strip_internal_prompts(&format!(
+                "{}\n用户的话\n{}",
+                block(&main_tool),
+                block(&tree_tool_known)
+            )),
+            "用户的话"
+        );
+        // 标记对成对、与别的标记互不为前缀。
+        assert_eq!(
+            WORKTREE_NOTICE_CLOSE,
+            WORKTREE_NOTICE_OPEN.replacen('<', "</", 1)
+        );
     }
 
     /// 话术三件套缺一件不算落地：登记在册的每个话术，台账的占位符表里都得有

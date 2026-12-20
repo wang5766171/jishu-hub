@@ -36,12 +36,29 @@ export interface GitWorktree {
   branch: string | null;
 }
 
-/** git 浮层「Worktree」一栏要的东西（后端 `GitWorktreeInfo`）。不是 git 项目 / 这家智能体不支持 → null。 */
+/** 一行一棵的树（v0.10.2 需求16 第二步）。形状与后端 `GitWorktreeTree` 逐字段一致。 */
+export interface GitWorktreeTree {
+  /** 绝对路径。 */
+  path: string;
+  /** 工作树所在的分支；游离 HEAD 时是 null。 */
+  branch: string | null;
+  /** 谁在用：`main`（本会话）/ `session`（别的会话）/ `free`（没人用）/ `subagent`（子代理，hub 只列不删）。 */
+  used_by: "main" | "session" | "free" | "subagent";
+  /** 有没有没提交的改动。 */
+  dirty: boolean;
+}
+
+/**
+ * git 浮层「Worktree」一栏要的东西（后端 `GitWorktreeInfo`）。不是 git 项目 / 这家智能体不支持 → null。
+ * v0.10.2 需求16 第二步：开关改成「Worktree 模式」（打开只记模式、不建树），「一棵树」改成一组。
+ */
 export interface GitWorktreeInfo {
-  /** 当前会话正在用的工作树；没在用 → null。 */
+  /** 这个会话开了 Worktree 模式（新对话：开关拨开了）。 */
+  mode: boolean;
+  /** 当前会话正在用的工作树（「进入」记下的目的地，或会话记录指向的那棵）；在主目录 → null。 */
   active: GitWorktree | null;
-  /** 新对话的开关已经打开：下一个新对话用这个工作树；没打开 → null。 */
-  pending: GitWorktree | null;
+  /** 这个会话名下的一组树（一行一棵；含子代理的树）。 */
+  trees: GitWorktreeTree[];
 }
 
 /** 没删掉的工作树和原因（后端 `GitWorktreeKept`）。 */

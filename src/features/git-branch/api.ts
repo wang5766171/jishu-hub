@@ -30,7 +30,7 @@ export function pullGitBranch(projectPath: string, worktreePath: string | null):
 }
 
 /**
- * 这一栏此刻的样子：当前会话在不在工作树里、新对话的开关是不是已经打开。
+ * 这一栏此刻的样子：模式开没开、这个会话此刻在哪棵树、它名下的一组树各是什么样子。
  * 不是 git 项目 / 这家智能体不支持 → null（界面不画这一栏）。新对话没有会话号，`sessionId` 传 null。
  */
 export function fetchGitWorktreeInfo(
@@ -41,12 +41,40 @@ export function fetchGitWorktreeInfo(
   return invokeCommand<GitWorktreeInfo | null>("git_worktree_info", { projectPath, agentId, sessionId });
 }
 
-/** 打开「本次使用 Worktree」：给下一个新对话备一个工作树。 */
-export function addGitWorktree(projectPath: string, agentId: string, sessionId: string | null): Promise<GitWorktreeInfo> {
-  return invokeCommand<GitWorktreeInfo>("git_worktree_add", { projectPath, agentId, sessionId });
+/**
+ * 开关「Worktree 模式」（只在 new 对话页上能拨）：打开**不建树**——只记「下一个新对话开模式」的
+ * 一次性意图，第一句话发出去的时候落到会话号下。已有的会话不能中途改（开始了的对话不开新模式）。
+ */
+export function setGitWorktreeMode(
+  projectPath: string,
+  agentId: string,
+  sessionId: string | null,
+  enabled: boolean,
+): Promise<GitWorktreeInfo> {
+  return invokeCommand<GitWorktreeInfo>("git_worktree_mode", { projectPath, agentId, sessionId, enabled });
 }
 
-/** 「停用并清理」：会话回到主目录，再删工作树（有没提交的改动时不删）。 */
+/** 「进入」：这个会话换到那棵树里干活——本回合还在原目录，下一回合起命令在新树里跑。 */
+export function enterGitWorktree(
+  projectPath: string,
+  agentId: string,
+  sessionId: string,
+  path: string,
+): Promise<GitWorktreeInfo> {
+  return invokeCommand<GitWorktreeInfo>("git_worktree_enter", { projectPath, agentId, sessionId, path });
+}
+
+/** 「清理」（一行一棵）：删这一棵；脏则拒绝；这棵树里有回合在跑则等一等。 */
+export function removeGitWorktreeTree(
+  projectPath: string,
+  agentId: string,
+  sessionId: string | null,
+  path: string,
+): Promise<GitWorktreeRemoveResult> {
+  return invokeCommand<GitWorktreeRemoveResult>("git_worktree_remove_tree", { projectPath, agentId, sessionId, path });
+}
+
+/** 「停用并清理」：按整组算——模式关掉、会话回主目录、干净的树删掉，脏的留着并说明。 */
 export function removeGitWorktree(
   projectPath: string,
   agentId: string,

@@ -188,6 +188,17 @@ pub trait WorktreeSessionAdapter: Send + Sync {
         session: &WorktreeSession,
         project_path: &str,
     ) -> Result<(), String>;
+    /// 会话换到这棵树里跑（v0.10.2 需求16「进入」的后半程）：把它记录里的工作目录改成树，
+    /// 下次拉起就在树里跑。同样要引擎先退出。默认实现报不支持——只有能把会话头改写的通道
+    /// 才换得动；找不到会话记录也报错（还没落盘的新会话用不着换，进程的工作目录说了算）。
+    fn enter_worktree_session(
+        &self,
+        _session_id: &str,
+        _worktree_path: &str,
+        _project_path: &str,
+    ) -> Result<(), String> {
+        Err("这家智能体的会话换不了工作树".to_string())
+    }
     /// 进程改在工作树里跑之后，启动命令要跟着变的地方（会话记录仍归在项目下）。
     /// `command` 是按项目目录照常生成的命令，这里在它上面改；`worktree_path` 是进程的工作目录。
     fn worktree_command(

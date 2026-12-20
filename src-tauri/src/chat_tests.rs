@@ -436,3 +436,222 @@ mod remove_entries_tests {
         assert_eq!(st.processes.len(), 1);
     }
 }
+
+/// v0.10.2 需求16 第二步：每回合的告知（B16-每一回合都带着告知）。开了模式的会话连发三个回合
+/// （第一回合在主目录，之后进了树），每一条发出去的消息前面都有那段告知；还在主目录说的是主目录
+/// 和分支，进了树说的是树、分支、从哪拉；关了模式就一段都没有。回放剥离把每一段都剥净。
+#[cfg(test)]
+mod worktree_notice_tests {
+    use crate::agent::internal_prompts as ip;
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(f)
+    }
+
+    fn git_installed() -> bool {
+        std::process::Command::new("git")
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    fn git_in(dir: &std::path::Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {:?} 失败：{}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn temp_repo_with_commit() -> Option<tempfile::TempDir> {
+        if !git_installed() {
+            eprintln!("skip：机器上没有 git");
+            return None;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        git_in(dir.path(), &["init", "--quiet"]);
+        git_in(dir.path(), &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        std::fs::write(dir.path().join("a.txt"), "hello\n").expect("write");
+        git_in(dir.path(), &["add", "a.txt"]);
+        git_in(dir.path(), &["commit", "--quiet", "-m", "init"]);
+        Some(dir)
+    }
+
+    fn app_state() -> std::sync::Mutex<crate::AppState> {
+        std::sync::Mutex::new(crate::AppState {
+            registry: std::sync::Arc::new(crate::agent::AgentRegistry::new()),
+            tool_plugins: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    /// 换上一次性的 JISHU_HUB_HOME（模式标记小文件落在那里），离开时还原。持着进程级 env 锁
+    /// 到drop——两条用例并行跑时各自的 home 不会互相踩（同 session_models 那套隔离的做法）。
+    struct TempHubHome {
+        prev: Option<std::ffi::OsString>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl TempHubHome {
+        fn new() -> Self {
+            let _lock = crate::agent::manifest::env_test_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let prev = std::env::var_os("JISHU_HUB_HOME");
+            let dir = tempfile::tempdir().unwrap();
+            // 目录要活过这个函数：放进系统临时目录，测试进程里不再回收（量小，可接受）。
+            let kept = dir.into_path();
+            std::env::set_var("JISHU_HUB_HOME", &kept);
+            Self { prev, _lock }
+        }
+    }
+
+    impl Drop for TempHubHome {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var("JISHU_HUB_HOME", v),
+                None => std::env::remove_var("JISHU_HUB_HOME"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn every_turn_carries_the_notice_for_where_the_session_is() {
+        let Some(repo) = temp_repo_with_commit() else {
+            return;
+        };
+        let _home = TempHubHome::new();
+        let project = repo.path().to_string_lossy().replace('\\', "/");
+        let state = app_state();
+        let sid = "01a2b3c4-1111-2222-3333-444444444444";
+
+        // 第 1 回合：模式开着、还在主目录。
+        crate::session_worktrees::set_mode(sid, true).unwrap();
+        let first = crate::chat::prepend_worktree_notice(
+            &state,
+            "jishu-self",
+            &project,
+            sid,
+            "第一回合".to_string(),
+        )
+        .await;
+        assert!(
+            first.starts_with(ip::WORKTREE_NOTICE_OPEN),
+            "告知在最前：{first}"
+        );
+        assert!(first.contains("你现在在项目主目录"), "{first}");
+        assert!(first.contains("分支 main"), "{first}");
+        assert!(
+            first.contains("先用工作树工具"),
+            "内置智能体指工具：{first}"
+        );
+        assert!(first.ends_with("第一回合"));
+
+        // 建一棵树、进去（「进入」记下目的地）→ 第 2、3 回合都说在那棵树里。
+        let tree = crate::git_worktree::add_named(
+            repo.path(),
+            "wt-01a2b3c4-1",
+            "main",
+            std::time::Duration::from_secs(60),
+            "建工作树超过 {secs} 秒还没结束",
+        )
+        .await
+        .expect("建树");
+        let tree_path = tree.path.replace('\\', "/");
+        crate::session_worktrees::set_tree_with_base(sid, Some(&tree_path), Some("main")).unwrap();
+        for turn in ["第二回合", "第三回合"] {
+            let out = crate::chat::prepend_worktree_notice(
+                &state,
+                "jishu-self",
+                &project,
+                sid,
+                turn.to_string(),
+            )
+            .await;
+            assert!(out.starts_with(ip::WORKTREE_NOTICE_OPEN), "{out}");
+            assert!(
+                out.contains(&format!("你现在在工作树 {tree_path}")),
+                "{out}"
+            );
+            assert!(out.contains("分支 wt-01a2b3c4-1"), "{out}");
+            assert!(out.contains("从 main 拉"), "{out}");
+            assert!(out.ends_with(turn));
+        }
+
+        // 回放剥离：三段都剥净，只留人打的话。
+        for out in [&first] {
+            assert_eq!(
+                ip::strip_internal_prompts(out),
+                "第一回合",
+                "剥完只剩消息本身"
+            );
+        }
+
+        // 关了模式：一段都没有。
+        crate::session_worktrees::set_mode(sid, false).unwrap();
+        let off = crate::chat::prepend_worktree_notice(
+            &state,
+            "jishu-self",
+            &project,
+            sid,
+            "关了以后".to_string(),
+        )
+        .await;
+        assert_eq!(off, "关了以后");
+    }
+
+    /// 第三方智能体（没有工作树会话角色的）拿到的是命令行的约定：树的根目录和命名规矩，
+    /// 不指工具。
+    #[tokio::test]
+    async fn third_party_agents_get_the_command_line_conventions() {
+        let Some(repo) = temp_repo_with_commit() else {
+            return;
+        };
+        let _home = TempHubHome::new();
+        let project = repo.path().to_string_lossy().replace('\\', "/");
+        let state = app_state();
+        // 一家没有 WORKTREE_SESSION 能力位的智能体（登记表里没有它 → 没有角色；告知的裁剪只问角色，
+        // 不问登记表里有没有这家）。
+        let registry_agent = "claude-code";
+        let sid = "01a2b3c4";
+        crate::session_worktrees::set_mode(sid, true).unwrap();
+        let out = crate::chat::prepend_worktree_notice(
+            &state,
+            &registry_agent,
+            &project,
+            sid,
+            "干活".to_string(),
+        )
+        .await;
+        assert!(out.contains("git worktree add"), "给命令行的约定：{out}");
+        assert!(!out.contains("先用工作树工具"), "不指它没有的工具：{out}");
+        // 根目录的写法随平台混斜杠（PathBuf::join），比路径前统一成 / 再比。
+        let root = crate::git_worktree::managed_root(repo.path())
+            .to_string_lossy()
+            .replace('\\', "/");
+        assert!(
+            out.replace('\\', "/").contains(&root),
+            "树的根目录要给：{out}"
+        );
+        assert!(
+            out.contains("wt-01a2b3c4-<序号>"),
+            "命名规矩带会话短号：{out}"
+        );
+    }
+}

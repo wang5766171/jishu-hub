@@ -223,6 +223,12 @@
   jishu-lead-action.ts 的 steps 参数表补上 `worktree` 字段（不写或 "own" 独占、"share:<名字>"
   共用、"" 留给主检出做的那一步；旧 hub 的引擎对步骤里多出来的字段不报错，互配不炸）。
   task-prompts 的 Worktree 对照样本照 `rewrite_snapshot_fixtures` 重出。
+- 2026-12-20 v0.10.2 需求16 第二步（02 第 1.2 / 1.3 节，D6 / E29）：worktree-turn-notice v1
+  新增——开了 Worktree 模式的会话**每一回合**的告知（模式已开、此刻在哪、怎么换；标记对
+  `<JISHU-WORKTREE-NOTICE>` 进回放剥离链，注入形态是用户消息的**前缀**，和别的块都不同）。
+  还在主目录 / 进了树两种措辞（`{{#in_main}}` / `{{#in_tree}}`）；内置智能体指工具
+  （`{{#tool}}`），第三方智能体给命令行的约定（`{{#cli}}`，02 第 4 节）；进树那句的「从哪拉」
+  知道才说（`{{#has_base}}`）。
 
 ## 各话术占位符
 
@@ -247,6 +253,7 @@
 | task-talk-executors | 1 | `{{default}}`；裁剪片段 `{{#unified}}` / `{{#per_step}}` | 同上（【执行者方式】：统一执行者 / 分步指定的任务，v0.10.1 需求4） |
 | agent-handoff | 2 | `{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、`{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；另含裁剪片段标记 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}`（按情形才出的文字，不出时整段去掉） | session_handoff::prompt::render（切换智能体时给接手的智能体的那段内部提示词，v0.10.1 需求6） |
 | agent-handoff-return | 2 | `{{from_agent}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；裁剪片段标记 `{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}` | 同上（切回之前用过的智能体：说的是它不在的这段时间里的事） |
+| worktree-turn-notice | 1 | `{{dir}}`、`{{branch}}`、`{{base}}`、`{{merge_back}}`、`{{root}}`、`{{short}}`；裁剪片段 `{{#in_main}}`/`{{#in_tree}}`（还在主目录 / 进了树，互斥）、`{{#tool}}`/`{{#cli}}`（内置智能体的工具 / 第三方的命令行约定，互斥）、`{{#has_base}}`（树从哪拉的，知道才说） | chat.rs worktree_notice_block（每回合的告知，前缀注入；v0.10.2 需求16 第二步） |
 
 | task-dispatch | 2 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`；裁剪片段 `{{#corrective}}` | command_center::prompts::dispatcher_exam（分派者·首次出方案） |
 | task-worktree | 2 | `{{integration_branch}}` | command_center::prompts::worktree_mode_seg（【Worktree 模式】段，v0.10.2 需求16：开了模式的任务给主智能体的每一份话术都带；也填进说明块 `talk::talk_context_block_with`） |

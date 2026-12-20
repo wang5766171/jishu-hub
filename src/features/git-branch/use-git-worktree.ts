@@ -29,7 +29,7 @@ const inflight = new Map<string, Promise<void>>();
 function isGitWorktreeInfo(value: unknown): value is GitWorktreeInfo {
   if (!value || typeof value !== "object") return false;
   const info = value as Partial<GitWorktreeInfo>;
-  return "active" in info && "pending" in info;
+  return "mode" in info && "trees" in info;
 }
 
 function storeKey(projectPath: string, agentId: string, sessionId: string | null): string {

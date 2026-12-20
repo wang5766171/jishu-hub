@@ -254,6 +254,10 @@ pub(crate) async fn answer_hub_invoke(
         answer_lead_action(stdin, &request_id, &params).await;
         return;
     }
+    if command == "worktree_action" {
+        answer_worktree_action(stdin, &request_id, &params).await;
+        return;
+    }
     let result = handle_hub_invoke(command, &params);
     write_invoke_response(stdin, &request_id, result).await;
 }
@@ -280,6 +284,51 @@ async fn write_invoke_response<W>(
         }),
     };
     let _ = super::send_pi_command(stdin, &response_value).await;
+}
+
+/// `worktree_action`（jishu_worktree 工具，v0.10.2 需求16 第二步）的应答 glue：扩展开关的闸、
+/// 应用句柄在这里；本体在 [`crate::commands::git_worktree::worktree_tool_action`]（建 / 列 / 进 / 删
+/// 都要跑 git，异步）。同 lead_action 的死锁理由：连接循环里不等，起独立任务做、做完把应答写回。
+async fn answer_worktree_action<W>(
+    stdin: &std::sync::Arc<tokio::sync::Mutex<W>>,
+    request_id: &str,
+    params: &serde_json::Value,
+) where
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    // 用户关了这个扩展：还起着的旧进程里工具还在，这里兜住（同 lead_action 的闸）。
+    if !crate::extension_deploy::is_bundled_extension_enabled("hub-ext.worktree-tool") {
+        write_invoke_response(
+            stdin,
+            request_id,
+            Err("「工作树工具」已关闭，动作没有做成（在插件中心重新打开即可）".to_string()),
+        )
+        .await;
+        return;
+    }
+    let Some(app) = HUB_APP_HANDLE.get() else {
+        write_invoke_response(
+            stdin,
+            request_id,
+            Err("Hub 界面未就绪，动作没有做成".to_string()),
+        )
+        .await;
+        return;
+    };
+    let params = params.clone();
+    let request_id = request_id.to_string();
+    let stdin = stdin.clone();
+    tokio::spawn(async move {
+        use tauri::Manager as _;
+        let state = app.state::<std::sync::Mutex<crate::AppState>>();
+        let outcome = crate::commands::git_worktree::worktree_tool_action(
+            app.clone(),
+            state.inner(),
+            &params,
+        )
+        .await;
+        write_invoke_response(&stdin, &request_id, outcome).await;
+    });
 }
 
 /// `lead_action`（jishu_action 工具，v0.10.0 需求2）的应答 glue：扩展开关的闸、参数、

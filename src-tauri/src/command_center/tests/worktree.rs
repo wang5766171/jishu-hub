@@ -735,6 +735,47 @@ async fn a_settled_task_its_merged_clean_trees_are_swept() {
     );
 }
 
+/// 两批的任务两批都清（「已清过」的名单在任务重新动起来时要拿出去）：第一批收场清过一次、记下了；
+/// 安排第 2 批、第 2 批也收场——这一批「已合并、干净」的树也要清掉，不留到重启。
+#[tokio::test]
+async fn a_two_batch_task_sweeps_after_each_batch() {
+    let Some(repo) = temp_repo() else { return };
+    let repo = repo_path(&repo);
+    let h = Harness::new();
+    let (task, _) = start_in_tree(&h, &repo, &[("s1", "第一批", "own", &[])]).await;
+    run_to_settled(&h, &task).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done, "第一批收场了");
+
+    // 已完成的任务安排第 2 批（同 batches.rs 的做法：后台发起，等分派者被叫到）。
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let adding = tokio::spawn(async move { me.add_batch(&task_id, "再来一批").await });
+    let n = h.dispatcher_calls() + 1;
+    h.await_dispatcher(n).await;
+    h.dispatcher_reply(n, &wt_plan(&repo, &[("s1", "第二批", "own", &[])]))
+        .await;
+    adding.await.unwrap().unwrap();
+
+    // 新一步备好了自己的树；跑完、收场——这一批收场也要清它的树。
+    h.tick().await;
+    let step2 = h.step(&task.id, "第二批");
+    let tree2 = step2.worktree_path.clone().expect("第二批的树备好了");
+    let key = h.step_key(&step2).await;
+    let review = h.dispatcher_calls() + 1;
+    h.push(
+        &key,
+        vec![text_event("干完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(review, DONE).await;
+    h.tick().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done, "第二批也收场了");
+    assert!(
+        !Path::new(&tree2).exists(),
+        "第二批的树也要清掉（第一批清过一次不能挡住第二批）：{tree2}"
+    );
+}
+
 #[tokio::test]
 async fn dirty_or_unmerged_trees_are_kept_and_listed() {
     let Some(repo) = temp_repo() else { return };
