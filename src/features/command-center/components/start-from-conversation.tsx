@@ -46,6 +46,7 @@ import { clearCreateTaskDraft } from "../create-task-draft";
 import { getLeadWorkspace } from "../api";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { isUsableAgent, TIER_DESC_KEY, TIER_LABEL_KEY, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
+import { filterScopeProjects, scopeDisplayName } from "../scope-filter";
 import type { CommandCenterAgent, LeadWorkspace, Tier } from "../types";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
@@ -77,15 +78,17 @@ function ScopePicker({ value, onChange }: { value: string[]; onChange: (paths: s
   const caption = t("commandCenter.create.scope");
   const anyLabel = t("commandCenter.start.scopeAny");
   const summary = value.length === 0 ? anyLabel : t("commandCenter.start.scopeCount", { count: value.length });
-  const nameOf = (project: { display_name?: string; name: string }) => project.display_name || project.name;
   const names = value
     .map((path) => cc.projects.find((project) => project.path === path))
     .filter((project): project is NonNullable<typeof project> => project !== undefined);
-  const needle = query.trim().toLowerCase();
-  const projects = [
-    ...cc.projects.filter((project) => value.includes(project.path)),
-    ...cc.projects.filter((project) => !value.includes(project.path)),
-  ].filter((project) => needle === "" || nameOf(project).toLowerCase().includes(needle) || project.path.toLowerCase().includes(needle));
+  // 选中的排最前；搜索怎么算对得上、怎么排名次在 filterScopeProjects
+  const projects = filterScopeProjects(
+    [
+      ...cc.projects.filter((project) => value.includes(project.path)),
+      ...cc.projects.filter((project) => !value.includes(project.path)),
+    ],
+    query,
+  );
   const toggle = (path: string) => {
     onChange(value.includes(path) ? value.filter((item) => item !== path) : [...value, path]);
   };
@@ -95,7 +98,7 @@ function ScopePicker({ value, onChange }: { value: string[]; onChange: (paths: s
       mono={false}
       icon={<FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--icon-folder)]" />}
       label={t("commandCenter.start.scopeLine", { summary })}
-      labelTitle={names.length > 0 ? names.map(nameOf).join("\n") : t("commandCenter.create.scopeHint")}
+      labelTitle={names.length > 0 ? names.map(scopeDisplayName).join("\n") : t("commandCenter.create.scopeHint")}
       trigger={
         <Popover
           open={open}
@@ -168,10 +171,10 @@ function ScopePicker({ value, onChange }: { value: string[]; onChange: (paths: s
                     <span className="flex h-3 w-3 shrink-0 items-center justify-center">
                       {on ? <Check className="h-3 w-3" /> : <span className="h-1.5 w-1.5 rounded-full bg-transparent" />}
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{nameOf(project)}</span>
-                  </button>
-                );
-              })}
+                <span className="min-w-0 flex-1 truncate">{scopeDisplayName(project)}</span>
+              </button>
+            );
+          })}
               {projects.length === 0 && (
                 <div className="px-2.5 py-2 text-2xs text-muted-foreground">{t("commandCenter.start.scopeNoMatch")}</div>
               )}

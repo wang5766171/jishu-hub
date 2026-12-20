@@ -309,12 +309,34 @@ export const commandCenterFeedbackCases = [
       // 搜索：填一个几乎对不上任何项目的词，清单只剩「不限项目」
       await list.locator("[data-scope-search]").fill("zz-no-such-project-zz");
       await expect.poll(async () => (await options.count()), { timeout: 5000 }).toBe(1);
+      // 搜索排名：名字以搜索词开头的项目排第一；只是路径里带这几个字的（放在机枢自己目录下的那些）不会排到它前面
+      const all = (await ctx.invoke("command_center_projects").catch(() => [])) || [];
+      const lower = (value) => String(value ?? "").toLowerCase();
+      const named = all.find(
+        (project) =>
+          lower(project.name).length >= 5 &&
+          !all.some(
+            (other) => other !== project && lower(other.display_name || other.name).startsWith(lower(project.name).slice(0, 5)),
+          ),
+      );
+      let searchRank = "没量到：清单里找不出一个名字开头不与别的项目重样的项目";
+      if (named) {
+        const needle = lower(named.name).slice(0, 5);
+        await list.locator("[data-scope-search]").fill(needle);
+        await expect.poll(async () => (await options.count()), { timeout: 5000 }).toBeGreaterThan(1);
+        const first = (await options.nth(1).getAttribute("data-option")) ?? "";
+        if (first !== named.path) {
+          throw new Error(`搜「${needle}」排第一的是「${first}」，应该是「${named.display_name}」`);
+        }
+        await ctx.shot("FB29-项目范围-搜索排第一的是名字对得上的");
+        searchRank = `搜「${needle}」排第一的是「${named.display_name}」`;
+      }
       await list.locator("[data-scope-search]").fill("");
       await options.filter({ hasText: "不限项目" }).first().click();
       await expect(list).toBeHidden({ timeout: 5000 });
       await expect(scopeLabel).toContainText("不限项目");
       if ((await scope.getAttribute("data-value")) !== "") throw new Error("点了「不限项目」没有清空");
-      return { 次序: "审批方式 → 执行设置", 按钮字: idle, 分步时: "仍恒写「执行设置」；直接开始执行灰着", 项目范围: `勾了两个（清单 ${count - 1} 个项目）；搜索、清空都对` };
+      return { 次序: "审批方式 → 执行设置", 按钮字: idle, 分步时: "仍恒写「执行设置」；直接开始执行灰着", 项目范围: `勾了两个（清单 ${count - 1} 个项目）；搜索、清空都对；${searchRank}` };
     },
   },
   {
