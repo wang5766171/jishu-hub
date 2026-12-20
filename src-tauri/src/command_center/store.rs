@@ -772,6 +772,63 @@ impl Store {
         )
     }
 
+    /// 该请主会话做完成汇报的任务（v0.10.2 需求15 批次08，02 的 25.1）：任务已完成（没归档——
+    /// 归档是人收过的，不再打扰）、至少跑过一个步骤（`started_at` 有值；防「建了没跑」的空任务
+    /// ——那类是已取消，到不了这里，全跳过的也没跑过）、时间线里还没有汇报事件（
+    /// `reported_event_kind`，即 `task_completion_reported`——首次的判定依据，重开应用、重新读库
+    /// 都不再触发）。巡检每轮查一次；候选一般是空的。
+    pub fn completion_report_candidates(&self, reported_event_kind: &str) -> Result<Vec<String>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT t.id FROM tasks t \
+             WHERE t.status = 'done' AND t.archived = 0 \
+               AND EXISTS (SELECT 1 FROM steps s WHERE s.task_id = t.id AND s.started_at IS NOT NULL) \
+               AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ?1) \
+             ORDER BY t.updated_at, t.id",
+            params![reported_event_kind],
+            |row| row.get(0),
+        )
+    }
+
+    /// 该请主会话说明「为什么停」的任务与那条停下的说明（v0.10.2 需求15 批次08 第 4 件）：
+    /// 任务停在「需要你处理」（没归档）、没有在跑的步骤（任务真的停了，不是别的步骤还在推进）、
+    /// 存在没解决的停下的说明，且那行不是用户自己停的（人停的人自己知道，批次02 的规矩：
+    /// 人停的不请主会话）；同一个停住事件只问一次（时间线里没有对应这一刻的
+    /// `reported_event_kind` 事件——按停下时刻去重，防批次02 那种循环）。行：
+    /// (任务号, 停下时刻, 种类, 说明, 建议, 谁停的, 步骤号, 步骤标题)。
+    pub fn stop_report_candidates(
+        &self,
+        reported_event_kind: &str,
+    ) -> Result<Vec<(String, i64, String, String, Option<String>, String, u32, String)>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT t.id, st.at, st.kind, st.text, st.suggestion, st.by, s.position, s.title \
+             FROM tasks t \
+             JOIN step_stops st ON st.task_id = t.id AND st.resolved_at IS NULL AND st.by != 'user' \
+             JOIN steps s ON s.id = st.step_id \
+             WHERE t.status = 'attention' AND t.archived = 0 \
+               AND NOT EXISTS (SELECT 1 FROM steps r WHERE r.task_id = t.id AND r.status = 'running') \
+               AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ?1 \
+                 AND json_extract(e.data, '$.step_at') = st.at) \
+             ORDER BY st.at DESC",
+            params![reported_event_kind],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, u32>(6)?,
+                    row.get::<_, String>(7)?,
+                ))
+            },
+        )
+    }
+
     // ── 停下的说明（v0.10.2 需求15 批次02，02 的 17.1；表 `step_stops` 档案库 v10 已建） ──────
 
     /// 写一行「停下的说明」：这一步停下来等人了，为什么、建议怎么办、是谁停的。同一步骤

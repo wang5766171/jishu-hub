@@ -3037,7 +3037,15 @@
       "planIssueLine": "The last adjustment did not go through: {{text}}",
       "planIssueRetry": "Retry",
       "planQueueHint": "The lead agent is adjusting the plan; what you send will be delivered after it finishes",
-      "planQueuedNote": "Queued — it will be sent after the lead agent finishes the plan"
+      "planQueuedNote": "Queued — it will be sent after the lead agent finishes the plan",
+      "completion": {
+        "title": "Lead agent's report",
+        "fallback": "The lead agent did not reply this round; here is the task summary",
+        "batches": "{{count}} batches in total:",
+        "stepNo": "Step {{position}}",
+        "defaultAgent": "task default executor",
+        "duration": "took {{secs}} s"
+      }
     },
     "leadWorktree": {
       "badge": "Worktree",

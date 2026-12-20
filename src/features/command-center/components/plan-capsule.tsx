@@ -6,7 +6,10 @@
  * （`LeadConversation` 挂的；步骤会话里没有）。任务还没出方案（没有步骤）时不显示。
  *
  * - 默认折叠成一枚：一行摘要「任务名（截断）· 12/25 · 进行中 2 · 需要你处理 1」；「方案待确认」时用醒目
- *   描边，文字写「方案待确认 · 点开确认」。
+ *   描边，文字写「方案待确认 · 点开确认」。视觉与侧栏「会话工作区」入口按钮（`SidebarEntryButton`）同一档
+ *   （批次08，用户 2026-12-20 夜：「目前胶囊太小，也太不明显……大小大约和会话工作区这种菜单按钮差不多即可」）：
+ *   字号 text-sm、图标 16px、内边距 py-1.5（胶囊高度 ≈ 34px，与 32px 行档差在 4px 内）；边框比浮层默认
+ *   加深一档（border-l3）、字色提亮为 text-foreground，不激活时也看得清。
  * - 点胶囊，面板在胶囊正上方展开：面板的竖中线对准胶囊的竖中线，下沿离胶囊上方那一组浮动物（小条、胶囊）
  *   8px；宽度跟着方案走——一步一列、两三步两三列、四步两列、五步以上三列，每列给够方案卡排得下那么多列的
  *   宽度，再被会话区域的宽度截住；高度以「胶囊上方到会话区域顶上」为上限，装不下就在面板里滚动。点面板外或
@@ -199,6 +202,10 @@ function LeadPlanCapsule({ taskId }: { taskId: string }) {
   }, [open]);
 
   // 落位按量出来的像素走：胶囊、它所在的那一组浮动物（输入框上方那一条）、会话区域（消息和输入框那一列）。
+  // 依赖只挂 stepCount（批次08 第 3 件）：几何只吃「几步用几列」和量出来的盒子——步骤内容变了（详情
+  // 重查、steps 引用必新）但列数没变时，measure 不重建、观察不重连、几何不重算重写。方案调整落地时
+  // 详情连环重查，每一次都重来一遍就是展开面板概率性卡顿的量化根因之一。
+  const stepCount = steps?.length ?? 0;
   const measure = useCallback(() => {
     const capsule = capsuleRef.current;
     if (capsule === null) return;
@@ -206,17 +213,27 @@ function LeadPlanCapsule({ taskId }: { taskId: string }) {
       const rect = (element ?? capsule).getBoundingClientRect();
       return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
     };
-    setGeometry(
-      planPanelGeometry({
+    setGeometry((current) => {
+      const next = planPanelGeometry({
         capsule: box(capsule),
         group: box(capsule.closest("[data-composer-above]")),
         column: box(capsule.closest("[data-chat-column]")),
         viewportHeight: window.innerHeight,
         remPx: parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16,
-        stepCount: steps?.length ?? 0,
-      }),
-    );
-  }, [steps]);
+        stepCount,
+      });
+      // 全等就沿用旧对象：同一份几何不驱动第二次提交（setGeometry 新对象必重渲染面板）。
+      return current !== null &&
+        current.left === next.left &&
+        current.bottom === next.bottom &&
+        current.width === next.width &&
+        current.maxHeight === next.maxHeight &&
+        current.columns === next.columns &&
+        current.originX === next.originX
+        ? current
+        : next;
+    });
+  }, [stepCount]);
   useLayoutEffect(() => {
     if (!presence.mounted) return undefined;
     measure();
@@ -249,17 +266,17 @@ function LeadPlanCapsule({ taskId }: { taskId: string }) {
         title={t("commandCenter.planCard.capsule.open")}
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "pointer-events-auto flex min-w-0 max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs shadow-lift backdrop-menu transition-fast",
+          "pointer-events-auto flex min-w-0 max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm shadow-lift backdrop-menu transition-fast",
           awaiting
             ? "border-primary/70 bg-card/90 text-primary-ink hover:bg-hover"
-            : "border-l2 bg-card/85 text-muted-foreground hover:border-l3 hover:text-foreground",
+            : "border-l3 bg-card/85 text-foreground hover:border-l4 hover:bg-hover",
         )}
       >
-        <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <ListChecks className="h-4 w-4 shrink-0" aria-hidden />
         <span className="min-w-0 truncate">{summary}</span>
         <ChevronDown
           className={cn(
-            "h-3 w-3 shrink-0 transition-transform duration-[380ms] ease-[cubic-bezier(.2,0,0,1)]",
+            "h-3.5 w-3.5 shrink-0 transition-transform duration-[380ms] ease-[cubic-bezier(.2,0,0,1)]",
             open && "rotate-180",
           )}
           aria-hidden

@@ -19,6 +19,7 @@
 //! | `settings` | 指挥台设置的来源：插件配置面（插件中心「任务指挥台」卡）→ [`model::CcSettings`] |
 //! | `engine` | 调度、步骤执行、复核、恢复 |
 //! | `caretaker` | 看护巡检（疑似卡住） |
+//! | `completion` | 任务完成后的主会话汇报（v0.10.2 需求15 批次08）：保底摘要纯函数、触发判定、问主会话一回合 |
 //! | `approval` | 三档审批路由 |
 //! | `risk` | 执行者请求的风险分级（全托管下高风险操作转人工） |
 //! | `confirm` | 方案确认门（方案先确认再执行） |
@@ -56,6 +57,7 @@ mod batch;
 mod batch_prompts;
 mod batches;
 mod caretaker;
+mod completion;
 mod confirm;
 mod decision;
 // v0.10.1 需求4 L5：请分派者出方案的重试循环和方案落地（一个整体，不按行数切开）。

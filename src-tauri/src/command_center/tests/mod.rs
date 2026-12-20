@@ -12,6 +12,8 @@
 mod approval;
 // v0.10.2 需求15 批次02：分清是谁中止的（人停的 / 系统停的 / 旧一轮的幽灵收场）。
 mod abort_source;
+// v0.10.2 需求15 批次08：任务完成后的主会话汇报（02 的 25 节）。
+mod completion;
 // v0.10.1 需求11：归档标记、进入「需要你处理」时自动去掉归档（D35 甲）、档案库升到 v9。
 mod archive;
 mod auto_handle;

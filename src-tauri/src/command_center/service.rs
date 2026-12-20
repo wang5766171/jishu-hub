@@ -195,6 +195,9 @@ pub(super) struct Runtime {
     /// 这一轮应用生命周期里已经收拾过工作树的任务（v0.10.2 需求16）：免得巡检每 2 秒对同一个
     /// 已收场的任务再清一遍。重启后为空——剩下的（脏的 / 没合并的）树再看一次、再报一次。
     pub swept_worktree_tasks: HashSet<String>,
+    /// 正在做「完成汇报」的任务（v0.10.2 需求15 批次08）：汇报那一轮是几分钟的模型调用，
+    /// 巡检期间不再重复发起；事件写成功后库里的判定翻假，这里只是防并发。重启后为空。
+    pub completion_reporting: HashSet<String>,
 }
 
 /// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
@@ -280,6 +283,7 @@ impl Default for Runtime {
             settings_problem: None,
             lead_pending_messages: HashMap::new(),
             swept_worktree_tasks: HashSet::new(),
+            completion_reporting: HashSet::new(),
         }
     }
 }

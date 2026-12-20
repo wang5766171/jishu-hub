@@ -78,6 +78,18 @@ pub const HANDOFF_CLOSE: &str = "</JISHU-AGENT-HANDOFF>";
 /// 消息在前、块在后，不做前缀）；回放时照标记剥掉。
 pub const WORKTREE_NOTICE_OPEN: &str = "<JISHU-WORKTREE-NOTICE>";
 pub const WORKTREE_NOTICE_CLOSE: &str = "</JISHU-WORKTREE-NOTICE>";
+/// v0.10.2 需求15 批次08：任务完成后请主会话汇报的那一轮的话术块（command_center/completion.rs）。
+/// 引擎发起的轮次消息：轮次标记 `<JISHU-LEAD-TURN kind="completion_report">` 包在开头（那是轮次
+/// 标记，不是话术注入）；话术正文整段包在这一对标记里走在消息的后缀位（不做前缀）。轮次整轮
+/// 不给人看；剥离分支照纪律登记——万一哪天这一轮给人看，块也剥得净。
+pub const TASK_COMPLETION_OPEN: &str = "<JISHU-TASK-COMPLETION-REPORT>";
+pub const TASK_COMPLETION_CLOSE: &str = "</JISHU-TASK-COMPLETION-REPORT>";
+/// v0.10.2 需求15 批次08 第 4 件：任务停下等人时，hub 替用户在主会话里落一句转告，话术正文包在
+/// 这一对标记里走在消息的**后缀**位（回放剥掉，用户气泡只留引子句）；主会话回答的那一轮是普通
+/// 轮次（不走引擎轮次标记），它的话自然可见——停下等人的情况改由主会话在对话里反馈，不再飘在
+/// 胶囊上方（用户 2026-12-20 夜的截图反馈，逐字见批次08 的 01）。
+pub const TASK_STOPPED_REPORT_OPEN: &str = "<JISHU-TASK-STOPPED-REPORT>";
+pub const TASK_STOPPED_REPORT_CLOSE: &str = "</JISHU-TASK-STOPPED-REPORT>";
 
 // ---------------------------------------------------------------------------
 // 话术版本登记（resources/prompts/，台账见该目录 CHANGELOG.md）
@@ -386,6 +398,27 @@ pub const PROMPT_TASK_RELAY: VersionedPrompt = VersionedPrompt {
     id: "task-relay",
     version: 1,
     body: include_str!("../../resources/prompts/task-relay.md"),
+};
+
+/// 分派者·任务完成后的汇报考卷（v0.10.2 需求15 批次08，02 的 25 节）：任务首次完成时请主会话
+/// 用大白话向用户汇报任务情况。占位符 `{{task_title}}`、`{{goal}}`、`{{summary}}`（引擎生成的
+/// 保底摘要事实行，`command_center/completion.rs`）；消息形态：整段包在
+/// `<JISHU-TASK-COMPLETION-REPORT>` 标记对里走在消息的后缀位（轮次标记 LEAD_TURN 由
+/// launcher 统一加在开头，那是轮次标记不是话术注入）。
+pub const PROMPT_TASK_COMPLETION_REPORT: VersionedPrompt = VersionedPrompt {
+    id: "task-completion-report",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-completion-report.md"),
+};
+
+/// 分派者·停下等人时向用户说明情况的考卷（v0.10.2 需求15 批次08 第 4 件）：hub 替用户在主会话
+/// 里落一句转告，话术（说明要求）包在 `<JISHU-TASK-STOPPED-REPORT>` 标记对里附在后面，主会话
+/// 按它用自己的话向用户说明为什么停、建议怎么办。占位符 `{{step_position}}`、`{{step_title}}`、
+/// `{{stop_text}}`；裁剪片段 `{{#has_suggestion}}`（系统给的建议，有则带）。
+pub const PROMPT_TASK_STOPPED_REPORT: VersionedPrompt = VersionedPrompt {
+    id: "task-stopped-report",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-stopped-report.md"),
 };
 
 /// 执行者·步骤指令（第 1 批与后续批同一个模板）。占位符 `{{goal}}`、`{{prior_lines}}`、
@@ -705,6 +738,10 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_DECIDE,
         &PROMPT_TASK_ESCALATE,
         &PROMPT_TASK_RELAY,
+        // v0.10.2 需求15 批次08：任务完成后请主会话汇报的考卷。
+        &PROMPT_TASK_COMPLETION_REPORT,
+        // v0.10.2 需求15 批次08 第 4 件：停下等人时向用户说明情况的考卷。
+        &PROMPT_TASK_STOPPED_REPORT,
         &PROMPT_TASK_EXECUTOR,
         &PROMPT_TASK_PRIOR,
         &PROMPT_TASK_STEP,
@@ -777,13 +814,30 @@ pub fn version_anchor_line() -> String {
 /// 工具块。各类块互不嵌套，顺序不改变结果——按逆序写只是让阅读顺序与
 /// chat.rs compose_tool_message 的追加顺序一一对应。
 pub fn strip_internal_prompts(text: &str) -> String {
-    strip_worktree_notice_block(&strip_handoff_block(&strip_lead_turn_marker(
-        &strip_task_talk_block(&strip_equip_catalog_block(&strip_image_dispatch_block(
-            &strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
-                &strip_session_pinned_block(&strip_memory_guide_block(text)),
+    strip_task_stopped_report_block(&strip_task_completion_report_block(
+        &strip_worktree_notice_block(&strip_handoff_block(&strip_lead_turn_marker(
+            &strip_task_talk_block(&strip_equip_catalog_block(&strip_image_dispatch_block(
+                &strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
+                    &strip_session_pinned_block(&strip_memory_guide_block(text),
+                ))),
             ))),
         ))),
     )))
+}
+
+/// 剥离 <JISHU-TASK-STOPPED-REPORT>…</JISHU-TASK-STOPPED-REPORT>（停下等人时 hub 替用户转告、
+/// 附给主会话的说明要求，v0.10.2 需求15 批次08 第 4 件）：回放剥掉，用户气泡只留引子句。
+fn strip_task_stopped_report_block(text: &str) -> String {
+    strip_block(text, TASK_STOPPED_REPORT_OPEN, TASK_STOPPED_REPORT_CLOSE, false)
+        .unwrap_or_else(|| text.to_string())
+}
+
+/// 剥离 <JISHU-TASK-COMPLETION-REPORT>…</JISHU-TASK-COMPLETION-REPORT>（任务完成后请主会话
+/// 汇报的那一轮话术块，v0.10.2 需求15 批次08）：轮次整轮不给人看，这里照纪律登记——
+/// 万一哪天这一轮给人看，块也剥得净。
+fn strip_task_completion_report_block(text: &str) -> String {
+    strip_block(text, TASK_COMPLETION_OPEN, TASK_COMPLETION_CLOSE, false)
+        .unwrap_or_else(|| text.to_string())
 }
 
 /// 剥离 <JISHU-WORKTREE-NOTICE>…</JISHU-WORKTREE-NOTICE>（Worktree 模式的每回合告知，
