@@ -241,6 +241,45 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     );
   });
 
+  // v0.10.2 需求15 六个跨端结构（评审修复 D25：字段一律 snake_case，上线时曾用 camelCase）。
+  // 镜像类型逐字段对锚；ExecutionSettingsView 前端没有镜像接口（api.ts 内联返回形状），另锚。
+  const commandCenterPlanRevisionsRs = readFileSync(
+    join(repoRoot, "src-tauri", "src", "command_center", "plan_revisions.rs"),
+    "utf-8",
+  );
+  const commandCenterD25: Array<[string, string, string, string]> = [
+    ["model.rs", "LeadBusy", "model.rs", "LeadBusy"],
+    ["model.rs", "TaskContextInfo", "model.rs", "TaskContextInfo"],
+    ["plan_revisions.rs", "PlanSnapshotStep", "plan_revisions.rs", "PlanStep"],
+    ["plan_revisions.rs", "PlanRevisionSummary", "plan_revisions.rs", "PlanRevisionSummary"],
+    ["plan_revisions.rs", "ExecutionSettings", "plan_revisions.rs", "ExecutionSettingsSnapshot"],
+  ];
+  it.each(commandCenterD25)("Rust %s 的 %s ↔ TS %s 字段集合一致（需求15 D25 snake_case）", (rustFile, rustStruct, _tsFile, tsInterface) => {
+    const rs = rustFile === "model.rs" ? commandCenterModelRs : commandCenterPlanRevisionsRs;
+    expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, tsInterface))).toEqual(
+      sortedFields(rustStructFieldsIn(rs, rustStruct, rustFile)),
+    );
+  });
+
+  it("ExecutionSettingsView：api.ts 内联返回形状与 Rust 字段一致（started / current）", () => {
+    expect(rustStructFieldsIn(commandCenterPlanRevisionsRs, "ExecutionSettingsView", "plan_revisions.rs")).toEqual([
+      "started",
+      "current",
+    ]);
+    expect(commandCenterApiTs).toContain("started: ExecutionSettingsSnapshot | null; current: ExecutionSettingsSnapshot");
+  });
+
+  // 评审修复 D25：六个结构的旧 camelCase 读取面在消费文件里无残留（读取表达式逐个点名，
+  // 不扫全词——同名词在命令入参 / 本地对象键里合法存在）。
+  it("D25 旧 camelCase 读取面无残留（指挥台消费文件）", () => {
+    const chip = readFileSync(join(repoRoot, "src", "features", "command-center", "components", "task-settings-chip.tsx"), "utf-8");
+    expect(chip, "执行设置快照的 camelCase 读取").not.toMatch(/started\??\.(executor|dispatcher|autoRun|projectScope)[A-Za-z]*\b/);
+    const revisions = readFileSync(join(repoRoot, "src", "features", "command-center", "components", "plan-revisions.tsx"), "utf-8");
+    expect(revisions, "修订摘要时间的 camelCase 读取").not.toMatch(/\.createdAt\b/);
+    const taskCtx = readFileSync(join(repoRoot, "src", "features", "chat-core", "use-task-session-context.ts"), "utf-8");
+    expect(taskCtx, "任务会话上下文的 camelCase 读取").not.toMatch(/context\.isTaskSession\b/);
+  });
+
   // v0.10.0 评审轮冻结契约里新增 / 改动的字段：两边都必须有，缺一个就是漂移。
   const frozen: Array<{ file: string; fileLabel: string; struct: string; ts: string; fields: string[] }> = [
     { file: commandCenterModelRs, fileLabel: "model.rs", struct: "TaskStatus", ts: "TaskStatus", fields: ["confirming"] },

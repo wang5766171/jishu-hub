@@ -62,8 +62,8 @@ const T0 = 1_764_400_000_000;
 const T1 = T0 + 3_600_000;
 function fixtureRevisions() {
   return [
-    makePlanRevision({ revision: 1, createdAt: T0, source: "initial", actor: "lead", summary: "出了方案，共 2 步" }),
-    makePlanRevision({ revision: 2, createdAt: T1, source: "append", actor: "user", summary: "新增 1 步", reason: "把补文档加进去" }),
+    makePlanRevision({ revision: 1, created_at: T0, source: "initial", actor: "lead", summary: "出了方案，共 2 步" }),
+    makePlanRevision({ revision: 2, created_at: T1, source: "append", actor: "user", summary: "新增 1 步", reason: "把补文档加进去" }),
   ];
 }
 

@@ -189,17 +189,17 @@ async fn start_task_stores_the_task_settings_into_the_current_revision() {
     h.svc.start_task(&task.id).await.unwrap();
     let settings = settings_of(&h, &task.id).expect("点开始执行写了设置快照");
     let parsed: serde_json::Value = serde_json::from_str(&settings).unwrap();
-    // 存进去的键名按 contract.md 的 ExecutionSettings（camelCase）；v0.10.2 需求15 第六步起改存
-    // 这个形状（前一步存的是 snake_case，读的时候换算，见下面那条用例）。
+    // 存进去的键名按 contract.md 的 ExecutionSettings（snake_case，评审修复 D25）；
+    // camelCase 时代写库的存量行靠旧键名 alias 读，见下面那条用例。
     assert_eq!(
-        parsed["executorAgentId"].as_str(),
+        parsed["executor_agent_id"].as_str(),
         Some(EXECUTOR),
         "开启任务时的那份设置"
     );
-    assert_eq!(parsed["autoRun"].as_bool(), Some(false));
+    assert_eq!(parsed["auto_run"].as_bool(), Some(false));
     assert_eq!(parsed["tier"].as_str(), Some("full_auto"));
-    assert_eq!(parsed["executorMode"].as_str(), Some("unified"));
-    assert!(parsed.get("executor_agent_id").is_none(), "不走 snake_case");
+    assert_eq!(parsed["executor_mode"].as_str(), Some("unified"));
+    assert!(parsed.get("executorAgentId").is_none(), "不走 camelCase");
     assert_eq!(task_revision(&h, &task.id), 1, "存设置不算新的一版");
 }
 
@@ -243,18 +243,18 @@ async fn the_execution_settings_read_pins_the_started_snapshot() {
     assert_eq!(view.started.as_ref().unwrap().tier, Tier::FullAuto);
     assert_eq!(view.current.tier, Tier::ManualReview);
 
-    // 线上的形状：camelCase（contract.md 的补充）。
+    // 线上的形状：snake_case（contract.md 的补充，评审修复 D25 后的口径）。
     let wire = serde_json::to_value(&view).unwrap();
-    assert!(wire["started"].get("executorMode").is_some(), "camelCase");
+    assert!(wire["started"].get("executor_mode").is_some(), "snake_case");
     assert!(
-        wire["started"].get("executor_mode").is_none(),
-        "不走 snake_case"
+        wire["started"].get("executorMode").is_none(),
+        "不走 camelCase"
     );
     assert_eq!(wire["started"]["tier"], "full_auto");
-    assert_eq!(wire["current"]["executorMode"], "unified");
+    assert_eq!(wire["current"]["executor_mode"], "unified");
     assert!(wire.get("current").is_some() && wire["current"].is_object());
 
-    // 升级前就开始的任务：修订里存的是前一步的旧形状（snake_case），读的时候换算过来。
+    // 升级前就开始的任务：修订里存的是更早一步的旧形状（snake_case），serde 原始名天然可读。
     let legacy = concat!(
         r#"{"executor_mode":"per_step","executor_agent_id":"other-agent","#,
         r#""executor_provider":null,"executor_model":null,"auto_run":true,"#,
@@ -273,7 +273,7 @@ async fn the_execution_settings_read_pins_the_started_snapshot() {
     assert_eq!(
         legacy.executor_mode,
         ExecutorMode::PerStep,
-        "旧键名换算过来"
+        "旧键名读得出来"
     );
     assert_eq!(legacy.executor_agent_id.as_deref(), Some("other-agent"));
     assert_eq!(legacy.executor_provider, None);
@@ -281,6 +281,34 @@ async fn the_execution_settings_read_pins_the_started_snapshot() {
     assert_eq!(legacy.project_scope, vec![PROJECT_A.to_string()]);
     assert_eq!(legacy.tier, Tier::SmartReview);
     assert_eq!(legacy.dispatcher_agent_id.as_deref(), Some(DISPATCHER));
+
+    // camelCase 时代（评审修复 D25 之前）写库的存量快照：多词字段靠旧键名 alias 读得出来。
+    let camel_legacy = concat!(
+        r#"{"executorMode":"per_step","executorAgentId":"camel-agent","#,
+        r#""executorProvider":"zhipu","executorModel":"glm-5.3","autoRun":true,"#,
+        r#""projectScope":["D:/work/beta"],"tier":"smart_review","#,
+        r#""dispatcherAgentId":"dispatcher-agent","dispatcherProvider":null,"#,
+        r#""dispatcherModel":null}"#
+    );
+    conn.execute(
+        "UPDATE plan_revisions SET settings_json = ?2 WHERE task_id = ?1",
+        rusqlite::params![task.id, camel_legacy],
+    )
+    .unwrap();
+    let view = h.svc.execution_settings(&task.id).unwrap();
+    let camel = view.started.expect("camelCase 存量快照也读得出来");
+    assert_eq!(
+        camel.executor_mode,
+        ExecutorMode::PerStep,
+        "旧 camelCase 键换算过来"
+    );
+    assert_eq!(camel.executor_agent_id.as_deref(), Some("camel-agent"));
+    assert_eq!(camel.executor_provider.as_deref(), Some("zhipu"));
+    assert_eq!(camel.executor_model.as_deref(), Some("glm-5.3"));
+    assert!(camel.auto_run);
+    assert_eq!(camel.project_scope, vec!["D:/work/beta".to_string()]);
+    assert_eq!(camel.tier, Tier::SmartReview);
+    assert_eq!(camel.dispatcher_agent_id.as_deref(), Some(DISPATCHER));
 
     // 任务不在了：说人话。
     assert!(h
@@ -311,13 +339,13 @@ async fn the_revision_read_api_lists_summaries_and_returns_a_whole_plan() {
     assert_eq!(summaries[0].actor, "lead");
     assert_eq!(summaries[0].reason, None);
     assert_eq!(summaries[0].summary, "初次出方案，共 2 步");
-    // 摘要是 camelCase（前后端约定 contract.md）。
+    // 摘要是 snake_case（评审修复 D25 后的口径）。
     let wire = serde_json::to_value(&summaries).unwrap();
     assert_eq!(
-        wire[0].get("createdAt").and_then(|v| v.as_i64()),
+        wire[0].get("created_at").and_then(|v| v.as_i64()),
         Some(summaries[0].created_at)
     );
-    assert!(wire[0].get("created_at").is_none(), "不走 snake_case");
+    assert!(wire[0].get("createdAt").is_none(), "不走 camelCase");
 
     // 某一版的完整方案 = 当时落地的步骤（id、编号、依赖都是真实值）。
     let snapshot = h.svc.plan_revision_plan(&task.id, 1).unwrap();
@@ -329,9 +357,9 @@ async fn the_revision_read_api_lists_summaries_and_returns_a_whole_plan() {
     assert_eq!(snapshot[1].agent_id, None);
     assert_eq!(snapshot[1].provider, None);
     let plan_wire = serde_json::to_value(&snapshot).unwrap();
-    assert!(plan_wire[1].get("dependsOn").is_some(), "camelCase");
-    // 可选字段（contract.md 的 agentId? / provider? / model?）：没有就不出现在线上。
-    assert!(plan_wire[1].get("agentId").is_none());
+    assert!(plan_wire[1].get("depends_on").is_some(), "snake_case");
+    // 可选字段（contract.md 的 agent_id? / provider? / model?）：没有就不出现在线上。
+    assert!(plan_wire[1].get("agent_id").is_none());
     assert!(plan_wire[1].get("provider").is_none());
     assert!(plan_wire[1].get("model").is_none());
 
@@ -391,4 +419,39 @@ async fn deleting_a_task_removes_plan_revisions_and_step_stops() {
     };
     assert_eq!(count("plan_revisions"), 0, "修订记录随任务删");
     assert_eq!(count("step_stops"), 0, "停下的说明随任务删");
+}
+
+/// 存量 plan_json 是 camelCase 时代写库的（v9→v10 迁移回填行、以及评审修复 D25 之前
+/// 的运行时行）：多词字段靠旧键名 alias 读得出来，字段值不丢（评审修复 D25）。
+#[tokio::test]
+async fn camelCase_legacy_plan_json_rows_still_read() {
+    let h = Harness::new();
+    let task = h.create_gated(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    // 手拼回填 SQL 写出的形状：键 camelCase（dependsOn / agentId），provider / model
+    // 那时还没有 → null；agentId 回填的是事件里步骤的 agent 值。
+    let legacy = concat!(
+        r#"{"steps":[{"id":"s1","position":1,"title":"写接口","instruction":"执行：写接口","#,
+        r#""project":"D:/work/alpha","dependsOn":["s0"],"agentId":"camel-agent","#,
+        r#""provider":null,"model":null}]}"#
+    );
+    let conn = Connection::open(h.store.db_path()).unwrap();
+    conn.execute(
+        "UPDATE plan_revisions SET plan_json = ?2 WHERE task_id = ?1",
+        rusqlite::params![task.id, legacy],
+    )
+    .unwrap();
+    let snapshot = h.svc.plan_revision_plan(&task.id, 1).unwrap();
+
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].id, "s1");
+    assert_eq!(
+        snapshot[0].depends_on,
+        vec!["s0".to_string()],
+        "旧 camelCase 键换算过来"
+    );
+    assert_eq!(snapshot[0].agent_id.as_deref(), Some("camel-agent"));
+    assert_eq!(snapshot[0].provider, None);
+    assert_eq!(snapshot[0].model, None);
 }

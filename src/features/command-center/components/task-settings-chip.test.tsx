@@ -107,17 +107,17 @@ describe("「执行设置」胶囊：点开是只读面板", () => {
   it("「开启时 / 现在」两份（v0.10.2 需求15 批次02）：审批档后来改过的那一项两个都写，其余只写一份", async () => {
     // 快照除了审批档都和现在一样（执行模型都没定格）——只有审批档一项改过。
     const snapshot = {
-      executorMode: "unified",
+      executor_mode: "unified",
       worktreeMode: false,
-      executorAgentId: "jishu-self",
-      executorProvider: null,
-      executorModel: null,
-      autoRun: false,
-      projectScope: [],
+      executor_agent_id: "jishu-self",
+      executor_provider: null,
+      executor_model: null,
+      auto_run: false,
+      project_scope: [],
       tier: "full_auto",
-      dispatcherAgentId: "jishu-self",
-      dispatcherProvider: "zhipu",
-      dispatcherModel: "glm-5.3",
+      dispatcher_agent_id: "jishu-self",
+      dispatcher_provider: "zhipu",
+      dispatcher_model: "glm-5.3",
     };
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "command_center_execution_settings") return { started: snapshot, current: { ...snapshot, tier: "manual_review" } };

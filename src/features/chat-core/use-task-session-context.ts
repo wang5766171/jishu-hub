@@ -32,7 +32,7 @@ export function useTaskSessionContext(projectPath: string | null, sessionId: str
     let cancelled = false;
     getTaskSessionContext(projectPath, realSession)
       .then((context) => {
-        if (!cancelled) setAnswer({ key: currentKey, isTaskSession: context.isTaskSession });
+        if (!cancelled) setAnswer({ key: currentKey, isTaskSession: context.is_task_session });
       })
       .catch(() => {
         /* 问不到：保持按任务模式对待（见上） */

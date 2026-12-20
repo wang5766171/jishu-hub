@@ -42,8 +42,6 @@
         "src-tauri/src/agent/mcp_inject.rs::// JishuConfig 带 rename_all = \"camelCase\"，蛇形键解析为 None 导致 mcp.json",
         "src-tauri/src/agent/mcp_inject.rs::// v0.9.0 需求20 第二轮根因修复：JishuConfig 带 rename_all=\"camelCase\"，",
         "src-tauri/src/agent/plugin/composed.rs::#[serde(rename_all = \"camelCase\")]",
-        "src-tauri/src/command_center/model.rs::#[serde(rename_all = \"camelCase\")]",
-        "src-tauri/src/command_center/plan_revisions.rs::#[serde(rename_all = \"camelCase\")]",
         "src-tauri/src/commands/packages.rs::/// 第三轮评审修复：删 rename_all=\"camelCase\"（跨端序列化一律"
       ]
     },

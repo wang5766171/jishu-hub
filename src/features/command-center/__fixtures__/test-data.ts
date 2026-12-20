@@ -163,7 +163,7 @@ export const makeTurn = (overrides: Partial<DispatcherTurn> = {}): DispatcherTur
 /** 一版方案的摘要（v0.10.2 需求15 批次01）；默认是主智能体出的第 1 版。 */
 export const makePlanRevision = (overrides: Partial<PlanRevisionSummary> = {}): PlanRevisionSummary => ({
   revision: 1,
-  createdAt: T0,
+  created_at: T0,
   source: "initial",
   actor: "lead",
   reason: null,
@@ -178,8 +178,8 @@ export const makePlanStep = (overrides: Partial<PlanStep> = {}): PlanStep => ({
   title: "写验证码组件",
   instruction: "实现验证码组件并接入登录页",
   project: "D:\\work\\jishu-hub",
-  dependsOn: [],
-  agentId: null,
+  depends_on: [],
+  agent_id: null,
   provider: null,
   model: null,
   ...overrides,
