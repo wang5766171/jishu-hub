@@ -444,14 +444,6 @@ mod remove_entries_tests {
 mod worktree_notice_tests {
     use crate::agent::internal_prompts as ip;
 
-    fn block_on<F: std::future::Future>(f: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("test runtime")
-            .block_on(f)
-    }
-
     fn git_installed() -> bool {
         std::process::Command::new("git")
             .arg("--version")
@@ -516,7 +508,7 @@ mod worktree_notice_tests {
             let prev = std::env::var_os("JISHU_HUB_HOME");
             let dir = tempfile::tempdir().unwrap();
             // 目录要活过这个函数：放进系统临时目录，测试进程里不再回收（量小，可接受）。
-            let kept = dir.into_path();
+            let kept = dir.keep();
             std::env::set_var("JISHU_HUB_HOME", &kept);
             Self { prev, _lock }
         }
