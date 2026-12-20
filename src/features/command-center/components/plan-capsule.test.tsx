@@ -191,6 +191,22 @@ describe("落位（纯计算）", () => {
     expect(geometry.originX).toBe(749.5 - geometry.left);
   });
 
+  it("胶囊变高变矮：面板仍中线对胶囊、下沿离 8px——几何按量出来的盒子走，不写死胶囊高度", () => {
+    for (const capsule of [
+      { left: 673, top: 586, right: 826, bottom: 610 }, // 现档：24px 高
+      { left: 673, top: 578, right: 826, bottom: 612 }, // 视觉加大后：34px 高
+      { left: 673, top: 570, right: 826, bottom: 628 }, // 再大一号：58px 高
+    ]) {
+      const geometry = planPanelGeometry({ ...LIVE, capsule, viewportHeight, remPx, stepCount: 2 });
+      const capsuleCenter = (capsule.left + capsule.right) / 2;
+      const panelCenter = geometry.left + geometry.width / 2;
+      // 面板没被会话区域截住时中线对准胶囊（这里胶囊在正中，两种口径都落到胶囊中线）。
+      expect(Math.abs(panelCenter - capsuleCenter)).toBeLessThan(1e-9);
+      expect(geometry.originX).toBeCloseTo(capsuleCenter - geometry.left, 9);
+      expect(geometry.bottom).toBe(814 - LIVE.group.top + 8);
+    }
+  });
+
   it("胶囊靠边：面板被会话区域的边截住，中线对不准时锚点还落在胶囊中线上", () => {
     const geometry = planPanelGeometry({ ...LIVE, capsule: { left: 1100, top: 586, right: 1250, bottom: 610 }, viewportHeight, remPx, stepCount: 2 });
     expect(geometry.left).toBe(1274 - 12 - 765);
@@ -321,6 +337,29 @@ describe("方案胶囊（默认折叠、点了在胶囊上方展开、Esc 收起
     empty.unmount();
     const gone = mountFloating({ steps: null });
     expect(gone.container.querySelector("[data-lead-plan-capsule]")).toBeNull();
+  });
+
+  it("胶囊视觉与侧栏「会话工作区」入口同档（批次08）：字号 text-sm、内边距 py-1.5、边框加深 border-l3、字色提亮 text-foreground；图标 h-4、箭头 h-3.5", () => {
+    mountFloating({});
+    const button = capsule();
+    expect(button.className).toContain("text-sm");
+    expect(button.className).toContain("py-1.5");
+    expect(button.className).not.toContain("text-xs");
+    expect(button.className).not.toContain("py-1 ");
+    expect(button.className).not.toContain("px-3 ");
+    expect(button.className).toContain("border-l3");
+    expect(button.className).not.toContain("border-l2");
+    expect(button.className).toContain("text-foreground");
+    expect(button.className).not.toContain("text-muted-foreground");
+    const icons = button.querySelectorAll("svg");
+    expect(icons.length).toBe(2);
+    expect(icons[0].getAttribute("class")).toContain("h-4 w-4");
+    expect(icons[1].getAttribute("class")).toContain("h-3.5 w-3.5");
+    // 「方案待确认」激活态不受影响：仍主色描边主色字。
+    const awaiting = mountFloating({ status: "confirming" });
+    const active = awaiting.container.querySelector("[data-lead-plan-capsule]") as HTMLElement;
+    expect(active.className).toContain("border-primary");
+    expect(active.className).toContain("text-primary-ink");
   });
 
   it("和任务有关的小条浮在胶囊上方（有才画）：任务停下来等你的一条在上面，没有不画", () => {
