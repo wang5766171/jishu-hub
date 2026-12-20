@@ -433,9 +433,9 @@ async fn a_stopped_task_is_reported_by_the_lead_once_and_never_again() {
 fn stop_report_candidates_follow_the_conditions() {
     let (store, _dir, _keep) = temp_db();
     // ① 任务停在「需要你处理」、步骤挂着系统落的说明：在候选里。
-    let mut task = sample_task("t-stop", TaskStatus::Attention);
+    let task = sample_task("t-stop", TaskStatus::Attention);
     store.insert_task(&task, &TaskContext::default()).unwrap();
-    let mut step = sample_step("t-stop-s1", "t-stop", StepStatus::Interrupted);
+    let step = sample_step("t-stop-s1", "t-stop", StepStatus::Interrupted);
     store.insert_step(&step).unwrap();
     store
         .add_step_stop("t-stop", "t-stop-s1", StopKind::SystemAbort, "被系统中止", Some("重试"), StopBy::System, BASE_MS, None)
@@ -454,9 +454,9 @@ fn stop_report_candidates_follow_the_conditions() {
         .unwrap();
     assert!(store.stop_report_candidates(STOP_REPORTED_EVENT).unwrap().is_empty(), "问过的不再问");
     // ③ 人自己停的不问。
-    let mut task = sample_task("t-user", TaskStatus::Attention);
+    let task = sample_task("t-user", TaskStatus::Attention);
     store.insert_task(&task, &TaskContext::default()).unwrap();
-    let mut step = sample_step("t-user-s1", "t-user", StepStatus::Interrupted);
+    let step = sample_step("t-user-s1", "t-user", StepStatus::Interrupted);
     store.insert_step(&step).unwrap();
     store
         .add_step_stop("t-user", "t-user-s1", StopKind::UserInterrupt, "你打断了这一步", None, StopBy::User, BASE_MS, None)
@@ -469,7 +469,7 @@ fn stop_report_candidates_follow_the_conditions() {
         .collect();
     assert!(!ids.contains(&"t-user".to_string()), "人停的不问：{ids:?}");
     // ④ 任务里有在跑的步骤（还在推进）不问。
-    let mut task = sample_task("t-run", TaskStatus::Attention);
+    let task = sample_task("t-run", TaskStatus::Attention);
     store.insert_task(&task, &TaskContext::default()).unwrap();
     let mut stopped = sample_step("t-run-s1", "t-run", StepStatus::Interrupted);
     stopped.position = 1;

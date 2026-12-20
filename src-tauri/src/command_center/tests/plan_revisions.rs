@@ -424,7 +424,7 @@ async fn deleting_a_task_removes_plan_revisions_and_step_stops() {
 /// 存量 plan_json 是 camelCase 时代写库的（v9→v10 迁移回填行、以及评审修复 D25 之前
 /// 的运行时行）：多词字段靠旧键名 alias 读得出来，字段值不丢（评审修复 D25）。
 #[tokio::test]
-async fn camelCase_legacy_plan_json_rows_still_read() {
+async fn legacy_camel_case_plan_json_rows_still_read() {
     let h = Harness::new();
     let task = h.create_gated(Tier::FullAuto).await;
     h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
