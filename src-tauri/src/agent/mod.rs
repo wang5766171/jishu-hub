@@ -725,11 +725,11 @@ mod tests {
     fn require_agent_resolves_registered_plugin() {
         let registry = AgentRegistry::new();
 
-        // 已注册的 agent 能解析
+        // 已注册的 agent 能解析（拿核心那一家：它不受启停配置影响，并行用例改了数据目录也在）
         let plugin = registry
-            .require_agent("codex")
-            .expect("codex should be registered");
-        assert_eq!(plugin.info().id, "codex");
+            .require_agent("jishu-self")
+            .expect("jishu-self should be registered");
+        assert_eq!(plugin.info().id, "jishu-self");
 
         // 未注册的 agent 返回错误
         assert!(registry.require_agent("no-such-agent").is_err());
@@ -740,22 +740,13 @@ mod tests {
     /// ACP 通道无落盘回执，记账会永假「未送达」，不声明。
     #[test]
     fn persisted_receipt_capability_declared_only_by_pi_channel() {
-        let registry = AgentRegistry::new();
         assert!(
-            registry
-                .require_agent("jishu-self")
-                .unwrap()
-                .capabilities()
-                .contains(AgentCapabilities::PERSISTED_RECEIPT),
+            builtin_capabilities("jishu-self").contains(AgentCapabilities::PERSISTED_RECEIPT),
             "pi 通道应声明落盘回执"
         );
         for id in ["claude-code", "codex", "opencode"] {
             assert!(
-                !registry
-                    .require_agent(id)
-                    .unwrap()
-                    .capabilities()
-                    .contains(AgentCapabilities::PERSISTED_RECEIPT),
+                !builtin_capabilities(id).contains(AgentCapabilities::PERSISTED_RECEIPT),
                 "{id} 无落盘回执，不应声明"
             );
         }
@@ -765,22 +756,13 @@ mod tests {
     /// `jishu_action` 的通道（pi）声明；别的智能体当主智能体时在回复末尾写动作块。
     #[test]
     fn lead_action_tool_capability_declared_only_by_pi_channel() {
-        let registry = AgentRegistry::new();
         assert!(
-            registry
-                .require_agent("jishu-self")
-                .unwrap()
-                .capabilities()
-                .contains(AgentCapabilities::LEAD_ACTION_TOOL),
+            builtin_capabilities("jishu-self").contains(AgentCapabilities::LEAD_ACTION_TOOL),
             "pi 通道应声明交动作的工具"
         );
         for id in ["claude-code", "codex", "opencode"] {
             assert!(
-                !registry
-                    .require_agent(id)
-                    .unwrap()
-                    .capabilities()
-                    .contains(AgentCapabilities::LEAD_ACTION_TOOL),
+                !builtin_capabilities(id).contains(AgentCapabilities::LEAD_ACTION_TOOL),
                 "{id} 的运行时不注册这个工具，不应声明"
             );
         }
@@ -791,23 +773,57 @@ mod tests {
     /// jishu agent 用内部工具，判定按智能体写死」：写死的位置就是这一位声明。
     #[test]
     fn step_result_tool_capability_declared_only_by_pi_channel() {
-        let registry = AgentRegistry::new();
         assert!(
-            registry
-                .require_agent("jishu-self")
-                .unwrap()
-                .capabilities()
-                .contains(AgentCapabilities::STEP_RESULT_TOOL),
+            builtin_capabilities("jishu-self").contains(AgentCapabilities::STEP_RESULT_TOOL),
             "pi 通道应声明上报步骤结果的工具"
         );
         for id in ["claude-code", "codex", "opencode"] {
             assert!(
-                !registry
-                    .require_agent(id)
-                    .unwrap()
-                    .capabilities()
-                    .contains(AgentCapabilities::STEP_RESULT_TOOL),
+                !builtin_capabilities(id).contains(AgentCapabilities::STEP_RESULT_TOOL),
                 "{id} 的运行时不注册这个工具，不应声明"
+            );
+        }
+    }
+
+    /// 内置四家智能体各自声明的能力位——直接问内置件。不经注册表：注册表要读 hub 数据目录里的启停配置
+    /// （`plugins.json`），那是进程级的状态（用户停用了谁、并行的用例把数据目录指到哪儿都会变）；而这几条
+    /// 断言的只是写死的能力位。
+    fn builtin_capabilities(id: &str) -> AgentCapabilities {
+        plugin::builtin_plugin_specs()
+            .into_iter()
+            .find_map(|(factory, _)| {
+                let agent = factory();
+                (agent.info().id == id).then(|| agent.capabilities())
+            })
+            .unwrap_or_else(|| panic!("内置里没有 {id} 这家智能体"))
+    }
+
+    /// 能力位不随「谁被停用」变：三家非核心的智能体在启停配置里被停掉时，注册表里确实没有它们了——
+    /// 按能力位判定的断言要是从注册表取，这时候就会取不到。
+    #[test]
+    fn capability_bits_do_not_depend_on_which_agents_are_disabled() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                std::env::remove_var("JISHU_HUB_HOME");
+            }
+        }
+        let _env = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // 先于锁放下（声明在锁之后，反向析构）。
+        let _reset = Reset;
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", home.path());
+        std::fs::write(
+            home.path().join("plugins.json"),
+            r#"{"disabled":["claude-code","codex","opencode"],"updated_at":0}"#,
+        )
+        .unwrap();
+        for id in ["jishu-self", "claude-code", "codex", "opencode"] {
+            assert!(
+                !builtin_capabilities(id).is_empty(),
+                "{id} 的能力位不该因为它被停用就取不到"
             );
         }
     }
