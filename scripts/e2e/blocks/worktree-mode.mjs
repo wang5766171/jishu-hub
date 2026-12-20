@@ -9,9 +9,9 @@
  * - WTM-3 任务收场清树：已合并、干净的树目录被清掉（分支留着），时间线 worktrees_swept 写明清了几棵；
  * - WTM-4 开模式的任务里经界面「＋ 追加步骤」加一步：新步骤默认独占一棵自己的树，轮到它时备好。
  *
- * 方案里没标 `worktree` 的步骤默认独占一棵（D7 甲），后来经界面追加 / 插入的步骤同样默认独占
- * （用户裁决）；「share / 不用」那两种标注、重派 / 重试复用同一棵树、脏树附注，在 Rust 单测里
- * 钉着（`tests/worktree.rs`），不在这里造。
+ * 方案里没标 `worktree` 的步骤默认独占一棵，标了「不用」的才不开树；后来经界面追加 / 插入的步骤同样
+ * 默认独占。「share」标注、重派 / 重试复用同一棵树、脏树附注，在 Rust 单测里钉着（`tests/worktree.rs`），
+ * 不在这里造。
  *
  * 核对步骤（不写成自动用例，人工在开发实例上走，见文末 worktreeModeManualChecks）。
  *
@@ -28,12 +28,14 @@ import { disposableGitProject, git } from "./git-worktree.mjs";
 const WORKTREE_MARKER = ".jishu-hub/worktrees";
 const slash = (s) => String(s ?? "").split("\\").join("/").toLowerCase();
 
-/** 让执行者跑的一条短命令（约 1 分钟）：够 WTM-2 在执行中核对，又不把 WTM-3 的收场拖太长。 */
-const STEP_COMMAND = process.platform === "win32" ? "ping -n 60 127.0.0.1 > nul" : "sleep 60";
-// 目标里不写「在项目根目录下执行」——那一句会把主智能体教成给每一步标 worktree:""（1.9 真机
-// WTM-1~3 全红就是这么来的：模式被整个空转）。命令在哪儿跑由任务的 Worktree 模式定。
-const TREE_GOAL = (p) =>
-  `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。用命令行工具【前台】执行这一条命令，等它自己跑完（大约 1 分钟；不要放后台、不要缩短时间、不要换成别的命令）：${STEP_COMMAND}。跑完之后报告它的退出码。`;
+// 目标里不写「在项目根目录下执行」——那一句会把主智能体教成给每一步标 worktree:""，模式被整个空转。
+// 目标也不要只是「跑一条命令」：只跑命令、不改文件的步骤，主智能体可以照规矩标「不用工作树」
+// （集中测试 2026-12-20：三条只跑命令的任务，它全标了「不用」）。WTM-1 / 2 / 4 要验的是「会改文件的
+// 步骤各在自己的树里」，所以目标都是改文件；WTM-3 要留下「已合并、干净」的树，最后一步是合并、标「不用」正好。
+const FILE_GOAL = (p) =>
+  `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。新建 a.txt，写一行 A，提交。`;
+const TWO_FILE_GOAL = (p) =>
+  `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。做两件互不依赖的小事，分成两步、每步一件事：第一步新建 a.txt，写一行 A，提交；第二步新建 b.txt，写一行 B，提交。`;
 
 /** 收场清树要的是「已合并、干净」的树（E20：合并由「集成」那一步的执行者做；有没提交改动的不删、列出来，E23）。
  *  只跑一条命令的步骤用不着工作树，主智能体会给它标「不用」；写文件的步骤才有树，最后再由一步合并——
@@ -57,10 +59,10 @@ const settingsPopover = (ctx) => ctx.page.locator("[data-task-settings-popover]"
 export const worktreeModeCases = [
   {
     id: "WTM-1",
-    name: "勾「Worktree 模式」建任务：任务记着模式与集成分支，执行设置面板多一节、主会话多一枚 Worktree 徽标",
+    name: "勾「Worktree 模式」建任务：任务记着模式与集成分支，改文件的那一步分到树，执行设置面板多一节、主会话多一枚 Worktree 徽标",
     feature: "新建任务表单 · 执行设置面板 · 主会话徽标",
     steps:
-      "登记一次性 git 项目 → 经表单建任务（勾「Worktree 模式」，不勾「直接开始执行」）→ 等方案落地 → 读档案 → 切到「会话」页签点徽标、点「执行设置」",
+      "登记一次性 git 项目 → 经表单建一个改文件的任务（勾「Worktree 模式」，不勾「直接开始执行」）→ 等方案落地 → 读档案 → 切到「会话」页签点徽标、点「执行设置」",
     expect:
       "任务上 worktree_mode 是开、集成分支就是这个仓库的主分支；徽标浮层写集成分支和每一步的树（还没派发的写「树还没备好」）；「执行设置」面板多一节「Worktree 模式：开（集成分支 …）」",
     needs: "model",
@@ -69,8 +71,8 @@ export const worktreeModeCases = [
     run: async (ctx) => {
       const proj = await disposableGitProject(ctx, { prefix: "e2e-wtm1-" });
       const task = await createTask(ctx, {
-        goal: TREE_GOAL(proj),
-        acceptance: "命令完整跑完",
+        goal: FILE_GOAL(proj),
+        acceptance: "项目里有 a.txt，一行 A，已提交",
         scope: [proj.name],
         tier: "全托管",
         worktree: true,
@@ -86,7 +88,11 @@ export const worktreeModeCases = [
       const planned = await waitTask(ctx, task.id, (d) => d.steps.length > 0 && d.task.status !== "dispatching", { budgetMs: 300000 });
       if (planned.timedOut || planned.detail.steps.length === 0) throw new Error(`方案没有落地：${timeline(planned.detail)}`);
       const branches = planned.detail.steps.map((s) => s.worktree_branch).filter((b) => b !== null);
-      if (!branches.length) throw new Error("方案落地了，但没有任何一步分到树（模式开着，默认每步独占一棵）");
+      if (!branches.length) {
+        // 改文件的步骤被标成「不用」才是产品的问题；把方案落地那一笔带出来，好分清是哪一种。
+        const marks = planned.detail.events.filter((e) => e.kind === "plan_adopted").map((e) => String(e.data ?? "").slice(0, 600));
+        throw new Error(`方案落地了，但改文件的那一步没有分到树（模式开着，没标的默认独占一棵）：${marks.join(" | ") || "时间线上没有 plan_adopted"}`);
+      }
 
       // 主会话输入框那一排的徽标：点开写集成分支与每一步的树。
       await showChat(ctx);
@@ -123,12 +129,12 @@ export const worktreeModeCases = [
       "派发过的步骤 worktree_path 写上了，目录在 `<项目>/.jishu-hub/worktrees/<树名>`、`git worktree list` 列着、仓库里有同名分支；时间线有 step_worktree_ready（写树名与分支）；看板步骤卡和徽标浮层都写着树名",
     needs: "model",
     timeoutMs: 900000,
-    // 判别线：路径没写上 / 目录不在约定的目录下 / git 里查不到 / 时间线没说 / 界面两处不写树名 —— 会红
+    // 判别线：改文件的两步有一没分到树 / 路径没写上 / 目录不在约定的目录下 / git 里查不到 / 时间线没说 / 界面两处不写树名 —— 会红
     run: async (ctx) => {
       const proj = await disposableGitProject(ctx, { prefix: "e2e-wtm2-" });
       const task = await createTask(ctx, {
-        goal: TREE_GOAL(proj),
-        acceptance: "命令完整跑完",
+        goal: TWO_FILE_GOAL(proj),
+        acceptance: "项目里有 a.txt 和 b.txt，各一行，已提交",
         scope: [proj.name],
         tier: "全托管",
         worktree: true,
@@ -253,15 +259,20 @@ export const worktreeModeCases = [
     run: async (ctx) => {
       const proj = await disposableGitProject(ctx, { prefix: "e2e-wtm4-" });
       const task = await createTask(ctx, {
-        goal: TREE_GOAL(proj),
-        acceptance: "命令完整跑完",
+        goal: FILE_GOAL(proj),
+        acceptance: "项目里有 a.txt，一行 A，已提交",
         scope: [proj.name],
         tier: "全托管",
         worktree: true,
         autoRun: false,
       });
-      // 方案待确认 → 点「开始执行」：直接调整（追加步骤）要任务开跑了才让动。
+      // 等方案落地（停在「待确认方案」）→ 看板上点「开始执行」：直接调整（追加步骤）要任务开跑了才让动。
+      const planned = await waitTask(ctx, task.id, (d) => d.steps.length > 0 && d.task.status === "confirming", { budgetMs: 300000 });
+      if (planned.timedOut) throw new Error(`方案没有停在待确认：${timeline(planned.detail)}`);
+      const before = planned.detail.steps.length;
+      await showBoard(ctx);
       const start = ctx.page.locator(`section[data-plan-confirm="${task.id}"]`).getByRole("button", { name: /^(开始执行|Start)$/ });
+      await expect(start).toBeVisible({ timeout: 20000 });
       await start.click();
       await expect.poll(async () => (await getDetail(ctx, task.id)).task.status, { timeout: 20000 }).not.toBe("confirming");
       // 经界面追加一步（看板步骤区底部那一枚）。
@@ -272,17 +283,18 @@ export const worktreeModeCases = [
       const editor = ctx.page.locator('[data-step-editor="append"]');
       await expect(editor).toBeVisible({ timeout: 8000 });
       await editor.locator('[data-step-editor-title]').fill("补的一步");
-      await editor.locator('[data-step-editor-instruction]').fill("在项目里用命令行执行：echo appended，然后报告输出。");
+      await editor.locator('[data-step-editor-instruction]').fill("新建 c.txt，写一行 C，提交。");
       await editor.locator("[data-step-editor-submit]").click();
       await expect(editor).toHaveCount(0, { timeout: 15000 });
-      // 读回：两步都带树名，追加的那步不并组、路径还没写。
-      const added = await waitTask(ctx, task.id, (d) => d.steps.length === 2 && d.steps.every((s) => s.worktree_branch !== null), { budgetMs: 30000 });
-      if (added.timedOut) throw new Error(`追加以后两步没有都带上树名：${timeline(added.detail)}`);
+      // 读回：多了一步，追加的那步带着树名（方案里标了「不用」的步骤本来就没有树名，不要求它们有）、不并组、路径还没写。
+      const added = await waitTask(ctx, task.id, (d) => d.steps.length === before + 1, { budgetMs: 30000 });
+      if (added.timedOut) throw new Error(`追加以后步骤数没有从 ${before} 变成 ${before + 1}：${timeline(added.detail)}`);
       const appended = added.detail.steps.find((s) => s.title === "补的一步");
       if (!appended) throw new Error(`没有找到追加的步骤：${added.detail.steps.map((s) => s.title).join("、")}`);
+      if (appended.worktree_branch === null) throw new Error(`追加的步骤没有树名：${JSON.stringify(appended)}`);
       if (appended.worktree_group !== null) throw new Error(`追加的步骤并了组「${appended.worktree_group}」——默认独占一棵，不该并组`);
       if (appended.worktree_path !== null) throw new Error("追加的步骤路径不该在派发前写上");
-      await ctx.shot("WTM4-追加后的两棵树名");
+      await ctx.shot("WTM4-追加后的树名");
       // 前面的步骤做完、轮到追加的那一步：树备好、git 里登记着、时间线说了一声。
       const ready = await waitTask(ctx, task.id, (d) => d.steps.find((s) => s.title === "补的一步")?.worktree_path != null, { budgetMs: 600000 });
       if (ready.timedOut) throw new Error(`追加的那一步没有备到树：${timeline(ready.detail)}`);
@@ -299,7 +311,7 @@ export const worktreeModeCases = [
       if (!ready.detail.events.some((e) => e.kind === "step_worktree_ready" && e.text.includes(withTree.worktree_branch))) {
         throw new Error(`step_worktree_ready 没提到追加步骤的树「${withTree.worktree_branch}」：${timeline(ready.detail)}`);
       }
-      return { 任务: task.id, 追加的树: withTree.worktree_branch, 两步: added.detail.steps.map((s) => ({ 步骤: s.title, 树名: s.worktree_branch })), 项目: proj.name };
+      return { 任务: task.id, 追加的树: withTree.worktree_branch, 步骤: added.detail.steps.map((s) => ({ 步骤: s.title, 树名: s.worktree_branch })), 项目: proj.name };
     },
     restore: ccRestore,
   },

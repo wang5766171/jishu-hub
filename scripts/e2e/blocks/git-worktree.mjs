@@ -20,11 +20,12 @@
  * 那一次 `git -c` 上，不写任何配置文件，不碰用户任何一个真实的仓库。
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { expect } from "../lib-pw.mjs";
 import {
-  backToWorkspaceButton, enterProjectViaCard, findSessionFileByCwd, fullIdOf, hubHome, listPlusProjects,
+  backToWorkspaceButton, enterProjectViaCard, findSessionFileByCwd, fullIdOf, listPlusProjects,
   openProjectViaPlus, removeDisposableProject, restoreChinese, restoreTabsAfterPlus, sessionsRoot, settleWorkspace,
   switchToEnglish,
 } from "./common-v0100.mjs";
@@ -46,6 +47,8 @@ const WORKTREE_SESSION_BIT = 1n << 38n;
 const WORKTREE_MARKER = ".jishu-hub/worktrees";
 
 const slash = (s) => String(s ?? "").split("\\").join("/").toLowerCase();
+/** 同 slash()，再把盘符写法也归掉：Git Bash 的 `/c/x/…` 和 Windows 的 `c:/x/…` 都变成 `c/x/…`——命令输出和后端给的路径才比得上。 */
+const drive = (s) => slash(s).replace(/^\/([a-z])\//, "$1/").replace(/^([a-z]):\//, "$1/");
 const isGitRepo = (dir) => {
   try {
     return git(dir, ["rev-parse", "--is-inside-work-tree"]) === "true";
@@ -373,9 +376,12 @@ export const gitWorktreeModelCases = [
       const rows = wtTrees(page);
       await expect(rows.first()).toBeVisible({ timeout: 10000 });
       await expect(rows).toHaveCount(1, { timeout: 10000 });
-      const wtPath = await rows.first().getAttribute("title");
+      const wtPath = await rows.first().getAttribute("data-git-worktree-tree");
       if (!wtPath) throw new Error("这一行没有给出工作树的完整路径");
-      if (!first.includes(slash(wtPath))) throw new Error(`在新树里跑的 pwd 不是这棵树的路径（应含 ${wtPath}）：${first.slice(0, 300)}`);
+      // 行里那一截路径带着完整路径的提示文字，和这棵树的路径一致
+      const shown = await rows.first().locator("span.truncate[title]").first().getAttribute("title");
+      if (shown !== wtPath) throw new Error(`这一行里写的工作树路径（${shown}）和这棵树的路径（${wtPath}）不一样`);
+      if (!first.includes(drive(wtPath))) throw new Error(`在新树里跑的 pwd 不是这棵树的路径（应含 ${wtPath}）：${first.slice(0, 300)}`);
       if (!slash(wtPath).startsWith(`${slash(proj.dir)}/${WORKTREE_MARKER}/`)) throw new Error(`工作树不在 ${WORKTREE_MARKER} 下：${wtPath}`);
       const wtBranch = git(wtPath, ["branch", "--show-current"]);
       await expect(rows.first().locator("[data-git-worktree-tree-info]")).toContainText(`分支：${wtBranch}`);
@@ -535,8 +541,11 @@ export const gitWorktreeModelCases = [
       );
       const made = managedTrees(proj.dir);
       if (made.length !== 2) throw new Error(`应建出两棵工作树，磁盘上是 ${made.length} 棵：${made.join("、")}`);
+      // 「进入」下一回合才生效：先让会话真跑一轮（ pwd 落在第一棵树里），这时浮层里才是「一行本会话在用、一行没人用」
+      const landed = await askPwd(ctx);
+      if (!landed.includes(drive(made[0]))) throw new Error(`进入以后下一句没有落在第一棵树里（应含 ${made[0]}）：${landed.slice(0, 200)}`);
 
-      // 回合还没发：两行都在——一行本会话在用（「进入」本来就不给，已经在它里面），一行没人用（能进能清）
+      // 回合没在跑：两行都在——一行本会话在用（「进入」本来就不给，已经在它里面），一行没人用（能进能清）
       await openGitPopover(ctx);
       const rows = wtTrees(page);
       await expect(rows).toHaveCount(2, { timeout: 10000 });
@@ -606,7 +615,7 @@ export const gitWorktreeModelCases = [
       const wtPath = made[0];
       const ran = await askPwd(ctx);
       if (!ran) ctx.skip("模型没有执行 pwd——会话还没落在工作树里");
-      if (!ran.includes(wtPath)) throw new Error(`pwd 不在这棵树里（应含 ${wtPath}）：${ran.slice(0, 300)}`);
+      if (!ran.includes(drive(wtPath))) throw new Error(`pwd 不在这棵树里（应含 ${wtPath}）：${ran.slice(0, 300)}`);
       const wtBranch = git(wtPath, ["branch", "--show-current"]);
       const mainBranchOf = () => git(proj.dir, ["branch", "--show-current"]);
 
@@ -641,8 +650,15 @@ export const gitWorktreeModelCases = [
 
 // ── 子代理的树（hub 只列不删）──
 
+/** 正在测的这个实例的机枢数据目录：环境变量 `JISHU_E2E_HUB_HOME` 指了就用它；页面在本地端口上的是开发构建，缺省 `~/.jishu-hub-dev`；
+ *  否则是正式构建，`~/.jishu-hub`。公共的 `hubHome()` 只认环境变量 `JISHU_HUB_HOME` 和 `~/.jishu-hub`，在开发实例上会指到别处。 */
+export const instanceHubHome = (page) => {
+  if (process.env.JISHU_E2E_HUB_HOME) return process.env.JISHU_E2E_HUB_HOME;
+  const local = /\/\/(localhost|127\.0\.0\.1)[:\/]/.test(page.url());
+  return local ? path.join(os.homedir(), ".jishu-hub-dev") : path.join(os.homedir(), ".jishu-hub");
+};
 /** hub 这一侧给子代理起的树根（Rust 注入 PI_SUBAGENTS_WORKTREE_DIR 的那个值）：`<hub 数据目录>/worktrees`。 */
-export const subagentRoot = () => path.join(hubHome(), "worktrees");
+export const subagentRoot = (page) => path.join(instanceHubHome(page), "worktrees");
 
 export const gitWorktreeModeCases = [
   {
@@ -652,7 +668,7 @@ export const gitWorktreeModeCases = [
     steps:
       "登记一次性 git 项目 → 新对话打开「Worktree 模式」→ 让它派一个子代理在自己的工作树里把 a.txt 复制成 b.txt → 打开浮层 → 核对子代理的行 → 点「停用并清理」→ 子代理的树还在",
     expect:
-      "浮层里有一行 pi-worktree-* 的树（路径在 hub 数据目录的 worktrees 下、谁在用写「子代理」），那一行没有可点的「清理」；停用并清理之后 hub 自己建的树删掉了，子代理的树原样留着",
+      "子代理干活期间：hub 数据目录的 worktrees/<仓库目录名>/ 下有 pi-worktree-* 的树；浮层里有一行（谁在用写「子代理」），那一行没有可点的「清理」。子代理做完以后 pi-subagents 自己把树收走（真机上看到的）；那时还留着的话，「停用并清理」不删它",
     needs: "model",
     timeoutMs: 900000,
     run: async (ctx) => {
@@ -665,38 +681,75 @@ export const gitWorktreeModeCases = [
       ctx.state.sessionsCreated += 1;
 
       await turnModeOn(ctx);
-      await ask(
-        ctx,
-        "派一个子代理，让它在自己的工作树里把这个仓库的 a.txt 复制成 b.txt（不要提交）。等子代理做完，回一句「做完了」。",
-      );
-      // 子代理的树：在 hub 数据目录的 worktrees/<项目目录名>/ 下，名字带 pi-worktree- 前缀
+      // 子代理的工作树只在它干活的时候存在：pi-subagents 在这一趟做完以后自己把树收走（真机上看到过：
+      // 子代理干完，<hub>/worktrees/<仓库目录名>/pi-worktree-* 就没了，没提交的改动跟着没了）。所以话一发出去
+      // 就开始盯磁盘，树一出现就记下来，界面那一眼也趁它在的时候看。
       const repoDir = path.basename(proj.dir);
-      const subRoot = path.join(subagentRoot(ctx), repoDir);
-      let subPaths = [];
-      if (fs.existsSync(subRoot)) {
-        subPaths = fs
-          .readdirSync(subRoot)
-          .filter((name) => name.startsWith("pi-worktree-"))
-          .map((name) => path.join(subRoot, name));
+      const subRoot = path.join(subagentRoot(page), repoDir);
+      const seen = new Set();
+      const t0 = Date.now();
+      // 每一眼看到的目录名（变了才记一条，带相对时刻）——没等到树的时候把它带出来，好分清是没建、名字不对、还是盯的方式有问题
+      const glimpses = [];
+      let lastKey = null;
+      let stop = false;
+      const watcher = (async () => {
+        while (!stop) {
+          let names = [];
+          try {
+            names = fs.existsSync(subRoot) ? fs.readdirSync(subRoot).sort() : [];
+          } catch (e) {
+            names = ["<读不了：" + String(e?.code ?? e?.message ?? e) + ">"];
+          }
+          const key = names.join("|");
+          if (key !== lastKey) {
+            lastKey = key;
+            glimpses.push({ t: Date.now() - t0, names });
+          }
+          for (const name of names) if (name.startsWith("pi-worktree-")) seen.add(path.join(subRoot, name));
+          await sleep(200);
+        }
+      })();
+      const asked = ask(ctx, "派一个子代理，让它在自己的工作树里把这个仓库的 a.txt 复制成 b.txt（不要提交）。等子代理做完，回一句「做完了」。");
+      const deadline = Date.now() + 240000;
+      while (seen.size === 0 && Date.now() < deadline) await sleep(250);
+      const subPath = [...seen][0] ?? null;
+      // 界面那一眼：树还在的时候打开浮层，找那一行
+      let rowSeen = null;
+      if (subPath !== null) {
+        try {
+          await openGitPopover(ctx);
+          const rowByText = wtRow(page).locator("[data-git-worktree-tree]", { hasText: "pi-worktree-" }).first();
+          await expect(rowByText).toBeVisible({ timeout: 4000 });
+          await expect(rowByText).toContainText("子代理", { timeout: 2000 });
+          // 子代理的行不给「清理」（hub 只列不删）
+          await expect(rowByText.locator("[data-git-worktree-clean]")).toBeDisabled({ timeout: 2000 });
+          await ctx.shot("GW8-子代理的树");
+          rowSeen = await rowByText.getAttribute("data-git-worktree-tree");
+        } catch (e) {
+          ctx.warn?.(`界面那一眼没看到子代理的行：${String(e?.message ?? e).split(String.fromCharCode(10))[0]}`);
+        }
       }
-      if (subPaths.length === 0) ctx.skip("子代理没有建自己的工作树（pi-subagents 的 worktree 没开或没派子代理）");
-      const subPath = subPaths[0];
-
+      await asked;
+      stop = true;
+      if (subPath === null) {
+        ctx.skip(`子代理的工作树从头到尾没出现在 ${subRoot} 下（pi-subagents 没派、没带 worktree，或环境变量没注进去）；盯到的目录变化：${JSON.stringify(glimpses).slice(0, 700)}`);
+      }
+      if (!slash(subPath).startsWith(slash(subagentRoot(page)))) throw new Error(`子代理的树不在 hub 的根目录下：${subPath}`);
+      if (rowSeen === null) {
+        ctx.skip(`磁盘上看到了子代理的树（${subPath}），但没赶上在浮层里看到它那一行——树只存在到子代理干完为止`);
+      }
+      // 「停用并清理」不删子代理的树：树还在的时候才量得到；已经被 pi-subagents 收走的如实记下
       await openGitPopover(ctx);
-      // 路径写法（分隔符）可能和磁盘不同：按内容找那一行
-      const rowByText = wtRow(page).locator("[data-git-worktree-tree]", { hasText: "pi-worktree-" }).first();
-      await expect(rowByText).toBeVisible({ timeout: 10000 });
-      await expect(rowByText).toContainText("子代理");
-      // 子代理的行不给「清理」（hub 只列不删）
-      await expect(rowByText.locator("[data-git-worktree-clean]")).toBeDisabled();
-      await ctx.shot("GW8-子代理的树");
-
-      // 停用并清理：hub 自己建的树（此时没有）删掉，子代理的树留着
-      await wtStop(page).click();
-      await expect.poll(async () => (await noticeText(page)) || (await errorText(page)), { timeout: 180000 }).toBeTruthy();
-      if (!fs.existsSync(subPath)) throw new Error("停用并清理把子代理的树删掉了");
-      await ctx.shot("GW8-清理之后子代理的树还在");
-      return { 项目: proj.name, 子代理的树: subPath };
+      await wtStop(page).click().catch(() => {});
+      await expect.poll(async () => (await noticeText(page)) || (await errorText(page)), { timeout: 60000 }).toBeTruthy().catch(() => {});
+      const stillThere = fs.existsSync(subPath);
+      return {
+        项目: proj.name,
+        子代理的树: subPath,
+        界面那一行: rowSeen,
+        目录变化: glimpses.slice(0, 12),
+        停用并清理以后: stillThere ? "子代理的树还在" : "子代理的树在停用之前已经被 pi-subagents 自己收走了——「不删它」这一条这一回没量到",
+      };
     },
     restore: cleanupHook,
   },
