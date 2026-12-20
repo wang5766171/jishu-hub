@@ -249,6 +249,14 @@
   `<JISHU-TASK-STOPPED-REPORT>` 标记对里附在后面（后缀位、不做前缀，回放剥掉），主会话
   按它用自己的话向用户说明为什么停、给一条建议；说明为主、不直接交跳过 / 重试这类操作。
   标记对与剥离分支已登记进 internal_prompts。
+- 2026-12-20 v0.10.2 需求15 批次10（用后反馈，用户 2026-12-20 夜裁决「不应该限制步骤数量」）：
+  task-split-rules v3（【拆分要求】第 1 条「拆成 2 到 6 个步骤」去掉步数上限——「步骤数不设
+  上限，按工作单元拆」，保留「每个步骤要能由一个执行者在一次对话里独立做完」，并把「互相没有
+  先后关系的步骤会同时执行，拆的时候把文件域互斥考虑进去」提前到第 1 条说清；第 2~6 条不动）、
+  task-batch v4（【安排要求】第 1 条同裁决：「步骤数不设上限，只安排这一批要做的步骤，按工作
+  单元拆」，原则句与同时执行的事实同上；第 2~6 条不动）。引擎侧本无总步数校验（model.rs 的
+  PARALLEL_RANGE 限的是同时执行的步骤数，不动）；考卷与材料同源（split_rules_seg），
+  task-dispatch / task-replan 不另升版（引用公共段，正文未动）。
 
 ## 各话术占位符
 
@@ -282,7 +290,7 @@
 | task-dispatch | 2 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`；裁剪片段 `{{#corrective}}` | command_center::prompts::dispatcher_exam（分派者·首次出方案） |
 | task-worktree | 2 | `{{integration_branch}}` | command_center::prompts::worktree_mode_seg（【Worktree 模式】段，v0.10.2 需求16：开了模式的任务给主智能体的每一份话术都带；也填进说明块 `talk::talk_context_block_with`） |
 | task-replan | 4 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案） |
-| task-batch | 3 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批） |
+| task-batch | 4 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批） |
 | task-review | 2 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步） |
 | task-handle | 3 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}` | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
 | task-decide | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}`、`{{choice_values}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
@@ -300,7 +308,7 @@
 | task-goal | 1 | `{{goal}}`、`{{acceptance}}`；裁剪片段 `{{#filled}}`/`{{#blank}}`（验收标准填了 / 未填，互斥） | command_center::prompts::goal_seg（【任务目标】【验收标准】块，各轮共用） |
 | task-projects | 2 | `{{project_lines}}`、`{{omitted_count}}`；裁剪片段 `{{#locked}}`/`{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}`、`{{#capped}}`（没列出来的那句） | command_center::prompts::projects_seg（【可用项目】块，考卷与对话里出方案的材料共用；v2：没限定范围时清单带上限，02 第 7 节） |
 | task-agents | 1 | `{{default_executor}}`、`{{others}}`；裁剪片段 `{{#unified}}`/`{{#per_step}}`、`{{#has_others}}`/`{{#no_others}}` | command_center::prompts::agents_seg（【执行智能体】块） |
-| task-split-rules | 2 | 裁剪片段 `{{#worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务多一条划树的规则） | command_center::prompts::split_rules_seg（【拆分要求】，考卷与材料共用） |
+| task-split-rules | 3 | 裁剪片段 `{{#worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务多一条划树的规则） | command_center::prompts::split_rules_seg（【拆分要求】，考卷与材料共用） |
 | task-plan-format | 2 | 裁剪片段 `{{#worktree}}`/`{{#plain}}`（开了 Worktree 模式的任务，样例行多一个 `worktree` 字段） | command_center::prompts::plan_format_seg（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用） |
 | task-completion | 2 | `{{tool}}`；裁剪片段 `{{#tool}}`（调 jishu_step_result 工具上报，含报不成回明文的兜底）/ `{{#text}}`（回复最后一行写 STEP_RESULT 行）。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::completion_seg（执行者收尾约定，按收尾方式二选一） |
 | task-reminder | 2 | （无；渲染后不带换行收尾——拼在短轮模板最后一行里）；裁剪片段 `{{#tool}}` / `{{#text}}`。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::reminder_seg（一轮结尾提醒，同上二选一） |

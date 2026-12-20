@@ -2992,7 +2992,7 @@ fn the_start_instructions_tell_the_lead_to_decide_and_plan_right_away_when_the_t
     // 出方案要用的材料和要求（第三段 1）：空材料时可用项目一节说「没有」。
     assert!(start.contains("【出方案的要求】"));
     assert!(
-        start.contains("【拆分要求】") && start.contains("1. 拆成 2 到 6 个步骤"),
+        start.contains("【拆分要求】") && start.contains("1. 步骤数不设上限"),
         "{start}"
     );
     assert!(start.contains("【每一步怎么写】"), "{start}");
@@ -3261,7 +3261,7 @@ fn the_pending_talk_block_carries_the_plan_materials() {
             "没限定范围：说自动登记"
         );
         assert!(
-            block.contains("【拆分要求】") && block.contains("1. 拆成 2 到 6 个步骤"),
+            block.contains("【拆分要求】") && block.contains("1. 步骤数不设上限"),
             "{block}"
         );
         assert!(block.contains("【每一步怎么写】"), "{block}");
@@ -3560,7 +3560,7 @@ async fn both_talk_block_callers_carry_the_plan_materials() {
         .expect("分派者会话有说明块");
     assert!(block.contains("【出方案的要求】"), "{block}");
     assert!(
-        block.contains("【拆分要求】") && block.contains("1. 拆成 2 到 6 个步骤"),
+        block.contains("【拆分要求】") && block.contains("1. 步骤数不设上限"),
         "{block}"
     );
     assert!(block.contains("alpha — D:/work/alpha"), "{block}");
@@ -3621,7 +3621,7 @@ fn the_talk_block_tells_the_builtin_lead_to_hand_actions_in_through_the_tool() {
     assert!(start.contains("【出方案的要求】"));
     assert!(start.contains("【可用项目】"), "{start}");
     assert!(
-        start.contains("【拆分要求】") && start.contains("1. 拆成 2 到 6 个步骤"),
+        start.contains("【拆分要求】") && start.contains("1. 步骤数不设上限"),
         "{start}"
     );
     assert!(
@@ -4997,4 +4997,71 @@ fn the_two_wordings_differ_only_where_the_handoff_is_explained() {
         assert!(tool.contains("调用 jishu_action 工具"), "{state}");
         assert!(!text.contains("jishu_action"), "{state}");
     }
+}
+
+/// 步数上限退役（v0.10.2 需求15 批次10，用户 2026-12-20 夜裁决「不应该限制步骤数量」）：
+/// 渲染后的分派者考卷（首次出方案 / 安排下一批）与说明块里不再有「2 到 6」；新第 1 条的
+/// 「步骤数不设上限」、「互相没有先后关系的步骤会同时执行」与拆分原则句「每个步骤要能由
+/// 一个执行者在一次对话里独立做完」在位——钉住不许把步数上限写回去。
+#[test]
+fn the_rendered_exams_and_talk_block_carry_no_step_count_cap() {
+    use crate::command_center::prompts::{dispatcher_exam, ExamArgs, ExamKind};
+    use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
+    let exam_args = |instruction: &'static str| ExamArgs {
+        goal: "给 alpha 项目补上登录功能",
+        acceptance: Some("登录接口有测试"),
+        instruction,
+        current: &[],
+        history: &[],
+        projects: &[],
+        projects_locked: false,
+        projects_omitted: 0,
+        default_executor: EXECUTOR,
+        mode: ExecutorMode::Unified,
+        known_agents: &[],
+        corrective: None,
+        since_seen: "",
+        worktree: false,
+        integration_branch: "",
+    };
+    let dispatch = dispatcher_exam(ExamKind::Initial, &exam_args(""));
+    let batch = dispatcher_exam(ExamKind::Batch, &exam_args("安排下一批"));
+    let (_, task, steps, materials) = talk_block_cases()
+        .into_iter()
+        .find(|(name, _, _, _)| *name == "pending")
+        .expect("pending 用例");
+    let talk_block = talk_context_block_with(
+        &task,
+        &steps,
+        LeadHandoff::Text,
+        &materials,
+        &Default::default(),
+    );
+    let principle = "每个步骤要能由一个执行者在一次对话里独立做完";
+    for (name, rendered) in [
+        ("出方案考卷", dispatch.as_str()),
+        ("安排下一批考卷", batch.as_str()),
+        ("说明块", talk_block.as_str()),
+    ] {
+        assert!(
+            !rendered.contains("2 到 6"),
+            "步数上限退役（用户 2026-12-20 夜裁决不限步骤数量）：{name}不该再有「2 到 6」——{rendered}"
+        );
+        assert!(
+            rendered.contains("步骤数不设上限"),
+            "{name}的第 1 条要说「步骤数不设上限」：{rendered}"
+        );
+        assert!(
+            rendered.contains("互相没有先后关系的步骤会同时执行"),
+            "{name}要把「没有先后关系的步骤会同时执行」讲在拆分要求里：{rendered}"
+        );
+        assert!(
+            rendered.contains(principle),
+            "{name}保留拆分原则句：{rendered}"
+        );
+    }
+    assert!(
+        batch.contains("只安排这一批要做的步骤"),
+        "【安排要求】的「只安排这一批要做的步骤」保留：{batch}"
+    );
 }
