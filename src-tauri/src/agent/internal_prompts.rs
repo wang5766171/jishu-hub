@@ -1866,17 +1866,26 @@ mod tests {
         let created = crate::command_center::prompt_render::render(
             &PROMPT_WORKTREE_TOOL_CREATED,
             &[],
-            &[("path", "D:/p/.jishu-hub/worktrees/wt-1-1"), ("branch", "wt-1-1"), ("base", "main")],
+            &[
+                ("path", "D:/p/.jishu-hub/worktrees/wt-1-1"),
+                ("branch", "wt-1-1"),
+                ("base", "main"),
+            ],
         );
         assert!(
-            created.starts_with("工作树建好了：D:/p/.jishu-hub/worktrees/wt-1-1（分支 wt-1-1，从 main 拉）。"),
+            created.starts_with(
+                "工作树建好了：D:/p/.jishu-hub/worktrees/wt-1-1（分支 wt-1-1，从 main 拉）。"
+            ),
             "{created}"
         );
         assert!(created.contains("要进去用 enter"), "{created}");
         let listed_has = crate::command_center::prompt_render::render(
             &PROMPT_WORKTREE_TOOL_LISTED,
             &[("has", true), ("empty", false)],
-            &[("lines", "- D:/p/.jishu-hub/worktrees/wt-1-1（分支 wt-1-1，本会话在用，干净）")],
+            &[(
+                "lines",
+                "- D:/p/.jishu-hub/worktrees/wt-1-1（分支 wt-1-1，本会话在用，干净）",
+            )],
         );
         assert!(
             listed_has.starts_with("这个会话名下的工作树：\n- D:/p/"),
@@ -1891,13 +1900,20 @@ mod tests {
         let entered = crate::command_center::prompt_render::render(
             &PROMPT_WORKTREE_TOOL_ENTERED,
             &[("has_base", true)],
-            &[("path", "D:/p/.jishu-hub/worktrees/wt-1-2"), ("branch", "wt-1-2"), ("base", "main")],
+            &[
+                ("path", "D:/p/.jishu-hub/worktrees/wt-1-2"),
+                ("branch", "wt-1-2"),
+                ("base", "main"),
+            ],
         );
         assert!(
             entered.starts_with("下一回合起在工作树 D:/p/.jishu-hub/worktrees/wt-1-2（分支 wt-1-2，从 main 拉）里干活；"),
             "{entered}"
         );
-        assert!(entered.contains("命令前面带 cd D:/p/.jishu-hub/worktrees/wt-1-2。"), "{entered}");
+        assert!(
+            entered.contains("命令前面带 cd D:/p/.jishu-hub/worktrees/wt-1-2。"),
+            "{entered}"
+        );
         let removed = crate::command_center::prompt_render::render(
             &PROMPT_WORKTREE_TOOL_REMOVED,
             &[],

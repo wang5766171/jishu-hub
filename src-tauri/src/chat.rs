@@ -810,11 +810,10 @@ pub(crate) async fn worktree_notice_block(
     let has_tool = role.is_some()
         && crate::extension_deploy::is_bundled_extension_enabled("hub-ext.worktree-tool");
     let destination = crate::session_worktrees::tree_with_base(session_id);
-    let record_tree = || {
-        match crate::git_worktree::session_worktree(role, project_path, session_id) {
-            crate::git_worktree::SessionWorktree::Live(path) => Some((path, None)),
-            _ => None,
-        }
+    let record_tree = || match crate::git_worktree::session_worktree(role, project_path, session_id)
+    {
+        crate::git_worktree::SessionWorktree::Live(path) => Some((path, None)),
+        _ => None,
     };
     let in_tree = if engine_in_turn {
         record_tree()

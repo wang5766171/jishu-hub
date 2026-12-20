@@ -692,7 +692,8 @@ mod worktree_notice_tests {
     /// 随包扩展「工作树工具」被关掉以后，工具没注册上——内置智能体的告知也按命令行的约定说，
     /// 不指一个用不了的工具。
     #[tokio::test]
-    async fn with_the_worktree_tool_extension_disabled_the_notice_falls_back_to_the_cli_conventions() {
+    async fn with_the_worktree_tool_extension_disabled_the_notice_falls_back_to_the_cli_conventions(
+    ) {
         let Some(repo) = temp_repo_with_commit() else {
             return;
         };

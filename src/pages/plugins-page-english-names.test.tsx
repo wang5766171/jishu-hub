@@ -185,7 +185,8 @@ describe("插件中心 · 随包卡按界面语言取名字和说明", () => {
 
   it("表里每件都有英文名字或英文说明（至少一件两样都有）", () => {
     const entries = Object.entries(table());
-    expect(entries.length).toBe(15);
+    // 16 件：内置四家智能体加随包扩展；工作树工具是 v0.10.2 新加的一件
+    expect(entries.length).toBe(16);
     for (const [id, langs] of entries) {
       const en = langs.en;
       if (!en?.display_name && !en?.description) throw new Error(`「${id}」既没有英文名字也没有英文说明`);
