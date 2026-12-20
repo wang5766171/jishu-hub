@@ -587,11 +587,12 @@ impl JishuSelfAgent {
     /// 改 node_modules，所以拿安装锁（v0.10.2 需求3）。**已经拿着锁的调用方走
     /// [`Self::rollback_npm_files_locked`]**：进程内那把锁不可重入，拿着锁再来拿要等到期限。
     pub(crate) async fn rollback_npm_files(pkg: &str) {
-        let Ok(_guard) = install_gate::InstallGuard::acquire(&format!("回滚卸载 {pkg}")).await
-        else {
-            return;
-        };
-        Self::rollback_npm_files_locked(pkg).await;
+        match install_gate::InstallGuard::acquire(&format!("回滚卸载 {pkg}")).await {
+            Ok(_guard) => Self::rollback_npm_files_locked(pkg).await,
+            // 等不到锁就放弃回滚——为什么放弃要留一行（分支决策比成功路径
+            // 更要打），不然「回滚做没做」在日志上是一段空白（E94）。
+            Err(reason) => log::warn!("{}", rollback_skipped_log(pkg, &reason)),
+        }
     }
 
     /// [`Self::rollback_npm_files`] 的持锁形态：调用方已经拿着安装锁（预检失败时撤掉刚装的包）。
@@ -599,6 +600,8 @@ impl JishuSelfAgent {
         let Some(agent_dir) = pi_config_dir() else {
             return;
         };
+        // 耗时从拿到 agent 目录起算到 npm 卸载收场，覆盖整条回滚命令。
+        let started = std::time::Instant::now();
         let mut npm = crate::os_adapter::shell::shell_command(
             "npm",
             vec![
@@ -616,9 +619,11 @@ impl JishuSelfAgent {
         // 回滚同样有期限（评审修复轮 R3）：预检失败后的卸载挂住，用户一样困在
         // 「在途」里。
         let pkg = pkg.to_string();
-        if let Err(e) = Self::run_install_command(npm, &format!("回滚卸载 {pkg}"), |e| e).await
-        {
-            log::warn!("[precheck] 回滚卸载 {pkg} 失败: {e}");
+        match Self::run_install_command(npm, &format!("回滚卸载 {pkg}"), |e| e).await {
+            // 成功也留一行时序锚点（包名 + 耗时）：上次十分钟排障空白就是
+            // 「回滚做没做」猜不出来的教训（E94）。
+            Ok(_) => log::info!("{}", rollback_done_log(&pkg, started.elapsed())),
+            Err(e) => log::warn!("[precheck] 回滚卸载 {pkg} 失败: {e}"),
         }
     }
 
@@ -631,6 +636,20 @@ impl JishuSelfAgent {
             .find(|(_, dir, _)| dir == name)
             .map(|(source, _, _)| source.as_str())
     }
+}
+
+/// 回滚卸载成功的一行日志文案（包名 + 耗时）。文案抽成函数钉住；日志行本身
+/// 的真机核对（装进行中发话、应用日志文件里能翻到）留给集中测试。
+fn rollback_done_log(pkg: &str, elapsed: std::time::Duration) -> String {
+    format!(
+        "[precheck] 已回滚卸载 {pkg}，耗时 {}ms",
+        elapsed.as_millis()
+    )
+}
+
+/// 回滚卸载等锁放弃的一行日志文案（包名 + 放弃原因——安装锁的用户语言报错）。
+fn rollback_skipped_log(pkg: &str, reason: &str) -> String {
+    format!("[precheck] 回滚卸载 {pkg} 放弃：{reason}")
 }
 
 /// npm 直装文件进共享池（`--prefix <agentDir>/npm`，参数对齐 pi installNpm；
@@ -1005,6 +1024,27 @@ impl ProjectAdapter for JishuSelfAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// E94/P1-3：两行回滚日志的文案钉住——成功带包名和耗时，等锁放弃带
+    /// 包名和原因。日志写进应用日志文件这一层（真机核对）留给集中测试。
+    #[test]
+    fn rollback_log_lines_carry_pkg_and_details() {
+        let done = rollback_done_log("pi-subagents", std::time::Duration::from_millis(1234));
+        assert!(done.starts_with("[precheck]"), "{done}");
+        assert!(done.contains("pi-subagents"), "{done}");
+        assert!(done.contains("1234"), "耗时要在文案里：{done}");
+
+        let skipped = rollback_skipped_log(
+            "pi-subagents",
+            "另一个安装在进行（回滚卸载 pi-subagents），已等 10 秒未结束，请稍后重试",
+        );
+        assert!(skipped.starts_with("[precheck]"), "{skipped}");
+        assert!(skipped.contains("pi-subagents"), "{skipped}");
+        assert!(
+            skipped.contains("另一个安装"),
+            "放弃原因要在文案里：{skipped}"
+        );
+    }
 
     #[test]
     fn jishu_agent_disables_user_message_session_injection() {

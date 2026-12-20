@@ -608,7 +608,6 @@ mod tests {
     struct Scripts {
         probe_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         reinstall_specs: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-        reinstall_fails: bool,
     }
 
     impl Scripts {
@@ -664,7 +663,6 @@ mod tests {
             Scripts {
                 probe_calls,
                 reinstall_specs,
-                reinstall_fails,
             }
         }
 
@@ -903,16 +901,11 @@ mod tests {
             r#"{"dependencies": {"pi-subagents": "^0.72.0"}}"#,
         )
         .unwrap();
-        std::fs::write(
-            npm_dir.join("package-lock.json"),
-            r#"{"packages": {"node_modules/pi-subagents": {
-                "version": "0.72.0",
-                "resolved": "https://registry.npmmirror.com/pi-subagents/-/pi-subagents-0.72.0.tgz",
-                "integrity": "sha512-K1indOfToken==",
-                "_authToken": "sk-secret-should-never-appear"
-            }}}"#,
-        )
-        .unwrap();
+        // 假口令字面量放夹具文件（P1-1：带 sk- 的字面量不留进 .rs 源码，防泄密
+        // 扫描不再被测试夹具绊倒）；断言用的口令值也从夹具里取。
+        let lock_raw =
+            include_str!("../../../tests/fixtures/integrity/package-lock-with-auth-token.json");
+        std::fs::write(npm_dir.join("package-lock.json"), lock_raw).unwrap();
         let msg = evidence_message(
             "pi-subagents",
             Some("0.72.0"),
@@ -935,8 +928,12 @@ mod tests {
         ] {
             assert!(msg.contains(expected), "取证里要有「{expected}」：\n{msg}");
         }
+        let lock_json: serde_json::Value = serde_json::from_str(lock_raw).unwrap();
+        let token = lock_json["packages"]["node_modules/pi-subagents"]["_authToken"]
+            .as_str()
+            .expect("夹具里要有 _authToken");
         assert!(
-            !msg.contains("sk-secret") && !msg.contains("_authToken"),
+            !msg.contains(token) && !msg.contains("_authToken"),
             "口令类字段不进日志：\n{msg}"
         );
 
