@@ -435,7 +435,10 @@ impl JishuSelfAgent {
                     "[pi-install] 试装载 {pkg} 失败（{reason}），{}ms 后回滚文件",
                     probe_started.elapsed().as_millis()
                 );
-                Self::rollback_npm_files(pkg).await;
+                // 锁还在 `_install_guard` 手里：回滚走持锁形态，不重新拿。重新拿会等到锁的期限
+                // （装包的闸门那段时间一直关着——新会话起不了引擎、进度卡一直「安装中」），
+                // 等不到又把卸载放弃，装坏的包文件留在池子里。
+                Self::rollback_npm_files_locked(pkg).await;
                 Err(reason)
             }
         }
@@ -581,13 +584,19 @@ impl JishuSelfAgent {
     }
 
     /// 预检回滚：从共享池卸载刚装的包文件（npm uninstall --prefix）。
+    /// 改 node_modules，所以拿安装锁（v0.10.2 需求3）。**已经拿着锁的调用方走
+    /// [`Self::rollback_npm_files_locked`]**：进程内那把锁不可重入，拿着锁再来拿要等到期限。
     pub(crate) async fn rollback_npm_files(pkg: &str) {
-        let Some(agent_dir) = pi_config_dir() else {
-            return;
-        };
-        // v0.10.2 需求3：回滚卸载同样改 node_modules，拿安装锁。
         let Ok(_guard) = install_gate::InstallGuard::acquire(&format!("回滚卸载 {pkg}")).await
         else {
+            return;
+        };
+        Self::rollback_npm_files_locked(pkg).await;
+    }
+
+    /// [`Self::rollback_npm_files`] 的持锁形态：调用方已经拿着安装锁（预检失败时撤掉刚装的包）。
+    pub(crate) async fn rollback_npm_files_locked(pkg: &str) {
+        let Some(agent_dir) = pi_config_dir() else {
             return;
         };
         let mut npm = crate::os_adapter::shell::shell_command(
@@ -2180,5 +2189,67 @@ mod conflict_pair_tests {
             Some("@scope/pkg")
         );
         assert!(extract_conflict_pairs("all good").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod precheck_rollback_tests {
+    use super::*;
+
+    /// 预检失败以后的回滚必须在预检自己的锁里直接做。预检这时还拿着安装锁，回滚要是再拿一次，
+    /// 进程内的锁不可重入，得等到期限才放弃——装坏的包留在池子里，等的那段时间闸门一直关着
+    /// （新会话起不了引擎、进度卡一直「安装中」）。用一个本地目录当安装源（不联网）：装得进去、
+    /// 找不到入口文件，预检必失败。
+    #[tokio::test]
+    async fn failed_precheck_rolls_back_under_its_own_lock() {
+        // 拿着安装锁跑几秒真实的 npm，期间「正在装」是进程级的——和安装锁的其它用例排同一把测试锁。
+        let _shared = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        crate::agent::jishu_self::paths::assert_writes_stay_in_temp_home(home.path());
+        // 这个用例走真实的 npm；本机没有就不量
+        let npm_there = {
+            let mut probe =
+                crate::os_adapter::shell::shell_command("npm", vec!["--version".to_string()]);
+            #[cfg(target_os = "windows")]
+            crate::process_command::tokio_no_window(&mut probe);
+            matches!(probe.output().await, Ok(out) if out.status.success())
+        };
+        if !npm_there {
+            eprintln!("[precheck-rollback] 本机没有 npm，这条没量");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("broken-ext");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("package.json"),
+            r#"{"name":"jishu-precheck-rollback-probe","version":"0.0.0"}"#,
+        )
+        .unwrap();
+        let pkg = "jishu-precheck-rollback-probe";
+        // 锁的期限缩到 15 秒：老写法（回滚重新拿锁）要等满它才放弃卸载
+        let _timeout = crate::agent::jishu_self::install::tests::InstallTimeoutGuard::arm(15_000);
+        let started = std::time::Instant::now();
+        let err = JishuSelfAgent::precheck_extension(pkg, &source.to_string_lossy(), None)
+            .await
+            .expect_err("包里没有入口文件，预检应失败");
+        assert!(err.contains("找不到扩展入口文件"), "{err}");
+        let pool = crate::agent::jishu_self::paths::agent_dir()
+            .unwrap()
+            .join("npm")
+            .join("node_modules");
+        assert!(
+            !pool.join(pkg).exists(),
+            "回滚没做：装坏的包还留在池子里（{}）",
+            pool.display()
+        );
+        // 没有等锁的期限：两次 npm 而已
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(14),
+            "回滚用了 {:?}，像是在等锁的期限",
+            started.elapsed()
+        );
     }
 }
