@@ -125,19 +125,33 @@ mod tests {
     }
 
     fn relevance(keyword: &str, keywords: &[String], name: &str, description: &str) -> Relevance {
-        relevance_of(keyword, keywords, &name.to_lowercase(), &description.to_lowercase())
+        relevance_of(
+            keyword,
+            keywords,
+            &name.to_lowercase(),
+            &description.to_lowercase(),
+        )
     }
 
     /// 三档：名字里、说明的开头、说明的后文；哪儿都没有是 0。市场端模糊匹配带回来的
     /// 不算（reactor 里没有 react、cinematic 里没有 ci）。
     #[test]
     fn a_term_is_placed_by_where_it_shows_up() {
-        assert_eq!(level("tauri", "Tauri 2 Windows 脚手架", "Tauri 2 脚手架"), LEVEL_NAME);
-        assert_eq!(level("tauri", "桌面脚手架", "给 Tauri 2 用，Rust 编写"), LEVEL_HEAD);
+        assert_eq!(
+            level("tauri", "Tauri 2 Windows 脚手架", "Tauri 2 脚手架"),
+            LEVEL_NAME
+        );
+        assert_eq!(
+            level("tauri", "桌面脚手架", "给 Tauri 2 用，Rust 编写"),
+            LEVEL_HEAD
+        );
         let long = format!("{} tauri", "很长的说明".repeat(40));
         assert_eq!(level("tauri", "桌面脚手架", &long), LEVEL_REST);
         assert_eq!(level("tauri", "桌面脚手架", "跨平台桌面应用"), 0);
-        assert_eq!(level("react", "reactor-vessel-procurement-radar", "反应釜商机"), 0);
+        assert_eq!(
+            level("react", "reactor-vessel-procurement-radar", "反应釜商机"),
+            0
+        );
         assert_eq!(level("ci", "cinematic-comic", "电影级漫画生成"), 0);
         // 名字是汉字、英文标签只在 slug 里：算名字里。
         assert_eq!(level("cic", "cic", "全国电子印章互认平台"), LEVEL_NAME);
@@ -147,15 +161,53 @@ mod tests {
     /// 「只提了一嘴」的后面（先比档位）。
     #[test]
     fn cross_counts_the_other_keywords_and_never_outranks_the_level() {
-        let keywords: Vec<String> = ["tailwind", "react", "typescript"].iter().map(|s| s.to_string()).collect();
-        let dedicated = relevance("tailwind", &keywords, "tailwind-design-system", "tailwind 组件");
-        let generalist =
-            relevance("tailwind", &keywords, "web-development", "React、Tailwind、TypeScript 全栈");
-        assert_eq!(dedicated, Relevance { level: LEVEL_NAME, cross: 0 });
-        assert_eq!(generalist, Relevance { level: LEVEL_HEAD, cross: 2 });
-        assert!(dedicated > generalist, "对口的在前，哪怕大杂烩交叉到两个标签");
-        let both = relevance("tailwind", &keywords, "react-vite-tailwind-kit", "React 与 Tailwind");
-        assert_eq!(both, Relevance { level: LEVEL_NAME, cross: 1 });
+        let keywords: Vec<String> = ["tailwind", "react", "typescript"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let dedicated = relevance(
+            "tailwind",
+            &keywords,
+            "tailwind-design-system",
+            "tailwind 组件",
+        );
+        let generalist = relevance(
+            "tailwind",
+            &keywords,
+            "web-development",
+            "React、Tailwind、TypeScript 全栈",
+        );
+        assert_eq!(
+            dedicated,
+            Relevance {
+                level: LEVEL_NAME,
+                cross: 0
+            }
+        );
+        assert_eq!(
+            generalist,
+            Relevance {
+                level: LEVEL_HEAD,
+                cross: 2
+            }
+        );
+        assert!(
+            dedicated > generalist,
+            "对口的在前，哪怕大杂烩交叉到两个标签"
+        );
+        let both = relevance(
+            "tailwind",
+            &keywords,
+            "react-vite-tailwind-kit",
+            "React 与 Tailwind",
+        );
+        assert_eq!(
+            both,
+            Relevance {
+                level: LEVEL_NAME,
+                cross: 1
+            }
+        );
     }
 
     /// 说明的开头按字符数算：第 120 个字符以内算开头，之外算后文。
@@ -181,8 +233,14 @@ mod tests {
             ]
         );
         assert_eq!(NEVER_SEARCHED, ["echo", "fiber", "rocket"]);
-        assert_eq!(COMMON_WORD_TAGS, ["astro", "electron", "expo", "rails", "swift"]);
-        assert_eq!(TECHNICAL_CATEGORIES, ["ai-agent", "dev-programming", "it-ops-security"]);
+        assert_eq!(
+            COMMON_WORD_TAGS,
+            ["astro", "electron", "expo", "rails", "swift"]
+        );
+        assert_eq!(
+            TECHNICAL_CATEGORIES,
+            ["ai-agent", "dev-programming", "it-ops-security"]
+        );
         assert_eq!(market_keyword("go"), "golang");
         assert_eq!(market_keyword("rust"), "rust", "没登记的是标签本身");
         assert!(is_never_searched("fiber"));

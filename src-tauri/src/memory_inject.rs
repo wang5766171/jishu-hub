@@ -607,7 +607,10 @@ fn render_memory_section(
             if !has_global && !show_empty_layers {
                 continue;
             }
-            line.replace(PH_GLOBAL_OVERVIEW, if has_global { global_overview } else { "" })
+            line.replace(
+                PH_GLOBAL_OVERVIEW,
+                if has_global { global_overview } else { "" },
+            )
         } else if line.contains(PH_PROJECT_OVERVIEW) {
             if !has_project && !show_empty_layers {
                 continue;
@@ -620,8 +623,16 @@ fn render_memory_section(
         } else {
             line
         };
-        let rendered = clip_span(&rendered, SPAN_GLOBAL_EMPTY, show_empty_layers && !has_global);
-        let rendered = clip_span(&rendered, SPAN_PROJECT_EMPTY, show_empty_layers && !has_project);
+        let rendered = clip_span(
+            &rendered,
+            SPAN_GLOBAL_EMPTY,
+            show_empty_layers && !has_global,
+        );
+        let rendered = clip_span(
+            &rendered,
+            SPAN_PROJECT_EMPTY,
+            show_empty_layers && !has_project,
+        );
         out.push(rendered);
     }
     if let Some(note) = no_memory_note {
@@ -1393,7 +1404,9 @@ mod tests {
             assert!(guide.contains(ph), "memory-guide.md 缺占位符 {ph}");
         }
         // 裁剪锚点（改了话术措辞要同步改渲染代码）
-        assert!(guide.contains("\n- 全局记忆：{{global_overview}}{{#global_empty}}（还没有）{{/global_empty}}\n"));
+        assert!(guide.contains(
+            "\n- 全局记忆：{{global_overview}}{{#global_empty}}（还没有）{{/global_empty}}\n"
+        ));
         assert!(guide.contains("\n- 「{{project_name}}」项目记忆：{{project_overview}}{{#project_empty}}（还没有）{{/project_empty}}\n"));
         assert!(guide.contains("（全局根：{{global_root}}，项目根：{{project_root}}）"));
         assert!(guide.contains("\n## ") && guide.trim_end().ends_with(PH_INSTRUCTIONS));
@@ -1407,10 +1420,17 @@ mod tests {
             "{{/project_empty}}",
         ];
         let placeholders = guide.matches("{{").count()
-            - markers.iter().map(|m| guide.matches(m).count()).sum::<usize>();
+            - markers
+                .iter()
+                .map(|m| guide.matches(m).count())
+                .sum::<usize>();
         assert_eq!(placeholders, 6, "占位符各出现一次");
         for marker in markers.iter().skip(2) {
-            assert_eq!(guide.matches(marker).count(), 1, "「这一层还空着」的标记各出现一次：{marker}");
+            assert_eq!(
+                guide.matches(marker).count(),
+                1,
+                "「这一层还空着」的标记各出现一次：{marker}"
+            );
         }
         assert_eq!(
             guide.matches(OVERVIEW_OPEN).count(),
@@ -1478,7 +1498,9 @@ mod tests {
     fn render_empty_project_layer_keeps_its_bullet_and_root() {
         let r = guide(First, GLOBAL, "", INSTRUCTIONS, true).unwrap();
         let t = &r.text;
-        assert!(t.contains(&format!("- 「{PROJECT_NAME}」项目记忆：（还没有）\n\n使用规则：")));
+        assert!(t.contains(&format!(
+            "- 「{PROJECT_NAME}」项目记忆：（还没有）\n\n使用规则："
+        )));
         assert!(t.contains("（全局根：C:/hub/memory，项目根：D:/work/app/.jishu-hub/memory），不要凭概览一句话猜测详情"));
         // 全文 = 话术填好以后，只去掉「全局还空着」那一段
         let expected = keep_overview_spans(&guide_template())
@@ -1504,7 +1526,9 @@ mod tests {
     /// 规则里写明：用户点名了当前这个项目的，一律写项目层，不往全局层的主题文件里追加。
     #[test]
     fn the_rules_tell_the_agent_to_put_project_specific_notes_in_the_project_layer() {
-        let t = guide(First, GLOBAL, PROJECT, INSTRUCTIONS, true).unwrap().text;
+        let t = guide(First, GLOBAL, PROJECT, INSTRUCTIONS, true)
+            .unwrap()
+            .text;
         assert!(t.contains("一律写项目层，不要追加进全局层已有的主题文件"));
     }
 

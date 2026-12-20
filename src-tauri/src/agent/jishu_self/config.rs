@@ -479,9 +479,7 @@ fn validate_cache_warming_and_notices(
     Ok(())
 }
 
-fn write_config_patch(
-    config: &serde_json::Value,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn write_config_patch(config: &serde_json::Value) -> Result<(), Box<dyn std::error::Error>> {
     let patch = config
         .as_object()
         .ok_or("config must be a JSON object for key-level patching")?;

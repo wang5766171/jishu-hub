@@ -251,7 +251,8 @@ async fn skillhub_list_sorted(
         Sort::Score => "score",
         Sort::Downloads => "downloads",
     };
-    let mut url = format!("{API_BASE}/api/skills?sortBy={sort_by}&page={page}&pageSize={page_size}");
+    let mut url =
+        format!("{API_BASE}/api/skills?sortBy={sort_by}&page={page}&pageSize={page_size}");
     if let Some(category) = scene.and_then(skillhub_category_for_scene) {
         url.push_str(&format!("&category={category}"));
     }

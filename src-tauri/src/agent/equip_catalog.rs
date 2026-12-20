@@ -451,7 +451,8 @@ fn pre_search_with_backend(
         let ports = equip_search::db_ports(backend);
         let cached = equip_search::CachedBackend::new(backend, &ports);
         let ports = equip_search::db_ports(&cached);
-        let report = equip_search::search(&live, Source::All, PRE_SEARCH_LIMIT, installed, &ports).await;
+        let report =
+            equip_search::search(&live, Source::All, PRE_SEARCH_LIMIT, installed, &ports).await;
         // 没查成的标签各记一笔短时负缓存（旁路资产：写失败只少一层保护）。
         for tag in &report.failed_keywords {
             equipment_db::search_negative_put(&negative_cache_key(tag));
