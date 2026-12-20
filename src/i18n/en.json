@@ -2920,7 +2920,6 @@
       "resetAll": "Reset all to default",
       "planFailedTitle": "No plan was produced",
       "retryPlan": "Retry",
-      "planStatusFallback": "The plan request did not complete",
       "mode": "Executor mode",
       "modeUnified": "Single executor",
       "modeUnifiedHint": "All steps use the same agent",

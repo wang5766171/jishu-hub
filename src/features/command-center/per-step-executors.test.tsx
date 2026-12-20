@@ -28,12 +28,10 @@ import { deriveAttentionItems } from "./attention-items";
 import { AttentionPanel } from "./components/attention-panel";
 import { PlanConfirmPanel } from "./components/plan-confirm-panel";
 import { CommandCenterPlanCard, LeadTaskContext } from "./components/plan-card";
-import { PlanStatusLine } from "./components/plan-status-line";
 import { StepCard } from "./components/step-card";
 import { CommandCenterStepPanelBody } from "./components/step-session-panel";
 import { makeDetail, makeEvent, makeLeadInfo, makeStep, makeStepInfo, makeTask } from "./__fixtures__/test-data";
 import type { CommandCenterAgent, CommandCenterStep, CommandCenterTask, TaskDetail, TaskStatus } from "./types";
-import i18n from "@/i18n";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -553,17 +551,7 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
     expect(items[0]).toEqual({ type: "plan", key: "plan", reason: "你点了停止" });
   });
 
-  it("状态行：照时间线那一句写，重试中带着在动的标记", () => {
-    const retrying = render(<PlanStatusLine status={{ kind: "retrying", text: "第 1 次没有拿到可执行的方案，正在重试（第 1 / 3 次）" }} />);
-    expect(retrying.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "retrying");
-    expect(retrying.container.querySelector("[data-plan-status-text]")).toHaveTextContent("正在重试（第 1 / 3 次）");
-    retrying.unmount();
-    const gave = render(<PlanStatusLine status={{ kind: "gave_up", text: gaveUp }} />);
-    expect(gave.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "gave_up");
-    expect(gave.getByRole("status")).toHaveTextContent("出方案超过 120 秒");
-  });
-
-  it("lead_no_plan（这一轮结束了却没交方案）：不算出方案失败——状态行照记录说、等人接话；不进「需要你处理」", () => {
+  it("lead_no_plan（这一轮结束了却没交方案）：不算出方案失败——等人接话；不进「需要你处理」", () => {
     const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说";
     const waiting = makeDetail({
       task: makeTask({ status: "pending" }),
@@ -613,30 +601,6 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
       ],
     });
     expect(planStatusOf(failed)).toEqual({ kind: "retrying", text: "第 2 次没有拿到可执行的方案：…，正在重试（第 2 / 3 次）" });
-  });
-
-  it("状态行：lead_no_plan 那笔没有「在动」的标记（不是在重试，是在等人）", () => {
-    const waiting = render(<PlanStatusLine status={{ kind: "waiting_user", text: "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说" }} />);
-    expect(waiting.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "waiting_user");
-    expect(waiting.container.querySelector("[data-plan-status-text]")).toHaveTextContent("没有交方案");
-    expect(waiting.container.querySelector(".animate-spin")).toBeNull();
-  });
-
-  it("英文界面下 waiting_user 的标记照在（data-plan-status 不随语言变；空文字的回退句走词典、不带汉字）", async () => {
-    await act(async () => {
-      await i18n.changeLanguage("en");
-    });
-    try {
-      const waiting = render(<PlanStatusLine status={{ kind: "waiting_user", text: "" }} />);
-      expect(waiting.container.querySelector("[data-plan-status]")).toHaveAttribute("data-plan-status", "waiting_user");
-      const text = waiting.container.querySelector("[data-plan-status-text]");
-      expect(text?.textContent).not.toMatch(/[\u3400-\u9fff]/);
-      expect(text?.textContent).not.toBe("");
-    } finally {
-      await act(async () => {
-        await i18n.changeLanguage("zh");
-      });
-    }
   });
 
   it("「需要你处理」里的卡：写明原因；重试走重试、调整方案要写一句、取消是两段式", async () => {

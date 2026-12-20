@@ -2909,7 +2909,6 @@
       "resetAll": "全部恢复默认",
       "planFailedTitle": "没有拿到方案",
       "retryPlan": "重试",
-      "planStatusFallback": "出方案没有拿到结果",
       "mode": "执行者方式",
       "modeUnified": "统一执行者",
       "modeUnifiedHint": "所有步骤用同一个执行智能体",

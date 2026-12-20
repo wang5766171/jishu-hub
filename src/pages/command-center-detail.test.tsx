@@ -846,10 +846,11 @@ describe("任务详情：这一轮没交方案（lead_no_plan）的看板提示"
   });
 });
 
-// waiting_user 的那一句只在主智能体**闲着**的时候挂（第二轮反馈）：人到会话页签接着说了话、主智能体
-// 正在回答时，「可能在等你回答」就过时了——状态行（会话页签）不挂它，看板「还没有步骤」那一行回到
-// 「正在拆分步骤」；这一轮结束（新的 lead_no_plan / 方案落地）自然更新。会话号还没读到按「不在输出」
-// 处理（不把那句藏掉）。流状态用模块级的 streamStore：主智能体的流不依赖会话页签里的组件挂载。
+// waiting_user 的那一句只在主智能体**闲着**的时候写在看板上（第二轮反馈）：人到会话页签接着说了话、
+// 主智能体正在回答时，「可能在等你回答」就过时了——看板「还没有步骤」那一行回到「正在拆分步骤」；
+// 这一轮结束（新的 lead_no_plan / 方案落地）自然更新。会话页签的顶上不挂这一行（出方案状态不在那里
+// 显示）。会话号还没读到按「不在输出」处理（不把那句换掉）。流状态用模块级的 streamStore：主智能体的
+// 流不依赖会话页签里的组件挂载。
 describe("任务详情：waiting_user 的那一句让着正在输出的主智能体", () => {
   const waitingText = "主智能体这一轮没有交方案，可能在等你回答。到会话页签接着说";
 
@@ -868,7 +869,7 @@ describe("任务详情：waiting_user 的那一句让着正在输出的主智能
     streamStore.forgetSession("sess-lead");
   });
 
-  it("会话页签：主智能体开始回答（这一轮在输出）→ 状态行不显示那一句；这一轮结束（没有新记录）→ 那一句回来", async () => {
+  it("会话页签：主智能体闲着、在输出、输出完，顶上都不挂那一句", async () => {
     installBackend(invokeMock, {
       tasks: [makeTask({ status: "pending", total_steps: 0, running_steps: 0, completed_steps: 0 })],
       details: { "task-1": pendingDetail() },
@@ -876,20 +877,19 @@ describe("任务详情：waiting_user 的那一句让着正在输出的主智能
         "task-1": { task_id: "task-1", session_id: "sess-lead", project_path: "", project_encoded: "", agent_id: "jishu-self" },
       },
     });
-    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
-    // 闲着：那一句挂在会话页签顶上（进入指挥台默认落会话）。
-    const line = await screen.findByText(waitingText);
-    expect(line.closest("[data-plan-status]")).toHaveAttribute("data-plan-status", "waiting_user");
-    // 主智能体开始回答：让位。
+    const { container } = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    // 进入指挥台默认落会话页签：主会话那一栏画出来了。
+    await waitFor(() => expect(container.querySelector('[data-task-view="chat"]')).not.toBeNull());
+    expect(container.querySelector("[data-plan-status]")).toBeNull();
+    expect(screen.queryByText(waitingText)).toBeNull();
     act(() => {
       streamStore.start("sess-lead", null);
     });
-    await waitFor(() => expect(screen.queryByText(waitingText)).toBeNull());
-    // 这一轮结束了、没有新的记录：那一句回来。
     act(() => {
       streamStore.drop("sess-lead");
     });
-    await waitFor(() => expect(screen.getByText(waitingText)).not.toBeNull());
+    expect(container.querySelector("[data-plan-status]")).toBeNull();
+    expect(screen.queryByText(waitingText)).toBeNull();
   });
 
   it("看板「还没有步骤」那一行：输出中回到「分派者正在拆分步骤…」，闲着照记录说", async () => {
@@ -916,17 +916,20 @@ describe("任务详情：waiting_user 的那一句让着正在输出的主智能
     await waitFor(() => expect(stepsLine().textContent).toContain(waitingText));
   });
 
-  it("会话号还没读到（读不到 / 刚选中）：按「不在输出」处理，那一句照挂", async () => {
+  it("会话号还没读到（读不到 / 刚选中）：按「不在输出」处理，看板上照记录说", async () => {
     // 不给 leadSessions：会话号一直是 null。就算档案库里真有一条流在跑，这一任务也不知道自己的会话号——
-    // 不把那句藏掉（藏错了比多挂一句更伤：人会以为该自己说话的时机过了）。
+    // 不把那句换掉（换错了比多写一句更伤：人会以为该自己说话的时机过了）。
     installBackend(invokeMock, {
       tasks: [makeTask({ status: "pending", total_steps: 0, running_steps: 0, completed_steps: 0 })],
       details: { "task-1": pendingDetail() },
     });
-    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    const { container } = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
+    await showBoard("task-1");
     act(() => {
       streamStore.start("sess-lead", null);
     });
-    expect(await screen.findByText(waitingText)).not.toBeNull();
+    const stepsLine = () => container.querySelector("[data-detail-steps]") as HTMLElement;
+    await waitFor(() => expect(stepsLine().textContent).toContain(waitingText));
+    expect(stepsLine().textContent).not.toContain("分派者正在拆分步骤");
   });
 });

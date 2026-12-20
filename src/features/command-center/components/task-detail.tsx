@@ -53,7 +53,6 @@ import { BatchGroupView } from "./batch-group";
 import { InlineNotice } from "./inline-notice";
 import { BOARD_HUB_CLEAR_CLASS } from "./right-sidebar";
 import { PlanConfirmPanel } from "./plan-confirm-panel";
-import { PlanStatusLine } from "./plan-status-line";
 import type { OpenSessionFn } from "./step-actions";
 import { TierSelector } from "./tier-selector";
 import { LeadConversation } from "./lead-conversation";
@@ -111,11 +110,13 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const [chatFocusNonce, setChatFocusNonce] = useState(0);
 
   const viewMode = useViewMode();
-  // 「出方案改成一段」（v0.10.1）的状态行：`lead_no_plan` 那一句只在主智能体**闲着**的时候挂——人已经
-  // 到会话页签接着说了话、主智能体正在回答时，上一句「可能在等你回答」就过时了。正在输出时不显示（看板
-  // 那一行回到「正在拆分步骤」），这一轮结束（要么又记一笔 lead_no_plan、要么方案落地）自然更新。
+  // 「出方案改成一段」（v0.10.1）：看板「还没有步骤」那一行在这一轮结束了却没交方案时（`lead_no_plan`）照
+  // 记录上的话说——主智能体可能在等人到会话页签接着说，不能一直写「正在拆分步骤」。那一句只在主智能体
+  // **闲着**的时候写：人已经到会话页签接着说了话、主智能体正在回答时就过时了，回到「正在拆分步骤」，
+  // 这一轮结束（要么又记一笔 lead_no_plan、要么方案落地）自然更新。
   // 流状态在 streamStore（不依赖会话页签挂没挂）；会话号还没读到（刚选中 / 读失败 / 旧任务没有）按
-  // 「不在输出」处理，不把那句藏掉。
+  // 「不在输出」处理，不把那句换掉。
+  // 会话页签的顶上不再挂这一行（出方案状态不在那里显示，那里只浮动作出错的提示）。
   const planStatus = planStatusOf(cc.detail);
   const waitingOnPlan = planStatus?.kind === "waiting_user";
   // 读到的会话号按「等的是哪个任务的」记（key）：换了任务、或不再等方案时旧值自己对不上 key，不用在
@@ -130,15 +131,15 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
         if (!cancelled) setLeadSession({ key: leadKey, sessionId: info.session_id });
       })
       .catch(() => {
-        // 读不到会话号：按「不在输出」处理，那句照挂。
+        // 读不到会话号：按「不在输出」处理，那句照写。
       });
     return () => {
       cancelled = true;
     };
   }, [leadKey]);
   const leadStreaming = useIsSessionStreaming(leadSession.key === leadKey ? leadSession.sessionId : null);
-  // 让位之后的那一行（null = 这一拍不挂）：waiting_user + 正在输出 → null，其余照 planStatus。
-  const planLineStatus =
+  // 看板上写的那一个（null = 这一拍没有）：waiting_user + 正在输出 → null，其余照 planStatus。
+  const boardPlanStatus =
     planStatus !== null && planStatus.kind === "waiting_user" && leadStreaming ? null : planStatus;
   const detail = cc.detail;
   if (!detail) return null;
@@ -271,18 +272,15 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 一行（2026-12-01 公司实测：2560 宽的屏上会话页只占中间一窄条、两边各空出一大块，用户：「应该和
   // 常规会话页面一模一样，感觉被……挤到了中间，导致变形了」）。任务名与状态在标题栏的任务条里，
   // 任务级动作（重新分派 / 取消 / 删除）在看板。动作出错时的提示浮在会话页顶上，不挤占它；
-  // 出方案没拿到方案时的那一行状态也在这个位置（v0.10.1 需求4 L3 / L4）。
+  // 出方案的状态（重试中 / 放弃了 / 没交方案）不在这里显示——写在看板上、收在处理面板里。
   const showErrorInChat = !confirming && action.error !== null;
   if (viewMode === "chat") {
     return (
       <div className="relative flex h-full min-h-0 flex-col" data-task-id={task.id} data-task-status={task.status} data-task-view="chat">
         <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} focusNonce={chatFocusNonce} />
-        {(planLineStatus !== null || showErrorInChat) && (
+        {showErrorInChat && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-center gap-2 p-2">
-            {planLineStatus !== null && <PlanStatusLine status={planLineStatus} />}
-            {showErrorInChat && (
-              <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
-            )}
+            <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
           </div>
         )}
       </div>
@@ -389,8 +387,8 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                     {/* 这一轮结束了却没交方案（lead_no_plan）：照记录上的话说——主智能体可能在等用户
                         到会话页签接着说，不能一直写「正在拆分步骤」（出方案改成一段，v0.10.1）。
                         它正在回答用户接着说的话时不写：回到「正在拆分步骤」，等这一轮结束自然更新。 */}
-                    {planLineStatus?.kind === "waiting_user"
-                      ? planLineStatus.text
+                    {boardPlanStatus?.kind === "waiting_user"
+                      ? boardPlanStatus.text
                       : task.status === "pending" || task.status === "dispatching"
                         ? t("commandCenter.detail.stepsPending")
                         : t("commandCenter.detail.noSteps")}
