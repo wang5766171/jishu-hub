@@ -20,6 +20,15 @@ pub(crate) fn resolve_pi_runtime() -> Result<PiRuntimeCommand, String> {
     resolve_pi_runtime_with(&env, find_on_path, |path| path.exists())
 }
 
+/// 给起出来的引擎进程带上智能体目录（v0.10.2 需求17 批次02）：机枢取到的目录和引擎用的必须是
+/// 同一份——不传的话引擎按它自己的缺省落到 `~/.jishu-agent`。会话进程的环境在
+/// `build_acp_command` 里拼；这里是探针、装包、自检那几处直接起引擎的地方。
+pub(crate) fn with_agent_dir_envs(cmd: &mut tokio::process::Command) {
+    for (key, value) in super::paths::agent_dir_envs() {
+        cmd.env(key, value);
+    }
+}
+
 pub(crate) fn resolve_pi_runtime_with<F, G>(
     env: &HashMap<String, String>,
     path_lookup: F,

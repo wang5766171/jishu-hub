@@ -17,9 +17,10 @@
 
 use std::path::PathBuf;
 
-/// pi fork cli 入口（bin 名 jishu 的本体）。
+/// pi fork cli 入口（bin 名 jishu 的本体）。从 `paths::agent_root` 取——测试换上临时 home 时
+/// 跟着走，开发构建指向它自己的智能体目录。
 fn cli_target() -> Option<PathBuf> {
-    let root = crate::agent::jishu_self::paths::agent_root_for_home(&dirs::home_dir()?);
+    let root = crate::agent::jishu_self::paths::agent_root().ok()?;
     let cli = root
         .join("packages")
         .join("coding-agent")
@@ -72,6 +73,13 @@ fn shim_valid(shim: &PathBuf, cli: &PathBuf) -> bool {
 
 /// 启动自愈入口（lib.rs setup 挂点；幂等，失败仅日志不阻断启动）。
 pub fn ensure_jishu_command_shim() {
+    // 智能体目录不在缺省位置上（开发构建缺省 ~/.jishu-agent-dev，或 JISHU_AGENT_DIR 指开了别的目录）：
+    // 不动用户全局的 jishu 命令。那一枚 shim 是给安装版用的；改成指向这里的 cli.js，用户在终端里
+    // 敲 jishu 跑起来的就是另一份运行时。判不出来的时候照旧管。
+    if !crate::agent::jishu_self::paths::agent_root_is_default_location().unwrap_or(true) {
+        log::info!("[jishu-shim] 智能体目录不在缺省位置上，不管理全局的 jishu 命令");
+        return;
+    }
     let Some(cli) = cli_target() else {
         log::info!("[jishu-shim] pi cli.js 不存在（pi 未部署），跳过命令自愈");
         return;
@@ -132,6 +140,15 @@ fn set_executable(_path: &PathBuf) -> std::io::Result<()> {
 
 /// 诊断入口（doctor 消费）：jishu 命令健康态。
 pub fn diagnose() -> String {
+    // 智能体目录不在缺省位置上的构建不管理全局的 jishu 命令（见 ensure_jishu_command_shim），照实说。
+    if !crate::agent::jishu_self::paths::agent_root_is_default_location().unwrap_or(true) {
+        let root = crate::agent::jishu_self::paths::agent_root()
+            .map(|value| value.display().to_string())
+            .unwrap_or_default();
+        return format!(
+            "提示：这一份构建用的是另一份智能体目录（{root}），不管理全局的 jishu 命令"
+        );
+    }
     let Some(cli) = cli_target() else {
         return "异常：pi cli.js 缺失（~/.jishu-agent 未部署或损坏）".to_string();
     };

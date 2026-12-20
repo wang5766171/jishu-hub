@@ -27,12 +27,14 @@
 
 ## 数据目录（两层结构）
 
-fork 在 `third_party/pi/packages/coding-agent/package.json` 里用 `piConfig.configDir = ".jishu-agent"` 把配置目录从上游 `.pi` 改名；pi 侧另支持 `PI_CODING_AGENT_DIR` 环境变量 / `--agent-dir` 参数把目录整个搬走（Hub spawn 时不用它们，靠 fork 的 `package.json` 固定）。单点来源在 `agent/jishu_self/paths.rs`：
+fork 在 `third_party/pi/packages/coding-agent/package.json` 里用 `piConfig: { configDir: ".jishu-agent", name: "jishu" }` 把配置目录从上游 `.pi` 改名；pi 侧按「应用名大写 + `_CODING_AGENT_DIR`」认环境变量 `JISHU_CODING_AGENT_DIR`（另有 `--agent-dir` 参数）把目录整个搬走——Hub 拉起引擎、装包、探针时**总是显式给**（`paths::agent_dir_envs`，根目录另给 `JISHU_AGENT_DIR` 供引擎的子进程用），Hub 自己取的和引擎用的才是同一份。单点来源在 `agent/jishu_self/paths.rs`：
 
-| 目录 | 内容 |
+| 目录（正式构建的位置） | 内容 |
 |---|---|
 | `~/.jishu-agent/` | agent 本体（`packages/coding-agent/dist/bundle/cli.js`、`bin/` 下的内嵌引擎、npm 装载） |
 | `~/.jishu-agent/agent/` | Pi 原生 `getAgentDir()`：`settings.json`、`models.json`、`mcp.json`、`extensions/`、`skills/`、`sessions/`、`npm/node_modules/`、`backups/` |
+
+**按构建类型分两份**（v0.10.2 需求17 批次02）：开发构建缺省用 `~/.jishu-agent-dev`（根目录和 `agent/` 两层同样结构），正式构建照旧 `~/.jishu-agent`；环境变量 `JISHU_AGENT_DIR` 可指到别处。判定 `resolve_agent_root` 和机枢数据目录的那一条同构——开发构建不认「带进来的安装版缺省目录」（值是 `~/.jishu-agent` 又没带确认变量 `JISHU_AGENT_DIR_CONFIRMED` 时忽略，改用 `-dev`）——执行者的环境里带着别的进程的变量时，从那里起开发实例不会落到安装版的目录上。`*_for_home` 那几个按给定 home 拼路径的函数只在用例里用。智能体目录不在缺省位置上的构建另有三条：用户全局的 `~/.config/mcp/mcp.json` 不写、写自己目录下的 `.config/mcp/mcp.json`；不管理全局 `jishu` 命令的 shim（那一枚是给安装版用的）；这份目录第一次用、里面还没有 `agent/models.json` 时从安装版那一份拷一份过来（只此一个文件，已有就不再拷）。测试构建不算开发构建：没换临时 home 的用例照旧落在真实的 `~/.jishu-agent` 上。
 
 派生规则：会话按项目目录编码存放（`pi_session.rs` 的 `pi_encode_cwd`）；项目级配置是 `<项目>/.jishu-agent/settings.json`（fork configDir，深合并覆盖全局）。
 
@@ -44,11 +46,11 @@ fork 在 `third_party/pi/packages/coding-agent/package.json` 里用 `piConfig.co
 
 ## 安装链路
 
-安装器只带一个 `third_party/pi-runtime.zip`；主程序**首次启动**时由启动钩子把它解压安装到 `~/.jishu-agent`（备份 + 覆盖 + 回滚），并幂等登记 `jishu` 命令 shim 到 npm 全局 bin。启动钩子、环境检测页手动安装、`--install-agent` CLI 三方共用同一安装内核（`commands/agent_install.rs` 的 `install_pi_bundle_from`）。升级与卸载都不直接增删 `~/.jishu-agent`：正在运行的引擎可执行文件改名挪开，等进程退出后再清扫（规则在 `agent/jishu_self/engine_bin.rs`）。
+安装器只带一个 `third_party/pi-runtime.zip`；主程序**首次启动**时由启动钩子把它解压安装到这个构建的智能体目录（正式构建 `~/.jishu-agent`、开发构建 `~/.jishu-agent-dev`；备份 + 覆盖 + 回滚），并在智能体目录处于缺省位置上时幂等登记 `jishu` 命令 shim 到 npm 全局 bin。启动钩子、环境检测页手动安装、`--install-agent` CLI 三方共用同一安装内核（`commands/agent_install.rs` 的 `install_pi_bundle_from`）。升级与卸载都不直接增删 `~/.jishu-agent`：正在运行的引擎可执行文件改名挪开，等进程退出后再清扫（规则在 `agent/jishu_self/engine_bin.rs`）。
 
 ### 安装互斥：两把锁
 
-装包就是把文件写进 `~/.jishu-agent/agent/npm/node_modules/`，两个安装程序同时装同一个包会把包装坏——机枢的四条安装路（启动自愈 / 检查更新→更新 / 市场安装 / 手动安装）、预检装池、回滚卸载、完整性修复都过 `agent/jishu_self/install_gate.rs` 的闸：进程内一把 tokio 锁（管同一进程里的并发，不可重入），跨进程一把操作系统文件锁 `~/.jishu-agent/install.lock`（管开发实例与正式实例同开、安装器、命令行这些不同进程）。顺序只能「先内后外」（跨进程锁最后拿到，不会互等成环）；两把锁都有期限，等不到就报错返回、不死等，跨进程的等待放阻塞线程上。操作系统在进程退出（含崩溃、被杀）时自动释放文件锁——不做「锁文件陈旧」判定；文件里写的进程号、开始时间、哪条路只给人排障看，程序不读它做判断。拿到锁即置位「装包进行中」（并入 `pi_spawn_blocked`，装的时候不起新引擎）并清空预热池；守卫 drop 放锁放闸——装成、装败、出错、panic 都放。
+装包就是把文件写进 `~/.jishu-agent/agent/npm/node_modules/`，两个安装程序同时装同一个包会把包装坏——机枢的四条安装路（启动自愈 / 检查更新→更新 / 市场安装 / 手动安装）、预检装池、回滚卸载、完整性修复都过 `agent/jishu_self/install_gate.rs` 的闸：进程内一把 tokio 锁（管同一进程里的并发，不可重入），跨进程一把操作系统文件锁 `<智能体目录>/install.lock`（管安装器、命令行这些不同进程；开发构建用自己的智能体目录，锁也各在各的目录下，和安装版互不相干）。顺序只能「先内后外」（跨进程锁最后拿到，不会互等成环）；两把锁都有期限，等不到就报错返回、不死等，跨进程的等待放阻塞线程上。操作系统在进程退出（含崩溃、被杀）时自动释放文件锁——不做「锁文件陈旧」判定；文件里写的进程号、开始时间、哪条路只给人排障看，程序不读它做判断。拿到锁即置位「装包进行中」（并入 `pi_spawn_blocked`，装的时候不起新引擎）并清空预热池；守卫 drop 放锁放闸——装成、装败、出错、panic 都放。
 
 ### 内置扩展包的完整性核对与自愈
 
@@ -69,7 +71,7 @@ fork 管理规则与改动记录：`PI_CHANGE.MD`（改 pi 前必读）。打包
 |---|---|---|---|
 | 引擎运行时解析 | `src-tauri/src/agent/jishu_self/pi_runtime.rs` | `resolve_pi_runtime`、`resolve_pi_runtime_with`、`pick_engine_program`、`coding_agent_entry` | CLI 入口三级查找与引擎可执行文件解析 |
 | 内嵌引擎文件名与自愈 | `src-tauri/src/agent/jishu_self/engine_bin.rs` | `ENGINE_FILE_NAME`、`LEGACY_ENGINE_FILE_NAME`、`find_embedded`、`remap_runtime_entry` | `jishu-engine` 优先、旧名兜底，老安装首次启动改名自愈 |
-| 数据目录单点来源 | `src-tauri/src/agent/jishu_self/paths.rs` | `agent_root_for_home`、`agent_dir_for_home`、`mcp_json_path` | `~/.jishu-agent` 两层结构的唯一出口 |
+| 数据目录单点来源 | `src-tauri/src/agent/jishu_self/paths.rs` | `resolve_agent_root`、`agent_root`、`agent_dir`、`agent_dir_envs`、`standard_global_mcp_path`、`seed_models_for_relocated_root` | 智能体目录的唯一出口：按构建类型分 `-dev` / 正式两份，`JISHU_AGENT_DIR` 可覆盖；给引擎的环境变量、全局 MCP 配置的位置、模型配置的带一份都从这走 |
 | 会话目录与编码 | `src-tauri/src/agent/jishu_self/pi_session.rs` | `pi_sessions_root`、`pi_encode_cwd`、`list_pi_sessions` | GUI/native 会话映射的文件侧 |
 | 身份提示 | `src-tauri/src/agent/jishu_self/mod.rs` | `JISHU_AGENT_IDENTITY_PROMPT`、`build_acp_command` | `--append-system-prompt` 注入与 spawn 参数 |
 | 运行时安装内核 | `src-tauri/src/commands/agent_install.rs` | `install_pi_bundle_from`、`install_pi_bundle_to` | zip 解压安装、备份回滚、shim 登记 |
@@ -77,5 +79,5 @@ fork 管理规则与改动记录：`PI_CHANGE.MD`（改 pi 前必读）。打包
 | 内置扩展完整性 | `src-tauri/src/agent/jishu_self/integrity.rs` | `Fingerprint`、`mark_pending_repair` | 指纹核对（一样就过）与修一次为限的自愈 |
 | 打包随包 zip | `scripts/pack-pi.mjs` | `packRuntimeZip`、`dereferenceLinks`、`collectLinkEntries` | pi-bundle 烘焙、内嵌 node、pi-runtime.zip |
 | npm 别名发布 | `scripts/publish-pi.mjs` | `nameMapping`、`SCOPE_NEW` | `@earendil-works` → `@jishu-hub` 别名与 shrinkwrap 重写 |
-| fork 身份与 configDir | `third_party/pi/packages/coding-agent/package.json` | — | `piConfig.configDir = ".jishu-agent"`、`bin.jishu` |
-| pi 侧目录解析 | `third_party/pi/packages/coding-agent/src/config.ts` | `getAgentDir`、`CONFIG_DIR_NAME`、`PI_CODING_AGENT_DIR` | `~/{configDir}/agent` 的推导 |
+| fork 身份与 configDir | `third_party/pi/packages/coding-agent/package.json` | — | `piConfig: { configDir: ".jishu-agent", name: "jishu" }`、`bin.jishu` |
+| pi 侧目录解析 | `third_party/pi/packages/coding-agent/src/config.ts` | `getAgentDir`、`CONFIG_DIR_NAME`、`ENV_AGENT_DIR` | `~/{configDir}/agent` 的推导；环境变量名按应用名大写拼出来，jishu 身份下是 `JISHU_CODING_AGENT_DIR` |

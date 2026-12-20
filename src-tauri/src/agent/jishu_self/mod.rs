@@ -254,6 +254,7 @@ impl JishuSelfAgent {
 
         let mut cmd =
             crate::os_adapter::shell::shell_command(&runtime.program.to_string_lossy(), args);
+        pi_runtime::with_agent_dir_envs(&mut cmd);
         // cwd 与真实会话同构（默认工作区）；不存在则退 temp（扩展装载读
         // 全局 agent 目录，cwd 只影响项目信任语义）。
         let cwd = crate::project::default_workspace_root();
@@ -481,6 +482,7 @@ impl JishuSelfAgent {
         args.push(entry.to_string_lossy().to_string());
         let mut cmd =
             crate::os_adapter::shell::shell_command(&runtime.program.to_string_lossy(), args);
+        pi_runtime::with_agent_dir_envs(&mut cmd);
         let cwd = crate::project::default_workspace_root();
         cmd.current_dir(if cwd.exists() {
             cwd
@@ -2005,6 +2007,11 @@ impl TransportAdapter for JishuSelfAgent {
         // 版本分发，这些网络操作纯浪费且离线时拖慢 spawn；该 flag 不门控对话
         // 期的 provider HTTP 请求。
         envs.push(("PI_OFFLINE".to_string(), "1".to_string()));
+        // 智能体目录告诉引擎（v0.10.2 需求17 批次02）：机枢取到的和引擎用的必须是同一份——
+        // 开发构建缺省 ~/.jishu-agent-dev，不传的话引擎按它自己的缺省落到 ~/.jishu-agent（安装版那一份）。
+        // JISHU_AGENT_DIR 给引擎的子进程（jishu-cli 的 MCP 服务、工具命令）用；JISHU_CODING_AGENT_DIR
+        // 是 Pi fork 认的那一个，值是配置目录本身。
+        envs.extend(paths::agent_dir_envs());
 
         // Always resolve the CLI explicitly for spawned Pi processes. Debug
         // resolves to target/debug/jishu-cli(.exe); installed builds resolve

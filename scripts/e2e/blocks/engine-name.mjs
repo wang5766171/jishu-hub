@@ -16,8 +16,8 @@
  * 任何一个引擎进程：Windows 按可执行文件名（映像名）认进程，按名字查不到，也就按名字结束不到。
  * 真要在包上执行一次那条命令，留给人在一台结束了 node 也不心疼的机器上做。
  *
- * 引擎目录是 ~/.jishu-agent（产品按用户主目录定位，没有环境变量可改）：除 EN-3a / EN-3b 明说的那一次
- * 改名和收尾，这里只读它。
+ * 引擎目录是这个实例自己的智能体目录（开发构建 ~/.jishu-agent-dev、正式构建 ~/.jishu-agent，见 instance-paths.mjs）：
+ * 除 EN-3a / EN-3b 明说的那一次改名和收尾，这里只读它。
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -30,7 +30,7 @@ const LEGACY_NAME = "node.exe";
 /** 内置智能体在清单里的编号（内置运行时的探活结果挂在它下面）。 */
 const BUILTIN_AGENT_ID = "jishu-self";
 
-const runtimeRoot = () => path.join(os.homedir(), ".jishu-agent");
+const runtimeRoot = () => agentHomeOfInstance();
 const binDir = () => path.join(runtimeRoot(), "bin");
 const engineFile = () => path.join(binDir(), ENGINE_NAME);
 const legacyFile = () => path.join(binDir(), LEGACY_NAME);

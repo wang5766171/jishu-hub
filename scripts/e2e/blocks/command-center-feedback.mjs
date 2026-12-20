@@ -44,6 +44,7 @@ import {
   listTasks, newTaskButton, nonce, openCommand, openCreateForm, createFormReady, pickOption, pickerTrigger, prepareProjects, readPickerOptions,
   selectTask, showBoard, showBoardOfNew, startPage, taskDetail, taskRow, timeline, waitTask,
 } from "./command-center.mjs";
+import { sessionsRootOfInstance } from "../instance-paths.mjs";
 
 /** 侧栏的会话行（标题带完整标题提示的那一类）。 */
 const sideRows = (app) => app.sidebar().locator("button.flex-col.items-start").filter({ has: app.page.locator("span.truncate[title]") });
@@ -2363,11 +2364,11 @@ async function restoreGlobalModel(ctx) {
 }
 
 /**
- * 某个会话的文件里，助手回复用过的模型（只读）：会话文件在 `<home>/.jishu-agent/agent/sessions` 下面，
+ * 某个会话的文件里，助手回复用过的模型（只读）：会话文件在这个实例的智能体目录下的 agent/sessions 里，
  * 文件名以 `_会话号.jsonl` 结尾；每条助手消息都记着自己的 provider / model。读不到文件 → 空数组。
  */
 function modelsUsedInSession(sessionId) {
-  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+  const root = sessionsRootOfInstance();
   if (!fs.existsSync(root)) return [];
   let file = null;
   (function walk(dir) {

@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { runPowerShell } from "../lib-pw.mjs";
 import { pkgOf } from "../kit.mjs";
+import { agentHomeOfInstance } from "../instance-paths.mjs";
 
 /** 进度行会出现的步骤词（与界面的分步文案一致）。 */
 const STAGE_WORDS = ["下载并登记", "试装载", "停用冲突项", "下载", "登记", "自检"];
@@ -64,7 +65,7 @@ const bannerText = async (app) => {
 
 /** 共享池里的包文件卸载（冲突取消后注册不存在、界面无卸载钮——直接 npm 卸载）。 */
 async function uninstallPoolFiles(pkg) {
-  const pool = path.join(os.homedir(), ".jishu-agent", "agent", "npm");
+  const pool = path.join(agentHomeOfInstance(), "agent", "npm");
   await runPowerShell(`npm uninstall ${pkg} --prefix "${pool}" --legacy-peer-deps --no-audit --no-fund`).catch(() => {});
 }
 

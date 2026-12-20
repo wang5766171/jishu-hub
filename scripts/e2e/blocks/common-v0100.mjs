@@ -20,12 +20,14 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, escapeRegExp, runPowerShell } from "../lib-pw.mjs";
+import { hubHomeOfInstance, sessionsRootOfInstance } from "../instance-paths.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "..", "..", "..");
 
-/** 界面这侧看到的 hub 数据目录（开发实例若用 JISHU_HUB_HOME 指到了别处，运行器要带同一个变量）。 */
-export const hubHome = () => process.env.JISHU_HUB_HOME || path.join(os.homedir(), ".jishu-hub");
+/** 界面这侧看到的 hub 数据目录：跟着正在测的实例走（开发构建 ~/.jishu-hub-dev、正式构建 ~/.jishu-hub）；
+ *  实例另指了的（JISHU_HUB_HOME / restart-dev.mjs --hub-home），运行器带 JISHU_E2E_HUB_HOME。 */
+export const hubHome = () => hubHomeOfInstance();
 
 // ── 真实 CLI ──
 export const cliBin = () =>
@@ -73,7 +75,7 @@ export const normPath = (p) => String(p ?? "").trim().split(BACKSLASH).join("/")
 const nonceOf = () => String(Date.now()).slice(-6);
 
 // ── 会话落盘 ──
-export const sessionsRoot = () => process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+export const sessionsRoot = () => sessionsRootOfInstance();
 /** 文件名里带这个会话号的落盘文件（新的在前）。 */
 export function findSessionFilesById(sessionId, sinceMs = 0) {
   const root = sessionsRoot();

@@ -35,6 +35,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runPowerShell, isJishuPageUrl } from "./lib-pw.mjs";
+import { sessionsRootOfInstance } from "./instance-paths.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
@@ -209,8 +210,9 @@ const writeStarted = (rec) => {
 };
 
 /** 近 ms 毫秒内有写入的会话文件数（>0 说明有回合在跑）。 */
-function recentSessionWrites(ms) {
-  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+function recentSessionWrites(ms, exePath = readStarted()?.exe || "") {
+  // 按记录里的可执行文件认是开发构建还是正式构建，盯它自己的会话目录
+  const root = sessionsRootOfInstance(exePath);
   if (!fs.existsSync(root)) return 0;
   const since = Date.now() - ms;
   let n = 0;

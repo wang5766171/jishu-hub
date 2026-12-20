@@ -24,6 +24,7 @@ import { backToWorkspaceButton, pickChatModel, restoreChinese, settleWorkspace, 
 import { growCompactableSession, startCompaction, waitCompactionDone } from "./compact.mjs";
 import { reloadIntoSession, searchSidebarAndOpen } from "./fix-round.mjs";
 import { manageAgentIdOf, openBehaviorPageOfJishu, waitUntil } from "./v0101-ui.mjs";
+import { agentHomeOfInstance, sessionsRootOfInstance } from "../instance-paths.mjs";
 
 /** Pi 设置里 notices 下的四个键（和界面、后端同序）。 */
 const NOTICE_KEYS = ["cacheMisses", "cacheWarming", "compactionCosts", "reasoningDrops"];
@@ -55,7 +56,8 @@ function tokensText(value) {
 }
 const costText = (cost) => (cost >= 0.01 ? `约 $${cost.toFixed(2)}` : "");
 
-const settingsPath = path.join(os.homedir(), ".jishu-agent", "agent", "settings.json");
+/** 这个实例的智能体设置文件（开发构建在 ~/.jishu-agent-dev 下）：用的时候才取——模块加载时还没附着。 */
+const settingsPath = () => path.join(agentHomeOfInstance(), "agent", "settings.json");
 /** 后端这一份设置里的四个开关：没设、不是布尔的当关（和界面、后端同一条规矩）。 */
 const switchesIn = (config) => Object.fromEntries(NOTICE_KEYS.map((key) => [key, config?.notices?.[key] === true]));
 /** 两个对象按排好序的键比（不看键的先后）。 */
@@ -72,7 +74,7 @@ async function lookAt(page, locator) {
  * 返回 { assistants: [每条助手回复的用量], compaction: 压缩条目的用量 }；找不到文件返回 null。
  */
 function sessionUsageOf(shortId) {
-  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+  const root = sessionsRootOfInstance();
   const hits = [];
   (function walk(dir) {
     if (!fs.existsSync(dir)) return;
@@ -239,8 +241,8 @@ export const noticeCases = [
       delete ctx.state.noticesSettingsSnapshot;
       if (snapshot) {
         try {
-          fs.writeFileSync(settingsPath, snapshot);
-          parts.push(fs.readFileSync(settingsPath).equals(snapshot) ? "设置文件已写回运行前的原样" : "设置文件写回后和原样不一致");
+          fs.writeFileSync(settingsPath(), snapshot);
+          parts.push(fs.readFileSync(settingsPath()).equals(snapshot) ? "设置文件已写回运行前的原样" : "设置文件写回后和原样不一致");
         } catch (error) {
           parts.push(`设置文件想写回没成：${String(error?.message ?? error)}`);
         }
@@ -259,7 +261,7 @@ export const noticeCases = [
       const configNow = () => ctx.app.invoke("load_config", { agentId });
       const before = await configNow();
       const want0 = switchesIn(before);
-      ctx.state.noticesSettingsSnapshot = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath) : null;
+      ctx.state.noticesSettingsSnapshot = fs.existsSync(settingsPath()) ? fs.readFileSync(settingsPath()) : null;
 
       // 四个开关都在「缓存保温」这张卡里、各有名字，勾选和后端一致
       for (const [index, key] of NOTICE_KEYS.entries()) {

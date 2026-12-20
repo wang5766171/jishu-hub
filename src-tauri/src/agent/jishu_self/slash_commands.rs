@@ -64,6 +64,8 @@ async fn fetch_once() -> Result<Vec<PiSlashCommand>, String> {
     args.push("rpc".to_string());
 
     let mut cmd = crate::os_adapter::shell::shell_command(&runtime.program.to_string_lossy(), args);
+    // 读的是这个构建自己的智能体目录里的命令（不传的话引擎按它的缺省落到安装版那一份）。
+    super::pi_runtime::with_agent_dir_envs(&mut cmd);
     cmd.current_dir(std::env::temp_dir())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

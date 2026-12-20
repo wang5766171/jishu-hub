@@ -267,7 +267,9 @@ fn build_jishu_self_interactive_invocation(
     args.push("--append-system-prompt".to_string());
     args.push(crate::agent::jishu_self::JISHU_AGENT_IDENTITY_PROMPT.to_string());
 
-    let envs = vec![("PI_SKIP_VERSION_CHECK".to_string(), "1".to_string())];
+    let mut envs = vec![("PI_SKIP_VERSION_CHECK".to_string(), "1".to_string())];
+    // 智能体目录告诉引擎：命令行起的引擎和界面起的落在同一份目录里（开发构建是它自己的那一份）。
+    envs.extend(crate::agent::jishu_self::paths::agent_dir_envs());
 
     ProcessInvocation {
         program: runtime.program,

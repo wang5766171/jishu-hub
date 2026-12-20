@@ -358,9 +358,9 @@ node scripts/e2e/report.mjs --plan <测试计划.md> --runs <按计划跑的输�
 - **只支持 Windows**：依赖 WebView2 的远程调试口。
 - **界面定位按中文界面编写**。界面不是中文时，运行器会临时切到中文，结束后还原并读回核对。
 - 应用必须已完成首次引导、进入主界面。
-- 开发模式请自己带环境变量启动：`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222" npm run tauri dev`，再跑 `run.mjs`；或者直接 `node scripts/e2e/restart-dev.mjs --start`（带调试口起、等它进到主界面；要换前端端口 / 数据目录就带 `--dev-port` / `--hub-home`）。多个实例同时开时，运行器（run.mjs / 按计划跑）靠环境变量 `JISHU_CDP_URL` 认要连哪一个，实例锁也按那个调试口算。
+- 开发模式请自己带环境变量启动：`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222" npm run tauri dev`，再跑 `run.mjs`；或者直接 `node scripts/e2e/restart-dev.mjs --start`（带调试口起、等它进到主界面；要换前端端口 / 机枢数据目录 / 智能体目录就带 `--dev-port` / `--hub-home` / `--agent-home`）。多个实例同时开时，运行器（run.mjs / 按计划跑）靠环境变量 `JISHU_CDP_URL` 认要连哪一个，实例锁也按那个调试口算。
 - **开发模式下改了源码，先确认页面真的加载了新代码再跑**：开发实例长时间运行后热更新会跟不上（页面还停在旧代码上，测出来的是旧行为）。改完代码后看一眼页面有没有重新加载；拿不准就重起：`node scripts/e2e/restart-dev.mjs`。合并了代码、或者一次动了二十几个文件之后，跑场景包之前先重起一次（热更新留下的旧模块副本会让靠上下文的组件读成空）。
-- 会话记录默认从 `~/.jishu-agent/agent/sessions` 读取，位置不同时设环境变量 `JISHU_AGENT_SESSIONS_DIR`。
+- 会话记录从**这个实例自己的智能体目录**下读：开发构建 `~/.jishu-agent-dev/agent/sessions`、正式构建 `~/.jishu-agent/agent/sessions`——运行器附着时按页面地址认（开发地址 `localhost:<端口>`、打包地址 `tauri.localhost`），取目录都走 `instance-paths.mjs`。实例另指了目录的（`restart-dev.mjs --hub-home` / `--agent-home`），运行器那边带环境变量 `JISHU_E2E_HUB_HOME` / `JISHU_E2E_AGENT_HOME`；只换会话目录用 `JISHU_AGENT_SESSIONS_DIR`。**测试脚本里不要自己拼 `~/.jishu-hub`、`~/.jishu-agent`**——实例用哪一份只有那个模块知道。
 - 未送达账本行数的核对（EC-4、EC-12）依赖 Node 的 `node:sqlite`（22.5 以上）；没有的时候这两条断言标「未核对」并写明原因。
 
 ## 副作用与还原纪律
@@ -371,7 +371,7 @@ node scripts/e2e/report.mjs --plan <测试计划.md> --runs <按计划跑的输�
 
 ## 测试会动什么
 
-跑之前先读这一节。测试连的是**你平时用的那个应用实例**，动的是真实环境。开发实例的机枢数据目录已与安装版分开（缺省 `~/.jishu-hub-dev`）：测试建的任务、项目、记忆都落在开发实例自己的目录里，不碰你安装版里的数据；智能体目录（`~/.jishu-agent`：引擎、会话文件、扩展、模型配置）照旧共用——装卸扩展、切档位这些两边都受影响，那几条的老规矩不变。
+跑之前先读这一节。测试连的是**你平时用的那个应用实例**，动的是真实环境。开发实例和安装版是分开的两套目录：机枢数据（缺省 `~/.jishu-hub-dev`）和智能体目录（开发构建缺省 `~/.jishu-agent-dev`：引擎、会话文件、扩展、模型配置）都不共用——测试建的任务、项目、记忆、测试会话，装卸扩展、切档位、换引擎版本，都只落在开发实例自己那一套里，不碰你安装版的数据。一份开发目录第一次用的时候是空的：应用从安装版拷一份模型配置（`agent/models.json`）过来，其余（以前的会话、你后来装的第三方扩展）不会带过来——要用的在开发实例里经界面再装一遍；依赖已有会话的用例要先在开发实例里把会话造出来。直启正式构建跑用例（`start.mjs --exe`）时用的才是安装版那一份 `~/.jishu-agent`，那些用例的老规矩不变。
 
 - **会切「访问权限」档位**（冒烟的 C4c，`approval` 的 AP-1~AP-3）：切档写 Hub 状态和 Pi 设置里的 `toolApproval`，产品行为上还会重启该智能体全部会话的引擎进程。用例内 `try/finally` 切回原档，`APX-1` 与运行器兜底，切回后读回档位值与触发钮文案核对。有回合在跑时这些用例跳过，不去打断你的回合。运行前从没设置过档位时，切回后后端会留下显式的「完全访问」——行为相同（都不弹审批），日志里如实写出。
 - **会建测试会话、占模型用量**：对话类用例都会新建会话，不删。`compact` 每个测试会话两条各约 9 万字符的消息，EC-10、EC-11 另各一条要写 2500 字的慢消息；`approval` 三个对话各让模型执行一条 `echo`；`search` 两个测试会话（一个连发几条短消息，SE-14 一个只发一条）；`unread` 的 UN-2 新建一个。

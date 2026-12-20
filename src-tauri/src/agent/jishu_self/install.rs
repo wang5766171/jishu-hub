@@ -54,6 +54,8 @@ impl JishuSelfAgent {
 
         let mut cmd =
             crate::os_adapter::shell::shell_command(&runtime.program.to_string_lossy(), args);
+        // 装包 / 卸包落在这个构建自己的智能体目录里（不传的话引擎按它的缺省落到安装版那一份）。
+        pi_runtime::with_agent_dir_envs(&mut cmd);
         cmd.current_dir(std::env::current_dir().unwrap_or_default());
 
         #[cfg(target_os = "windows")]

@@ -36,6 +36,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
+import { noteAttachedPage, sessionsRootOfInstance } from "./instance-paths.mjs";
 
 export { expect };
 
@@ -78,8 +79,8 @@ export function runPowerShell(command) {
  * 「消息是否真的发出 / 按什么顺序发出 / 助手是否回话」以它为准——界面计数会被侧栏、
  * 折叠组、流式气泡污染。shortId = 会话头短 id（相近时间创建的会话间会重复，故只取
  * sinceMs 之后修改的最新匹配文件——传脚本/用例启动时刻）。
- * 会话文件根目录默认 `~/.jishu-agent/agent/sessions`，可用环境变量
- * JISHU_AGENT_SESSIONS_DIR 覆盖（非默认安装位置时）。
+ * 会话文件根目录跟着正在测的实例走（开发构建 ~/.jishu-agent-dev、正式构建 ~/.jishu-agent，见 instance-paths.mjs）；
+ * 可用环境变量 JISHU_AGENT_SESSIONS_DIR 另指。
  *
  * 返回的口径：
  * - users / assistants / rawUsers / sequence：原有四个一个字不变（存量用例靠它们判事）；
@@ -92,7 +93,7 @@ export function runPowerShell(command) {
  * - found：needles 里每个词在用户 / 助手 / 工具结果里出现没有（整段文字里找，不受截断影响）。
  */
 export function readSessionUsers(shortId, sinceMs = 0, needles = []) {
-  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+  const root = sessionsRootOfInstance();
   if (!shortId || !fs.existsSync(root)) return null;
   const hits = [];
   (function walk(dir) {
@@ -256,6 +257,8 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     await sleep(200);
   }
   page.setDefaultTimeout(actionTimeout);
+  // 记下附着的是开发地址还是打包地址：取这个实例的目录（instance-paths.mjs）靠它
+  noteAttachedPage(page.url());
   // 置前再驱动：窗口无焦点或被其它窗口遮挡时，WebView2 的渲染泵被节流，弹层类组件
   // （Radix 的 Select/Popover）还会在窗口失焦时自动收起——点击选项就变成「元素反复
   // detach、重试到超时」。置前让输入事件与焦点状态都可靠。

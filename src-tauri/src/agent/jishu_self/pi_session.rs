@@ -2,22 +2,27 @@ use chrono::{DateTime, Utc};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// 按给定的 home 拼出来的那两个（只在用例里用；正式代码走下面带判定的两个）。
+#[cfg(test)]
 pub(crate) fn pi_session_dir_for_home(home: &Path, project_path: &str) -> PathBuf {
     pi_sessions_root_for_home(home).join(pi_encode_cwd(Path::new(project_path)))
 }
 
+#[cfg(test)]
 pub(crate) fn pi_sessions_root_for_home(home: &Path) -> PathBuf {
     super::paths::agent_dir_for_home(home).join("sessions")
 }
 
 pub(crate) fn pi_sessions_root() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Cannot find home directory")?;
-    Ok(pi_sessions_root_for_home(&home))
+    Ok(super::paths::agent_dir()
+        .map_err(|e| e.to_string())?
+        .join("sessions"))
 }
 
+/// 这个项目的会话目录。和引擎写会话的目录是同一份——引擎的配置目录由拉起它时给的
+/// 环境变量定（`paths::agent_dir_envs`），两边都从 `paths::agent_dir` 取，不会对不上。
 pub(crate) fn pi_session_dir(project_path: &str) -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Cannot find home directory")?;
-    Ok(pi_session_dir_for_home(&home, project_path))
+    Ok(pi_sessions_root()?.join(pi_encode_cwd(Path::new(project_path))))
 }
 
 pub(crate) fn pi_encode_cwd(path: &Path) -> String {
@@ -1205,14 +1210,13 @@ fn parse_rfc3339_millis(value: &str) -> Option<i64> {
     parse_rfc3339_utc(value).map(|dt| dt.timestamp_millis())
 }
 
-/// Scan `~/.jishu-agent/sessions/` directories and return discovered projects.
+/// Scan the sessions root directories and return discovered projects.
 /// Reads the `cwd` from session JSONL headers for reliable path decoding.
 pub(crate) fn scan_pi_projects() -> Vec<crate::project::Project> {
-    let home = match dirs::home_dir() {
-        Some(h) => h,
-        None => return Vec::new(),
+    let sessions_root = match pi_sessions_root() {
+        Ok(root) => root,
+        Err(_) => return Vec::new(),
     };
-    let sessions_root = pi_sessions_root_for_home(&home);
     if !sessions_root.is_dir() {
         return Vec::new();
     }

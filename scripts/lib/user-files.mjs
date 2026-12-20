@@ -1,7 +1,8 @@
 /**
  * 用户真实的配置文件——测试、变异检查都不该动它们。
  *
- * 清单和 src-tauri/src/agent/jishu_self/paths.rs 是同一个定位（`PI_CODING_AGENT_DIR` 没设就是 `~/.jishu-agent`）。
+ * 清单和 src-tauri/src/agent/jishu_self/paths.rs 是同一个定位：智能体根目录取环境变量 JISHU_AGENT_DIR，没设就是 ~/.jishu-agent
+ *（测试构建按缺省算、不看构建类型——和 cargo test 里没换临时 home 的用例落在同一份上）。
  * 指纹 = 修改时间 + 内容摘要：只算摘要、不把内容读出来给人看（这些文件里可能有口令）。
  * 原样重写一遍也算「动了」——代码被改坏的时候（变异检查就是故意改坏），这一遍「原样」就不一定是原样了。
  *
@@ -13,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 
 export const USER_FILES = (() => {
-  const agentRoot = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".jishu-agent");
+  const agentRoot = String(process.env.JISHU_AGENT_DIR || "").trim() || path.join(os.homedir(), ".jishu-agent");
   return [
     ["agent/settings.json", path.join(agentRoot, "agent", "settings.json")],
     ["agent/models.json", path.join(agentRoot, "agent", "models.json")],

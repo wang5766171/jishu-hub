@@ -64,6 +64,7 @@ import {
 import { getTask, leadConv, planDivider, questionCards, stopButton, waitLeadReply } from "../steps/lead-plan.mjs";
 import { startFromConversation } from "../steps/start-task.mjs";
 import { userBubblesOf } from "../steps/stream-chat.mjs";
+import { sessionsRootOfInstance } from "../instance-paths.mjs";
 
 export { getTask, leadConv, planDivider, questionCards, startFromConversation, stopButton, waitLeadReply };
 
@@ -486,7 +487,7 @@ function askPathCase({
 /** 主智能体在这个会话里写没写插件推荐块（以会话落盘为准）：写了 true、没写 false、找不到会话文件 null。
  *  名字写短的（模型真写成过 JISHU-EQUIP-RECOMM）也算——产品认它。 */
 function leadWroteRecommendBlock(sessionId, sinceMs) {
-  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+  const root = sessionsRootOfInstance();
   if (!sessionId || !fs.existsSync(root)) return null;
   const hits = [];
   (function walk(dir) {

@@ -233,6 +233,9 @@ const SENSITIVE_TARGET: &[Pattern] = &[
     Pattern::Any("/.git/credentials"),
     Pattern::Any("/.jishu-hub/"),
     Pattern::Any("/.jishu-agent/"),
+    // 开发构建自己的那两份目录（需求17 批次02）：动它下面的文件和动安装版的两个目录是同一类事
+    Pattern::Any("/.jishu-hub-dev/"),
+    Pattern::Any("/.jishu-agent-dev/"),
     Pattern::Any("/.claude/"),
     Pattern::Any("/.codex/"),
     Pattern::Custom(|t| t.starts_with("/etc/")),

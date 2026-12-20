@@ -303,6 +303,14 @@ pub fn run() {
             // 货架上技能市场的件缺下载量（升上来之前进的都没有）：后台向市场要一遍补上，不挡启动；
             // 没有缺的就不联网。
             agent::equip_downloads::spawn_backfill();
+            // 需求17 批次02（D23 甲）：这一份构建用的是另一份智能体目录（开发构建缺省的 -dev 目录、
+            // 或 JISHU_AGENT_DIR 指开的目录）而它里面还没有模型配置时，从安装版那一份拷一份 models.json
+            // 过去——只此一个文件、只有第一次。缺省位置上什么都不做。
+            agent::jishu_self::paths::seed_models_for_relocated_root();
+            // 启动日志里写明用的是哪一份智能体目录（开发构建缺省在 -dev 目录下，排障时先看这一行）。
+            if let Ok(root) = agent::jishu_self::paths::agent_root() {
+                log::info!("[agent-dir] 智能体目录：{}", root.display());
+            }
             // 需求17：pi defaultTools 幂等初始化（全量核心工具）——spawn
             // 不再传 --tools，核心工具由 pi settings defaultTools 管，
             // 扩展工具由 packages 数组管（对齐 pi 原生机制）。

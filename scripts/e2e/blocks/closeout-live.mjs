@@ -31,6 +31,7 @@ import {
 } from "./command-center.mjs";
 import { buildWindow, buildWindowVisible, closeBuildWindow, withWindow } from "./v0100-experience.mjs";
 import { restoreAccessMode } from "../kit.mjs";
+import { agentHomeOfInstance } from "../instance-paths.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const nonce = () => String(Date.now()).slice(-6);
@@ -256,7 +257,7 @@ async function probeApproval(ctx, tag) {
 
 const EXT_ID = "hub-ext.tool-approval";
 const EXT_REL = "extensions/jishu-tool-approval.ts";
-const agentDir = () => path.join(os.homedir(), ".jishu-agent", "agent");
+const agentDir = () => path.join(agentHomeOfInstance(), "agent");
 const readJsonSafe = (file) => {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));

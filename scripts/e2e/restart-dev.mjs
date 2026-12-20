@@ -24,6 +24,12 @@
  *                                （值是机枢自己的数据目录），带下去开发实例就会落到安装版的目录上——一律剥掉，
  *                                启动日志里写明「忽略了外层环境变量里的 JISHU_HUB_HOME」。要指定数据目录只有
  *                                --hub-home 这一个口子。
+ *         --agent-home <目录>    这个实例的智能体目录（引擎、会话文件、扩展、模型配置所在；设成环境变量 JISHU_AGENT_DIR
+ *                                传给应用，同时设确认变量 JISHU_AGENT_DIR_CONFIRMED）。不给就用应用的缺省（开发构建缺省
+ *                                ~/.jishu-agent-dev）。和安装版的 ~/.jishu-agent 分开——开发实例里装卸扩展、换引擎版本、
+ *                                跑迁移、留测试会话，都碰不到安装版那一份。第一次用一份新目录时应用会从安装版拷一份
+ *                                模型配置过去。外层环境变量里的 JISHU_AGENT_DIR 不照用（道理同上），一律剥掉；要指定
+ *                                智能体目录只有 --agent-home 这一个口子。
  *         --timeout <毫秒>       等主界面最多等多久（默认 600000：改过 Rust 的话，起来之前要先编译）
  *
  * 只停「这个仓库的开发实例」，不按进程名杀：
@@ -37,8 +43,9 @@
  * JISHU_HUB_HOME 不再照用（多半是机枢注入的，值就是安装版的目录）：一律剥掉、用开发构建的
  * 缺省目录，启动日志写明；要指定数据目录只有 --hub-home 这一个口子，给了它同时设确认变量
  * JISHU_HUB_HOME_CONFIRMED（应用那一侧同一套判定：开发构建 + 变量指向安装版缺省目录 +
- * 没带确认变量 → 忽略）。智能体目录
- * （~/.jishu-agent：引擎、会话文件、扩展、模型配置）照旧共用。停之前先看：经调试口只读查这个
+ * 没带确认变量 → 忽略）。智能体目录也分开了：开发构建缺省用自己的 `~/.jishu-agent-dev`（或 --agent-home
+ * 指的那份），和安装版的 `~/.jishu-agent` 不再共用；外层环境变量里的 JISHU_AGENT_DIR 同样剥掉。
+ * 停之前先看：经调试口只读查这个
  * 实例自己的数据目录里有没有在跑的（执行中的任务步骤、进行中的回合），有就拒绝、--force 才停；
  * 会话文件近期有写入不再作为停的依据——那分不清是谁写的，实例自己的事问它自己。
  *
@@ -63,9 +70,9 @@ const VITE_ENTRY = String.raw`\vite\bin\vite.js`;
 const TAURI_ENTRY = String.raw`\@tauri-apps\cli\tauri.js`;
 /** 根的后代里认得、会跟着停的几种。名单以外的后代一律不碰（见文件头）。 */
 const KNOWN_CHILDREN = new Set(["jishu-hub.exe", "jishu-engine.exe", "jishu-cli.exe", "cargo.exe", "esbuild.exe", "msedgewebview2.exe"]);
-const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "hub-home", "dev-port", "force", "timeout", "list", "stop", "start", "help", "h"]);
+const KNOWN_ARGS = new Set(["repo", "target-dir", "port", "profile", "no-profile", "hub-home", "agent-home", "dev-port", "force", "timeout", "list", "stop", "start", "help", "h"]);
 
-const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--hub-home <目录>] [--dev-port <前端端口>] [--force] [--timeout <毫秒>]
+const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>] [--target-dir <目录>] [--port <调试口>] [--profile <目录>] [--hub-home <目录>] [--agent-home <目录>] [--dev-port <前端端口>] [--force] [--timeout <毫秒>]
        node scripts/e2e/restart-dev.mjs --list | --stop | --start
        node scripts/e2e/restart-dev.mjs --help
 停掉这个仓库的开发实例（只停它：安装版、别的仓库或别的端口的实例都不碰），再起一个带调试口的，等它进到主界面。
@@ -76,6 +83,7 @@ const USAGE = `用法：node scripts/e2e/restart-dev.mjs [--repo <仓库目录>]
 --dev-port     前端端口（默认 1420；环境变量 JISHU_DEV_PORT 也可给；非默认端口时应用的 devUrl 由临时合并的 Tauri 配置跟上，网页进程的用户数据目录也换成每口一份，除非 --profile 显式指定）
 --profile      网页进程的用户数据目录（默认 scripts/e2e/results/webview-profile，非默认前端端口时 webview-profile-<前端端口>；--no-profile 不设——安装版开着时调试口可能起不来）
 --hub-home     这个实例的机枢数据目录（环境变量 JISHU_HUB_HOME + 确认变量 JISHU_HUB_HOME_CONFIRMED 一起设；不给就用应用的缺省——开发构建缺省 ~/.jishu-hub-dev，与安装版的 ~/.jishu-hub 分开。外层环境变量里的 JISHU_HUB_HOME 不再照用——多半是机枢注入的，一律剥掉、用开发构建的缺省目录）
+--agent-home   这个实例的智能体目录（环境变量 JISHU_AGENT_DIR + 确认变量 JISHU_AGENT_DIR_CONFIRMED 一起设；不给就用应用的缺省——开发构建缺省 ~/.jishu-agent-dev，与安装版的 ~/.jishu-agent 分开。外层环境变量里的 JISHU_AGENT_DIR 不照用，一律剥掉）
 --force        停前检查发现有人在跑（或检查不了）时仍要停
 --timeout      等主界面最多等多久（默认 600000 毫秒）
 退出码：0 完成；1 没停干净 / 没等到主界面；2 参数不对；3 只起（--start）时这个前端端口已被占用；4 不是 Windows；5 停之前发现这个实例里有在跑的（或检查不了），--force 才停。`;
@@ -545,6 +553,15 @@ async function main() {
   }
   const hubHome = hubHomeArg ? path.resolve(hubHomeArg) : null;
   const outerHubHome = String(process.env.JISHU_HUB_HOME || "").trim();
+  // 智能体目录只认 --agent-home（和 --hub-home 成对）：给了就同时设确认变量 JISHU_AGENT_DIR_CONFIRMED。
+  // 外层环境变量里的那一对（值 + 确认）一律剥掉，不给就留空，应用用它的缺省（开发构建 ~/.jishu-agent-dev）。
+  const agentHomeArg = args["agent-home"] && args["agent-home"] !== true ? String(args["agent-home"]) : "";
+  if (args["agent-home"] !== undefined && !agentHomeArg) {
+    console.error(`--agent-home 后面要跟目录\n${USAGE}`);
+    return 2;
+  }
+  const agentHome = agentHomeArg ? path.resolve(agentHomeArg) : null;
+  const outerAgentHome = String(process.env.JISHU_AGENT_DIR || "").trim();
   // 用户数据目录和启动日志放在被重起的那个仓库的 results/ 下（不入库；开发服务器不监听这个目录，网页进程怎么写都不会触发整页重载）
   const resultsDir = path.join(repo, "scripts", "e2e", "results");
   // 多实例时每个实例要自己的网页用户数据目录：同一个目录的第二个网页进程会并进第一个的浏览器进程，
@@ -568,6 +585,13 @@ async function main() {
     delete env.JISHU_HUB_HOME;
     delete env.JISHU_HUB_HOME_CONFIRMED;
   }
+  if (agentHome) {
+    env.JISHU_AGENT_DIR = agentHome;
+    env.JISHU_AGENT_DIR_CONFIRMED = "1";
+  } else {
+    delete env.JISHU_AGENT_DIR;
+    delete env.JISHU_AGENT_DIR_CONFIRMED;
+  }
   // 前端端口跟着走：vite 读环境变量；非默认端口时应用的 devUrl 用临时合并的 Tauri 配置跟上
   //（tauri dev -c <文件> 会把它合并进 tauri.conf.json，不改仓库里的配置文件本身）。
   let tauriConfigArgs = [];
@@ -587,9 +611,16 @@ async function main() {
   if (!hubHome && outerHubHome) {
     console.log(`忽略了外层环境变量里的 JISHU_HUB_HOME（多半是机枢注入的），用开发构建的缺省目录：${outerHubHome}`);
   }
-  await appendLog(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}｜前端端口 ${devPort}｜数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev）"}${ignoredOuterNote}）=====\r\n`);
+  const ignoredOuterAgentNote = !agentHome && outerAgentHome ? "｜忽略了外层环境变量里的 JISHU_AGENT_DIR" : "";
+  if (!agentHome && outerAgentHome) {
+    console.log(`忽略了外层环境变量里的 JISHU_AGENT_DIR，用开发构建的缺省目录：${outerAgentHome}`);
+  }
+  await appendLog(logPath, `\r\n===== ${new Date().toISOString()} restart-dev.mjs 起开发实例：${repo}（调试口 ${webview.port}｜前端端口 ${devPort}｜数据目录 ${hubHome || "应用缺省（~/.jishu-hub-dev）"}｜智能体目录 ${agentHome || "应用缺省（~/.jishu-agent-dev）"}${ignoredOuterNote}${ignoredOuterAgentNote}）=====\r\n`);
   const launcherPid = launchDev({ repo, logPath, env, tauriConfigArgs });
-  console.log(`起开发实例：${repo}（启动器进程号 ${launcherPid}）\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜前端端口 ${devPort}${devPort !== 1420 ? "（应用的 devUrl 已随临时合并的 Tauri 配置指过去）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}｜机枢数据目录 ${hubHome || `应用缺省（~/.jishu-hub-dev，不与安装版共用）${ignoredOuterNote}`}\n  输出追加在 ${logPath}`);
+  console.log(`起开发实例：${repo}（启动器进程号 ${launcherPid}）\n  调试口 ${webview.port}${webview.kept ? "（沿用环境变量里已有的）" : ""}｜前端端口 ${devPort}${devPort !== 1420 ? "（应用的 devUrl 已随临时合并的 Tauri 配置指过去）" : ""}｜网页进程的用户数据目录 ${profile || "不设（沿用默认的）"}｜机枢数据目录 ${hubHome || `应用缺省（~/.jishu-hub-dev，不与安装版共用）${ignoredOuterNote}`}｜智能体目录 ${agentHome || `应用缺省（~/.jishu-agent-dev，不与安装版共用）${ignoredOuterAgentNote}`}\n  输出追加在 ${logPath}`);
+  if (agentHome) {
+    console.log(`  ⚠ 这个实例的智能体目录另指了：跑用例时运行器那边带环境变量 JISHU_E2E_AGENT_HOME=${agentHome}，它才知道去哪读会话文件。`);
+  }
   if (!profile) console.log("  ⚠ 没设独立的用户数据目录：安装版正在运行时，这个实例会并进它的网页进程，调试口起不来。");
 
   const ready = await waitReady({ port: webview.port, timeoutMs });

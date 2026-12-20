@@ -25,6 +25,11 @@
  *        前提：附着的这个实例用的就是开发构建的缺省数据目录（不带 --hub-home 起，或 --hub-home
  *        指到 ~/.jishu-hub-dev 同一处）——任务清单「前后一致」的断言以此为前提，别的目录起的会
  *        如实红。和 R17-5 一样会把运行器附着的实例停一次：排在 R17-5 之后、整个场景包最后。
+ * R17-7 ~ R17-10 智能体目录也分开（排在 R17-6 之后，每条都会把附着的实例重起一次）：
+ * R17-7 缺省：实例用自己的 ~/.jishu-agent-dev，用户全局的 MCP 配置和安装版目录里的文件起前起后哈希不变；
+ * R17-8 带着外层 JISHU_AGENT_DIR=<用户主目录>/.jishu-agent 重起：被忽略，仍用缺省目录；
+ * R17-9 --agent-home 指一份新目录：装到那一份里、模型配置从安装版带一份（新目录第一次启动的秒数记进结果）；
+ * R17-10 在新目录里发一轮对话（要模型）：会话文件落在它的 sessions 下，安装版的会话目录没有新增；收尾重起回缺省目录。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -195,6 +200,56 @@ async function createRunningTask(ctx) {
   ctx.state.req17.stepId = running.id;
   return { task, step: running, dir };
 }
+
+/** 开发构建缺省的智能体目录、安装版的那一份、探针用的（独立一份：第一次启动要现装运行时和内置扩展）。 */
+const DEV_AGENT_HOME = path.join(os.homedir(), ".jishu-agent-dev");
+const INSTALL_AGENT_HOME = path.join(os.homedir(), ".jishu-agent");
+const PROBE_AGENT_HOME = path.join(os.homedir(), ".jishu-agent-dev-probe");
+/** 开发实例最不该碰的几份：安装版智能体目录里的三份配置、用户全局的 MCP 配置。起前起后比哈希。 */
+const PROTECTED_FILES = [
+  ["安装版 agent/settings.json", path.join(INSTALL_AGENT_HOME, "agent", "settings.json")],
+  ["安装版 agent/models.json", path.join(INSTALL_AGENT_HOME, "agent", "models.json")],
+  ["安装版 agent/mcp.json", path.join(INSTALL_AGENT_HOME, "agent", "mcp.json")],
+  ["用户全局 mcp.json", path.join(os.homedir(), ".config", "mcp", "mcp.json")],
+];
+// 这些文件里可能有口令：只比哈希、比是否逐字相同，内容不往外带
+const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+const snapshotProtected = () =>
+  Object.fromEntries(
+    PROTECTED_FILES.map(([label, file]) => [label, fs.existsSync(file) ? createHash("sha256").update(fs.readFileSync(file)).digest("hex") : "<不存在>"]),
+  );
+const changedProtected = (before, after) => Object.keys(before).filter((label) => before[label] !== after[label]);
+/** 某个智能体目录下，sinceMs 之后新写出来的会话文件（各项目目录下的 .jsonl）。 */
+function newSessionFilesSince(agentHome, sinceMs) {
+  const root = path.join(agentHome, "agent", "sessions");
+  const found = [];
+  const walk = (dir) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(p);
+      else if (ent.isFile() && ent.name.endsWith(".jsonl")) {
+        try {
+          if (fs.statSync(p).mtimeMs >= sinceMs) found.push(path.relative(root, p));
+        } catch {
+          // 刚被清掉的文件不算
+        }
+      }
+    }
+  };
+  walk(root);
+  return found;
+}
+/** 当前这个开发实例的启动日志（重起脚本往里写它设了哪个目录）。 */
+const startupLogOf = () => {
+  const devPort = Number(String(process.env.JISHU_DEV_PORT || "").trim() || 1420);
+  return readText(path.join(ROOT, "scripts", "e2e", "results", `dev-instance-${devPort}.log`));
+};
 
 export const cases = [
   {
@@ -403,12 +458,147 @@ export const cases = [
       return { restartCode: restarted.code, tasksBefore: beforeIds.length, redispatchEvents: redispatches };
     },
   },
+  {
+    id: "R17-7",
+    name: "开发实例用自己的智能体目录：用户全局的 MCP 配置和安装版的目录都不动",
+    feature: "开发构建的缺省智能体目录",
+    needs: "none",
+    timeoutMs: 1200000,
+    steps: "记下安装版智能体目录里三份配置和用户全局 mcp.json 的哈希 → 不带 --agent-home 重起开发实例 → 再比哈希；看开发目录下它自己的那几样在不在",
+    expect: "重起退出 0、输出报智能体目录是应用缺省（~/.jishu-agent-dev）；~/.jishu-agent-dev/agent/settings.json 在；~/.jishu-agent-dev/.config/mcp/mcp.json 在、登记的是 jishu-cli；四份受保护的文件哈希不变",
+    async run() {
+      const before = snapshotProtected();
+      const restarted = await runScript("scripts/e2e/restart-dev.mjs", ["--timeout", "900000"], {
+        timeoutMs: 960000,
+        envOverride: { JISHU_AGENT_DIR: "", JISHU_AGENT_DIR_CONFIRMED: "" },
+      });
+      must(restarted.code === 0, `重起应退出 0，实际 ${restarted.code}：${restarted.out.slice(-300)}`);
+      must(restarted.out.includes("应用缺省（~/.jishu-agent-dev"), `重起输出应报应用缺省的智能体目录：${restarted.out.slice(-400)}`);
+      must(fs.existsSync(path.join(DEV_AGENT_HOME, "agent", "settings.json")), `开发目录下应有 agent/settings.json：${DEV_AGENT_HOME}`);
+      const ownMcp = path.join(DEV_AGENT_HOME, ".config", "mcp", "mcp.json");
+      must(fs.existsSync(ownMcp), `开发目录下应有它自己的 MCP 配置：${ownMcp}`);
+      must(readText(ownMcp).includes("jishu-cli"), "开发目录自己的 MCP 配置里应登记 jishu-cli");
+      const changed = changedProtected(before, snapshotProtected());
+      must(changed.length === 0, `开发实例起停一轮，这些文件不该变：${changed.join("、")}`);
+      return { restartCode: restarted.code, protectedChanged: changed.join("、") || "（无）" };
+    },
+  },
+  {
+    id: "R17-8",
+    name: "从带 JISHU_AGENT_DIR 的环境里起开发实例，不落到安装版的智能体目录",
+    feature: "带进来的 JISHU_AGENT_DIR 不落到安装版目录",
+    needs: "none",
+    timeoutMs: 1200000,
+    steps: "记下四份受保护文件的哈希 → 带着外层环境变量 JISHU_AGENT_DIR=<用户主目录>/.jishu-agent（不给 --agent-home、不带确认变量）重起开发实例 → 再比哈希",
+    expect: "重起退出 0；输出与启动日志里有「忽略了外层环境变量里的 JISHU_AGENT_DIR」、智能体目录是应用缺省；四份受保护的文件哈希不变",
+    async run() {
+      const before = snapshotProtected();
+      const restarted = await runScript("scripts/e2e/restart-dev.mjs", ["--timeout", "900000"], {
+        timeoutMs: 960000,
+        // 扮演从带进来的环境里起实例：外层环境带着指向安装版目录的 JISHU_AGENT_DIR、没有确认变量
+        envOverride: { JISHU_AGENT_DIR: INSTALL_AGENT_HOME, JISHU_AGENT_DIR_CONFIRMED: "" },
+      });
+      must(restarted.code === 0, `带外层环境变量的重起应照常完成（退出码 ${restarted.code}）：${restarted.out.slice(-300)}`);
+      must(restarted.out.includes("忽略了外层环境变量里的 JISHU_AGENT_DIR"), `重起输出应写明忽略了外层环境变量：${restarted.out.slice(-400)}`);
+      must(restarted.out.includes("应用缺省（~/.jishu-agent-dev"), `重起输出应报应用缺省的智能体目录：${restarted.out.slice(-400)}`);
+      must(startupLogOf().includes("忽略了外层环境变量里的 JISHU_AGENT_DIR"), "启动日志里应有「忽略了外层环境变量里的 JISHU_AGENT_DIR」那一行");
+      const changed = changedProtected(before, snapshotProtected());
+      must(changed.length === 0, `开发实例起停一轮，这些文件不该变：${changed.join("、")}`);
+      return { restartCode: restarted.code, protectedChanged: changed.join("、") || "（无）" };
+    },
+  },
+  {
+    id: "R17-9",
+    name: "--agent-home 指一份新目录：装到那一份里，模型配置从安装版带一份",
+    feature: "重起脚本的 --agent-home",
+    needs: "none",
+    timeoutMs: 2400000,
+    steps: "删掉探针目录 → 记下四份受保护文件的哈希、记下开始时刻 → 带 --agent-home <探针目录> 重起开发实例（新目录第一次启动：现装运行时和内置扩展）→ 看目录里的东西、比哈希",
+    expect: "重起退出 0；输出报智能体目录就是探针目录；探针目录下有 agent/settings.json；安装版有模型配置时探针目录里也有、且和那一份逐字相同；四份受保护的文件哈希不变。到主界面的秒数记进结果",
+    async run() {
+      fs.rmSync(PROBE_AGENT_HOME, { recursive: true, force: true });
+      const before = snapshotProtected();
+      const t0 = Date.now();
+      const restarted = await runScript("scripts/e2e/restart-dev.mjs", ["--agent-home", PROBE_AGENT_HOME, "--timeout", "1800000"], {
+        timeoutMs: 1860000,
+        envOverride: { JISHU_AGENT_DIR: "", JISHU_AGENT_DIR_CONFIRMED: "" },
+      });
+      const seconds = Math.round((Date.now() - t0) / 1000);
+      must(restarted.code === 0, `指定新目录的重起应退出 0（用了 ${seconds} 秒），实际 ${restarted.code}：${restarted.out.slice(-400)}`);
+      must(restarted.out.includes(`智能体目录 ${PROBE_AGENT_HOME}`), `重起输出应报智能体目录是探针目录：${restarted.out.slice(-400)}`);
+      must(fs.existsSync(path.join(PROBE_AGENT_HOME, "agent", "settings.json")), `探针目录下应有 agent/settings.json：${PROBE_AGENT_HOME}`);
+      const installedModels = path.join(INSTALL_AGENT_HOME, "agent", "models.json");
+      const seeded = path.join(PROBE_AGENT_HOME, "agent", "models.json");
+      const installedHasModels = fs.existsSync(installedModels);
+      if (installedHasModels) {
+        must(fs.existsSync(seeded), "新目录第一次用，应从安装版那一份拷一份模型配置过来");
+        must(readText(seeded) === readText(installedModels), "拷过来的模型配置应和安装版那一份逐字相同");
+      }
+      const changed = changedProtected(before, snapshotProtected());
+      must(changed.length === 0, `新目录起一轮，这些文件不该变：${changed.join("、")}`);
+      return {
+        restartCode: restarted.code,
+        toMainUiSeconds: seconds,
+        installedHasModels,
+        modelsSeeded: fs.existsSync(seeded),
+        protectedChanged: changed.join("、") || "（无）",
+      };
+    },
+  },
+  {
+    id: "R17-10",
+    name: "在新目录里发一轮对话：会话文件落在它自己的 sessions 下，安装版的会话目录没有新增",
+    feature: "引擎用的和机枢取的是同一份目录",
+    needs: "model",
+    timeoutMs: 1500000,
+    steps: "延续 R17-9 的实例（智能体目录是探针目录）：新建对话发一句话、等回合结束 → 数两个目录里这一窗新写出来的会话文件 → 收尾不带 --agent-home 重起回缺省目录",
+    expect: "探针目录的 agent/sessions 下有新的会话文件；安装版的 agent/sessions 下这一窗一个都没多",
+    async run(ctx) {
+      const fresh = await open({});
+      try {
+        await fresh.ensureWorkspace();
+        await fresh.closeGuideCards();
+        await fresh.newConversation();
+        const since = Date.now() - 2000;
+        const sentAt = Date.now();
+        await fresh.send("请只回复两个字：收到");
+        // 新目录第一次起引擎：运行时和内置扩展可能还在装，回合要等它们装完才开始
+        const started = await fresh.page
+          .locator('button[title="停止"]')
+          .first()
+          .waitFor({ state: "visible", timeout: 240000 })
+          .then(
+            () => true,
+            () => false,
+          );
+        if (!started) ctx.skip("模型不可用：发送后 4 分钟内回合未启动（新目录第一次启动要现装运行时和内置扩展，可能还没装完）");
+        const turn = await fresh.waitTurn({ budgetMs: 180000 });
+        const idle = await fresh.waitIdle(4000, 120000);
+        if (!turn.done || !idle.idle) throw new Error("回合未在时限内结束");
+        await fresh.sleep(1500);
+        const inProbe = newSessionFilesSince(PROBE_AGENT_HOME, since);
+        const inInstalled = newSessionFilesSince(INSTALL_AGENT_HOME, since);
+        must(inProbe.length >= 1, `探针目录的 agent/sessions 下应有这一轮的会话文件：${PROBE_AGENT_HOME}`);
+        must(inInstalled.length === 0, `安装版的会话目录下这一窗不该多出会话文件：${JSON.stringify(inInstalled.slice(0, 3))}`);
+        return {
+          turnMs: turn.ms ?? Date.now() - sentAt,
+          newSessionFilesInProbe: inProbe.length,
+          newSessionFilesInInstalled: inInstalled.length,
+        };
+      } finally {
+        await fresh.close().catch(() => {});
+        // 收尾：不带 --agent-home 重起回缺省的智能体目录（探针目录按测试后不清理的规矩留着）
+        const back = await runScript("scripts/e2e/restart-dev.mjs", ["--timeout", "900000"], { timeoutMs: 960000 });
+        if (back.code !== 0) throw new Error(`收尾重起回缺省目录失败（退出码 ${back.code}）：${back.out.slice(-200)}`);
+      }
+    },
+  },
 ];
 
 export const suites = {
   "req17-live": {
     name: "开发实例隔离与重起安全",
-    desc: "开发实例与安装版的隔离（独立数据目录不再重派）、前端端口可配多实例并存、运行器锁、重起前先看（拒绝 / --force）、带进来的 JISHU_HUB_HOME 不落到安装版目录。R17-2 / R17-5 要模型（测试任务走分派模型，默认挑 flash）；R17-5 / R17-6 都会把它附着的实例停一次，按这个顺序排在最后。R17-3 / R17-4 会起第二个实例（前端口 1421 / 调试口 9223 / 数据目录 ~/.jishu-hub-dev-b，留着不清理）",
+    desc: "开发实例与安装版的隔离（独立数据目录不再重派）、前端端口可配多实例并存、运行器锁、重起前先看（拒绝 / --force）、带进来的 JISHU_HUB_HOME 不落到安装版目录；智能体目录也分开（缺省用自己的 ~/.jishu-agent-dev、带进来的 JISHU_AGENT_DIR 被忽略、--agent-home 指新目录、新目录里发的对话落在它自己的会话目录）。R17-2 / R17-5 / R17-10 要模型（测试任务走分派模型，默认挑 flash）；R17-5 ~ R17-10 都会把它附着的实例停一次，按这个顺序排在最后。R17-3 / R17-4 会起第二个实例（前端口 1421 / 调试口 9223 / 数据目录 ~/.jishu-hub-dev-b，留着不清理）；R17-9 / R17-10 用一份探针智能体目录 ~/.jishu-agent-dev-probe（留着不清理）",
     cases,
   },
 };

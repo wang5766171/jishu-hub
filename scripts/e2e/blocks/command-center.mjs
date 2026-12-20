@@ -30,6 +30,7 @@ import {
   openFromSessionHub, registerDisposableProject, removeDisposableProject, restoreChinese, restoreGlobalChatModel, settleWorkspace, switchToEnglish, twoStep as twoStepButton,
   waitSessionTitles,
 } from "./common-v0100.mjs";
+import { sessionsRootOfInstance } from "../instance-paths.mjs";
 
 const HOME = hubHome();
 const DB_FILE = path.join(HOME, "command-center.db");
@@ -789,7 +790,7 @@ async function answerUntilDone(ctx, taskId, { maxAnswers = 6, maxAdvances = 2, b
  * CR-5 用来给「项目外写入没被转给用户」附上执行者到底怎么调的（write 的 path / bash 的命令）。
  */
 function toolCallsMentioning(sessionIds, fileName) {
-  const root = process.env.JISHU_AGENT_SESSIONS_DIR || path.join(os.homedir(), ".jishu-agent", "agent", "sessions");
+  const root = sessionsRootOfInstance();
   if (!sessionIds.length || !fs.existsSync(root)) return "";
   const files = [];
   (function walk(dir) {

@@ -99,14 +99,10 @@ pub(crate) fn retarget_session_cwd(session_file: &Path, cwd: &str) -> Result<(),
     Ok(())
 }
 
-/// 这个项目的会话目录。按 `paths::home` 取（不从别处直接问系统）——测试换上临时 home 时跟着走，
-/// 用例里读写会话记录才不会落到用户真实的目录。
+/// 这个项目的会话目录。从 `paths::agent_dir` 取（不从别处直接问系统）——测试换上临时 home 时跟着走，
+/// 用例里读写会话记录才不会落到用户真实的目录；开发实例用它自己的智能体目录。
 fn sessions_dir_for(project_path: &str) -> Option<std::path::PathBuf> {
-    let home = super::paths::home().ok()?;
-    Some(super::pi_session::pi_session_dir_for_home(
-        &home,
-        project_path,
-    ))
+    super::pi_session::pi_session_dir(project_path).ok()
 }
 
 impl WorktreeSessionAdapter for super::JishuSelfAgent {
