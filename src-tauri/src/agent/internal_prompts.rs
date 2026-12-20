@@ -320,7 +320,7 @@ pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
 /// 裁剪片段 `{{#corrective}}`、`{{#worktree_format}}` / `{{#plain_format}}`（同上）。
 pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
     id: "task-batch",
-    version: 3,
+    version: 4,
     body: include_str!("../../resources/prompts/task-batch.md"),
 };
 
@@ -472,7 +472,7 @@ pub const PROMPT_TASK_AGENTS: VersionedPrompt = VersionedPrompt {
 /// （v0.10.2 需求16：开了 Worktree 模式的任务多一条「划树」的规则；没开的一字不减）。
 pub const PROMPT_TASK_SPLIT_RULES: VersionedPrompt = VersionedPrompt {
     id: "task-split-rules",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-split-rules.md"),
 };
 
