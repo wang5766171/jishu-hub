@@ -37,7 +37,15 @@ pub fn run(
         }
         _ => {
             for c in &checks {
-                let icon = if c.pass { "✓" } else { "✗" };
+                // 「提示」档（环境不适用，P2-14）算通过但标 ℹ——不冒充全绿，
+                // 也不再显示成 ✗ 吓人。
+                let icon = if !c.pass {
+                    "✗"
+                } else if c.detail.as_deref().is_some_and(|d| d.starts_with("提示")) {
+                    "ℹ"
+                } else {
+                    "✓"
+                };
                 if let Some(ref detail) = c.detail {
                     println!(" {icon} {}: {detail}", c.name);
                 } else {
@@ -134,15 +142,20 @@ fn check_config() -> CheckResult {
     }
 }
 
+/// tui.jishu_command 这项算不算通过：「正常」= 通过；「提示」= 这项对当前
+/// 环境不适用（另一份智能体目录 / 非标准 npm 位置），不算失败（P2-14：
+/// 之前只认「正常」，开发构建上这项永远 ✗）；其余（异常 / 待自愈）= 失败。
+fn jishu_command_check_pass(detail: &str) -> bool {
+    detail.starts_with("正常") || detail.starts_with("提示")
+}
+
 /// 需求18：TUI `jishu` 命令检测（--fix 重写 shim 即时修复）。
 fn check_jishu_command(fix: bool) -> CheckResult {
     if fix {
         crate::agent::jishu_self::shim::ensure_jishu_command_shim();
     }
     let detail = crate::agent::jishu_self::shim::diagnose();
-    // 「正常」开头 = pass；其余（缺失/非标准位置/待自愈）= fail（--fix 后
-    // 再 diagnose 通常已翻正常；非标准 npm 位置则如实失败提示）。
-    let pass = detail.starts_with("正常");
+    let pass = jishu_command_check_pass(&detail);
     CheckResult {
         name: "tui.jishu_command",
         pass,
@@ -153,6 +166,32 @@ fn check_jishu_command(fix: bool) -> CheckResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P2-14：「提示」开头的诊断（另一份智能体目录 / 非标准 npm 位置）是
+    /// 「这项不适用当前环境」，不算失败（此前被记成 ✗）；异常、待自愈仍算失败。
+    #[test]
+    fn jishu_command_hint_counts_as_pass() {
+        assert!(jishu_command_check_pass(
+            "正常：jishu 命令就绪（C:\\u\\bin\\jishu.cmd）"
+        ));
+        assert!(
+            jishu_command_check_pass(
+                "提示：这一份构建用的是另一份智能体目录（C:\\u2\\x），不管理全局的 jishu 命令"
+            ),
+            "提示档不再记成 ✗"
+        );
+        assert!(jishu_command_check_pass(
+            "提示：npm 全局 bin 不可用——非标准 npm 安装位置，jishu 命令无法自动管理"
+        ));
+        assert!(
+            !jishu_command_check_pass("异常：pi cli.js 缺失（~/.jishu-agent 未部署或损坏）"),
+            "异常仍是失败"
+        );
+        assert!(
+            !jishu_command_check_pass("已自愈/下次启动自愈：shim 待写入（C:\\u\\bin\\jishu.cmd）"),
+            "待自愈仍是失败"
+        );
+    }
 
     /// 需求17（03-实施计划 1.2）：体检的 hub 目录要问 `hub_home()`——显式设了
     /// `JISHU_HUB_HOME` 就检查那份数据目录，不再自己拼用户主目录下的
