@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openCommandCenter, onCommandCenterNav, rememberViewedTask } from "@/lib/command-center-nav";
+import { openCommandCenter, onCommandCenterNav, rememberNewTask, rememberViewedTask } from "@/lib/command-center-nav";
 import { openCommandCenterAtAttention } from "./attention-jump";
 import { CommandCenterSidebarEntry } from "./components/sidebar-entry";
 import { ChatSidebar } from "@/pages/chat-sidebar";
@@ -69,6 +69,25 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
 
   it("需要你处理的优先于上次看过的（用户答「甲」）", async () => {
     rememberViewedTask("task-4");
+    invokeMock.mockImplementation(async () => ["task-9"]);
+    const { seen, off } = listenNav();
+    await openCommandCenterAtAttention();
+    off();
+    expect(seen).toEqual([{ taskId: "task-9" }]);
+  });
+
+  it("停在新建任务页离开的、没有需要你处理的任务 → 不带任务、带着「落在新建任务页」打开", async () => {
+    rememberViewedTask("task-4");
+    rememberNewTask();
+    invokeMock.mockImplementation(async () => []);
+    const { seen, off } = listenNav();
+    await openCommandCenterAtAttention();
+    off();
+    expect(seen).toEqual([{ newTask: true }]);
+  });
+
+  it("停在新建任务页离开的、又有需要你处理的任务 → 照旧落需要处理的那一个", async () => {
+    rememberNewTask();
     invokeMock.mockImplementation(async () => ["task-9"]);
     const { seen, off } = listenNav();
     await openCommandCenterAtAttention();

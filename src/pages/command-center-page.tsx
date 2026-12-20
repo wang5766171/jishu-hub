@@ -25,7 +25,8 @@ export interface CommandCenterPageProps {
   onBack: () => void;
   /** 进入某个步骤的会话：App 负责解析 / 添加项目、换到会话页、打开会话。 */
   onOpenSession: OpenSessionFn;
-  /** 最近一次打开指挥台的请求（带 key：同一个任务连点两次也重新聚焦）；taskId 为空 = 保持当前选中。 */
+  /** 最近一次打开指挥台的请求（带 key：同一个任务连点两次也重新聚焦）；taskId 为空 = 保持当前选中；
+   *  newTask = 落在新建任务页（上次是从那儿离开的）。 */
   focusTask?: CommandCenterFocus | null;
 }
 
@@ -33,7 +34,7 @@ export function CommandCenterPage({ onBack, onOpenSession, focusTask = null }: C
   // 页面每次进入重新挂载：卸载 = 这次打开结束，页签和「进过哪个任务」清掉，下次进来从会话页签开始。
   useEffect(() => leaveCenterView, []);
   return (
-    <CommandCenterProvider initialTaskId={focusTask?.taskId ?? null}>
+    <CommandCenterProvider initialTaskId={focusTask?.taskId ?? null} initialNewTask={focusTask?.newTask === true}>
       <CommandCenterView onBack={onBack} onOpenSession={onOpenSession} focusTask={focusTask} />
     </CommandCenterProvider>
   );
@@ -54,12 +55,15 @@ function CommandCenterView({
 
   // 从别处带着任务 id 过来（任务面板的「进入任务看板」）：选中那个任务。请求里说了停在哪个页签就停在
   // 哪个（面板那个入口落看板）；没说的（左栏入口、空态「打开指挥台」）仍是默认的会话页签。
+  // 带着「落在新建任务页」过来（上次从那儿离开的）：什么都不选，清单到了也不把最近的任务选回来。
   const focusTaskId = focusTask?.taskId ?? null;
   const focusKey = focusTask?.key ?? 0;
   const focusView = focusTask?.view ?? null;
+  const focusNewTask = focusTask?.newTask === true;
   useEffect(() => {
     if (focusTaskId !== null) selectTask(focusTaskId);
     if (focusView === "board") setViewMode("board");
+    if (focusNewTask) startFromConversation();
     // 只在导航请求变化时跑。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusKey]);

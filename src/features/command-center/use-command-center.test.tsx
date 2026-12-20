@@ -10,7 +10,7 @@ import {
   useCommandCenterState,
   useCommandCenterStepForSession,
 } from "./use-command-center";
-import { lastViewedTask, rememberViewedTask } from "@/lib/command-center-nav";
+import { lastViewedTask, leftOnNewTask, rememberViewedTask } from "@/lib/command-center-nav";
 import { getTaskBarSnapshot, getViewMode, resetCenterViewForTests, setViewMode } from "./command-center-view";
 import { getPendingLeadFirstMessage, resetLeadFirstMessageForTests } from "./lead-first-message";
 import { COMMAND_CENTER_EVENT } from "./use-command-center-events";
@@ -828,6 +828,34 @@ describe("useCommandCenterState：默认落点（v0.10.0 公司实测反馈轮�
     await waitFor(() => expect(result.current.selectedTaskId).toBe("task-2"));
     await waitFor(() => expect(result.current.detail?.task.id).toBe("task-2"));
     expect(result.current.detailError).toBeNull();
+  });
+
+  it("带着「落在新建任务页」进入：清单到了也不把最近的任务选回来，什么都不选", async () => {
+    const { result } = renderHook(() => useCommandCenterState({ initialNewTask: true }));
+
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.selectedTaskId).toBeNull();
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
+  });
+
+  it("点「新建任务」记下「停在新建任务页」；再选中一个任务，记的就换成那个任务", async () => {
+    const { result } = renderHook(() => useCommandCenterState());
+
+    await waitFor(() => expect(result.current.selectedTaskId).toBe("task-2"));
+    act(() => {
+      result.current.startFromConversation();
+    });
+    expect(result.current.selectedTaskId).toBeNull();
+    expect(leftOnNewTask()).toBe(true);
+    expect(lastViewedTask()).toBeNull();
+    act(() => {
+      result.current.selectTask("task-1");
+    });
+    expect(leftOnNewTask()).toBe(false);
+    expect(lastViewedTask()).toBe("task-1");
   });
 
   it("任务清单到之前人已经点了「新建任务」→ 不抢：什么都不选，不把最近的任务选回来", async () => {

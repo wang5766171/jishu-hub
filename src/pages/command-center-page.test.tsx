@@ -196,6 +196,25 @@ describe("CommandCenterPage", () => {
     expect(screen.queryByText(/给登录页加图形验证码\s+并补上测试/)).toBeNull();
   });
 
+  it("带着「落在新建任务页」进来（上次是从新建任务页离开的）：清单到了也不选任务，右栏是发起页", async () => {
+    const later = makeTask({
+      id: "task-2",
+      title: "重构设置页",
+      goal: "把设置页重构成两栏",
+      updated_at: makeTask().updated_at + 5000,
+    });
+    installBackend(invokeMock, {
+      tasks: [makeTask(), later],
+      details: { "task-1": makeDetail(), "task-2": makeDetail({ task: later, steps: [] }) },
+    });
+    renderPage({ focusTask: { taskId: null, newTask: true, key: 1 } });
+    // 清单到了（左栏里两行任务都出来了）：最近有动静的那个也没有被选中，右栏是发起页。
+    await waitFor(() => expect(screen.getByRole("button", { name: /重构设置页/ })).toBeInTheDocument());
+    expect(await screen.findByRole("textbox", { name: START_INPUT_NAME })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /重构设置页/ })).not.toHaveAttribute("data-selected", "true");
+    expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
+  });
+
   it("在看板上点「新建任务」：停在看板、什么都不选，出来的是新建任务表单（在哪儿点的新建就留在哪儿）；表单上「取消」回新会话页；点列表里的任务回去，停在会话页签", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": makeDetail() } });
     renderPage();

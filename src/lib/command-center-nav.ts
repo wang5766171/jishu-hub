@@ -20,13 +20,17 @@ export interface CommandCenterNavDetail {
   taskId?: string;
   /** 进去之后停在哪个页签（可空 = 默认的「会话」页签）。 */
   view?: CommandCenterViewHint;
+  /** 落在新建任务页：右栏是发起页，不选中任何任务（上次是从那儿离开的）。 */
+  newTask?: boolean;
 }
 
 /** App 记下的最近一次「去指挥台」请求：聚焦的任务、停在的页签；key 每次请求加一（同一个任务连点两次也重新聚焦）。 */
 export interface CommandCenterFocus {
   taskId: string | null;
-  /** 进去之后停在的页签（空 = 默认的「会话」页签）。 */
+  /** 进去之后停在哪个页签（空 = 默认的「会话」页签）。 */
   view?: CommandCenterViewHint | null;
+  /** 落在新建任务页（见 `CommandCenterNavDetail.newTask`）。 */
+  newTask?: boolean;
   key: number;
 }
 
@@ -41,13 +45,14 @@ const NAV_COMMAND_CENTER_EVENT = "jishu:navigate-command-center";
 const NAV_STEP_SESSION_EVENT = "jishu:open-step-session";
 
 /**
- * 请求跳转到任务指挥台（可带要聚焦的任务、和进去之后停在的页签）。
+ * 请求跳转到任务指挥台（可带要聚焦的任务、进去之后停在的页签、或者「落在新建任务页」）。
  * 什么都不带 = 保持上次的选中、默认的页签（detail 是空对象，订阅方按老样子读）。
  */
-export function openCommandCenter(taskId?: string, view?: CommandCenterViewHint): void {
+export function openCommandCenter(taskId?: string, view?: CommandCenterViewHint, newTask = false): void {
   const detail: CommandCenterNavDetail = {};
   if (taskId) detail.taskId = taskId;
   if (view) detail.view = view;
+  if (newTask) detail.newTask = true;
   window.dispatchEvent(new CustomEvent<CommandCenterNavDetail>(NAV_COMMAND_CENTER_EVENT, { detail }));
 }
 
@@ -77,20 +82,31 @@ export function onStepSessionNav(handler: (detail: StepSessionNavDetail) => void
 }
 
 /**
- * 上次在指挥台里看过的任务（v0.10.0 公司实测反馈轮第 11 条，用户裁决「甲」）。
+ * 上次在指挥台里停在哪（v0.10.0 公司实测反馈轮第 11 条，用户裁决「甲」）：一个任务，或者新建任务页。
  *
  * 从左栏进指挥台、又没有需要你处理的任务时，落回它。只在应用开着期间记得、不落盘——
  * 与「会话位置记忆只在软件开启期间有效」同一口径。指挥台页面每次进入都重新挂载，
  * 所以记在模块里而不是页面状态里。
  */
-let lastViewedTaskId: string | null = null;
+type LastStop = { taskId: string } | { newTask: true } | null;
+let lastStop: LastStop = null;
 
 /** 记下「正在看这个任务」；传 `null` = 清掉（删到最后一个任务、测试复位）。 */
 export function rememberViewedTask(taskId: string | null): void {
-  lastViewedTaskId = taskId;
+  lastStop = taskId === null ? null : { taskId };
 }
 
-/** 上次看过的任务号；这次运行还没看过 → null。 */
+/** 记下「停在新建任务页」（点了左栏「新建任务」）：下次进来没有需要你处理的任务时落回这里。 */
+export function rememberNewTask(): void {
+  lastStop = { newTask: true };
+}
+
+/** 上次看过的任务号；这次运行还没看过、或者上次停在新建任务页 → null。 */
 export function lastViewedTask(): string | null {
-  return lastViewedTaskId;
+  return lastStop !== null && "taskId" in lastStop ? lastStop.taskId : null;
+}
+
+/** 上次是不是从新建任务页离开的。 */
+export function leftOnNewTask(): boolean {
+  return lastStop !== null && "newTask" in lastStop;
 }

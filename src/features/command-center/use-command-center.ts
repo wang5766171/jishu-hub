@@ -14,7 +14,7 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { devLog } from "@/lib/dev-log";
 import { userFacingError } from "@/lib/user-facing-error";
-import { rememberViewedTask } from "@/lib/command-center-nav";
+import { rememberNewTask, rememberViewedTask } from "@/lib/command-center-nav";
 import { setTaskBarSnapshot, setViewMode } from "./command-center-view";
 import { setPendingLeadFirstMessage } from "./lead-first-message";
 import {
@@ -68,6 +68,8 @@ import type { StepContentInput, UpdateStepInput } from "./api";
 export interface UseCommandCenterStateOptions {
   /** 打开时就选中的任务（从别处带任务 id 跳转过来）。 */
   initialTaskId?: string | null;
+  /** 打开时就落在新建任务页（上次是从那儿离开的）：清单到了也不把最近的任务选回来。 */
+  initialNewTask?: boolean;
 }
 
 export interface CommandCenterState {
@@ -237,8 +239,8 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   const selectedRef = useRef<string | null>(selectedTaskId);
   selectedRef.current = selectedTaskId;
   // 人点了「新建任务」= 明确要「什么都不选」（「会话」页签里是常规新会话页，直接说一句话发起任务）：默认落点那条
-  // 效果不再把最近的任务选回来。只在这次打开里有效（页面重挂就归零）。
-  const stayUnselectedRef = useRef(false);
+  // 效果不再把最近的任务选回来。只在这次打开里有效（页面重挂就归零）；带着「落在新建任务页」进来时一开场就成立。
+  const stayUnselectedRef = useRef(options.initialNewTask ?? false);
   const [detailBox, setDetailBox] = useState<DetailBox | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -354,14 +356,16 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     rememberViewedTask(taskId);
   }, []);
   /**
-   * 什么都不选；「上次看过哪个任务」不动（下次进来的落点还要用它）。之后清单刷新也不把最近的任务选回来
-   * （v0.10.0 装包后第七轮反馈第 1 条「可以通过会话直接发起任务」、第八轮反馈第 4 条）。页签不动——
-   * 停在哪个页签，新建就是哪一副样子（会话页签是发起页，看板页签是新建表单）。
+   * 什么都不选。之后清单刷新也不把最近的任务选回来（v0.10.0 装包后第七轮反馈第 1 条「可以通过会话直接
+   * 发起任务」、第八轮反馈第 4 条）。页签不动——停在哪个页签，新建就是哪一副样子（会话页签是发起页，
+   * 看板页签是新建表单）。同时记下「停在新建任务页」：从这儿离开任务区，下次进来（没有需要你处理的
+   * 任务时）还落在这儿；之后再选中哪个任务，记的就换成那个任务。
    */
   const deselectForCreate = useCallback(() => {
     stayUnselectedRef.current = true;
     selectedRef.current = null;
     setSelectedTaskId(null);
+    rememberNewTask();
   }, []);
   /** 新建表单上的「取消」：丢下表单，回发起页（会话页签的常规新会话页）。 */
   const closeCreateForm = useCallback(() => {
@@ -650,11 +654,14 @@ export const CommandCenterContext = createContext<CommandCenterState | null>(nul
 export function CommandCenterProvider({
   children,
   initialTaskId = null,
+  initialNewTask = false,
 }: {
   children: ReactNode;
   initialTaskId?: string | null;
+  /** 打开时就落在新建任务页（上次是从那儿离开的）。 */
+  initialNewTask?: boolean;
 }) {
-  const state = useCommandCenterState({ initialTaskId });
+  const state = useCommandCenterState({ initialTaskId, initialNewTask });
   // 本文件是 .ts：用 createElement 而不是 JSX。
   return createElement(CommandCenterContext.Provider, { value: state }, children);
 }

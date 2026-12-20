@@ -162,12 +162,13 @@ function AppContent() {
   // 管理页导航事件（tab 消费在 manage-page 内）。
   useEffect(() => onManageNav(() => setCurrentPage("manage")), []);
   // v0.10.0 需求2：任务指挥台的导航请求（左栏入口 / 会话页任务面板的「进入任务看板」「打开指挥台」），
-  // 可带要聚焦的任务、和进去之后停在的页签；key 变化 = 一次新的请求（同一个任务连点两次也重新聚焦）。
+  // 可带要聚焦的任务、进去之后停在的页签，或者「落在新建任务页」；key 变化 = 一次新的请求（同一个任务连点两次也重新聚焦）。
   const [commandFocus, setCommandFocus] = useState<CommandCenterFocus | null>(null);
   useEffect(() => onCommandCenterNav((detail) => {
     setCommandFocus((prev) => ({
       taskId: detail.taskId ?? null,
       view: detail.view ?? null,
+      newTask: detail.newTask === true,
       key: (prev?.key ?? 0) + 1,
     }));
     setCurrentPage("command");
