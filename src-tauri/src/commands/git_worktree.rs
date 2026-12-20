@@ -193,6 +193,17 @@ async fn worktree_info(
             dirty,
         });
     }
+    // 子代理的树（第三步）：也列出来给人看——谁在用写「子代理」；hub 只列不删（清理那几个
+    // 命令不会把它们带进去），浮层里也不给「进入 / 清理」。
+    for tree in git_worktree::subagent_trees(dir).await? {
+        let dirty = git_worktree::is_dirty(Path::new(&tree.path)).await?;
+        rows.push(GitWorktreeTree {
+            path: tree.path,
+            branch: tree.branch,
+            used_by: "subagent".to_string(),
+            dirty,
+        });
+    }
     Ok(GitWorktreeInfo {
         mode: crate::session_worktrees::mode_on(sid),
         active,
@@ -220,10 +231,19 @@ pub(crate) async fn git_worktree_info(
     let Ok(dir) = resolve_dir(&project_path) else {
         return Ok(None);
     };
-    // 绝大多数项目从来没建过工作树：放工作树的目录都不存在。这一问徽标每次挂载都要发，
-    // 走到这儿就回——不起 git、不读会话记录。（不是 git 项目时回的也是这一份答案：那一栏只画在
-    // 浮层里，而浮层只有 git 项目才有。）
-    if !git_worktree::managed_root(&dir).is_dir() {
+    // 绝大多数项目从来没建过工作树：放工作树的目录都不存在（hub 的和子代理的都不在）。这一问
+    // 徽标每次挂载都要发，走到这儿就回——不起 git、不读会话记录。（不是 git 项目时回的也是这一份
+    // 答案：那一栏只画在浮层里，而浮层只有 git 项目才有。）
+    let subagent_root_exists = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|repo| {
+            crate::agent::manifest::hub_home()
+                .join("worktrees")
+                .join(repo)
+                .is_dir()
+        });
+    if !git_worktree::managed_root(&dir).is_dir() && !subagent_root_exists {
         let mode = if is_new_conversation(session_id.as_deref()) {
             crate::session_worktrees::next_session_armed(&agent_id, &dir.to_string_lossy())
         } else {

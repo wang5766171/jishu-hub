@@ -644,6 +644,9 @@ async function ask(ctx, text) {
   return since;
 }
 
+/** hub 这一侧给子代理起的树根（Rust 注入 PI_SUBAGENTS_WORKTREE_DIR 的那个值）：`<hub 数据目录>/worktrees`。 */
+export const subagentRoot = () => path.join(hubHome(), "worktrees");
+
 export const gitWorktreeModeCases = [
   {
     id: "GW-7",
@@ -706,6 +709,61 @@ export const gitWorktreeModeCases = [
       if (git(proj.dir, ["status", "--porcelain"]) !== proj.status) throw new Error("整组清理动了主目录的 git 状态");
       await ctx.shot("GW7-整组清理之后");
       return { 项目: proj.name, 建的树: wtPath, 树的分支: wtBranch, 主目录一直在: proj.mainBranch };
+    },
+    restore: cleanupHook,
+  },
+  {
+    id: "GW-8",
+    name: "子代理的树：浮层里列出来、谁在用写「子代理」，停用并清理不删它",
+    feature: "git 分支浮层 · Worktree 模式（子代理）",
+    steps:
+      "登记一次性 git 项目 → 新对话打开「Worktree 模式」→ 让它派一个子代理在自己的工作树里把 a.txt 复制成 b.txt → 打开浮层 → 核对子代理的行 → 点「停用并清理」→ 子代理的树还在",
+    expect:
+      "浮层里有一行 pi-worktree-* 的树（路径在 hub 数据目录的 worktrees 下、谁在用写「子代理」），那一行没有可点的「清理」；停用并清理之后 hub 自己建的树删掉了，子代理的树原样留着",
+    needs: "model",
+    timeoutMs: 900000,
+    run: async (ctx) => {
+      const { page } = ctx;
+      await settleWorkspace(ctx);
+      const proj = await disposableGitProject(ctx);
+      await enterGitProject(ctx, proj);
+      await ctx.app.closeGuideCards();
+      await ctx.app.newConversation();
+      ctx.state.sessionsCreated += 1;
+
+      await turnModeOn(ctx);
+      await ask(
+        ctx,
+        "派一个子代理，让它在自己的工作树里把这个仓库的 a.txt 复制成 b.txt（不要提交）。等子代理做完，回一句「做完了」。",
+      );
+      // 子代理的树：在 hub 数据目录的 worktrees/<项目目录名>/ 下，名字带 pi-worktree- 前缀
+      const repoDir = path.basename(proj.dir);
+      const subRoot = path.join(subagentRoot(ctx), repoDir);
+      let subPaths = [];
+      if (fs.existsSync(subRoot)) {
+        subPaths = fs
+          .readdirSync(subRoot)
+          .filter((name) => name.startsWith("pi-worktree-"))
+          .map((name) => path.join(subRoot, name));
+      }
+      if (subPaths.length === 0) ctx.skip("子代理没有建自己的工作树（pi-subagents 的 worktree 没开或没派子代理）");
+      const subPath = subPaths[0];
+
+      await openGitPopover(ctx);
+      // 路径写法（分隔符）可能和磁盘不同：按内容找那一行
+      const rowByText = wtRow(page).locator("[data-git-worktree-tree]", { hasText: "pi-worktree-" }).first();
+      await expect(rowByText).toBeVisible({ timeout: 10000 });
+      await expect(rowByText).toContainText("子代理");
+      // 子代理的行不给「清理」（hub 只列不删）
+      await expect(rowByText.locator("[data-git-worktree-clean]")).toBeDisabled();
+      await ctx.shot("GW8-子代理的树");
+
+      // 停用并清理：hub 自己建的树（此时没有）删掉，子代理的树留着
+      await wtStop(page).click();
+      await expect.poll(async () => (await noticeText(page)) || (await errorText(page)), { timeout: 180000 }).toBeTruthy();
+      if (!fs.existsSync(subPath)) throw new Error("停用并清理把子代理的树删掉了");
+      await ctx.shot("GW8-清理之后子代理的树还在");
+      return { 项目: proj.name, 子代理的树: subPath };
     },
     restore: cleanupHook,
   },

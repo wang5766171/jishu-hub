@@ -624,6 +624,56 @@ pub(crate) fn sanitize_tree_name(given: &str) -> String {
     }
 }
 
+/// 子代理的工作树（v0.10.2 需求16 第三步，D8 / E24）：开了模式的会话派子代理时，pi-subagents
+/// 按 hub 注入的根目录把树建在 `<hub 数据目录>/worktrees/<仓库目录名>/pi-worktree-<runId>-<序号>`
+/// （分支带 `pi-subagents/` 前缀，跑完默认留着）。这里只认这一种形状、且确实是**这个仓库**的
+/// 工作树——列进浮层给人看；hub 不清理它们（pi-subagents 自己管），删也不经 hub。
+pub(crate) async fn subagent_trees(project_path: &Path) -> Result<Vec<GitWorktree>, String> {
+    let Some(repo_dir) = project_path.file_name().and_then(|n| n.to_str()) else {
+        return Ok(Vec::new());
+    };
+    let root = crate::agent::manifest::hub_home()
+        .join("worktrees")
+        .join(repo_dir);
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Ok(Vec::new());
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("pi-worktree-"))
+        })
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let home = common_dir(project_path).await?;
+    let mut trees = Vec::new();
+    for path in paths {
+        // 读不出公共目录（空目录、别的东西）→ 不是工作树，跳过；不是这个仓库的也不列。
+        let Ok(common) = common_dir(&path).await else {
+            continue;
+        };
+        if !same_path(&common.to_string_lossy(), &home.to_string_lossy()) {
+            continue;
+        }
+        let Ok(branch) = current_branch(&path).await else {
+            continue;
+        };
+        trees.push(GitWorktree {
+            path: path.to_string_lossy().to_string(),
+            branch,
+        });
+    }
+    Ok(trees)
+}
+
 // ── 会话这一头 ──
 
 /// 一个会话此刻和工作树的关系。
@@ -1339,6 +1389,86 @@ mod tests {
     }
 
     use super::*;
+
+    /// 第三步：子代理的树列得出来——只认 `<hub home>/worktrees/<仓库目录名>/pi-worktree-*` 且
+    /// 确实是这个仓库的工作树那一种；别的仓库的、不长那样的、空目录都不列。列出来的树 hub 不删
+    /// （浮层里只给人看）。
+    #[tokio::test]
+    async fn subagent_trees_are_listed_from_the_hub_root_only() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", home.path());
+        let project = repo.path();
+        let repo_dir = project.file_name().unwrap().to_str().unwrap().to_string();
+        let root = home.path().join("worktrees").join(&repo_dir);
+
+        // 形状不对的（不带 pi-worktree- 前缀）和空目录：不列。
+        std::fs::create_dir_all(root.join("not-a-worktree")).expect("mkdir");
+        std::fs::create_dir_all(root.join("pi-worktree-empty")).expect("mkdir");
+        assert!(subagent_trees(project).await.unwrap().is_empty());
+
+        // 一棵真的：pi-worktree-<runId>-1，和仓库同源。
+        let sub = root.join("pi-worktree-abc123-1");
+        git_in(
+            project,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "pi-subagents/run-1",
+                &sub.to_string_lossy(),
+            ],
+        );
+        let listed = subagent_trees(project).await.unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert!(
+            same_path(&listed[0].path, &sub.to_string_lossy()),
+            "{}",
+            listed[0].path
+        );
+        assert_eq!(listed[0].branch.as_deref(), Some("pi-subagents/run-1"));
+
+        // 别的仓库的 pi-worktree-*（<根>/别的仓库目录/…）：不列。
+        let other_repo = tempfile::tempdir().unwrap();
+        git_in(other_repo.path(), &["init", "--quiet"]);
+        git_in(
+            other_repo.path(),
+            &["commit", "--allow-empty", "--quiet", "-m", "init"],
+        );
+        let foreign = home
+            .path()
+            .join("worktrees")
+            .join("some-other-repo")
+            .join("pi-worktree-x-1");
+        git_in(
+            other_repo.path(),
+            &["worktree", "add", &foreign.to_string_lossy()],
+        );
+        assert_eq!(
+            subagent_trees(project).await.unwrap().len(),
+            1,
+            "别的仓库的不列"
+        );
+
+        // hub 自己建的树（项目 .jishu-hub/worktrees/ 下）不算子代理的。
+        let _own = add_named(
+            project,
+            "wt-01a2b3c4-1",
+            "main",
+            Duration::from_secs(60),
+            ADD_TIMED_OUT,
+        )
+        .await
+        .expect("own");
+        assert_eq!(subagent_trees(project).await.unwrap().len(), 1);
+
+        std::env::remove_var("JISHU_HUB_HOME");
+    }
 
     /// 短号、前缀、名字清洗：会话号取到第一个「-」为止；智能体给的名字收进目录名该有的样子。
     #[test]
