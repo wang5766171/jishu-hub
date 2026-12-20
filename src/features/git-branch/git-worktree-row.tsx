@@ -45,6 +45,15 @@ export function displayWorktreePath(path: string, projectPath: string): string {
   return full.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? full.slice(root.length + 1) : path;
 }
 
+/** 路径相等：斜杠方向、结尾的斜杠、Windows 上的大小写不算差别——和后端 `same_path` 同口径。 */
+function samePath(a: string, b: string): boolean {
+  const key = (value: string) => {
+    const slashed = value.replace(/\\/g, "/").replace(/\/+$/, "");
+    return navigator.userAgent.includes("Windows") ? slashed.toLowerCase() : slashed;
+  };
+  return key(a) === key(b);
+}
+
 function usedByKey(tree: GitWorktreeTree): string {
   switch (tree.used_by) {
     case "main":
@@ -86,7 +95,7 @@ export function GitWorktreeRow({
       {group ? (
         <>
           {info.trees.map((tree) => {
-            const active = info.active !== null && tree.path === info.active.path;
+            const active = info.active !== null && samePath(tree.path, info.active.path);
             const subagent = tree.used_by === "subagent";
             return (
               <div

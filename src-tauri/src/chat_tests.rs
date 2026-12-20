@@ -438,7 +438,7 @@ mod remove_entries_tests {
 }
 
 /// v0.10.2 需求16 第二步：每回合的告知（B16-每一回合都带着告知）。开了模式的会话连发三个回合
-/// （第一回合在主目录，之后进了树），每一条发出去的消息前面都有那段告知；还在主目录说的是主目录
+/// （第一回合在主目录，之后进了树），每一条发出去的消息后面都有那段告知；还在主目录说的是主目录
 /// 和分支，进了树说的是树、分支、从哪拉；关了模式就一段都没有。回放剥离把每一段都剥净。
 #[cfg(test)]
 mod worktree_notice_tests {
@@ -543,17 +543,22 @@ mod worktree_notice_tests {
 
         // 第 1 回合：模式开着、还在主目录。
         crate::session_worktrees::set_mode(sid, true).unwrap();
-        let first = crate::chat::prepend_worktree_notice(
+        let first = crate::chat::append_worktree_notice(
             &state,
             "jishu-self",
             &project,
             sid,
             "第一回合".to_string(),
+            false,
         )
         .await;
         assert!(
-            first.starts_with(ip::WORKTREE_NOTICE_OPEN),
-            "告知在最前：{first}"
+            first.starts_with("第一回合"),
+            "消息在前、告知追加在后：{first}"
+        );
+        assert!(
+            first.ends_with(ip::WORKTREE_NOTICE_CLOSE),
+            "告知块收尾：{first}"
         );
         assert!(first.contains("你现在在项目主目录"), "{first}");
         assert!(first.contains("分支 main"), "{first}");
@@ -561,7 +566,6 @@ mod worktree_notice_tests {
             first.contains("先用工作树工具"),
             "内置智能体指工具：{first}"
         );
-        assert!(first.ends_with("第一回合"));
 
         // 建一棵树、进去（「进入」记下目的地）→ 第 2、3 回合都说在那棵树里。
         let tree = crate::git_worktree::add_named(
@@ -576,22 +580,22 @@ mod worktree_notice_tests {
         let tree_path = tree.path.replace('\\', "/");
         crate::session_worktrees::set_tree_with_base(sid, Some(&tree_path), Some("main")).unwrap();
         for turn in ["第二回合", "第三回合"] {
-            let out = crate::chat::prepend_worktree_notice(
+            let out = crate::chat::append_worktree_notice(
                 &state,
                 "jishu-self",
                 &project,
                 sid,
                 turn.to_string(),
+                false,
             )
             .await;
-            assert!(out.starts_with(ip::WORKTREE_NOTICE_OPEN), "{out}");
+            assert!(out.starts_with(turn), "消息在前：{out}");
             assert!(
                 out.contains(&format!("你现在在工作树 {tree_path}")),
                 "{out}"
             );
             assert!(out.contains("分支 wt-01a2b3c4-1"), "{out}");
             assert!(out.contains("从 main 拉"), "{out}");
-            assert!(out.ends_with(turn));
         }
 
         // 回放剥离：三段都剥净，只留人打的话。
@@ -605,15 +609,116 @@ mod worktree_notice_tests {
 
         // 关了模式：一段都没有。
         crate::session_worktrees::set_mode(sid, false).unwrap();
-        let off = crate::chat::prepend_worktree_notice(
+        let off = crate::chat::append_worktree_notice(
             &state,
             "jishu-self",
             &project,
             sid,
             "关了以后".to_string(),
+            false,
         )
         .await;
         assert_eq!(off, "关了以后");
+    }
+
+    /// 回合还在跑的时候「进入」了新树，中途插进来的这句（steer）要进的是还在旧目录里跑的那个
+    /// 引擎——告知照引擎此刻真实的目录说（这里还没有会话记录 → 主目录），目的地只作为
+    /// 「下一回合起在工作树 X」带一句；回合结束以后再发，才按目的地（树）说。
+    #[tokio::test]
+    async fn a_steered_message_during_a_running_turn_is_told_where_this_turn_really_runs() {
+        let Some(repo) = temp_repo_with_commit() else {
+            return;
+        };
+        let _home = TempHubHome::new();
+        let project = repo.path().to_string_lossy().replace('\\', "/");
+        let state = app_state();
+        let sid = "01a2b3c4-1111-2222-3333-444444444444";
+        crate::session_worktrees::set_mode(sid, true).unwrap();
+        let tree = crate::git_worktree::add_named(
+            repo.path(),
+            "wt-01a2b3c4-1",
+            "main",
+            std::time::Duration::from_secs(60),
+            "建工作树超过 {secs} 秒还没结束",
+        )
+        .await
+        .expect("建树");
+        let tree_path = tree.path.replace('\\', "/");
+        crate::session_worktrees::set_tree_with_base(sid, Some(&tree_path), Some("main")).unwrap();
+
+        // 回合进行中插进来的这句：说主目录（引擎此刻就在那儿），换树只作为「下一回合起」带一句。
+        let steered = crate::chat::append_worktree_notice(
+            &state,
+            "jishu-self",
+            &project,
+            sid,
+            "插一句话".to_string(),
+            true,
+        )
+        .await;
+        assert!(
+            steered.contains("你现在在项目主目录"),
+            "steer 的告知要照引擎真实的目录说：{steered}"
+        );
+        assert!(
+            !steered.contains(&format!("你现在在工作树 {tree_path}")),
+            "这句还没进新树，不能说已经在树里：{steered}"
+        );
+        assert!(
+            steered.contains(&format!("下一回合起在工作树 {tree_path}")),
+            "换树的目的地要作为「下一回合起」带一句：{steered}"
+        );
+
+        // 同一个局面、回合结束了：按目的地（树）说，不多带那一句。
+        let settled = crate::chat::append_worktree_notice(
+            &state,
+            "jishu-self",
+            &project,
+            sid,
+            "下一句".to_string(),
+            false,
+        )
+        .await;
+        assert!(
+            settled.contains(&format!("你现在在工作树 {tree_path}")),
+            "{settled}"
+        );
+        assert!(
+            !settled.contains("下一回合起"),
+            "没在换树的当口不多带那一句：{settled}"
+        );
+    }
+
+    /// 随包扩展「工作树工具」被关掉以后，工具没注册上——内置智能体的告知也按命令行的约定说，
+    /// 不指一个用不了的工具。
+    #[tokio::test]
+    async fn with_the_worktree_tool_extension_disabled_the_notice_falls_back_to_the_cli_conventions() {
+        let Some(repo) = temp_repo_with_commit() else {
+            return;
+        };
+        let _home = TempHubHome::new();
+        let project = repo.path().to_string_lossy().replace('\\', "/");
+        let state = app_state();
+        let sid = "01a2b3c4";
+        crate::session_worktrees::set_mode(sid, true).unwrap();
+        crate::agent::plugin::set_plugin_enabled("hub-ext.worktree-tool", false).unwrap();
+        let out = crate::chat::append_worktree_notice(
+            &state,
+            "jishu-self",
+            &project,
+            sid,
+            "干活".to_string(),
+            false,
+        )
+        .await;
+        assert!(
+            out.contains("git worktree add"),
+            "扩展关了要给命令行的约定：{out}"
+        );
+        assert!(
+            !out.contains("jishu_worktree"),
+            "不指一个没注册上的工具：{out}"
+        );
     }
 
     /// 第三方智能体（没有工作树会话角色的）拿到的是命令行的约定：树的根目录和命名规矩，
@@ -631,12 +736,13 @@ mod worktree_notice_tests {
         let registry_agent = "claude-code";
         let sid = "01a2b3c4";
         crate::session_worktrees::set_mode(sid, true).unwrap();
-        let out = crate::chat::prepend_worktree_notice(
+        let out = crate::chat::append_worktree_notice(
             &state,
             &registry_agent,
             &project,
             sid,
             "干活".to_string(),
+            false,
         )
         .await;
         assert!(out.contains("git worktree add"), "给命令行的约定：{out}");

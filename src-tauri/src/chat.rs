@@ -492,14 +492,17 @@ pub(crate) async fn send_turn(
                 // v0.10.1 需求5：可装插件目录——既有会话的后续消息，只在有本会话
                 // 没推过、没看过的新候选时才附（判定在 equip_catalog）。
                 let equip_block = compose_equip_block(&state, sid, &project_path, &message).await;
-                // v0.10.2 需求16：开了 Worktree 模式的会话，每回合的消息前面都带一段告知。
+                // v0.10.2 需求16：开了 Worktree 模式的会话，每回合的消息后面都带一段告知。
+                // 回合还在跑（steer）时这句话要进的是还在旧目录里跑的那个引擎——告知按引擎此刻
+                // 真实的目录说，换树的目的地只作为「下一回合起」带一句。
                 // 注意 `user_text` 仍用原文（下面 send_prompt 的第二参）——扩展命令要的是人打的那句。
-                let noticed = prepend_worktree_notice(
+                let noticed = append_worktree_notice(
                     state.inner(),
                     &agent_id,
                     &project_path,
                     sid,
                     message.clone(),
+                    acp.turn_active(),
                 )
                 .await;
                 let outgoing = compose_tool_message(
@@ -578,14 +581,16 @@ pub(crate) async fn send_turn(
     // 带时限的预检索（最多等一个时限，超时只带本地候选，不无限拖住发送）。
     let equip_block =
         compose_equip_block(&state, &pending_session_id, &project_path, &message).await;
-    // v0.10.2 需求16：开了 Worktree 模式的会话，每回合的消息前面都带一段告知（原文已在
-    // `user_text` 里，不受影响）。
-    let message = prepend_worktree_notice(
+    // v0.10.2 需求16：开了 Worktree 模式的会话，每回合的消息后面都带一段告知（原文已在
+    // `user_text` 里，不受影响）。这条路是新拉引擎（或发送失败后重拉），按此刻的答案说——
+    // 没有还在跑的那一轮。
+    let message = append_worktree_notice(
         state.inner(),
         &agent_id,
         &project_path,
         &pending_session_id,
         message,
+        false,
     )
     .await;
     let message = compose_tool_message(
@@ -768,15 +773,23 @@ fn current_spawn_signature(
 }
 
 /// v0.10.2 需求16 第二步：开了 Worktree 模式的会话**每一回合**的告知（02 第 1.2 节 / E29——不只
-/// 第一回合说一次）。组成一段「模式已开、此刻在哪、怎么换」，包上标记对放在用户消息**前面**（别的
-/// 注入块都是后缀，它要在最前面先说清再做事）；回放随标记剥掉（`internal_prompts` 的剥离链）。
-/// 内置智能体（有工作树会话角色的）那段指工具；第三方给命令行的约定（02 第 4 节）。git 读不出
-/// 分支（项目已经不是仓库了之类）→ 只说模式开着那一句，不编。
+/// 第一回合说一次）。组成一段「模式已开、此刻在哪、怎么换」，包上标记对**追加在用户消息后面**——
+/// 和别的注入块同一条后缀链（架构文档「注入与标记的硬边界」：内部提示词块一律消息在前、块在后，
+/// 不做前缀）；回放随标记剥掉（`internal_prompts` 的剥离链）。内置智能体（有工作树会话角色的）
+/// 那段指工具——但随包扩展「工作树工具」被关掉时工具没注册上，指了也用不了，按第三方的命令行
+/// 约定说；第三方本来就走命令行的约定（02 第 4 节）。git 读不出分支（项目已经不是仓库了之类）→
+/// 只说模式开着那一句，不编。
+///
+/// 此刻在哪由 `engine_in_turn`（这句话要进的是不是还在跑的那一轮）决定：回合进行中插进来的
+/// 话进的是还在旧目录里跑的那个引擎——照它此刻真实的目录（会话记录）说，换树的目的地只作为
+/// 「下一回合起在工作树 X」带一句（`{{#switching}}`）；没在跑（新拉的引擎按目的地落目录）才
+/// 先答「进入」记下的目的地，再答会话记录。
 pub(crate) async fn worktree_notice_block(
     state: &Mutex<AppState>,
     agent_id: &str,
     project_path: &str,
     session_id: &str,
+    engine_in_turn: bool,
 ) -> String {
     use crate::agent::internal_prompts as ip;
     if !crate::session_worktrees::mode_on(session_id) {
@@ -794,14 +807,33 @@ pub(crate) async fn worktree_notice_block(
     let role = registry
         .as_ref()
         .and_then(|r| crate::git_worktree::role_of(r, agent_id));
-    let has_tool = role.is_some();
-    // 此刻在哪：先问「进入」记下的目的地（连「从哪拉的」一起），再问会话记录。
-    let in_tree = crate::session_worktrees::tree_with_base(session_id).or_else(|| {
+    let has_tool = role.is_some()
+        && crate::extension_deploy::is_bundled_extension_enabled("hub-ext.worktree-tool");
+    let destination = crate::session_worktrees::tree_with_base(session_id);
+    let record_tree = || {
         match crate::git_worktree::session_worktree(role, project_path, session_id) {
             crate::git_worktree::SessionWorktree::Live(path) => Some((path, None)),
             _ => None,
         }
-    });
+    };
+    let in_tree = if engine_in_turn {
+        record_tree()
+    } else {
+        destination.clone().or_else(record_tree)
+    };
+    // 回合进行中、目的地和引擎此刻的目录不是一处：多说一句「下一回合起在工作树 X」，免得智能体
+    // 这一句就照着目的地改目录。
+    let switching = if engine_in_turn {
+        match (&destination, &in_tree) {
+            (Some((dest, _)), Some((here, _))) => {
+                (!crate::git_worktree::same_path(dest, here)).then(|| dest.clone())
+            }
+            (Some((dest, _)), None) => Some(dest.clone()),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let project = std::path::Path::new(project_path);
     let Some(merge_back) = crate::git_worktree::current_branch(project)
         .await
@@ -827,6 +859,7 @@ pub(crate) async fn worktree_notice_block(
                     ("tool", has_tool),
                     ("cli", !has_tool),
                     ("has_base", base.is_some()),
+                    ("switching", switching.is_some()),
                 ],
                 &[
                     ("dir", tree.as_str()),
@@ -835,6 +868,7 @@ pub(crate) async fn worktree_notice_block(
                     ("merge_back", merge_back.as_str()),
                     ("root", ""),
                     ("short", ""),
+                    ("next", switching.as_deref().unwrap_or("")),
                 ],
             )
         }
@@ -845,6 +879,7 @@ pub(crate) async fn worktree_notice_block(
                 ("in_tree", false),
                 ("tool", has_tool),
                 ("cli", !has_tool),
+                ("switching", switching.is_some()),
             ],
             &[
                 ("dir", project_path),
@@ -859,26 +894,30 @@ pub(crate) async fn worktree_notice_block(
                     "short",
                     crate::git_worktree::session_short_id(session_id).as_str(),
                 ),
+                ("next", switching.as_deref().unwrap_or("")),
             ],
         ),
     };
     wrap(text.trim())
 }
 
-/// 发送链里给消息前面带上每回合的告知（两条 compose 路径共用）：没开模式 / 告知组不出来 → 原样。
+/// 发送链里给消息后面追加每回合的告知（两条 compose 路径共用）：没开模式 / 告知组不出来 → 原样。
+/// `engine_in_turn`：这句话要进的是不是还在跑的那一轮（steer），语义见 `worktree_notice_block`。
 /// 单测（chat_tests 的每回合告知用例）也直接驱动它。
-pub(crate) async fn prepend_worktree_notice(
+pub(crate) async fn append_worktree_notice(
     state: &Mutex<AppState>,
     agent_id: &str,
     project_path: &str,
     session_id: &str,
     message: String,
+    engine_in_turn: bool,
 ) -> String {
-    let block = worktree_notice_block(state, agent_id, project_path, session_id).await;
+    let block =
+        worktree_notice_block(state, agent_id, project_path, session_id, engine_in_turn).await;
     if block.is_empty() {
         message
     } else {
-        format!("{block}\n\n{message}")
+        format!("{message}\n\n{block}")
     }
 }
 

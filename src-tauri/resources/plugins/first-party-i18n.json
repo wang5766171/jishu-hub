@@ -55,6 +55,12 @@
       "description": "The executor's tool (built-in Jishu agent) for reporting step results to the engine (when off, it writes the result in its reply instead)"
     }
   },
+  "hub-ext.worktree-tool": {
+    "en": {
+      "display_name": "Worktree tool",
+      "description": "The agent's tool for managing git worktrees in conversations with Worktree mode on (when off, the agent manages them from the command line as the per-turn notice describes)"
+    }
+  },
   "jishu-cli-guide": {
     "en": {
       "display_name": "jishu CLI guide",

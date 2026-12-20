@@ -157,6 +157,31 @@ describe("「Worktree 模式」一栏（v0.10.2 需求16 第二步）", () => {
     expect(view.container.querySelector("[data-git-worktree-tree]")).toHaveTextContent("游离 HEAD");
   });
 
+  it("「已在用」的高亮按归一化比路径（斜杠写法不同也算同一棵；大小写只在 Windows 上忽略）", () => {
+    const own = props({
+      info: {
+        active: { path: "D:/work/app/.jishu-hub/worktrees/wt-01a2b3c4-1", branch: "wt-01a2b3c4-1" },
+        trees: [
+          tree({
+            path: "D:\\work\\app\\.jishu-hub\\worktrees\\wt-01a2b3c4-1",
+            used_by: "main",
+          }),
+          tree({
+            path: "D:\\work\\app\\.jishu-hub\\worktrees\\wt-01a2b3c4-2",
+            used_by: "free",
+          }),
+        ],
+      },
+    });
+    const view = render(<GitWorktreeRow {...own} />);
+    const row = view.container.querySelector("[data-git-worktree]") as HTMLElement;
+    const rows = row.querySelectorAll("[data-git-worktree-tree]");
+    // 正在用的那棵写法不同也要认出来：「进入」不给（已经在它里面），第二棵照常能进。
+    expect(rows[0].querySelector("[data-git-worktree-enter]")!).toBeDisabled();
+    expect(rows[0]).toHaveTextContent("本会话在用");
+    expect(rows[1].querySelector("[data-git-worktree-enter]")!).toBeEnabled();
+  });
+
   it("已有的会话没开模式也没树：开关灰着，说明开始了的对话不能中途改", () => {
     const own = props({ info: { mode: false, active: null, trees: [] } });
     const view = render(<GitWorktreeRow {...own} />);
