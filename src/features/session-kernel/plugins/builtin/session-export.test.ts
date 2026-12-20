@@ -7,11 +7,11 @@ import {
 } from "./session-export";
 import type { SessionKernelContext } from "../types";
 
-/** 只带 sessionMeta 的最小 ctx（可见性判定只用 agentId 一个字段）。 */
-function ctxFor(agentId: string | null): SessionKernelContext {
+/** 只带 sessionMeta 的最小 ctx（可见性判定只用能力位下发的 hasSessionRecordFile 一个字段）。 */
+function ctxFor(hasSessionRecordFile: boolean | undefined): SessionKernelContext {
   return {
     sessionMeta: {
-      agentId,
+      agentId: null,
       agentName: null,
       model: null,
       thinkingLevel: null,
@@ -19,6 +19,7 @@ function ctxFor(agentId: string | null): SessionKernelContext {
       contextTotal: null,
       projectPath: null,
       projectEncodedName: null,
+      hasSessionRecordFile,
     },
   } as unknown as SessionKernelContext;
 }
@@ -79,18 +80,18 @@ describe("会话记录导出与定位（v0.10.2 需求13）", () => {
     expect(labels()).toEqual(["导出会话", "导出会话文件", "打开会话原始目录"]);
   });
 
-  it("两个记录动作只在 jishu-agent（jishu-self）会话上显示（确认43：另外三家不显示）", () => {
+  it("两个记录动作按能力位显隐（评审修复 D26：有原始记录文件的会话显示，没声明的不显示，不再按 agentId）", () => {
     const recordActions = headerActions().filter((m) => m.labelFallback !== "导出会话");
     expect(recordActions.map((m) => m.labelFallback)).toEqual([
       "导出会话文件",
       "打开会话原始目录",
     ]);
     for (const action of recordActions) {
-      expect(action.visible?.(ctxFor("jishu-self"))).toBe(true);
-      expect(action.visible?.(ctxFor("claude-code"))).toBe(false);
-      expect(action.visible?.(ctxFor("codex"))).toBe(false);
-      expect(action.visible?.(ctxFor("opencode"))).toBe(false);
-      expect(action.visible?.(ctxFor(null))).toBe(false);
+      // 能力位下发为 true：显示（不管 agentId 是谁——判定不问身份）。
+      expect(action.visible?.(ctxFor(true))).toBe(true);
+      // 能力位下发为 false / 旧宿主没下发（undefined）：都不显示。
+      expect(action.visible?.(ctxFor(false))).toBe(false);
+      expect(action.visible?.(ctxFor(undefined))).toBe(false);
     }
   });
 

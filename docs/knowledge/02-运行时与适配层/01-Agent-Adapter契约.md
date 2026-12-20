@@ -90,5 +90,6 @@ resolve_transport()：探针检测 claude-agent-acp 桥二进制
 | codex | `src-tauri/src/agent/adapters/codex.rs` | `CodexAdapter` | app-server + CLI 阻塞路径 |
 | 装配与注册 | `src-tauri/src/agent/plugin.rs` | `builtin_plugin_specs`、`assemble` | 内建工厂清单进注册表的唯一入口 |
 | 能力位 | `src-tauri/src/agent/capability.rs` | `AgentCapabilities` | 能力位全集以此为准 |
+| 会话记录文件能力位 | `src-tauri/src/agent/capability.rs` | `SESSION_RECORD_FILE` | 由 `session_record_location` 口子推导（v0.10.2 需求13，评审修复 D26）：会话记录是可定位磁盘文件的通道才声明（内置 Jishu Agent）；记录存库的通道（Open Code，Database 形态）不声明。界面「导出会话文件」「打开会话原始目录」按它随会话元信息（`PluginSessionMeta.hasSessionRecordFile`）显隐，`commands/session_records.rs` 命令内的闸不变 |
 | 投递路由 | `src-tauri/src/agent/interaction.rs` | `delivery_hint_for`、`delivery_for` | 按 transport × origin 定投递语义 |
 | 临时会话号 | `src-tauri/src/agent/command_config.rs` | `is_transient_session_id` | GUI 临时 id 与 native id 的分界 |

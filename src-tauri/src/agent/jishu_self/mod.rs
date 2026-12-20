@@ -831,6 +831,10 @@ impl AgentManifest for JishuSelfAgent {
             // 会话标题生成：hub 读 pi 引擎原生会话文件取素材、按 pi 原生 session_info
             // 命名机制把标题落回；只有 pi 通道具备，回放入口按能力位问，不按身份认。
             | AgentCapabilities::SESSION_TITLE_GENERATION
+            // v0.10.2 需求13 评审修复 D26：会话有原始记录文件（session_record_location
+            // 口子推导——pi 通道一个会话一个 JSONL 文件）；「导出会话文件」「打开会话
+            // 原始目录」两个入口按能力位显示，不再按智能体身份判断。
+            | AgentCapabilities::SESSION_RECORD_FILE
     }
 
     fn is_builtin(&self) -> bool {
@@ -1012,6 +1016,33 @@ mod tests {
         assert!(JishuSelfAgent::new()
             .resolved_session_prompt_injection()
             .is_none());
+    }
+
+    /// v0.10.2 需求13 评审修复 D26：会话有原始记录文件（SESSION_RECORD_FILE）由
+    /// `session_record_location` 口子推导——jishu 通道一个会话一个 JSONL 文件，
+    /// 声明；记录存库不是文件形态的通道不声明，界面上的「导出会话文件」「打开
+    /// 会话原始目录」入口按能力位显隐（不再按智能体身份判断）。后端 locate /
+    /// export 命令里的闸不变（commands::session_records 的 ONLY_JISHU_HINT 分支）。
+    #[test]
+    fn session_record_file_capability_declared_only_where_records_are_files() {
+        use crate::agent::capability::AgentCapabilities;
+        assert!(
+            JishuSelfAgent::new()
+                .capabilities()
+                .contains(AgentCapabilities::SESSION_RECORD_FILE),
+            "jishu 通道一个会话一个 JSONL，声明"
+        );
+        // Open Code 的会话记录在一个 SQLite 库里（session_record_location 返回
+        // Database 形态），不声明。
+        assert!(!crate::agent::adapters::opencode::OpencodeAdapter::new()
+            .capabilities()
+            .contains(AgentCapabilities::SESSION_RECORD_FILE));
+        assert!(!crate::agent::adapters::codex::CodexAdapter::new()
+            .capabilities()
+            .contains(AgentCapabilities::SESSION_RECORD_FILE));
+        assert!(!crate::agent::claude_code::ClaudeCodeAgent::new()
+            .capabilities()
+            .contains(AgentCapabilities::SESSION_RECORD_FILE));
     }
 
     /// v0.10.2 需求15 批次04（D19「任务模式下不提供只读模式」）：全局只读时——普通会话照旧带

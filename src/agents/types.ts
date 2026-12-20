@@ -179,5 +179,7 @@ export const CapabilityFlags: Record<string, bigint> = {
 
   SESSION_TITLE_GENERATION: 1n << 55n, // 1<<55（hub 读引擎原生会话文件生成 AI 标题并按引擎原生命名落回；仅 pi 通道声明）
 
+  SESSION_RECORD_FILE: 1n << 56n, // 1<<56（会话有原始记录文件，v0.10.2 需求13 评审修复 D26：session_record_location 口子推导；记录存库的通道不声明）
+
   RPC_BIDIRECTIONAL: 1152921504606846976n, // 1<<60
 };
