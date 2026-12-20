@@ -625,24 +625,35 @@ pub(crate) fn sanitize_tree_name(given: &str) -> String {
 }
 
 /// 子代理的工作树（v0.10.2 需求16 第三步，D8 / E24）：开了模式的会话派子代理时，pi-subagents
-/// 按 hub 注入的根目录把树建在 `<hub 数据目录>/worktrees/<仓库目录名>/pi-worktree-<runId>-<序号>`
-/// （分支带 `pi-subagents/` 前缀，跑完默认留着）。这里只认这一种形状、且确实是**这个仓库**的
-/// 工作树——列进浮层给人看；hub 不清理它们（pi-subagents 自己管），删也不经 hub。
+/// 按 hub 注入的根目录把树建在 `<hub 数据目录>/worktrees/…/pi-worktree-<runId>-<序号>`（分支带
+/// `pi-subagents/` 前缀，跑完默认留着）。第二层叫什么不由我们定——在主目录里派的那层是仓库的
+/// 目录名，在树 B 里派的那层是 B 的目录名——所以按项目的 `git worktree list` 认：路径在 hub
+/// 那个根目录下面、叶子以 `pi-worktree-` 开头的都算（清单里的就确实是这个仓库的工作树）。
+/// 列进浮层给人看；hub 不清理它们（pi-subagents 自己管），删也不经 hub。
 pub(crate) async fn subagent_trees(project_path: &Path) -> Result<Vec<GitWorktree>, String> {
-    let Some(repo_dir) = project_path.file_name().and_then(|n| n.to_str()) else {
-        return Ok(Vec::new());
-    };
-    let root = crate::agent::manifest::hub_home()
-        .join("worktrees")
-        .join(repo_dir);
-    let Ok(entries) = std::fs::read_dir(&root) else {
-        return Ok(Vec::new());
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
+    let root_key = path_key(
+        &crate::agent::manifest::hub_home()
+            .join("worktrees")
+            .to_string_lossy(),
+    );
+    let listed = run_git(
+        project_path,
+        &["worktree", "list", "--porcelain"],
+        READ_TIMEOUT,
+        READ_TIMED_OUT,
+    )
+    .await?;
+    if !listed.status.success() {
+        return Err(failed("列出工作树", &listed));
+    }
+    let mut paths: Vec<PathBuf> = crate::commands::git_branch::text(&listed.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        // porcelain 对带特殊字符的路径加引号（和 e2e 那边同一处理）
+        .map(|raw| raw.trim_matches('"'))
+        .map(PathBuf::from)
         .filter(|path| {
-            path.is_dir()
+            path_key(&path.to_string_lossy()).starts_with(&format!("{root_key}/"))
                 && path
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -650,19 +661,9 @@ pub(crate) async fn subagent_trees(project_path: &Path) -> Result<Vec<GitWorktre
         })
         .collect();
     paths.sort();
-    if paths.is_empty() {
-        return Ok(Vec::new());
-    }
-    let home = common_dir(project_path).await?;
     let mut trees = Vec::new();
     for path in paths {
-        // 读不出公共目录（空目录、别的东西）→ 不是工作树，跳过；不是这个仓库的也不列。
-        let Ok(common) = common_dir(&path).await else {
-            continue;
-        };
-        if !same_path(&common.to_string_lossy(), &home.to_string_lossy()) {
-            continue;
-        }
+        // porcelain 清单已经说它是这个仓库的工作树；分支读不出来（正好被人删了半截）就跳过。
         let Ok(branch) = current_branch(&path).await else {
             continue;
         };
@@ -1390,8 +1391,9 @@ mod tests {
 
     use super::*;
 
-    /// 第三步：子代理的树列得出来——只认 `<hub home>/worktrees/<仓库目录名>/pi-worktree-*` 且
-    /// 确实是这个仓库的工作树那一种；别的仓库的、不长那样的、空目录都不列。列出来的树 hub 不删
+    /// 第三步：子代理的树列得出来——按项目的 `git worktree list` 认（路径在 `<hub home>/worktrees`
+    /// 下面、叶子以 `pi-worktree-` 开头）；别的仓库的、不长那样的、空目录、hub 自己建的树都不列；
+    /// 在树 B 里派的子代理（第二层是 B 的目录名，不是仓库目录名）也要列。列出来的树 hub 不删
     /// （浮层里只给人看）。
     #[tokio::test]
     async fn subagent_trees_are_listed_from_the_hub_root_only() {
@@ -1466,6 +1468,27 @@ mod tests {
         .await
         .expect("own");
         assert_eq!(subagent_trees(project).await.unwrap().len(), 1);
+
+        // 在 hub 自己建的树里派子代理：那一层的目录名是那棵树的目录名（不是仓库目录名）——
+        // 按 worktree list 认，照样列出来。
+        let sub_from_tree = root.join("wt-01a2b3c4-1").join("pi-worktree-def456-1");
+        git_in(
+            project,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "pi-subagents/run-2",
+                &sub_from_tree.to_string_lossy(),
+            ],
+        );
+        let listed = subagent_trees(project).await.unwrap();
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        let from_tree = listed
+            .iter()
+            .find(|t| same_path(&t.path, &sub_from_tree.to_string_lossy()))
+            .expect("在树里派的子代理的树也要列");
+        assert_eq!(from_tree.branch.as_deref(), Some("pi-subagents/run-2"));
 
         std::env::remove_var("JISHU_HUB_HOME");
     }

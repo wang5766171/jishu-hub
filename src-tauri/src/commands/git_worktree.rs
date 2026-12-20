@@ -233,16 +233,11 @@ pub(crate) async fn git_worktree_info(
     };
     // 绝大多数项目从来没建过工作树：放工作树的目录都不存在（hub 的和子代理的都不在）。这一问
     // 徽标每次挂载都要发，走到这儿就回——不起 git、不读会话记录。（不是 git 项目时回的也是这一份
-    // 答案：那一栏只画在浮层里，而浮层只有 git 项目才有。）
-    let subagent_root_exists = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|repo| {
-            crate::agent::manifest::hub_home()
-                .join("worktrees")
-                .join(repo)
-                .is_dir()
-        });
+    // 答案：那一栏只画在浮层里，而浮层只有 git 项目才有。）子代理的树按 hub 根目录整个看：第二层
+    // 叫什么不由我们定（在树里派的那层是那棵树的目录名），只认 `<hub>/worktrees/<仓库目录名>` 会漏。
+    let subagent_root_exists = crate::agent::manifest::hub_home()
+        .join("worktrees")
+        .is_dir();
     if !git_worktree::managed_root(&dir).is_dir() && !subagent_root_exists {
         let mode = if is_new_conversation(session_id.as_deref()) {
             crate::session_worktrees::next_session_armed(&agent_id, &dir.to_string_lossy())
@@ -606,6 +601,19 @@ pub(crate) async fn git_worktree_remove(
 
 // ── 智能体的工具（jishu-worktree.ts 经 hub_invoke 桥调这里；建 / 列 / 进入 / 删）──
 
+/// 工具入口的「模式没开就拒绝」：模式关了以后还活着的旧引擎里工具还在，放行了它会绕过「停用」
+/// 接着建树 / 进树（入口闸在 [`worktree_tool_action`]，单独拆出来是为了给这一道闸上单测）。
+fn refuse_when_mode_off(session_id: &str) -> Result<(), String> {
+    if crate::session_worktrees::mode_on(session_id) {
+        Ok(())
+    } else {
+        Err(
+            "这个会话没有开 Worktree 模式，工作树工具做不了（模式已停用，或这个会话不在模式里）。"
+                .to_string(),
+        )
+    }
+}
+
 /// 智能体经工具对它这个会话的工作树做的事。`params` 从扩展来：
 /// `{ session_id, cwd, action, name?, base? }`——`cwd` 是引擎进程的工作目录（主目录，或它正待着
 /// 的那棵树），项目从这里归算。回 `Ok(json)`，其中 `message` 是给智能体看的回话。
@@ -652,6 +660,7 @@ pub(crate) async fn worktree_tool_action(
     };
     let role =
         worktree_role(&registry, "jishu-self").map_err(|_| "这家智能体不支持工作树".to_string())?;
+    refuse_when_mode_off(&session_id)?;
 
     match action {
         // 建：起名（默认 wt-<会话短号>-<序号>；给了名字也带上会话前缀，谁的树归谁）、选基点
@@ -680,13 +689,17 @@ pub(crate) async fn worktree_tool_action(
                 git_worktree::add_named(&dir, &name, base, SWITCH_TIMEOUT, ADD_TIMED_OUT).await?;
             // 「从哪拉的」记在会话自己的小文件里（告知话术要说；树本身不建登记表）
             crate::session_worktrees::set_tree_base(&session_id, &name, base)?;
+            let message = crate::command_center::prompt_render::render(
+                &crate::agent::internal_prompts::PROMPT_WORKTREE_TOOL_CREATED,
+                &[],
+                &[
+                    ("path", tree.path.as_str()),
+                    ("branch", tree.branch.as_deref().unwrap_or("（游离 HEAD）")),
+                    ("base", base),
+                ],
+            );
             Ok(serde_json::json!({
-                "message": format!(
-                    "工作树建好了：{}（分支 {}，从 {} 拉）。还没有进去——要进去用 enter，本轮就要在它里面干活的话，命令前面带 cd。",
-                    tree.path,
-                    tree.branch.as_deref().unwrap_or("（游离 HEAD）"),
-                    base
-                ),
+                "message": message,
                 "path": tree.path,
                 "branch": tree.branch,
             }))
@@ -724,11 +737,11 @@ pub(crate) async fn worktree_tool_action(
                     )
                 })
                 .collect();
-            let message = if lines.is_empty() {
-                "这个会话名下还没有工作树。".to_string()
-            } else {
-                format!("这个会话名下的工作树：\n{}", lines.join("\n"))
-            };
+            let message = crate::command_center::prompt_render::render(
+                &crate::agent::internal_prompts::PROMPT_WORKTREE_TOOL_LISTED,
+                &[("has", !lines.is_empty()), ("empty", lines.is_empty())],
+                &[("lines", &lines.join("\n"))],
+            );
             Ok(serde_json::json!({
                 "message": message,
                 "trees": info.trees,
@@ -750,14 +763,17 @@ pub(crate) async fn worktree_tool_action(
                 Some(&tree.path),
                 base.as_deref(),
             )?;
+            let message = crate::command_center::prompt_render::render(
+                &crate::agent::internal_prompts::PROMPT_WORKTREE_TOOL_ENTERED,
+                &[("has_base", base.is_some())],
+                &[
+                    ("path", tree.path.as_str()),
+                    ("branch", tree.branch.as_deref().unwrap_or("（游离 HEAD）")),
+                    ("base", base.as_deref().unwrap_or("")),
+                ],
+            );
             Ok(serde_json::json!({
-                "message": format!(
-                    "下一回合起在工作树 {}（分支 {}{}）里干活；本轮还在原来的目录里——本轮就要在那棵树里干活的话，命令前面带 cd {}。",
-                    tree.path,
-                    tree.branch.as_deref().unwrap_or("（游离 HEAD）"),
-                    base.map(|b| format!("，从 {b} 拉")).unwrap_or_default(),
-                    tree.path
-                ),
+                "message": message,
             }))
         }
         // 删一棵：脏则拒绝；有回合在里面跑则等它结束。
@@ -777,7 +793,11 @@ pub(crate) async fn worktree_tool_action(
                 }));
             }
             Ok(serde_json::json!({
-                "message": format!("工作树删掉了（分支留着）；{} 个会话回到了主目录。", released),
+                "message": crate::command_center::prompt_render::render(
+                    &crate::agent::internal_prompts::PROMPT_WORKTREE_TOOL_REMOVED,
+                    &[],
+                    &[("released", &released.to_string())],
+                ),
             }))
         }
         other => Err(format!("认不出的 action：{other}")),
@@ -805,6 +825,32 @@ mod tests {
         assert!(is_new_conversation(Some("pending-1700000000000")));
         assert!(is_new_conversation(Some("new_session_abc")));
         assert!(!is_new_conversation(Some("01a2439e-b84b-71ad")));
+    }
+
+    /// 工具入口的「模式没开就拒绝」：模式关了以后还活着的旧引擎里工具还在，不能再经它建树 / 进树。
+    #[test]
+    fn the_tool_refuses_when_the_mode_is_off() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        let prev = std::env::var_os("JISHU_HUB_HOME");
+        std::env::set_var("JISHU_HUB_HOME", home.path());
+        let sid = "01a2b3c4-1111-2222-3333-444444444444";
+        assert!(
+            refuse_when_mode_off(sid)
+                .unwrap_err()
+                .contains("没有开 Worktree 模式"),
+            "从没开过：拒绝"
+        );
+        crate::session_worktrees::set_mode(sid, true).unwrap();
+        assert!(refuse_when_mode_off(sid).is_ok(), "开了模式：放行");
+        crate::session_worktrees::set_mode(sid, false).unwrap();
+        assert!(refuse_when_mode_off(sid).is_err(), "停用以后：再拒绝");
+        match prev {
+            Some(v) => std::env::set_var("JISHU_HUB_HOME", v),
+            None => std::env::remove_var("JISHU_HUB_HOME"),
+        }
     }
 
     /// 返回形状：停用结果摊平了那一栏的样子，另加做成了什么（前端 `GitWorktreeRemoveResult` 同名）。

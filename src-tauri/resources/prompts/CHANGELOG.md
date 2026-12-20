@@ -229,6 +229,15 @@
   还在主目录 / 进了树两种措辞（`{{#in_main}}` / `{{#in_tree}}`）；内置智能体指工具
   （`{{#tool}}`），第三方智能体给命令行的约定（`{{#cli}}`，02 第 4 节）；进树那句的「从哪拉」
   知道才说（`{{#has_base}}`）。
+- 2026-12-20 v0.10.2 需求16（只审不改的评审 P0-1 / P1-2）：worktree-turn-notice v2——注入形态
+  改回用户消息的**后缀**（v1 误做成前缀，违反架构文档「注入与标记的硬边界」；剥离按标记匹配，
+  v1 时期落盘的前缀形态照样剥得掉）；加 `{{#switching}}`（占位符 `{{next}}`）——回合进行中
+  插进来的那句告知照引擎此刻真实的目录说，换树的目的地只作为「下一回合起在工作树 X」带一句。
+  措辞选版（`{{#tool}}` / `{{#cli}}`）在代码侧同时加了随包扩展启用状态的判定，话术本身不变。
+- 2026-12-20 v0.10.2 需求16（prompt-inline 守卫分流）：工作树工具（jishu_worktree）各动作回给
+  智能体的话从代码内联迁入话术目录——worktree-tool-created / worktree-tool-listed /
+  worktree-tool-entered / worktree-tool-removed 各 v1，内容逐字不变（list 的一行一棵数据行
+  仍由代码拼，`{{lines}}` 填充）。
 
 ## 各话术占位符
 
@@ -253,7 +262,11 @@
 | task-talk-executors | 1 | `{{default}}`；裁剪片段 `{{#unified}}` / `{{#per_step}}` | 同上（【执行者方式】：统一执行者 / 分步指定的任务，v0.10.1 需求4） |
 | agent-handoff | 2 | `{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、`{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；另含裁剪片段标记 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}`（按情形才出的文字，不出时整段去掉） | session_handoff::prompt::render（切换智能体时给接手的智能体的那段内部提示词，v0.10.1 需求6） |
 | agent-handoff-return | 2 | `{{from_agent}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；裁剪片段标记 `{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}` | 同上（切回之前用过的智能体：说的是它不在的这段时间里的事） |
-| worktree-turn-notice | 1 | `{{dir}}`、`{{branch}}`、`{{base}}`、`{{merge_back}}`、`{{root}}`、`{{short}}`；裁剪片段 `{{#in_main}}`/`{{#in_tree}}`（还在主目录 / 进了树，互斥）、`{{#tool}}`/`{{#cli}}`（内置智能体的工具 / 第三方的命令行约定，互斥）、`{{#has_base}}`（树从哪拉的，知道才说） | chat.rs worktree_notice_block（每回合的告知，前缀注入；v0.10.2 需求16 第二步） |
+| worktree-turn-notice | 2 | `{{dir}}`、`{{branch}}`、`{{base}}`、`{{merge_back}}`、`{{root}}`、`{{short}}`、`{{next}}`；裁剪片段 `{{#in_main}}`/`{{#in_tree}}`（还在主目录 / 进了树，互斥）、`{{#tool}}`/`{{#cli}}`（内置智能体的工具 / 命令行约定，互斥）、`{{#has_base}}`（树从哪拉的，知道才说）、`{{#switching}}`（回合进行中插话、换树已记下时带的那句） | chat.rs worktree_notice_block（每回合的告知，后缀注入；v0.10.2 需求16 第二步） |
+| worktree-tool-created | 1 | `{{path}}`、`{{branch}}`、`{{base}}` | commands/git_worktree.rs worktree_tool_action（create 的回话） |
+| worktree-tool-listed | 1 | `{{lines}}`（一行一棵的数据行，代码拼）；裁剪片段 `{{#has}}`/`{{#empty}}`（有 / 没有树，互斥） | 同上（list 的回话） |
+| worktree-tool-entered | 1 | `{{path}}`、`{{branch}}`、`{{base}}`；裁剪片段 `{{#has_base}}` | 同上（enter 的回话） |
+| worktree-tool-removed | 1 | `{{released}}` | 同上（delete 的回话） |
 
 | task-dispatch | 2 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`；裁剪片段 `{{#corrective}}` | command_center::prompts::dispatcher_exam（分派者·首次出方案） |
 | task-worktree | 2 | `{{integration_branch}}` | command_center::prompts::worktree_mode_seg（【Worktree 模式】段，v0.10.2 需求16：开了模式的任务给主智能体的每一份话术都带；也填进说明块 `talk::talk_context_block_with`） |
