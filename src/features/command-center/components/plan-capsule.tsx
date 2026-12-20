@@ -202,6 +202,10 @@ function LeadPlanCapsule({ taskId }: { taskId: string }) {
   }, [open]);
 
   // 落位按量出来的像素走：胶囊、它所在的那一组浮动物（输入框上方那一条）、会话区域（消息和输入框那一列）。
+  // 依赖只挂 stepCount（批次08 第 3 件）：几何只吃「几步用几列」和量出来的盒子——步骤内容变了（详情
+  // 重查、steps 引用必新）但列数没变时，measure 不重建、观察不重连、几何不重算重写。方案调整落地时
+  // 详情连环重查，每一次都重来一遍就是展开面板概率性卡顿的量化根因之一。
+  const stepCount = steps?.length ?? 0;
   const measure = useCallback(() => {
     const capsule = capsuleRef.current;
     if (capsule === null) return;
@@ -209,17 +213,27 @@ function LeadPlanCapsule({ taskId }: { taskId: string }) {
       const rect = (element ?? capsule).getBoundingClientRect();
       return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
     };
-    setGeometry(
-      planPanelGeometry({
+    setGeometry((current) => {
+      const next = planPanelGeometry({
         capsule: box(capsule),
         group: box(capsule.closest("[data-composer-above]")),
         column: box(capsule.closest("[data-chat-column]")),
         viewportHeight: window.innerHeight,
         remPx: parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16,
-        stepCount: steps?.length ?? 0,
-      }),
-    );
-  }, [steps]);
+        stepCount,
+      });
+      // 全等就沿用旧对象：同一份几何不驱动第二次提交（setGeometry 新对象必重渲染面板）。
+      return current !== null &&
+        current.left === next.left &&
+        current.bottom === next.bottom &&
+        current.width === next.width &&
+        current.maxHeight === next.maxHeight &&
+        current.columns === next.columns &&
+        current.originX === next.originX
+        ? current
+        : next;
+    });
+  }, [stepCount]);
   useLayoutEffect(() => {
     if (!presence.mounted) return undefined;
     measure();
