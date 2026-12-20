@@ -129,8 +129,23 @@ async function openFileChangesCard(ctx, { contain }) {
   return { card, row };
 }
 
-/** 行上的操作钮（按可访问名）。 */
+/** 行上的操作钮（按可访问名：「审查」「打开」「更多操作」）。 */
 const rowAction = (_ctx, row, name) => row.locator("[data-turn-file-actions]").getByRole("button", { name, exact: true });
+
+/** 点开某一行的下拉（「打开」右边的箭头），返回浮出来的菜单（菜单浮在行外面，按角色找）。 */
+async function openRowMenu(ctx, row) {
+  await rowAction(ctx, row, "更多操作").click();
+  const menu = ctx.page.getByRole("menu");
+  await expect(menu).toBeVisible({ timeout: 5000 });
+  return menu;
+}
+
+/** 点开某一行的下拉、点其中一项，等菜单收起。 */
+async function rowMenuItem(ctx, row, name) {
+  const menu = await openRowMenu(ctx, row);
+  await menu.getByRole("menuitem", { name, exact: true }).click();
+  await expect(menu).toBeHidden({ timeout: 5000 });
+}
 
 /** 预览面板收起。 */
 async function closeViewer(ctx) {
@@ -241,10 +256,10 @@ export const messageActionCases = [
   },
   {
     id: "MA-2",
-    name: "真实改动的清单行：审查 / 打开 / 定位 / 复制绝对·相对路径，失败如实提示",
+    name: "真实改动的清单行：审查、打开（下拉里定位 / 复制绝对·相对路径），失败如实提示",
     feature: "文件改动清单 · 行内操作",
-    steps: "新会话让模型用工具在一次性临时目录里真写两个文件（文件名带空格和中文）→ 展开改动清单 → 逐行点：复制绝对路径、复制相对路径（剪贴板逐字比）；审查（预览面板带 diff 打开再收起）；定位（资源管理器窗口开在父目录，看完关掉）；打开（默认应用真的起来，看完结束）；把其中一个文件从磁盘删掉再点「打开」→ 卡片底部出现「操作失败」提示条",
-    expect: "每行五个操作都在；复制的内容对（绝对 = 工具入参的路径；相对 = 项目外原样不强扭）；审查、定位、打开都对；删掉的文件点「打开」出「操作失败」+ 后端真实错误原文，不静默",
+    steps: "新会话让模型用工具在一次性临时目录里真写两个文件（文件名带空格和中文）→ 展开改动清单 → 每行最右侧只有「审查」「打开」两个按钮，点「打开」右边的箭头是四项（打开 / 在资源管理器中定位 / 复制绝对路径 / 复制相对路径）→ 逐项点：复制绝对路径、复制相对路径（剪贴板逐字比）；审查（预览面板带 diff 打开再收起）；定位（资源管理器窗口开在父目录，看完关掉）；打开（默认应用真的起来，看完结束）；把其中一个文件从磁盘删掉再点「打开」→ 卡片底部出现「操作失败」提示条",
+    expect: "每行只有两个按钮、下拉四项次序固定；复制的内容对（绝对 = 工具入参的路径；相对 = 项目外原样不强扭）；审查、定位、打开都对；删掉的文件点「打开」出「操作失败」+ 后端真实错误原文，不静默",
     needs: "model",
     timeoutMs: 600000,
     restore: maRestore,
@@ -270,13 +285,27 @@ export const messageActionCases = [
       const txtRow = await openFileChangesCard(ctx, { contain: path.basename(openFile) });
       await ctx.shot("MA2-清单行操作");
       const facts = {};
+      // 每一行最右侧只有「审查」「打开」两个按钮（箭头是「打开」的右半）；定位和两种复制收在它的下拉里
       for (const [label, row] of [["md", mdRow.row], ["txt", txtRow.row]]) {
-        const names = ["审查", "打开", "定位", "复制绝对路径", "复制相对路径"];
-        for (const name of names) {
+        for (const name of ["审查", "打开", "更多操作"]) {
           if (!(await rowAction(ctx, row, name).count())) throw new Error(`${label} 行上缺「${name}」操作钮`);
         }
+        for (const gone of ["定位", "绝对", "相对"]) {
+          if (await row.locator("[data-turn-file-actions]").getByRole("button", { name: gone, exact: true }).count()) {
+            throw new Error(`${label} 行上还留着「${gone}」按钮——应收进「打开」的下拉`);
+          }
+        }
       }
-      facts.行上五个操作 = true;
+      facts.行上两个按钮 = true;
+      // 下拉里是四项，次序固定
+      const menu = await openRowMenu(ctx, mdRow.row);
+      const menuNames = (await menu.getByRole("menuitem").allTextContents()).map((s) => s.trim());
+      const want = ["打开", "在资源管理器中定位", "复制绝对路径", "复制相对路径"];
+      if (JSON.stringify(menuNames) !== JSON.stringify(want)) throw new Error(`下拉里不是这四项：${JSON.stringify(menuNames)}`);
+      await ctx.shot("MA2-下拉四项");
+      await ctx.page.keyboard.press("Escape");
+      await expect(menu).toBeHidden({ timeout: 5000 });
+      facts.下拉四项 = true;
       // 复制绝对路径 / 复制相对路径（项目外路径：相对 = 原样不强扭）。系统剪贴板被占着时读不到——
       // 用 ctx.warn 圈出这两小项，其余断言（审查 / 定位 / 打开 / 失败提示）照常全真。
       await page.evaluate(() => {
@@ -287,7 +316,7 @@ export const messageActionCases = [
         });
       });
       const copyAndRead = async (row, name) => {
-        await rowAction(ctx, row, name).click();
+        await rowMenuItem(ctx, row, name);
         const v = await tryReadClipboard(ctx, { attempts: 5, gapMs: 900 });
         return v;
       };
@@ -329,7 +358,7 @@ export const messageActionCases = [
       await closeViewer(ctx);
       // 定位：资源管理器窗口开在父目录，看完 Quit（explorer 冷启动可能慢，给足 30 秒；失败时转储当时看到的窗口）
       const beforeWins = await shellWindows();
-      await rowAction(ctx, mdRow.row, "定位").click();
+      await rowMenuItem(ctx, mdRow.row, "在资源管理器中定位");
       const revealed = await waitShellWindowOn(ctx, dir, { timeoutMs: 30000, excludeHwnds: beforeWins.map((w) => w.hwnd) });
       if (!revealed) {
         const seen = await shellWindows().catch(() => []);

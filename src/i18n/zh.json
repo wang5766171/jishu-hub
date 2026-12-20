@@ -2027,12 +2027,10 @@
     "reviewTitle": "看这次改动",
     "open": "打开",
     "openTitle": "用默认应用打开",
-    "reveal": "定位",
     "revealTitle": "在资源管理器中定位",
     "copyAbsolute": "复制绝对路径",
     "copyRelative": "复制相对路径",
-    "copyAbsShort": "绝对",
-    "copyRelShort": "相对",
+    "moreActions": "更多操作",
     "actionFailed": "操作失败",
     "workStatus": {
       "running": "还有工具在执行",

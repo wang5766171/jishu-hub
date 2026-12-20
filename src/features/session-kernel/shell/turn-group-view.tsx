@@ -122,9 +122,8 @@ function opLabel(op: FileChangeEntry["op"]): string {
 
 export interface FileChangesCardProps {
   changes: FileChangeEntry[];
-  /** v0.10.2 需求12：每行右侧的操作区（审查/打开/定位/复制路径）。调用方注入
-   *  ——动作要开预览面板/走 IPC，内核 shell 不做（分层约束：内核不依赖页面
-   *  装配层的能力）；不传 = 纯展示（现状）。 */
+  /** 每一行最右侧的操作区（审查 / 打开）。调用方注入——动作要开预览面板 / 走 IPC，
+   *  内核 shell 不做（分层约束：内核不依赖页面装配层的能力）；不传 = 纯展示。 */
   renderRowActions?: (change: FileChangeEntry) => React.ReactNode;
   /** v0.10.2 需求12：卡片底部的附加区（如操作失败的提示条）。状态与展示都在
    *  调用方（提示条里是后端真实错误原文），这里只留位置。 */
@@ -163,11 +162,12 @@ export const FileChangesCard = memo(function FileChangesCard({ changes, renderRo
               >
                 {opLabel(c.op)}
               </span>
-              <span className="truncate font-mono text-muted-foreground" title={c.path}>
+              {/* 路径占满剩下的宽度、放不下就截断：行数和操作区固定在行的最右侧——有没有行数、路径多长，它们的位置都一样。 */}
+              <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={c.path}>
                 {c.path}
               </span>
               {(c.added || c.removed) > 0 && (
-                <span className="ml-auto shrink-0 font-mono">
+                <span className="shrink-0 font-mono">
                   <span className="text-[var(--diff-added-fg)]">+{c.added}</span>
                   <span className="mx-0.5 text-muted-foreground/50">/</span>
                   <span className="text-(--state-err-ink)">−{c.removed}</span>

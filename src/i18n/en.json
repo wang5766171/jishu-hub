@@ -2038,12 +2038,10 @@
     "reviewTitle": "View this change",
     "open": "Open",
     "openTitle": "Open with default app",
-    "reveal": "Reveal",
     "revealTitle": "Reveal in file manager",
     "copyAbsolute": "Copy absolute path",
     "copyRelative": "Copy relative path",
-    "copyAbsShort": "abs",
-    "copyRelShort": "rel",
+    "moreActions": "More actions",
     "actionFailed": "Action failed",
     "workStatus": {
       "running": "Some tools are still running",

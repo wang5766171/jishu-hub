@@ -1,16 +1,15 @@
 /**
  * 需求12 · 文件改动清单每一行的操作——v0.10.2。
  *
- * 一轮结束的「文件改动」卡（轮组三段式的第三段），修前每一行只是展示、
- * 没有任何按钮（本文件修前先红）。修后每行有：
- *   审查（看这次改动 → 预览面板「变更」页）
- *   打开（用默认应用打开）、定位（在资源管理器中选中）
- *   复制绝对路径、复制相对路径
+ * 一轮结束的「文件改动」卡（轮组三段式的第三段）。每一行最右侧只有两个按钮：
+ *   审查（看这次改动 → 预览面板「变更」页；没有对照的行不出现）
+ *   打开（左半：用默认应用打开；右半的箭头点开是四项：打开 / 在资源管理器中定位 /
+ *   复制绝对路径 / 复制相对路径）
  * 路径带空格、带中文都对；文件已经被删了或挪走了，如实提示（和产物中心
  * 一致——展示后端真实错误），不静默吞掉。
  */
 import i18n from "@/i18n";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@/types";
 import { MessageView } from "./message-view";
@@ -57,6 +56,15 @@ const toolMessage = (id: string, kind: "file_edit" | "file_delete", path: string
 const expandChangesCard = () => {
   fireEvent.click(screen.getByRole("button", { name: /文件改动/ }));
 };
+/** 点「打开」右边的箭头，等下拉出来。 */
+const openMoreMenu = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+  return screen.findByRole("menu");
+};
+const menuItemNames = (menu: HTMLElement) =>
+  within(menu)
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent?.trim());
 
 beforeAll(async () => {
   await i18n.changeLanguage("zh");
@@ -70,17 +78,23 @@ beforeEach(() => {
 });
 
 describe("文件改动清单每一行的操作", () => {
-  it("每一行有：审查 / 打开 / 定位 / 复制绝对路径 / 复制相对路径", () => {
+  it("行上只有「审查」「打开」两个按钮；箭头点开是四项，点完收起", async () => {
     render(<MessageView messages={[toolMessage("t1", "file_edit", REL_PATH)]} flat projectPath={PROJECT} />);
     expandChangesCard();
-    expect(screen.getByRole("button", { name: "审查" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "打开" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "定位" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "复制绝对路径" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "复制相对路径" })).toBeTruthy();
+    const buttons = within(screen.getByText(REL_PATH).closest("li") as HTMLElement)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label"));
+    expect(buttons).toEqual(["审查", "打开", "更多操作"]);
+    expect(screen.queryByRole("button", { name: "定位" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "绝对" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "相对" })).toBeNull();
+    const menu = await openMoreMenu();
+    expect(menuItemNames(menu)).toEqual(["打开", "在资源管理器中定位", "复制绝对路径", "复制相对路径"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "打开" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
-  it("打开：用默认应用打开，相对路径先按项目根补全（带空格带中文不丢字符）", async () => {
+  it("打开：按钮的左半和菜单里的「打开」都是用默认应用打开，相对路径先按项目根补全（带空格带中文不丢字符）", async () => {
     invokeCommand.mockResolvedValue(null);
     render(<MessageView messages={[toolMessage("t1", "file_edit", REL_PATH)]} flat projectPath={PROJECT} />);
     expandChangesCard();
@@ -88,13 +102,18 @@ describe("文件改动清单每一行的操作", () => {
     await waitFor(() =>
       expect(invokeCommand).toHaveBeenCalledWith("open_with_default_app", { path: `${PROJECT}/${REL_PATH}` }),
     );
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "打开" }));
+    await waitFor(() => expect(invokeCommand).toHaveBeenCalledTimes(2));
+    expect(invokeCommand).toHaveBeenLastCalledWith("open_with_default_app", { path: `${PROJECT}/${REL_PATH}` });
   });
 
-  it("定位：在资源管理器里选中它（同样先补全项目根）", async () => {
+  it("定位：菜单里的「在资源管理器中定位」在资源管理器里选中它（同样先补全项目根）", async () => {
     invokeCommand.mockResolvedValue(null);
     render(<MessageView messages={[toolMessage("t1", "file_edit", REL_PATH)]} flat projectPath={PROJECT} />);
     expandChangesCard();
-    fireEvent.click(screen.getByRole("button", { name: "定位" }));
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "在资源管理器中定位" }));
     await waitFor(() =>
       expect(invokeCommand).toHaveBeenCalledWith("reveal_in_file_manager", { path: `${PROJECT}/${REL_PATH}` }),
     );
@@ -109,30 +128,43 @@ describe("文件改动清单每一行的操作", () => {
     );
   });
 
-  it("复制绝对路径 = 项目根补全后的完整路径；复制相对路径 = 清单行上显示的原始路径", async () => {
+  it("复制绝对路径 = 项目根补全后的完整路径；复制相对路径 = 清单行上显示的原始路径；复制成功箭头变成对勾", async () => {
     render(<MessageView messages={[toolMessage("t1", "file_edit", REL_PATH)]} flat projectPath={PROJECT} />);
     expandChangesCard();
-    fireEvent.click(screen.getByRole("button", { name: "复制绝对路径" }));
+    expect(screen.getByRole("button", { name: "更多操作" }).querySelector("svg.lucide-check")).toBeNull();
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "复制绝对路径" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${PROJECT}/${REL_PATH}`));
-    fireEvent.click(screen.getByRole("button", { name: "复制相对路径" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "更多操作" }).querySelector("svg.lucide-check")).not.toBeNull(),
+    );
+    const menuAgain = await openMoreMenu();
+    fireEvent.click(within(menuAgain).getByRole("menuitem", { name: "复制相对路径" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(REL_PATH));
   });
 
   it("绝对路径在项目外：复制绝对路径原样；复制相对路径不强扭（原样给出）", async () => {
     render(<MessageView messages={[toolMessage("t1", "file_edit", ABS_PATH)]} flat projectPath={PROJECT} />);
     expandChangesCard();
-    fireEvent.click(screen.getByRole("button", { name: "复制绝对路径" }));
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "复制绝对路径" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(ABS_PATH));
-    fireEvent.click(screen.getByRole("button", { name: "复制相对路径" }));
+    const menuAgain = await openMoreMenu();
+    fireEvent.click(within(menuAgain).getByRole("menuitem", { name: "复制相对路径" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(ABS_PATH));
   });
 
-  it("删除行的「这次改动」没有 diff：不出现审查（打开/定位照旧）", () => {
+  it("删除行的「这次改动」没有对照：不出现审查，只有「打开」", async () => {
+    invokeCommand.mockResolvedValue(null);
     render(<MessageView messages={[toolMessage("t1", "file_delete", REL_PATH)]} flat projectPath={PROJECT} />);
     expandChangesCard();
     expect(screen.queryByRole("button", { name: "审查" })).toBeNull();
     expect(screen.getByRole("button", { name: "打开" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "定位" })).toBeTruthy();
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "在资源管理器中定位" }));
+    await waitFor(() =>
+      expect(invokeCommand).toHaveBeenCalledWith("reveal_in_file_manager", { path: `${PROJECT}/${REL_PATH}` }),
+    );
   });
 
   it("文件已经被删了或挪走了：如实提示（后端真实错误看得见），不静默吞掉", async () => {
@@ -141,5 +173,14 @@ describe("文件改动清单每一行的操作", () => {
     expandChangesCard();
     fireEvent.click(screen.getByRole("button", { name: "打开" }));
     await waitFor(() => expect(screen.getByText(/系统找不到指定的文件/)).toBeTruthy());
+  });
+
+  it("菜单里的动作失败了也如实提示", async () => {
+    invokeCommand.mockRejectedValue("资源管理器没有起来 (os error 5)");
+    render(<MessageView messages={[toolMessage("t1", "file_edit", REL_PATH)]} flat projectPath={PROJECT} />);
+    expandChangesCard();
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "在资源管理器中定位" }));
+    await waitFor(() => expect(screen.getByText(/资源管理器没有起来/)).toBeTruthy());
   });
 });

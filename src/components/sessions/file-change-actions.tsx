@@ -1,5 +1,8 @@
 /**
- * v0.10.2 需求12 · 文件改动清单每一行的操作（审查 / 打开 / 定位 / 复制路径）。
+ * v0.10.2 需求12 · 文件改动清单每一行的操作。
+ *
+ * 每一行最右侧只有两个按钮：「审查」（有这次改动的对照时才有）和「打开」——左半是用默认应用打开，
+ * 右半的箭头点开是四项：打开 / 在资源管理器中定位 / 复制绝对路径 / 复制相对路径。
  *
  * 分层：动作要开预览面板、走 IPC、写剪贴板——都是页面装配层的事；内核 shell
  * （turn-group-view 的 FileChangesCard）只开槽位（renderRowActions / footer），
@@ -7,11 +10,12 @@
  * 不静默吞错——v0.9.3 测试期「点击没反应」的教训）。
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Check, Copy, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronDown, Copy, ExternalLink, FolderOpen, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { useFileViewer } from "@/components/file-viewer";
 import { resolveViewerPath } from "@/components/file-viewer/path-resolve";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { FileChangeEntry } from "@/features/session-kernel/view-model/build-turn-segments";
 import { FileChangesCard } from "@/features/session-kernel/shell/turn-group-view";
 import { devLog } from "@/lib/dev-log";
@@ -39,12 +43,20 @@ export function relativeProjectPath(path: string, projectPath: string | null | u
 type ReportFileActionError = (title: string, detail: string) => void;
 const FileChangeErrorContext = createContext<ReportFileActionError>(() => {});
 
-/** 一行的操作区：审查 / 打开 / 定位（文字钮）+ 复制绝对路径、复制相对路径（图标+短字）。 */
+/** 「审查」和「打开」两个带边框的小钮共用的样子。 */
+const PILL =
+  "inline-flex h-5 shrink-0 items-center justify-center border border-l2 bg-card text-2xs leading-none text-foreground transition-fast hover:bg-hover";
+/** 下拉里的一项：图标加一行字。 */
+const MENU_ITEM = "flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-2.5 text-left text-xs transition-fast hover:bg-hover";
+
+/** 一行的操作区（在行的最右侧）：审查 +「打开」（左半打开；右半的箭头点开是四项）。 */
 function FileChangeRowActions({ change, projectPath }: { change: FileChangeEntry; projectPath?: string | null }) {
   const { t } = useTranslation();
   const { openViewer } = useFileViewer();
   const reportError = useContext(FileChangeErrorContext);
-  const [copied, setCopied] = useState<"abs" | "rel" | null>(null);
+  // 复制成功：箭头变成对勾一小会儿（菜单点完就关了，没有别的地方给反馈）。
+  const [copied, setCopied] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
@@ -72,27 +84,33 @@ function FileChangeRowActions({ change, projectPath }: { change: FileChangeEntry
       report(action, err);
     }
   };
+  const open = () => void runCommand("open_with_default_app", t("turnGroup.openTitle"));
+  const reveal = () => void runCommand("reveal_in_file_manager", t("turnGroup.revealTitle"));
 
-  const copy = async (kind: "abs" | "rel", text: string, action: string) => {
+  const copy = async (text: string, action: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(kind);
+      setCopied(true);
       clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setCopied(null), 1500);
+      timerRef.current = setTimeout(() => setCopied(false), 1500);
     } catch (err) {
       report(action, err);
     }
   };
 
-  const microButton =
-    "inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-2xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground";
+  const moreLabel = t("turnGroup.moreActions");
+  /** 菜单里的项：点完把菜单收起，再做这件事。 */
+  const pick = (done: () => void) => {
+    setMenuOpen(false);
+    done();
+  };
 
   return (
-    <span className="flex shrink-0 items-center gap-0.5" data-turn-file-actions="">
+    <span className="flex shrink-0 items-center gap-1" data-turn-file-actions="">
       {change.diff && (
         <button
           type="button"
-          className={microButton}
+          className={`${PILL} rounded-md px-2`}
           onClick={() => openViewer({ kind: "diff", path: change.path, diff: change.diff })}
           title={t("turnGroup.reviewTitle")}
           aria-label={t("turnGroup.review")}
@@ -100,44 +118,66 @@ function FileChangeRowActions({ change, projectPath }: { change: FileChangeEntry
           {t("turnGroup.review")}
         </button>
       )}
-      <button
-        type="button"
-        className={microButton}
-        onClick={() => void runCommand("open_with_default_app", t("turnGroup.openTitle"))}
-        title={t("turnGroup.openTitle")}
-        aria-label={t("turnGroup.open")}
-      >
-        {t("turnGroup.open")}
-      </button>
-      <button
-        type="button"
-        className={microButton}
-        onClick={() => void runCommand("reveal_in_file_manager", t("turnGroup.revealTitle"))}
-        title={t("turnGroup.revealTitle")}
-        aria-label={t("turnGroup.reveal")}
-      >
-        {t("turnGroup.reveal")}
-      </button>
-      <button
-        type="button"
-        className={microButton}
-        onClick={() => void copy("abs", absolutePath, t("turnGroup.copyAbsolute"))}
-        title={t("turnGroup.copyAbsolute")}
-        aria-label={t("turnGroup.copyAbsolute")}
-      >
-        {copied === "abs" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-        {t("turnGroup.copyAbsShort")}
-      </button>
-      <button
-        type="button"
-        className={microButton}
-        onClick={() => void copy("rel", relativePath, t("turnGroup.copyRelative"))}
-        title={t("turnGroup.copyRelative")}
-        aria-label={t("turnGroup.copyRelative")}
-      >
-        {copied === "rel" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-        {t("turnGroup.copyRelShort")}
-      </button>
+      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <span className="flex items-center" data-turn-file-open="">
+          <button
+            type="button"
+            className={`${PILL} rounded-l-md px-2`}
+            onClick={open}
+            title={t("turnGroup.openTitle")}
+            aria-label={t("turnGroup.open")}
+          >
+            {t("turnGroup.open")}
+          </button>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className={`${PILL} rounded-r-md border-l-0 px-1`}
+              title={moreLabel}
+              aria-label={moreLabel}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              data-turn-file-more=""
+            >
+              {copied ? (
+                <Check className="size-3 text-(--state-ok-ink)" aria-hidden />
+              ) : (
+                <ChevronDown className="size-3 text-muted-foreground" aria-hidden />
+              )}
+            </button>
+          </PopoverTrigger>
+        </span>
+        <PopoverContent align="end" className="w-48 p-1.5">
+          <div role="menu" aria-label={moreLabel}>
+            <button type="button" role="menuitem" className={MENU_ITEM} onClick={() => pick(open)}>
+              <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              {t("turnGroup.open")}
+            </button>
+            <button type="button" role="menuitem" className={MENU_ITEM} onClick={() => pick(reveal)}>
+              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              {t("turnGroup.revealTitle")}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={MENU_ITEM}
+              onClick={() => pick(() => void copy(absolutePath, t("turnGroup.copyAbsolute")))}
+            >
+              <Copy className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              {t("turnGroup.copyAbsolute")}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={MENU_ITEM}
+              onClick={() => pick(() => void copy(relativePath, t("turnGroup.copyRelative")))}
+            >
+              <Copy className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              {t("turnGroup.copyRelative")}
+            </button>
+          </div>
+        </PopoverContent>
+      </Popover>
     </span>
   );
 }
