@@ -772,6 +772,25 @@ impl Store {
         )
     }
 
+    /// 该请主会话做完成汇报的任务（v0.10.2 需求15 批次08，02 的 25.1）：任务已完成（没归档——
+    /// 归档是人收过的，不再打扰）、至少跑过一个步骤（`started_at` 有值；防「建了没跑」的空任务
+    /// ——那类是已取消，到不了这里，全跳过的也没跑过）、时间线里还没有汇报事件（
+    /// `reported_event_kind`，即 `task_completion_reported`——首次的判定依据，重开应用、重新读库
+    /// 都不再触发）。巡检每轮查一次；候选一般是空的。
+    pub fn completion_report_candidates(&self, reported_event_kind: &str) -> Result<Vec<String>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT t.id FROM tasks t \
+             WHERE t.status = 'done' AND t.archived = 0 \
+               AND EXISTS (SELECT 1 FROM steps s WHERE s.task_id = t.id AND s.started_at IS NOT NULL) \
+               AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ?1) \
+             ORDER BY t.updated_at, t.id",
+            params![reported_event_kind],
+            |row| row.get(0),
+        )
+    }
+
     // ── 停下的说明（v0.10.2 需求15 批次02，02 的 17.1；表 `step_stops` 档案库 v10 已建） ──────
 
     /// 写一行「停下的说明」：这一步停下来等人了，为什么、建议怎么办、是谁停的。同一步骤

@@ -98,6 +98,10 @@ impl CommandCenterService {
         // 留着并在时间线里写明。一个任务一次应用生命周期只收拾一遍，后台做。放在「没有在跑的
         // 步骤就到此为止」的早退**之前**——任务收场了往往正是什么都不在跑的时候。
         self.sweep_settled_worktrees().await;
+        // 任务首次完成时请主会话汇报（v0.10.2 需求15 批次08，02 的 25 节）：同样要在早退之前——
+        // 任务完成的那一刻往往什么都不在跑，`all.is_empty()` 的早退就轮不到它了。候选一般没有，
+        // 只是一次小查询。
+        self.check_completion_reports().await;
         if all.is_empty() {
             return Ok(());
         }

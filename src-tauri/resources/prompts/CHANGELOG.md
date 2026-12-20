@@ -238,6 +238,11 @@
   智能体的话从代码内联迁入话术目录——worktree-tool-created / worktree-tool-listed /
   worktree-tool-entered / worktree-tool-removed 各 v1，内容逐字不变（list 的一行一棵数据行
   仍由代码拼，`{{lines}}` 填充）。
+- 2026-12-20 v0.10.2 需求15 批次08：task-completion-report v1 初版——任务完成后请主会话汇报的
+  考卷（02 的 25 节）：引擎生成保底摘要作事实基底，请主会话用大白话向用户汇报；写明这一轮只是
+  汇报、不许开新批次 / 调整方案 / 补话。注入形态：整段包在 `<JISHU-TASK-COMPLETION-REPORT>`
+  标记对里走在引擎轮次消息的后缀位（不做前缀——架构文档「注入与标记的硬边界」），标记对与
+  剥离分支已登记进 internal_prompts；逐字节快照对照用例同批落地（fixtures/task-prompts/）。
 
 ## 各话术占位符
 
@@ -299,6 +304,7 @@
 | task-receipt-schedule | 1 | `{{result}}`、`{{reason}}`；裁剪片段 `{{#ok}}` / `{{#failed}}` | command_center::prompts::schedule_receipt（九个调度动作的回执，v0.10.2 需求15 批次02：做成 / 没做成各一句；`look` 的回执就是内容，不走这一份） |
 | task-since-seen | 1 | `{{lines}}` | command_center::lead_view::since_seen_segment（【自你上次看过以后】那一段的抬头；段落整体由代码拼） |
 | task-receipt-instruct | 2 | `{{position}}`、`{{title}}`、`{{step}}`、`{{steps}}`、`{{reason}}`；裁剪片段 `{{#ok}}` / `{{#missing}}` / `{{#failed}}` | command_center::prompts::instruct_receipt（补的话送到了 / 任务里没有这一步 / 话没送到；做成的那句前面拼「已交给引擎」） |
+| task-completion-report | 1 | `{{task_title}}`、`{{goal}}`、`{{summary}}`（引擎生成的保底摘要事实行） | command_center::completion::completion_report_prompt（任务完成后请主会话汇报的考卷；整段包 `<JISHU-TASK-COMPLETION-REPORT>` 标记对） |
 | task-rule-interrupt | 1 | （无；单行，不带换行收尾） | command_center::handle::handle_prompt（判定规则·打断，两种疑似卡住的情形各引用一次） |
 | task-rule-escalate | 1 | （无；单行，不带换行收尾） | 同上（判定规则·交给人，三种情形各引用一次） |
 | task-rule-instruct | 1 | 裁剪片段 `{{#can_hear}}`（单行，不带换行收尾） | 同上（判定规则·补一句话） |
