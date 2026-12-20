@@ -602,6 +602,42 @@ pub(crate) async fn next_default_tree_name(
     }
 }
 
+/// 每个会话一把「默认名建树」的串行锁：同一拍并行到达的两个不带名字的 create（引擎并行执行
+/// 同一条消息里的多个工具调用）会各自只读现状地算号，算出同一个号；[`add_named`] 对同名目录又按
+/// 「复用」返回——一拍两次 create 只建出一棵、两次回话一模一样。把这把锁拿住再做「算号 + 建树」，
+/// 成为一个不可分割的步骤。不同会话的默认名前缀不同，互不抢号，不共用一把锁。
+static SESSION_DEFAULT_CREATES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+> = std::sync::OnceLock::new();
+
+fn session_default_create_lock(session_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    let map = SESSION_DEFAULT_CREATES.get_or_init(Default::default);
+    let mut entries = map.lock().unwrap_or_else(|e| e.into_inner());
+    // 没人拿着的（Arc 只剩映射里这一份）顺手收走，映射不随会话数涨。
+    entries.retain(|_, lock| std::sync::Arc::strong_count(lock) > 1);
+    entries
+        .entry(session_id.to_string())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::const_new(())))
+        .clone()
+}
+
+/// 不带名字的 create：**串行**做完「算默认号 + 建树」，返回建好的树和用掉的名字。同一拍并行的
+/// 两次调用各自建出 `-1`、`-2` 两棵；带自定义名字的 create 不走这里——同名复用是那条路的语义
+/// （任务侧共用组的两步同时派发就靠它）。
+pub(crate) async fn add_default_for_session(
+    project_path: &Path,
+    session_id: &str,
+    base: &str,
+    limit: Duration,
+    timed_out: &str,
+) -> Result<(GitWorktree, String), String> {
+    let lock = session_default_create_lock(session_id);
+    let _serial = lock.lock().await;
+    let name = next_default_tree_name(project_path, session_id).await?;
+    let tree = add_named(project_path, &name, base, limit, timed_out).await?;
+    Ok((tree, name))
+}
+
 /// 智能体给树起的名字收进目录名该有的样子：只留字母、数字、`.`、`_`、`-`，别的都换成 `-`，
 /// 收完是空的换 `tree`。名字里混进路径分隔符之类的东西会建出（或撞上）别处的目录。
 pub(crate) fn sanitize_tree_name(given: &str) -> String {
@@ -1505,6 +1541,45 @@ mod tests {
         assert_eq!(sanitize_tree_name("..\\evil\\path"), "..-evil-path");
         assert_eq!(sanitize_tree_name("全是中文"), "tree");
         assert_eq!(sanitize_tree_name("--"), "tree");
+    }
+
+    /// 同一拍并行的两次「不带名字的 create」要建出两棵不同的树（2026-12-20 真机 GW-4：智能体
+    /// 同一条消息里连发两次 create，两次回话一模一样、磁盘上只有一棵）。红证据在旧代码上取得：
+    /// 按旧路径「两次算号都做完、再并行两个建树」稳定复现（`next_default_tree_name` 只读现状、
+    /// 不占号，两次都拿到 `-1`；`add_named` 对同名目录按「复用」返回，后到的白捡）。修法是默认名
+    /// 的「算号 + 建树」走 [`add_default_for_session`] 的会话串行锁，成为一个不可分割的步骤——
+    /// 用例固定驱动串行入口，怎么交错都各建各的。
+    #[tokio::test]
+    async fn same_flurry_default_creates_make_distinct_trees() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        let sid = "01a29188-a9ff-7391-ac26-89726a3f7053";
+        let (first, second) = tokio::join!(
+            add_default_for_session(project, sid, "HEAD", Duration::from_secs(60), ADD_TIMED_OUT),
+            add_default_for_session(project, sid, "HEAD", Duration::from_secs(60), ADD_TIMED_OUT),
+        );
+        let (first, name_a) = first.expect("第一次 create");
+        let (second, name_b) = second.expect("第二次 create");
+        assert!(
+            !same_path(&first.path, &second.path),
+            "一拍两次默认 create 建出了同一棵：{}（{} / {}）",
+            first.path,
+            name_a,
+            name_b
+        );
+        let mut names = vec![name_a.clone(), name_b.clone()];
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["wt-01a29188-1".to_string(), "wt-01a29188-2".to_string()],
+            "号要接着排"
+        );
+        assert!(Path::new(&first.path).is_dir() && Path::new(&second.path).is_dir());
+        // 各自的分支也在（名字和目录同名）。
+        assert_eq!(first.branch.as_deref(), Some("wt-01a29188-1"));
+        assert_eq!(second.branch.as_deref(), Some("wt-01a29188-2"));
     }
 
     /// 一个会话名下的树按名字前缀认：`wt-<它的短号>-` 开头的是它的，别的会话的不是；
