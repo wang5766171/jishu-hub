@@ -59,7 +59,8 @@ function lexLines(lines, isRust, onChar) {
   let quote = null; // 跨行存续：模板字符串、Rust 的多行普通字符串不把后一半当代码
   let strBuf = "";
   let strLine = 0;
-  const flushStr = (li) => {
+  let rawClose = null; // 跨行原始字符串的收口串（"# / ""#）：开口行没等到它，后续整行都是字符串内容
+  const flushStr = (_li) => {
     if (strBuf) onChar(out, strLine - 1, "string", strBuf, quote);
     strBuf = "";
   };
@@ -68,6 +69,18 @@ function lexLines(lines, isRust, onChar) {
     let i = 0;
     while (i < raw.length) {
       const ch = raw[i];
+      if (rawClose) {
+        const end = raw.indexOf(rawClose, i);
+        if (end === -1) {
+          onChar(out, li, "string", raw.slice(i), "r");
+          i = raw.length;
+        } else {
+          onChar(out, li, "string", raw.slice(i, end), "r");
+          i = end + rawClose.length;
+          rawClose = null;
+        }
+        continue;
+      }
       if (inBlock) {
         const end = raw.indexOf("*/", i);
         if (end === -1) {
@@ -110,7 +123,9 @@ function lexLines(lines, isRust, onChar) {
         i += 2;
         continue;
       }
-      // Rust 的原始字符串 r#"…"#、r##"…"##：开头和结尾的 # 个数要配对（本仓库的都在一行内）
+      // Rust 的原始字符串 r#"…"#、r##"…"##：开头和结尾的 # 个数要配对；开口行没等到收口就进 rawClose 态
+      // 跨行续读（假引擎脚本一类的多行原始字符串）——否则字符串里的 JS 引号会把后面的词法状态带偏，
+      // cfg(test) 区的括号配平也会被掩掉的收尾括号带乱
       if (isRust && ch === "r" && /^r#*"/.test(raw.slice(i))) {
         const m = /^r(#*)"/.exec(raw.slice(i));
         const hashes = m[1];
@@ -118,9 +133,10 @@ function lexLines(lines, isRust, onChar) {
         const rest = raw.slice(i + m[0].length);
         const end = rest.indexOf(close);
         if (end === -1) {
-          onChar(out, li, "code", ch, null);
-          i += 1;
-          continue;
+          flushStr(li);
+          onChar(out, li, "string", rest, "r");
+          rawClose = close;
+          break;
         }
         flushStr(li);
         onChar(out, li, "string", rest.slice(0, end), "r");
@@ -170,7 +186,7 @@ export function codeOnly(lines, isRust) {
  */
 export function stringLiterals(lines, isRust) {
   const out = [];
-  lexLines(lines, isRust, (buckets, li, context, text) => {
+  lexLines(lines, isRust, (_buckets, li, context, text) => {
     if (context === "string") out.push({ line: li + 1, text });
   });
   return out.filter((s) => s.text.length > 0 && !/^["'`\\]$/.test(s.text));
