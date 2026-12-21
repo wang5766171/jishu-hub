@@ -102,6 +102,9 @@ impl CommandCenterService {
         // 任务完成的那一刻往往什么都不在跑，`all.is_empty()` 的早退就轮不到它了。候选一般没有，
         // 只是一次小查询。
         self.check_completion_reports().await;
+        // 发起后超过汇报轮超时还没收场的汇报（批次11）：主会话没回成就把保底摘要作为一条
+        // 普通消息落进对话。同样在早退之前——完成任务往往什么都不在跑。
+        self.check_completion_fallbacks().await;
         // 任务停下等人时请主会话在对话里说明情况（批次08 第 4 件，用户截图反馈：停住浮条不再
         // 飘在胶囊上方，改由主会话在对话里反馈）：同一个停住事件按时间线去重只问一次。
         self.check_stop_reports().await;

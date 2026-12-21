@@ -830,6 +830,32 @@ impl Store {
         )
     }
 
+    /// 发起后超过汇报轮超时窗还没收场的完成汇报（批次11）：任务已完成（没归档）、时间线
+    /// 里有汇报事件（`reported_event_kind`，最旧那笔算发起时刻）且发起已超过 `timeout_ms`
+    /// 、还没有收场事件（`settled_event_kind` 按 `data.reported_at` 对上同一笔发起——同一笔
+    /// 汇报只兜底一次）。行：(任务号, 发起时刻)。
+    pub fn completion_fallback_candidates(
+        &self,
+        reported_event_kind: &str,
+        settled_event_kind: &str,
+        timeout_ms: i64,
+        now: i64,
+    ) -> Result<Vec<(String, i64)>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT t.id, r.at FROM tasks t \
+             JOIN events r ON r.seq = (SELECT MIN(e.seq) FROM events e WHERE e.task_id = t.id AND e.kind = ?1) \
+             WHERE t.status = 'done' AND t.archived = 0 \
+               AND r.at + ?3 <= ?4 \
+               AND NOT EXISTS (SELECT 1 FROM events f WHERE f.task_id = t.id AND f.kind = ?2 \
+                 AND json_extract(f.data, '$.reported_at') = r.at) \
+             ORDER BY r.at, t.id",
+            params![reported_event_kind, settled_event_kind, timeout_ms, now],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+    }
+
     /// 该请主会话说明「为什么停」的任务与那条停下的说明（v0.10.2 需求15 批次08 第 4 件）：
     /// 任务停在「需要你处理」（没归档）、没有在跑的步骤（任务真的停了，不是别的步骤还在推进）、
     /// 存在没解决的停下的说明，且那行不是用户自己停的（人停的人自己知道，批次02 的规矩：

@@ -417,31 +417,6 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
   });
 });
 
-describe("跨端契约：任务完成后的主会话汇报（批次08，Rust completion.rs ↔ TS completion.ts）", () => {
-  // v0.10.2 需求15 批次08：跨端结构只住在这一对新文件里（02 的 25.4）；
-  // 字段一律 snake_case，漂移在这里变成红灯。
-  const completionRs = readFileSync(join(repoRoot, "src-tauri", "src", "command_center", "completion.rs"), "utf-8");
-  const completionTs = readFileSync(join(repoRoot, "src", "features", "command-center", "completion.ts"), "utf-8");
-
-  const pairs: Array<[string, string]> = [
-    ["CompletionStepSummary", "CompletionStepSummary"],
-    ["CompletionSummary", "CompletionSummary"],
-    ["CompletionReportData", "CompletionReportData"],
-  ];
-  it.each(pairs)("Rust %s ↔ TS %s 字段集合一致", (rustStruct, tsInterface) => {
-    expect(sortedFields(tsInterfaceFieldsExt(completionTs, tsInterface))).toEqual(
-      sortedFields(rustStructFieldsIn(completionRs, rustStruct, "completion.rs")),
-    );
-  });
-
-  it("两边的事件种类常量一致（task_completion_reported）", () => {
-    const rust = completionRs.match(/COMPLETION_REPORTED_EVENT: &str = "(\w+)"/)?.[1];
-    const ts = completionTs.match(/COMPLETION_REPORTED_EVENT = "(\w+)"/)?.[1];
-    expect(rust).toBe("task_completion_reported");
-    expect(ts).toBe(rust);
-  });
-});
-
 describe("跨端契约：任务指挥台的后端错误前缀（Rust 常量 ↔ 前端剥离的前缀）", () => {
   const labelsTs = readFileSync(join(repoRoot, "src", "features", "command-center", "labels.ts"), "utf-8");
 

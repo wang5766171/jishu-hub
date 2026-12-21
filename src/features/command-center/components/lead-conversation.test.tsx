@@ -164,6 +164,18 @@ describe("会话页签", () => {
     expect(rootTextarea()).toHaveValue("");
   });
 
+  it("「主会话的汇报」不再固定在消息列尾部（v0.10.2 需求15 批次11）：汇报改走主会话的普通消息，卡片退役——会话页不再收到 listTrailing，DOM 里没有汇报卡", async () => {
+    const view = mount("task-1", "active", 0, [], [], [makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed" })]);
+    await waitFor(() => expect(mounts.length).toBe(1));
+    expect(view.container.querySelector("[data-lead-completion-report]")).toBeNull();
+    view.unmount();
+    // 源码里也不再有挂点与组件引用（复加回来这条就红）。
+    const read = (relative: string) => readFileSync(resolve(process.cwd(), relative), "utf8");
+    const source = read("src/features/command-center/components/lead-conversation.tsx");
+    expect(source).not.toContain("LeadCompletionReport");
+    expect(source).not.toContain("listTrailing");
+  });
+
   it("EA-G2 为那个按钮加的「往输入框里填一句话」通道一并拆掉", () => {
     const read = (relative: string) => readFileSync(resolve(process.cwd(), relative), "utf8");
     for (const file of [

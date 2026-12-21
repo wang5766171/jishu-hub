@@ -151,8 +151,6 @@ struct FakeState {
     on_sends: Vec<Arc<dyn Fn(&SendRequest) + Send + Sync>>,
     /// 给「处置」那一轮排好的回话（按先后取；`None` = 这一次先不答，留给用例自己回）。
     handle_replies: std::collections::VecDeque<Option<String>>,
-    /// 给「完成汇报」那一轮排好的回话（同上；没排就自动回一句，见 [`DEFAULT_REPORT_REPLY`]）。
-    report_replies: std::collections::VecDeque<Option<String>>,
     /// 被扣住的几次 `send`（从 1 数）：放行之前它一直不返回。
     held_sends: std::collections::HashMap<usize, Arc<HeldSend>>,
 }
@@ -174,32 +172,6 @@ pub const DEFAULT_HANDLE_REPLY: &str =
 
 fn is_handle(req: &SendRequest) -> bool {
     strip_lead_marker(&req.message).starts_with(HANDLE_PROMPT_PREFIX)
-}
-
-/// 没排回话时，假的分派者对「完成汇报」那一轮回这一句（主会话向用户汇报的话；剥掉动作块后就是汇报文本）。
-///
-/// 批次08 第 2 件起任务一 Done 巡检就会请主会话汇报并**等它回话**（`ask_dispatcher`，几分钟的模型调用）：
-/// 存量用例把任务推到 Done 以后还会 `tick()`（内部 `settle()` 等后台任务跑完），没人回话就等到
-/// `WAIT_LIMIT` 报「等了 20s 条件仍不成立」——v0.10.2 收尾集成步 23 条跨 8 个模块同时红在这里。
-/// 和处置轮同一待遇：默认自动回，要自己驱动汇报回话的用例（`tests/completion.rs`）用
-/// `script_report(vec![None])` 声明「这一轮我先不答」。汇报轮也和处置轮一样**不计入分派者调用序号**
-/// （[`Harness::dispatcher_calls`]），存量用例按序号回话不会错位到它头上。
-pub const DEFAULT_REPORT_REPLY: &str = "（测试默认：主会话已向用户汇报）";
-
-/// 引擎问分派者那一轮的 `<JISHU-LEAD-TURN kind="…">` 标记里的 kind；不是问分派者的消息为 `None`。
-fn lead_turn_kind(message: &str) -> Option<&str> {
-    let rest = message.trim_start().strip_prefix(crate::agent::internal_prompts::LEAD_TURN_OPEN)?;
-    let rest = rest.strip_prefix(" kind=\"")?;
-    rest.split('\"').next()
-}
-
-fn is_completion_report(req: &SendRequest) -> bool {
-    lead_turn_kind(&req.message) == Some(crate::command_center::completion::COMPLETION_TURN_KIND)
-}
-
-/// 由夹具默认自动回话、不计入分派者调用序号的「后台轮」：处置、完成汇报。
-fn is_background_turn(req: &SendRequest) -> bool {
-    is_handle(req) || is_completion_report(req)
 }
 
 /// 引擎问分派者的消息开头带 `<JISHU-LEAD-TURN …>` 标记行；测试断言提示词时先把它剥掉。
@@ -258,24 +230,6 @@ impl FakeLauncher {
             return Some(DEFAULT_HANDLE_REPLY.to_string());
         }
         state.handle_replies.pop_front().flatten()
-    }
-
-    /// 给接下来的「完成汇报」各排一句回话（按先后取；`None` = 这一次先不答，留给用例自己回）。
-    pub fn script_report(&self, replies: Vec<Option<String>>) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .report_replies
-            .extend(replies);
-    }
-
-    /// 下一次「完成汇报」该怎么回：排好的回话；没排就回一句默认的汇报；排了「先不答」就不回。
-    fn next_report_reply(&self) -> Option<String> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.report_replies.is_empty() {
-            return Some(DEFAULT_REPORT_REPLY.to_string());
-        }
-        state.report_replies.pop_front().flatten()
     }
 
     pub fn calls(&self) -> Vec<Call> {
@@ -682,6 +636,12 @@ pub struct Harness {
     pub changed: Arc<Mutex<Vec<ChangeNotice>>>,
     /// 最近一次新建任务的拆步是分派者的第几次调用。
     dispatch_index: Mutex<usize>,
+    /// 引子消息（批次11）被送进了主会话的记录（按发送顺序）。
+    lead_messages: Arc<Mutex<Vec<String>>>,
+    /// 排好的主会话回话（按引子顺序取；不排就不回）。
+    lead_replies: Arc<Mutex<std::collections::VecDeque<Option<String>>>>,
+    /// 假主会话（引子与回话都落在这里，兜底判定的会话读取器读它）。
+    lead_session: Arc<Mutex<Vec<crate::session::Message>>>,
 }
 
 /// 一次「这个任务有变化」的通知：任务号 + 通知那一刻这个任务里已经记下会话号的步骤（步骤号, 会话号）。
@@ -689,6 +649,21 @@ pub struct Harness {
 pub struct ChangeNotice {
     pub task_id: String,
     pub bound: Vec<(String, String)>,
+}
+
+/// 引子消息落进假主会话时的形态（与 [`super::support`] 里 handoff 的 msg 同一形状）。
+pub(super) fn lead_message(role: &str, text: &str) -> crate::session::Message {
+    crate::session::Message {
+        role: role.to_string(),
+        content: vec![crate::session::ContentBlock::Text {
+            text: text.to_string(),
+            tool_ids: Vec::new(),
+        }],
+        timestamp: None,
+        unsent: None,
+        provider: None,
+        model: None,
+    }
 }
 
 impl Harness {
@@ -758,21 +733,50 @@ impl Harness {
         // 设置一律给默认值：用例不读真实用户目录下的插件配置面（要改由用例自己 `set_settings`）。
         svc.set_settings(CcSettings::default())
             .expect("默认设置合法");
-        // 处置那一轮默认自动回「交给人」（用例可以用 `script_handle` 另排）；任务完成后的汇报那一轮
-        // 默认自动回一句汇报（用例可以用 `script_report` 另排）：
+        // 完成汇报的引子消息（批次11）走「用户在主会话里说话」的正常路径（send_lead_messages）——
+        // 接入层的发送办法在测试里就是这份内存记录：引子记进 `lead_messages`、落进假主会话
+        // （`lead_session`），排了回话就跟着落一条助手消息（`script_lead_replies` 另排；不排就不回）。
+        let lead_messages: Arc<Mutex<Vec<String>>> = Arc::default();
+        let lead_session: Arc<Mutex<Vec<crate::session::Message>>> = Arc::default();
+        let lead_replies: Arc<Mutex<std::collections::VecDeque<Option<String>>>> = Arc::default();
+        svc.set_lead_message_sender({
+            let lead_messages = Arc::clone(&lead_messages);
+            let lead_session = Arc::clone(&lead_session);
+            let lead_replies = Arc::clone(&lead_replies);
+            Arc::new(move |_task_id: &str, message: &str| {
+                lead_messages
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(message.to_string());
+                let mut session = lead_session.lock().unwrap_or_else(|e| e.into_inner());
+                session.push(lead_message("user", message));
+                let reply = lead_replies
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pop_front()
+                    .flatten();
+                if let Some(text) = reply {
+                    session.push(lead_message("assistant", &text));
+                }
+            })
+        });
+        // 兜底判定（批次11）读主会话用的会话读取器：返回假主会话。
+        svc.set_session_reader({
+            let lead_session = Arc::clone(&lead_session);
+            Arc::new(move |_agent: &str, _encoded: &str, _session: &str| {
+                Ok(lead_session.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            })
+        });
+        // 处置那一轮默认自动回「交给人」（用例可以用 `script_handle` 另排）：
         // 引擎在发起前就已经登记好这一轮的会话键，回话早于发起返回也不会丢。
         {
             let svc = Arc::clone(&svc);
             let launcher_for_hook = Arc::clone(&launcher);
             launcher.on_send(Arc::new(move |req| {
-                let reply = if is_handle(req) {
-                    launcher_for_hook.next_handle_reply()
-                } else if is_completion_report(req) {
-                    launcher_for_hook.next_report_reply()
-                } else {
+                if !is_handle(req) {
                     return;
-                };
-                let Some(reply) = reply else {
+                }
+                let Some(reply) = launcher_for_hook.next_handle_reply() else {
                     return;
                 };
                 let key = req
@@ -792,7 +796,42 @@ impl Harness {
             events,
             changed,
             dispatch_index: Mutex::new(0),
+            lead_messages,
+            lead_replies,
+            lead_session,
         }
+    }
+
+    /// 把汇报轮超时窗拨小（批次11 兜底场景用例用：真实默认 600 秒太长，拨小了配合假时钟推）。
+    /// 把汇报轮超时窗拨小（批次11 兜底场景用例用：真实默认 600 秒太长，拨小了配合假时钟推）。
+    pub fn set_dispatch_timeout(&self, secs: u64) {
+        let mut settings = CcSettings::default();
+        settings.dispatch_timeout_secs = secs;
+        self.svc.set_settings(settings).expect("设置合法");
+    }
+
+    /// 引子消息（批次11）被送进了主会话几次、都说了什么（按发送顺序）。
+    pub fn lead_messages(&self) -> Vec<String> {
+        self.lead_messages
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 给接下来的引子消息各排一句主会话的回话（按先后取；`None` = 这一轮不回——兜底判定会看到没回成）。
+    pub fn script_lead_replies(&self, replies: Vec<Option<&str>>) {
+        *self.lead_replies.lock().unwrap_or_else(|e| e.into_inner()) = replies
+            .into_iter()
+            .map(|r| r.map(str::to_string))
+            .collect();
+    }
+
+    /// 引子消息落进假主会话的形态（与真实接入层同一形状：用户消息 + 排了的助手回话）。
+    pub fn lead_session_messages(&self) -> Vec<crate::session::Message> {
+        self.lead_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn task(&self, id: &str) -> Task {
@@ -956,47 +995,8 @@ impl Harness {
         self.launcher
             .sends()
             .into_iter()
-            .filter(|req| req.agent_id == DISPATCHER && !is_background_turn(req))
+            .filter(|req| req.agent_id == DISPATCHER && !is_handle(req))
             .collect()
-    }
-
-    /// 完成汇报那一轮被发起了几次（它是后台轮，不在 [`Self::dispatcher_calls`] 的序号里）。
-    pub fn report_calls(&self) -> usize {
-        self.launcher
-            .sends()
-            .iter()
-            .filter(|req| is_completion_report(req))
-            .count()
-    }
-
-    /// 完成汇报那一轮的发起请求（第 1 次）。
-    pub fn report_send(&self) -> SendRequest {
-        self.launcher
-            .sends()
-            .into_iter()
-            .find(|req| is_completion_report(req))
-            .unwrap_or_else(|| panic!("完成汇报那一轮还没有发起"))
-    }
-
-    /// 等完成汇报那一轮被发起并登记好会话键，返回键。
-    pub async fn report_key(&self) -> String {
-        until(|| self.report_calls() > 0).await;
-        let key = self
-            .report_send()
-            .session_id
-            .clone()
-            .or_else(|| self.report_send().pending_key.clone())
-            .unwrap_or_default();
-        until(|| self.svc.is_tracked(&key)).await;
-        key
-    }
-
-    /// 给完成汇报那一轮回话 `text`（用例先 `script_report(vec![None])` 声明自己回），等到引擎消化完。
-    pub async fn reply_report(&self, text: &str) {
-        let key = self.report_key().await;
-        let calls = self.dispatcher_calls();
-        self.push(&key, vec![text_event(text), complete_event()]);
-        until(|| self.svc.active_jobs() == 0 || self.dispatcher_calls() > calls).await;
     }
 
     /// 分派者每次调用的提示词，按调用顺序。
@@ -1041,7 +1041,7 @@ impl Harness {
             .sends()
             .iter()
             .enumerate()
-            .filter(|(_, req)| req.agent_id == DISPATCHER && !is_background_turn(req))
+            .filter(|(_, req)| req.agent_id == DISPATCHER && !is_handle(req))
             .map(|(i, _)| i + 1)
             .nth(n - 1)
             .and_then(|i| self.launcher.key_of_send(i))
