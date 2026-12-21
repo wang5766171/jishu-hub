@@ -72,7 +72,12 @@ export const leadReportCases = [
       await selectTask(ctx, task.id);
       await showChat(ctx);
       await expect(leadConversation(ctx)).toBeVisible({ timeout: 20000 });
-      const texts = await messageTexts(ctx);
+      // 汇报的引子是完成后异步落进主会话的：轮询等它落定，不立刻下结论。
+      let texts = [];
+      for (let i = 0; i < 30 && countBrief(texts) === 0; i += 1) {
+        await ctx.app.sleep(2000);
+        texts = await messageTexts(ctx);
+      }
       const briefs = countBrief(texts);
       if (briefs !== 1) throw new Error(`主会话对话流里【任务简报】引子应恰好一条，实为 ${briefs}`);
       const idx = texts.findIndex((t) => t.includes("【任务简报】"));
