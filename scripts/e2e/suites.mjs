@@ -49,6 +49,8 @@
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
+import { leadReportCases } from "./blocks/lead-report.mjs";
+import { userMessageDialogCases } from "./blocks/user-message-dialog.mjs";
 import { composerCases } from "./blocks/composer.mjs";
 import { navigationCases } from "./blocks/navigation.mjs";
 import { marketCases, marketViewCases } from "./blocks/market.mjs";
@@ -405,6 +407,16 @@ export const SUITES = {
     name: "任务指挥台 Worktree 模式·真实路径（v0.10.2 需求16）",
     desc: "四条都要模型（一律 flash）和已构建的 jishu-cli：每条各登记一个一次性 git 项目（真实命令登记占一次 flash、git init 一次提交，仓库身份只挂在那一趟 git -c 上，只在里面建 / 删任务的工作树）。WTM-1 勾「Worktree 模式」建任务（停在待确认方案）：任务记着模式与集成分支，「执行设置」面板多一节、主会话输入框那一排多一枚 Worktree 徽标，点开写集成分支与每一步的树（还没派发的写「树还没备好」）；WTM-2 开始执行后步骤备树：目录在 <项目>/.jishu-hub/worktrees/ 下、git worktree list 列着、同名分支在、时间线 step_worktree_ready、看板步骤卡与徽标浮层写树名（步骤跑一条约 1 分钟的命令）；WTM-3 任务做完收场清树：已合并、干净的树目录被清掉（分支留着）、时间线 worktrees_swept 写清了几棵；WTM-4 开模式的任务里经界面「＋ 追加步骤」加一步：新步骤默认独占一棵自己的树（不并组），前面的步骤做完轮到它时备到树。方案里没标 worktree 的步骤默认独占一棵（D7 甲）；share 组、重派 / 重试复用、脏树附注在 Rust 单测里，双实例占用、脏树附注、退出接管三条人工核对（blocks/worktree-mode.mjs 文末），先不跑。会把「自动执行」默认临时改成不勾（收尾经 ccRestore 调回）；测试建的任务、一次性项目默认留着（要删写 --cleanup），没结束的任务收尾经界面取消",
     cases: worktreeModeCases,
+  },
+  "lead-report": {
+    name: "主会话的汇报与方案胶囊·真实路径",
+    desc: "前四条要模型（一律 flash，目标是一次性项目）：LR-1 两步小任务跑完——完成汇报是普通消息（主会话对话流里【任务简报】引子 + 主会话自己的回话、没有固定卡片、切走再回不重复、时间线恰好一笔）；LR-2 会受阻的任务停下等人——主会话落一句转告、它自己说明情况、胶囊上方没有停住浮条、同一停住只转告一次；LR-3 一句话拆八步——方案照常出、步骤数不设上限（不开始执行，任务留在「方案待确认」，供 CV 量胶囊）。CV-1 / CV-2（不要模型，用 LR-3 或档案里带方案的任务）：胶囊与左栏「会话工作区」入口同视觉档（高差 ≤4px、字号 / 边框同档）；胶囊连开五次页面无 ≥100ms 长任务。LR-4（不要模型，重启点之后跑）：存量已完成任务不补发汇报——本次运行里的 task_completion_reported 只属于本次跑完的任务。测试建的任务和项目留着（要删写 --cleanup）",
+    cases: leadReportCases,
+  },
+  "user-message-dialog": {
+    name: "长用户消息整条可点与弹窗原文",
+    desc: "UM-1（要模型，flash）：新会话发一条多行长消息（空行 / 行首缩进 / 代码块围栏）——折叠的用户气泡整条可点（手型），点开「完整消息」弹窗按原始输入渲染（各行各占一行、缩进保住、代码块成块）；在气泡上拖选文字松开不弹、第二次普通点击才弹；回合还在跑时排进「待发送」的那条同样整条可点、弹同一只弹窗。测试建的会话留着",
+    cases: userMessageDialogCases,
   },
   "plan-capsule-live": {
     name: "方案面板在胶囊上方展开·真实路径",
