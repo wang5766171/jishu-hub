@@ -400,14 +400,15 @@ pub const PROMPT_TASK_RELAY: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-relay.md"),
 };
 
-/// 分派者·任务完成后的汇报考卷（v0.10.2 需求15 批次08，02 的 25 节）：任务首次完成时请主会话
-/// 用大白话向用户汇报任务情况。占位符 `{{task_title}}`、`{{goal}}`、`{{summary}}`（引擎生成的
-/// 保底摘要事实行，`command_center/completion.rs`）；消息形态：整段包在
-/// `<JISHU-TASK-COMPLETION-REPORT>` 标记对里走在消息的后缀位（轮次标记 LEAD_TURN 由
-/// launcher 统一加在开头，那是轮次标记不是话术注入）。
+/// 分派者·任务完成后的汇报要求（v0.10.2 需求15 批次11，D28 甲同批：用户 2026-12-21 早裁决
+/// 「主会话的汇报要和普通会话一样发给我」）：hub 把「任务已完成」连同保底摘要的事实行作为
+/// 一条普通消息经正常说话路径送进主会话（`command_center/completion.rs` 的
+/// `completion_report_message`），这份话术（汇报要求）包在 `<JISHU-TASK-COMPLETION-REPORT>`
+/// 标记对里附在消息的后缀位，主会话的回话就是对话流里一条普通的助手消息。v2 起话术不再
+/// 带占位符——事实已在同一条消息的引子里，这里只写汇报要求。
 pub const PROMPT_TASK_COMPLETION_REPORT: VersionedPrompt = VersionedPrompt {
     id: "task-completion-report",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-completion-report.md"),
 };
 

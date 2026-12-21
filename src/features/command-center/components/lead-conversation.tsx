@@ -48,7 +48,6 @@ import { LeadPlanFloating } from "./plan-capsule";
 import { LeadFirstMessageEcho } from "./lead-first-message-echo";
 import { TaskSettingsChip } from "./task-settings-chip";
 import { LeadWorktreeBadge } from "./lead-worktree-badge";
-import { LeadCompletionReport } from "./lead-completion-report";
 import {
   deleteCachedSessionMessages,
   getCachedSessionMessages,
@@ -533,9 +532,6 @@ export function LeadConversation({
               composerAfterChip={composerAfterChip}
               // 主会话出方案那一轮：人的话进待发送区（v0.10.2 需求15 批次02 17.4）。
               queueBehindPlanTurn={queueBehindPlanTurn}
-              // 「主会话的汇报」卡片固定在消息列尾部（v0.10.2 需求15 批次08，02 的 25 节）：
-              // 任务完成后引擎请主会话汇报一回合，结果在这里画——任务没完成时它自己不画。
-              listTrailing={<LeadCompletionReport taskId={taskId} />}
             />
           </div>
         </AgentContext.Provider>

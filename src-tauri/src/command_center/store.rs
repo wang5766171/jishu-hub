@@ -772,12 +772,50 @@ impl Store {
         )
     }
 
+    /// 完成汇报的上线时点（v0.10.2 需求15 批次11 评审修复 D28 甲，用户裁决：「只汇报升级后
+    /// 完成的任务」）：`settings` 表的键 `completion_report_since`，首次取的时候写一次当下
+    /// 的时刻，之后不再变。候选查询拿它当时间界——任务完成时刻早于它的（升级前就已 Done
+    /// 的存量）一律不补发。档案库版本不动（v11 不加列）：settings 表是现成的 kv（旧版留下
+    /// 的，指挥台设置已改存插件配置面，各键互不相干）；巡检单线程（`tick_inner` 串行），
+    /// 「写一次」没有竞态。
+    pub fn completion_report_since(&self, now: i64) -> Result<i64, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let existing: Option<String> = query_one(
+            &tx,
+            "SELECT value FROM settings WHERE key = 'completion_report_since'",
+            params![],
+            |row| row.get(0),
+        )?;
+        let since = match existing {
+            Some(text) => text
+                .parse::<i64>()
+                .map_err(|e| format!("上线时点读不成整数（{text}）：{e}"))?,
+            None => {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES ('completion_report_since', ?1)",
+                    params![now.to_string()],
+                )
+                .map_err(db_err)?;
+                now
+            }
+        };
+        tx.commit().map_err(db_err)?;
+        Ok(since)
+    }
+
     /// 该请主会话做完成汇报的任务（v0.10.2 需求15 批次08，02 的 25.1）：任务已完成（没归档——
     /// 归档是人收过的，不再打扰）、至少跑过一个步骤（`started_at` 有值；防「建了没跑」的空任务
     /// ——那类是已取消，到不了这里，全跳过的也没跑过）、时间线里还没有汇报事件（
     /// `reported_event_kind`，即 `task_completion_reported`——首次的判定依据，重开应用、重新读库
-    /// 都不再触发）。巡检每轮查一次；候选一般是空的。
-    pub fn completion_report_candidates(&self, reported_event_kind: &str) -> Result<Vec<String>, String> {
+    /// 都不再触发）、完成时刻不早于上线时点 `since`（批次11 D28 甲：升级前就已 Done 的存量
+    /// 一律不补发；`finished_at` 由任务转完成时写定，完成的任务都有）。巡检每轮查一次；
+    /// 候选一般是空的。
+    pub fn completion_report_candidates(
+        &self,
+        reported_event_kind: &str,
+        since: i64,
+    ) -> Result<Vec<String>, String> {
         let conn = self.connect()?;
         query_all(
             &conn,
@@ -785,9 +823,36 @@ impl Store {
              WHERE t.status = 'done' AND t.archived = 0 \
                AND EXISTS (SELECT 1 FROM steps s WHERE s.task_id = t.id AND s.started_at IS NOT NULL) \
                AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ?1) \
+               AND t.finished_at >= ?2 \
              ORDER BY t.updated_at, t.id",
-            params![reported_event_kind],
+            params![reported_event_kind, since],
             |row| row.get(0),
+        )
+    }
+
+    /// 发起后超过汇报轮超时窗还没收场的完成汇报（批次11）：任务已完成（没归档）、时间线
+    /// 里有汇报事件（`reported_event_kind`，最旧那笔算发起时刻）且发起已超过 `timeout_ms`
+    /// 、还没有收场事件（`settled_event_kind` 按 `data.reported_at` 对上同一笔发起——同一笔
+    /// 汇报只兜底一次）。行：(任务号, 发起时刻)。
+    pub fn completion_fallback_candidates(
+        &self,
+        reported_event_kind: &str,
+        settled_event_kind: &str,
+        timeout_ms: i64,
+        now: i64,
+    ) -> Result<Vec<(String, i64)>, String> {
+        let conn = self.connect()?;
+        query_all(
+            &conn,
+            "SELECT t.id, r.at FROM tasks t \
+             JOIN events r ON r.seq = (SELECT MIN(e.seq) FROM events e WHERE e.task_id = t.id AND e.kind = ?1) \
+             WHERE t.status = 'done' AND t.archived = 0 \
+               AND r.at + ?3 <= ?4 \
+               AND NOT EXISTS (SELECT 1 FROM events f WHERE f.task_id = t.id AND f.kind = ?2 \
+                 AND json_extract(f.data, '$.reported_at') = r.at) \
+             ORDER BY r.at, t.id",
+            params![reported_event_kind, settled_event_kind, timeout_ms, now],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
         )
     }
 
