@@ -3030,8 +3030,6 @@
       "noSession": "The plan is not ready yet, so the lead agent has no conversation of its own.",
       "projectName": "Task command center",
       "sessionMissing": "The lead agent's conversation for this task cannot be found (it may have been created before the upgrade); new tasks are not affected.",
-      "taskStopped": "The task has stopped: {{text}}",
-      "taskStoppedSuggestion": ". My suggestion: {{suggestion}}",
       "planIssueLine": "The last adjustment did not go through: {{text}}",
       "planIssueRetry": "Retry",
       "planQueueHint": "The lead agent is adjusting the plan; what you send will be delivered after it finishes",

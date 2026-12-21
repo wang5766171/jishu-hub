@@ -78,10 +78,10 @@ pub const HANDOFF_CLOSE: &str = "</JISHU-AGENT-HANDOFF>";
 /// 消息在前、块在后，不做前缀）；回放时照标记剥掉。
 pub const WORKTREE_NOTICE_OPEN: &str = "<JISHU-WORKTREE-NOTICE>";
 pub const WORKTREE_NOTICE_CLOSE: &str = "</JISHU-WORKTREE-NOTICE>";
-/// v0.10.2 需求15 批次08：任务完成后请主会话汇报的那一轮的话术块（command_center/completion.rs）。
-/// 引擎发起的轮次消息：轮次标记 `<JISHU-LEAD-TURN kind="completion_report">` 包在开头（那是轮次
-/// 标记，不是话术注入）；话术正文整段包在这一对标记里走在消息的后缀位（不做前缀）。轮次整轮
-/// 不给人看；剥离分支照纪律登记——万一哪天这一轮给人看，块也剥得净。
+/// v0.10.2 需求15 批次08（批次11 起为现行形态）：任务完成后请主会话汇报的话术块
+/// （command_center/completion.rs）。hub 落进主会话的那条普通消息（「用户在主会话里说话」的
+/// send_lead_messages 路径，不走引擎轮次标记）：话术正文整段包在这一对标记里走在消息的后缀位
+/// （不做前缀）；回放剥掉后用户气泡只剩引子【任务简报】…，主会话的回答是普通助手消息。
 pub const TASK_COMPLETION_OPEN: &str = "<JISHU-TASK-COMPLETION-REPORT>";
 pub const TASK_COMPLETION_CLOSE: &str = "</JISHU-TASK-COMPLETION-REPORT>";
 /// v0.10.2 需求15 批次08 第 4 件：任务停下等人时，hub 替用户在主会话里落一句转告，话术正文包在
@@ -838,8 +838,7 @@ fn strip_task_stopped_report_block(text: &str) -> String {
 }
 
 /// 剥离 <JISHU-TASK-COMPLETION-REPORT>…</JISHU-TASK-COMPLETION-REPORT>（任务完成后请主会话
-/// 汇报的那一轮话术块，v0.10.2 需求15 批次08）：轮次整轮不给人看，这里照纪律登记——
-/// 万一哪天这一轮给人看，块也剥得净。
+/// 汇报的话术块，v0.10.2 需求15 批次08）：回放剥掉后用户气泡只剩引子句。
 fn strip_task_completion_report_block(text: &str) -> String {
     strip_block(text, TASK_COMPLETION_OPEN, TASK_COMPLETION_CLOSE, false)
         .unwrap_or_else(|| text.to_string())

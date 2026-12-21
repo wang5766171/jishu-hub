@@ -394,7 +394,7 @@ export function LeadConversation({
   const detailReady = cc?.detail?.task.id === taskId;
   const leadContext = useMemo<LeadTaskContextValue>(() => ({ taskId, taskStatus, detailReady }), [taskId, taskStatus, detailReady]);
   // 输入框上方的方案胶囊（v0.10.2 需求15 批次03 F3）：默认折叠一行摘要，点开居中展开方案卡；和任务有关的
-  // 两条小条（任务停下来等你、上次的调整没成功）浮在它上面。数据取任务当前的步骤，详情取不到它自己不画。
+  // 那条小条（上次的调整没成功）浮在它上面。数据取任务当前的步骤，详情取不到它自己不画。
   const composerAbove = useMemo(() => <LeadPlanFloating taskId={taskId} />, [taskId]);
   // 输入框那一排的只读「执行设置」胶囊（v0.10.2 需求15 第 9 条）：任务建好以后一直在；详情还没到
   // （或任务已删）那一拍先不画。任务开了 Worktree 模式时，同一排再挂一枚「Worktree」徽标

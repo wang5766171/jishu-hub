@@ -3019,8 +3019,6 @@
       "noSession": "方案还没出来，主智能体还没有自己的会话。",
       "projectName": "任务指挥台",
       "sessionMissing": "找不到这个任务主智能体的会话（可能是升级前建的任务）；新任务不受影响。",
-      "taskStopped": "任务停下来了：{{text}}",
-      "taskStoppedSuggestion": "。我的建议：{{suggestion}}",
       "planIssueLine": "上次的调整没有成功：{{text}}",
       "planIssueRetry": "重试",
       "planQueueHint": "主智能体正在调整方案，你说的话会在它出完以后送达",

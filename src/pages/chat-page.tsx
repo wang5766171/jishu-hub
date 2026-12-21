@@ -199,7 +199,6 @@ export function ChatPage({
   includeLeadSessions = false,
   onRegisterReload,
   listLeading,
-  listTrailing,
   composerAfterChip,
   composerAbove,
   queueBehindPlanTurn,
@@ -250,9 +249,6 @@ export function ChatPage({
   /** 画在这条会话消息列表最前面的东西（v0.10.1 需求4 反馈 #4：主智能体的会话页在页面从磁盘读到
    *  「发起任务的第一句话」之前，先把这句话画在第一行消息的位置上；不给 = 什么都不画）。 */
   listLeading?: ReactNode;
-  /** 画在这条会话消息列表最后面的东西（v0.10.2 需求15：主会话末尾固定的当前方案卡）。它永远排在
-   *  列表最末——消息、直播预览、排队中的引导之后；不给 = 什么都不画。 */
-  listTrailing?: ReactNode;
   /** 「+」胶囊后面、输入框那一排里再挂的一颗（v0.10.2 需求15 第 9 条：主会话里只读的「执行设置」）。
    *  发起适配给了就是它的（发起页的「执行设置」）；都不给 = 那个位置什么都不画。 */
   composerAfterChip?: ReactNode;
@@ -2291,13 +2287,6 @@ export function ChatPage({
                   </div>
                 );
               })()}
-                {/* 消息列最后面固定画的东西（v0.10.2 需求15 第 7 条：主会话末尾的当前方案卡）——
-                    永远排在列表最末，和消息同一条宽度规则。只在看着一条真实会话时画。 */}
-                {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER && listTrailing ? (
-                  <div className="mx-auto w-full max-w-[var(--message-content-max-width)] px-4">
-                    {listTrailing}
-                  </div>
-                ) : null}
                 </div>
                 </SessionArtifactContext.Provider>
               </div>
