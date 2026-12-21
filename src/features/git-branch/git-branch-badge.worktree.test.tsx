@@ -365,4 +365,90 @@ describe("git 分支浮层的「Worktree 模式」一栏（v0.10.2 需求16 第�
     expect(row()!.textContent ?? "").not.toMatch(CJK);
     expect(row()).toHaveTextContent("Worktree mode");
   });
+  it("WT-12 浮层打开时那次重问还没回来，在树里新建分支：徽标换成新分支（浮层不关）", async () => {
+    const backend = fakeBackend(info("main", ["main"]));
+    backend.worktreeInfo = info("wt-01a2b3c4-1", ["main", "wt-01a2b3c4-1"]);
+    backend.worktree = inWorktree();
+    // 「Worktree」那一栏的每次重问都由这里放行（真机上每棵树要起几个 git 进程，慢）
+    const inner = vi.mocked(invokeCommand).getMockImplementation()!;
+    const reads: Array<(value: unknown) => void> = [];
+    vi.mocked(invokeCommand).mockImplementation((command, args) => {
+      if (command === "git_worktree_info") {
+        return new Promise((resolve) => {
+          reads.push(resolve);
+        });
+      }
+      return inner(command, args);
+    });
+    render(<GitBranchBadge projectPath={PROJECT} agentId="jishu-self" sessionId="sess-1" />);
+    await act(async () => {
+      reads[0](backend.worktree);
+    });
+    await waitFor(() => expect(badge()).toHaveTextContent("Worktree · wt-01a2b3c4-1"));
+
+    // 打开浮层：这一次重问悬着不回
+    await openMenu();
+    expect(reads).toHaveLength(2);
+    // 在树里新建分支（浮层不关）
+    fireEvent.click(menu()!.querySelector("[data-git-branch-new]")!);
+    fireEvent.change(menu()!.querySelector("[data-git-branch-name]")!, { target: { value: "feature/new" } });
+    fireEvent.click(menu()!.querySelector("[data-git-branch-create]")!);
+    await waitFor(() => expect(backend.commands()).toContain("git_branch_create"));
+    expect(reads).toHaveLength(2);
+
+    // 悬着的那次带着建分支之前的样子回来：不写，回来之后接着补读了一次
+    await act(async () => {
+      reads[1](inWorktree());
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(reads).toHaveLength(3));
+    expect(badge()).toHaveTextContent("Worktree · wt-01a2b3c4-1");
+
+    await act(async () => {
+      reads[2](backend.worktree);
+    });
+    await waitFor(() => expect(badge()).toHaveTextContent("Worktree · feature/new"));
+    expect(badge()).not.toHaveTextContent("wt-01a2b3c4-1");
+    // 浮层还开着
+    expect(menu()).not.toBeNull();
+  });
+  it("WT-13 浮层打开时那次重问还没回来，拨开开关：开关状态和徽标跟上（不并到在途的那次上）", async () => {
+    const backend = fakeBackend(info("main", ["main"]));
+    backend.worktree = noWorktree();
+    const inner = vi.mocked(invokeCommand).getMockImplementation()!;
+    const reads: Array<(value: unknown) => void> = [];
+    vi.mocked(invokeCommand).mockImplementation((command, args) => {
+      if (command === "git_worktree_info") {
+        return new Promise((resolve) => {
+          reads.push(resolve);
+        });
+      }
+      return inner(command, args);
+    });
+    render(<GitBranchBadge projectPath={PROJECT} agentId="jishu-self" sessionId={null} />);
+    await act(async () => {
+      reads[0](backend.worktree);
+    });
+    await waitFor(() => expect(badge()).toHaveTextContent("main"));
+
+    // 打开浮层：这一次重问悬着不回；这时拨开开关
+    await openMenu();
+    expect(reads).toHaveLength(2);
+    fireEvent.click(toggle()!);
+    await waitFor(() => expect(backend.commands()).toContain("git_worktree_mode"));
+
+    // 悬着的那次带着拨之前的样子回来：不写，接着补读了一次
+    await act(async () => {
+      reads[1](noWorktree());
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(reads).toHaveLength(3));
+    expect(toggle()).toHaveAttribute("aria-checked", "false");
+
+    await act(async () => {
+      reads[2](backend.worktree);
+    });
+    await waitFor(() => expect(toggle()).toHaveAttribute("aria-checked", "true"));
+    await waitFor(() => expect(badge()).toHaveTextContent("Worktree"));
+  });
 });

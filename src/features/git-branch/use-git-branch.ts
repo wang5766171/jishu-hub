@@ -8,6 +8,8 @@
  * - 什么时候重新问 git：首次挂载、窗口重新获得焦点（限 2 秒一次）、浮层打开、本会话的回合结束
  *   （智能体自己可能切过分支）。
  * - 读失败（超时、git 报错）留着上一次读到的分支继续显示，错误只在浮层里给人看。
+ * - 改动与重读的先后（v0.10.2 需求16 批次02）：切换 / 新建 / 拉取的结果直接写进去，并且从那一刻起作废已经
+ *   在途的那次重读——它读的是改动之前的分支，晚回来时不写（此前会把刚切过去的分支盖回旧的）。
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { isAppWindowActive, subscribeWindowActivity } from "@/features/session-kernel/window-activity";
@@ -27,6 +29,9 @@ const EMPTY_ENTRY: Entry = { status: "loading", info: null, error: null, loadedA
 const cache = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 const inflight = new Map<string, Promise<void>>();
+/** 读的序号：每个键只认最后一次起的那次读的结果（改动结果落下时也把序号往前推，作废在途的读）。 */
+let readSeq = 0;
+const latestRead = new Map<string, number>();
 
 /** 窗口重新获得焦点时的最小间隔（切来切去不该每次都起三个 git 进程）。 */
 const FOCUS_REFRESH_MIN_INTERVAL_MS = 2000;
@@ -61,6 +66,33 @@ function isGitBranchInfo(value: unknown): value is GitBranchInfo {
   return typeof info.current === "string" && typeof info.detached === "boolean" && Array.isArray(info.branches);
 }
 
+/** 起一次读；它回来时还是这个键最后一次起的读，结果才写进去（改动结果落下之后回来的不写）。 */
+function startRead(key: string, projectPath: string, worktreePath: string | null): Promise<void> {
+  const seq = ++readSeq;
+  latestRead.set(key, seq);
+  const task: Promise<void> = fetchGitBranchInfo(projectPath, worktreePath)
+    .then((info) => {
+      if (latestRead.get(key) !== seq) return;
+      if (isGitBranchInfo(info)) setEntry(key, { status: "ready", info, error: null, loadedAt: Date.now() });
+      else setEntry(key, { status: "none", info: null, error: null, loadedAt: Date.now() });
+    })
+    .catch((error: unknown) => {
+      if (latestRead.get(key) !== seq) return;
+      const prev = cache.get(key);
+      setEntry(key, {
+        status: "error",
+        info: prev?.info ?? null,
+        error: messageOf(error),
+        loadedAt: Date.now(),
+      });
+    })
+    .finally(() => {
+      if (inflight.get(key) === task) inflight.delete(key);
+    });
+  inflight.set(key, task);
+  return task;
+}
+
 /**
  * 读一次当前分支；同一个目录同时只跑一个请求。
  * `worktreePath`（v0.10.1 需求2）：这个会话在 hub 建的工作树里跑时传它的路径，git 在工作树里问；
@@ -72,24 +104,7 @@ export function refreshGitBranch(projectPath: string, worktreePath: string | nul
   if (running) return running;
   const prev = cache.get(key);
   if (!prev?.info) setEntry(key, { status: "loading", info: null, error: null, loadedAt: prev?.loadedAt ?? 0 });
-  const task = fetchGitBranchInfo(projectPath, worktreePath)
-    .then((info) => {
-      if (isGitBranchInfo(info)) setEntry(key, { status: "ready", info, error: null, loadedAt: Date.now() });
-      else setEntry(key, { status: "none", info: null, error: null, loadedAt: Date.now() });
-    })
-    .catch((error: unknown) => {
-      setEntry(key, {
-        status: "error",
-        info: prev?.info ?? null,
-        error: messageOf(error),
-        loadedAt: Date.now(),
-      });
-    })
-    .finally(() => {
-      inflight.delete(key);
-    });
-  inflight.set(key, task);
-  return task;
+  return startRead(key, projectPath, worktreePath);
 }
 
 function refreshIfStale(projectPath: string, worktreePath: string | null): void {
@@ -100,7 +115,11 @@ function refreshIfStale(projectPath: string, worktreePath: string | null): void 
 }
 
 function applyResult(key: string, info: GitBranchInfo): void {
-  if (isGitBranchInfo(info)) setEntry(key, { status: "ready", info, error: null, loadedAt: Date.now() });
+  if (!isGitBranchInfo(info)) return;
+  // 改动的结果直接写进去，同时把读的序号往前推：它之前已经在途的那次重读回来时发现自己不是最新的，
+  // 读到的旧分支不写进来。
+  latestRead.set(key, ++readSeq);
+  setEntry(key, { status: "ready", info, error: null, loadedAt: Date.now() });
 }
 
 /** 测试口：清空共享结果。 */
@@ -108,6 +127,8 @@ export function resetGitBranchStoreForTest(): void {
   cache.clear();
   listeners.clear();
   inflight.clear();
+  latestRead.clear();
+  readSeq = 0;
 }
 
 export interface GitBranchState {

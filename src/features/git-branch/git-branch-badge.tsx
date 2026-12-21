@@ -92,6 +92,7 @@ export function GitBranchBadge({
   // 浮层打开、或者这个会话换了个目录跑（停用并清理之后回到主目录）：重新问一次 git——用户可能刚在
   // 终端 / 别的工具里切过分支；工作树那一栏也重新问
   const refreshWorktree = worktree.refresh;
+  const rereadWorktree = worktree.reread;
   useEffect(() => {
     if (!open || !projectPath) return;
     void refreshGitBranch(projectPath, worktreePath);
@@ -137,7 +138,8 @@ export function GitBranchBadge({
       await task();
       // 切换 / 新建 / 拉取之后工作树脚下的分支变了：「Worktree」那一栏写着的分支跟着重问一次
       //（2026-12-09 晚真机上看到：在工作树里新建了分支，徽标和清单已经是新分支，那一栏还写着上一个）。
-      if (kind === "switch" || kind === "create" || kind === "pull") void refreshWorktree();
+      // 走 reread：浮层打开时起的那次重问可能还在路上，不能并到它身上（它读的是改动之前的样子）。
+      if (kind === "switch" || kind === "create" || kind === "pull") void rereadWorktree();
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       if (raw.startsWith(TURN_RUNNING_PREFIX)) {
@@ -167,7 +169,7 @@ export function GitBranchBadge({
   const setWorktreeMode = (next: boolean) =>
     void run("worktreeMode", async () => {
       await setGitWorktreeMode(projectPath ?? "", agentId ?? "", sessionId, next);
-      await worktree.refresh();
+      await worktree.reread();
     });
 
   // 「进入」：这个会话换到那棵树里干活（下一回合起生效）。
@@ -175,7 +177,7 @@ export function GitBranchBadge({
     void run("worktreeEnter", async () => {
       if (!sessionId) return;
       await enterGitWorktree(projectPath ?? "", agentId ?? "", sessionId, path);
-      await worktree.refresh();
+      await worktree.reread();
       if (projectPath) void refreshGitBranch(projectPath, path);
       setNotice(t("gitBranch.worktree.enterDone"));
     });
@@ -184,7 +186,7 @@ export function GitBranchBadge({
   const cleanTree = (path: string) =>
     void run("worktreeClean", async () => {
       const result = await removeGitWorktreeTree(projectPath ?? "", agentId ?? "", sessionId, path);
-      await worktree.refresh();
+      await worktree.reread();
       if (result.kept.length > 0) {
         const reasons = result.kept.map((kept) =>
           worktreeMessage(kept.reason) ?? userFacingError(kept.reason),
@@ -200,7 +202,7 @@ export function GitBranchBadge({
   const stopWorktree = () =>
     void run("worktreeRemove", async () => {
       const result = await removeGitWorktree(projectPath ?? "", agentId ?? "", sessionId);
-      await worktree.refresh();
+      await worktree.reread();
       if (projectPath) void refreshGitBranch(projectPath, null);
       if (result.kept.length > 0) {
         const reasons = result.kept.map((kept) =>

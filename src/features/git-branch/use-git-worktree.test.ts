@@ -3,12 +3,14 @@
  * - 按（项目，智能体，会话）各问各的，同一个同时只问一次；
  * - 没有项目目录或智能体时不问（徽标本来就不画，这一栏也不画），直接当有答案；
  * - 后端回 null = 这家智能体不支持 / 不是 git 项目：有答案，但这一栏不画；
- * - 问失败也算「问过了」（徽标照常画，不卡住），原因给浮层；再问成功就清掉。
+ * - 问失败也算「问过了」（徽标照常画，不卡住），原因给浮层；再问成功就清掉；
+ * - 改动之后的那一次重问（rereadGitWorktree）不跟已经在路上的那一次共用——它读的是改动之前的样子：
+ *   在途的回来之后接着再读一次，在途的结果不写；普通的重问照旧「同一个同时只问一次」。
  */
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeCommand } from "@/hooks/use-invoke";
-import { refreshGitWorktree, resetGitWorktreeStoreForTest, useGitWorktree } from "./use-git-worktree";
+import { rereadGitWorktree, refreshGitWorktree, resetGitWorktreeStoreForTest, useGitWorktree } from "./use-git-worktree";
 
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: vi.fn() }));
 
@@ -108,5 +110,73 @@ describe("useGitWorktree：「Worktree 模式」一栏的数据层（v0.10.2 需
       await refreshGitWorktree("D:/p", "jishu-self", "sess-1");
     });
     expect(view.result.current.info?.mode).toBe(true);
+  });
+
+  it("读还在路上时改动之后重问：不并到它身上——在途的结果不写，回来之后接着再读一次，返回的等补读", async () => {
+    const stale = { mode: true, active: { path: "D:/p/.jishu-hub/worktrees/wt-a", branch: "wt-a" }, trees: [] };
+    const fresh = { mode: true, active: { path: "D:/p/.jishu-hub/worktrees/wt-a", branch: "feature/new" }, trees: [] };
+    // 第一次读悬着不回（真机上浮层打开时那一下：每棵树都要起几个 git 进程）
+    let releaseFirst!: (value: unknown) => void;
+    vi.mocked(invokeCommand).mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }));
+    const view = renderHook(() => useGitWorktree("D:/p", "jishu-self", "sess-1"));
+    expect(view.result.current.ready).toBe(false);
+
+    // 路上时改动发生了（切换 / 新建之后那一下重问）：第二次读才是补读的那一次，它也先悬着
+    let releaseSecond!: (value: unknown) => void;
+    vi.mocked(invokeCommand).mockImplementationOnce(() => new Promise((resolve) => { releaseSecond = resolve; }));
+    let settled = false;
+    await act(async () => {
+      void rereadGitWorktree("D:/p", "jishu-self", "sess-1").then(() => { settled = true; });
+    });
+    expect(settled).toBe(false);
+    expect(calls().filter((command) => command === "git_worktree_info")).toHaveLength(1);
+
+    // 悬着的那次现在带着旧样子回来：不写（已经知道它旧了），接着补读
+    await act(async () => {
+      releaseFirst(stale);
+      await Promise.resolve();
+    });
+    expect(calls().filter((command) => command === "git_worktree_info")).toHaveLength(2);
+    expect(view.result.current.info).toBeNull();
+    expect(settled).toBe(false);
+
+    // 补读回来：写的是补读的，等补读的调用方这时才落定
+    await act(async () => {
+      releaseSecond(fresh);
+    });
+    expect(view.result.current.info).toEqual(fresh);
+    expect(settled).toBe(true);
+  });
+
+  it("在途期间改动之后重问了好几次：只补读一次", async () => {
+    let releaseFirst!: (value: unknown) => void;
+    vi.mocked(invokeCommand).mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }));
+    renderHook(() => useGitWorktree("D:/p", "jishu-self", "sess-1"));
+    vi.mocked(invokeCommand).mockResolvedValue({ mode: false, active: null, trees: [] });
+    await act(async () => {
+      void rereadGitWorktree("D:/p", "jishu-self", "sess-1");
+      void rereadGitWorktree("D:/p", "jishu-self", "sess-1");
+      void rereadGitWorktree("D:/p", "jishu-self", "sess-1");
+    });
+    await act(async () => {
+      releaseFirst({ mode: true, active: null, trees: [] });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(calls().filter((command) => command === "git_worktree_info")).toHaveLength(2));
+  });
+
+  it("改动之前的普通重问（浮层打开、挂载）照旧：同一个同时只问一次", async () => {
+    let releaseFirst!: (value: unknown) => void;
+    vi.mocked(invokeCommand).mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }));
+    renderHook(() => useGitWorktree("D:/p", "jishu-self", "sess-1"));
+    renderHook(() => useGitWorktree("D:/p", "jishu-self", "sess-1"));
+    await act(async () => {
+      void refreshGitWorktree("D:/p", "jishu-self", "sess-1");
+    });
+    await act(async () => {
+      releaseFirst({ mode: false, active: null, trees: [] });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(calls().filter((command) => command === "git_worktree_info")).toHaveLength(1));
   });
 });
