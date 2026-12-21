@@ -216,7 +216,11 @@ impl CommandCenterService {
         Ok(next)
     }
 
-    /// 推进：往执行者会话补一句话。回合进行中走引导插话；否则作为新一轮发送。
+    /// 推进：往执行者会话补一句话。**一律走引导**（v0.10.2 需求15 批次12，用户 2026-12-21 裁决）：执行者
+    /// 那一轮在跑就插进那一轮；会话空闲时运行时把引导改作一条新消息发出（既有规矩）。只有这条会话连
+    /// 进程都没了（被回收 / 退出）、引导送不进去，才作为新一轮拉起——那是唯一还能续上它的办法。往一条
+    /// 还有一轮在跑的会话发新 prompt，运行时会先把正在跑的那一轮停掉再重发：它做的活白做，停掉的收场
+    /// 又被记成「被系统中止」，又去请主会话（2026-12-21 公司机 4 分钟烧完 10 次自动处置就是这么来的）。
     /// 步骤回到运行中，注意标记清掉，尝试次数不变。
     ///
     /// 已经做完的步骤也能补话（2026-12-14 公司体验反馈第 7 条）：人让主智能体「把这个问题转给
@@ -243,9 +247,21 @@ impl CommandCenterService {
         let agent_id = executor_agent(&step, &task);
         match step.status {
             StepStatus::Running => {
-                let live_key = self
+                // 账上说这一轮在跑 → 引导插话；账上说不在跑、运行时（进程表）却在跑（批次12）→ 也走引导，
+                // 不往会话发新话。
+                let mut live_key = self
                     .tracked_key_for_step(&step.id)
                     .filter(|key| self.turn_active(key));
+                if live_key.is_none() {
+                    if let Some(key) = self.tracked_key_for_step(&step.id) {
+                        if matches!(
+                            self.launcher.turn_running(key.clone()).await,
+                            Ok(Some(true))
+                        ) {
+                            live_key = Some(key);
+                        }
+                    }
+                }
                 let is_live = live_key.is_some();
                 let sent = match live_key {
                     Some(key) => self.launcher.steer(key, message.to_string()).await,
@@ -322,9 +338,9 @@ impl CommandCenterService {
                     }
                     return Err("这一步还有一轮没停下来，等它收场再推进".to_string());
                 }
-                // 以运行时为准（v0.10.2 需求15 批次12，E111）：追踪已经撕了、运行时却说执行者的会话里还有
-                // 一轮在跑——这句话插进正在跑的那一轮，不另起一轮（见 [`Self::advance_into_live_turn`]）。
-                if let Some(next) = self.advance_into_live_turn(&step, message, now).await? {
+                // 有会话的一律先走引导（见 [`Self::advance_by_steer`]）：插进正在跑的那一轮，会话空闲时
+                // 运行时把它改作一条新消息发出；只有引导送不进去、进程也不在了才作为新一轮拉起。
+                if let Some(next) = self.advance_by_steer(&step, message, now).await? {
                     return Ok(next);
                 }
                 let wanted = step.id.clone();
@@ -378,66 +394,75 @@ impl CommandCenterService {
         }
     }
 
-    /// 推进一条「记录停了、运行时还在跑」的步骤（v0.10.2 需求15 批次12，E111）：步骤的记录是已打断 / 失败 /
-    /// 受阻 / 已完成，追踪已经撕了，可运行时（进程表）说执行者的会话里还有一轮在跑——多半是出错收场或
-    /// 旧一轮的幽灵收场把它记停了，执行者其实还在干活。这时不另起一轮（发了新话，运行时会先把正在跑的
-    /// 那一轮停掉，它做的活白做，停掉的收场又被记成「被系统中止」，又去请主会话）：这句话作为引导插进
-    /// 正在跑的那一轮，步骤回到执行中、领新租约、追踪重新挂上，等它自己的收场。
+    /// 推进一句话到一条有会话的步骤（v0.10.2 需求15 批次12）：**一律先走引导**。追踪还在的那条交给上面的
+    /// 规矩（`step_turn_working` / 执行中那一支），这里管追踪已经撕了的——步骤的记录是已打断 / 失败 / 受阻 /
+    /// 已完成。先问运行时一句这一轮在不在跑（只为时间线和失败时的处置措辞），行先写成执行中、领新租约，
+    /// 再挂追踪（引导一到事件就可能来），再送引导：
     ///
-    /// 顺序照「先落库再拉起」：行先写成执行中（不然那一轮的收场到了会被当成「人已经动过这一步」丢掉），
-    /// 再挂追踪（插话一到事件就可能来），再送插话。插话送不进去（E112：运行时说在跑、却拒收引导）也
-    /// **不**另起一轮——步骤照旧回到执行中、追踪挂上，等它收场，时间线写明这句话没送进去；发新话等于
-    /// 把正在跑的那一轮杀掉，正是这一条要消掉的事。运行时说没在跑、答不上来、这条步骤没有可续的会话，
-    /// 回 `None`，调用方照旧。
-    async fn advance_into_live_turn(
+    /// - 送进去了：执行者在跑就是插进了正在跑的那一轮；空闲就是运行时把它改作一条新消息发出。两种都不另起
+    ///   一轮、不杀任何东西。
+    /// - 送不进去、运行时说在跑（E112）：也不另起一轮——步骤照旧回到执行中、追踪挂上，等它收场，时间线
+    ///   写明这句话没送进去。
+    /// - 送不进去、运行时也不说在跑（进程被回收 / 退出了，引导没处送）：退回原行、撤追踪，回 `None`，调用方
+    ///   作为新一轮拉起——那是唯一还能续上这条会话的办法。
+    /// 没有可续的会话（从没起来过）也回 `None`。
+    async fn advance_by_steer(
         self: &Arc<Self>,
         step: &Step,
         message: &str,
         now: i64,
     ) -> Result<Option<Step>, String> {
         if self.tracked_key_for_step(&step.id).is_some() {
-            // 追踪还在（打断留下的、等收场的那条）：上面 `step_turn_working` 已经按它判过了，这里不问运行时。
             return Ok(None);
         }
         let Some(key) = super::engine::resumable_session(step).map(str::to_string) else {
             return Ok(None);
         };
-        if !matches!(
+        let running = matches!(
             self.launcher.turn_running(key.clone()).await,
             Ok(Some(true))
-        ) {
-            return Ok(None);
-        }
+        );
         let wanted = step.id.clone();
         let landed = self
             .db(move |s| s.human_step_row(&wanted, |step, _| advanced_restart_row(step, now)))
             .await?;
-        let Some((_, _old, next)) = landed else {
+        let Some((_, old, next)) = landed else {
             return Err("没有找到这个步骤".to_string());
         };
         self.set_retrying(&step.id, false);
         self.track(&key, &step.task_id, Some(&step.id), Role::Executor, true);
-        let steered = self.launcher.steer(key.clone(), message.to_string()).await;
-        let event = match &steered {
-            Ok(()) => {
+        let event = match self.launcher.steer(key.clone(), message.to_string()).await {
+            Ok(()) if running => {
                 log::info!(
-                    "[command-center] 推进{}：执行者的会话里其实还有一轮在跑，这句话插进了正在跑的那一轮，没有另起一轮",
+                    "[command-center] 推进{}：执行者的会话里有一轮在跑，这句话走引导插进了那一轮，没有另起一轮",
                     next.label()
                 );
                 step_event(
                     &next,
                     "step_advanced",
                     format!(
-                        "已推进{}：执行者其实还在跑，这句话插进了正在跑的那一轮：{message}",
+                        "已推进{}：执行者还在跑，这句话插进了正在跑的那一轮：{message}",
                         next.label()
                     ),
                     now,
                 )
             }
-            Err(e) => {
-                // 插话送不进去（E112）：也不另起一轮——步骤照旧回到执行中、追踪挂上，等它收场。
+            Ok(()) => {
                 log::info!(
-                    "[command-center] 推进{}：执行者的会话里还有一轮在跑，可插话没送进去（{}）；没有另起一轮，等它收场",
+                    "[command-center] 推进{}：这句话走引导送出（会话空闲，运行时把它改作一条新消息），没有另起一轮",
+                    next.label()
+                );
+                step_event(
+                    &next,
+                    "step_advanced",
+                    format!("已推进{}：{message}", next.label()),
+                    now,
+                )
+            }
+            Err(e) if running => {
+                // 插话送不进去、执行者却在跑（E112）：也不另起一轮——步骤照旧回到执行中、追踪挂上，等它收场。
+                log::info!(
+                    "[command-center] 推进{}：执行者的会话里有一轮在跑，可引导没送进去（{}）；没有另起一轮，等它收场",
                     next.label(),
                     truncate_chars(e.trim(), 300)
                 );
@@ -445,12 +470,26 @@ impl CommandCenterService {
                     &next,
                     "step_advance_refused",
                     format!(
-                        "已推进{}：执行者其实还在跑，可这句话没能插进正在跑的那一轮（{}）；没有另起一轮，等它收场",
+                        "已推进{}：执行者还在跑，可这句话没能插进正在跑的那一轮（{}）；没有另起一轮，等它收场",
                         next.label(),
                         truncate_chars(e.trim(), 200)
                     ),
                     now,
                 )
+            }
+            Err(e) => {
+                // 进程不在、引导没处送：退回原行、撤追踪，调用方作为新一轮拉起。
+                let lease = next.lease_token.clone();
+                let _ = self
+                    .db(move |s| s.update_step_with_lease(&old, lease.as_deref()))
+                    .await;
+                self.untrack_step(&step.id);
+                log::info!(
+                    "[command-center] 推进{}：这条会话的进程不在，引导没处送（{}），作为新一轮拉起",
+                    step.label(),
+                    truncate_chars(e.trim(), 300)
+                );
+                return Ok(None);
             }
         };
         // 话已处置、推进已落库：时间线这一笔写失败改走旁路记录，回执照实说。

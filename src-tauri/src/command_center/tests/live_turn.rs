@@ -212,7 +212,7 @@ async fn a_continue_on_a_step_whose_turn_is_still_running_steers_instead_of_kill
         h.svc.tracked_key_for_step(&step.id).is_some(),
         "追踪重新挂上"
     );
-    until(|| h.has_event("执行者其实还在跑，这句话插进了正在跑的那一轮：接着收尾，先写记录")).await;
+    until(|| h.has_event("执行者还在跑，这句话插进了正在跑的那一轮：接着收尾，先写记录")).await;
     assert_eq!(h.handle_sends().len(), handles_before, "不另请主会话");
 
     // 正在跑的那一轮做完了：照常复核、照常收场。
@@ -272,21 +272,119 @@ async fn a_continue_still_does_not_kill_the_turn_when_the_steer_is_refused() {
     h.settle().await;
 }
 
-/// 运行时说没在跑（进程表里没有这条会话）：推进照旧作为新一轮发（原有行为不变）。
+/// 步骤的记录停了、会话空闲（进程在、没有一轮在跑）：推进**也走引导**——运行时把引导改作一条新消息发出
+/// （既有规矩），引擎这边不往会话发 prompt、另起一轮的事交给运行时；步骤回到执行中、追踪挂上。
 #[tokio::test]
-async fn a_continue_sends_a_new_round_when_the_runtime_says_the_turn_is_over() {
+async fn a_continue_on_an_idle_session_goes_through_steer_and_the_runtime_resentds_it() {
     let h = Harness::new();
     let (task, step, key) = h.start_single(Tier::FullAuto).await;
     resolve_real_session(&h, &key);
     let step = interrupted_by_system(&h, &task, &key).await;
+    // 不标在跑：假运行时答 None（进程表里没有这条会话）。引导照旧送得进去（假的默认成功）。
+
     let next = h
         .svc
         .advance_step(&step.id, "接着做", FollowUpSource::User)
         .await
         .expect("推进成功");
     assert_eq!(next.status, StepStatus::Running);
-    assert_eq!(h.executor_sends().len(), 2, "照旧另起一轮");
-    assert!(h.launcher.steers().is_empty());
+    assert_eq!(
+        h.launcher.steers(),
+        vec![("real-1".to_string(), "接着做".to_string())],
+        "走引导，不往会话发 prompt"
+    );
+    assert_eq!(h.executor_sends().len(), 1, "引擎没有另起一轮");
+    assert!(
+        h.svc.tracked_key_for_step(&step.id).is_some(),
+        "追踪挂着等收场"
+    );
+    until(|| h.has_event("已推进步骤 1「干活」：接着做")).await;
+    h.settle().await;
+
+    // 运行时把引导改作的那一轮做完了：照常复核。
+    h.push(
+        "real-1",
+        vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(2, DONE).await;
+    until(|| step_of(&h, &task).status == StepStatus::Completed).await;
+    h.settle().await;
+}
+
+/// 引导送不进去、运行时也不说在跑（进程被回收 / 退出了）：这才作为新一轮拉起——唯一还能续上这条会话的
+/// 办法。时间线照旧写「已推进」。
+#[tokio::test]
+async fn a_continue_launches_a_new_round_only_when_the_session_process_is_gone() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    resolve_real_session(&h, &key);
+    let step = interrupted_by_system(&h, &task, &key).await;
+    h.launcher.fail_steer("没有正在运行的会话");
+
+    let next = h
+        .svc
+        .advance_step(&step.id, "接着做", FollowUpSource::User)
+        .await
+        .expect("推进成功");
+    assert_eq!(next.status, StepStatus::Running);
+    assert_eq!(h.executor_sends().len(), 2, "引导没处送：作为新一轮发了");
+    assert!(
+        h.svc.tracked_key_for_step(&step.id).is_some(),
+        "新一轮挂上了追踪"
+    );
+    until(|| h.has_event("已推进步骤 1「干活」：接着做")).await;
+    h.settle().await;
+}
+
+/// 步骤还在执行中、账上说这一轮不在跑（一份收场刚落到追踪上还没处理）、运行时却在跑：推进也走引导，
+/// 不往会话发 prompt；那份带重发标记的收场随后被引擎按「运行时说在跑」丢掉，步骤一直在执行中。
+#[tokio::test]
+async fn an_advance_on_a_running_step_steers_whenever_the_runtime_says_the_turn_is_alive() {
+    let h = Harness::new();
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    resolve_real_session(&h, &key);
+    ran_a_command(&h, &key);
+    // 一份出错收场先落在追踪上（账上说不在跑了），巡检还没处理；运行时说这一轮其实在跑。
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Error,
+        }],
+    );
+    h.launcher.mark_running(&key);
+
+    let next = h
+        .svc
+        .advance_step(
+            &h.step(&task.id, "干活").id,
+            "继续收尾",
+            FollowUpSource::Lead,
+        )
+        .await
+        .expect("推进成功");
+    assert_eq!(next.status, StepStatus::Running);
+    assert_eq!(
+        h.launcher.steers(),
+        vec![(key.clone(), "继续收尾".to_string())],
+        "运行时说在跑：走引导"
+    );
+    assert_eq!(h.executor_sends().len(), 1, "没有往会话发 prompt");
+    until(|| h.has_event("已向执行中的步骤 1「干活」补了一句话：继续收尾")).await;
+    h.tick().await;
+    assert_eq!(
+        step_of(&h, &task).status,
+        StepStatus::Running,
+        "那份收场不作数"
+    );
+
+    h.push(
+        &key,
+        vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(2, DONE).await;
+    until(|| step_of(&h, &task).status == StepStatus::Completed).await;
     h.settle().await;
 }
 
