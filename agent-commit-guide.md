@@ -6,17 +6,11 @@
 
 所有 commit message 必须使用中文。
 
-## 2. 以当前 agent 名称开头
+## 2. 以当前智能体的名称开头
 
-message 以 `agent名:` 作为前缀，表明本次提交由哪个智能体产生。常见前缀：
+message 以**当前智能体自己的名字**作为前缀，表明本次提交由哪个智能体产生：这次提交是哪个智能体做的，就用哪个的前缀——例如 Claude 用 `claude:`、Codex 用 `codex:`、ZCode 用 `zcode:`、机枢自己的智能体用 `jishu:`。
 
-| 智能体 | 前缀 |
-|--------|------|
-| Claude | `claude:` |
-| OpenCode | `opencode:` |
-| Antigravity | `antigravity:` |
-| Codex | `codex:` |
-| ZCode | `zcode:` |
+前缀是智能体的前缀，不限定在某张清单里；别的智能体照这个规则用自己的前缀。拿不准自己该用哪个时，看仓库里同一个智能体以前的提交用的是什么，照着用。
 
 ## 3. 提交 message 格式
 
