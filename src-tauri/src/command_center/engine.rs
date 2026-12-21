@@ -671,6 +671,37 @@ impl CommandCenterService {
             return Ok(());
         }
         let known = resumable_session(step).map(str::to_string);
+        // 以运行时为准（v0.10.2 需求15 批次12）：引擎这边一条追踪都没有（步骤的记录停过——失败 / 已打断 /
+        // 已跳过——追踪就撕了），运行时却说这条会话还有一轮在跑。这时不往同一条会话发新话：发了，运行时
+        // 会先把正在跑的那一轮停掉（它做的活白做），停掉的收场又被记成「被系统中止」，又去请主会话，主会话
+        // 每让它接着做一次就杀一次（2026-12-21 公司机）。追踪重新挂上，接着等它自己的收场；这一次的
+        // 指令不送（时间线写明）。有追踪、只是还没出声的那种不问——那是刚发出去还没起的一轮，照旧。
+        if self.tracked_key_for_step(&step.id).is_none() {
+            if let Some(key) = known.as_deref() {
+                if matches!(
+                    self.launcher.turn_running(key.to_string()).await,
+                    Ok(Some(true))
+                ) {
+                    let now = self.now();
+                    log::info!(
+                        "[command-center] {}的新一轮没有发：执行者的会话里还有一轮在跑，接着等它收场",
+                        step.label()
+                    );
+                    let skipped = step_event(
+                        step,
+                        "step_dispatch_skipped",
+                        format!(
+                            "{}的新一轮先没有发：执行者的会话里其实还有一轮在跑。接着等它收场",
+                            step.label()
+                        ),
+                        now,
+                    );
+                    let _ = self.push_event(skipped).await;
+                    self.track(key, &step.task_id, Some(&step.id), Role::Executor, true);
+                    return Ok(());
+                }
+            }
+        }
         // 新会话的键：换执行者重做的那一步沿用交接时预先分配的那个（v0.10.1 需求6，`handoff.rs`）——
         // 发送入口认的是它，才会在这一轮的指令后面附上前一位执行者的记录；其余照旧现生成。
         let fresh = match known {
@@ -1039,6 +1070,28 @@ impl CommandCenterService {
                 step.label(),
                 outcome.turn_seq
             );
+            return;
+        }
+        // 以运行时为准（v0.10.2 需求15 批次12）：出错收场、带「重发」标记的中止收场到达时，执行者的
+        // 会话里还有一轮在跑——这份收场不作数。出错那种多半是模型接口可重试的错、引擎正在退避重试
+        //（运行时已经不再把重试中的出错当收场，这里是第二道）；「重发」那种是运行时停旧一轮重发时、
+        // 旧一轮的收场落在了新一轮头上。都不碰步骤状态、不写时间线、不请主会话：追踪重新挂上，等
+        // 这一轮真正的收场。引擎自己要求的中止（人打断 / 跳过 / 取消）和人停的不在此列。
+        let premature = outcome.end == TurnEnd::Error
+            || outcome
+                .external_abort
+                .as_ref()
+                .is_some_and(|abort| abort.resent);
+        if premature
+            && !outcome.abort_requested
+            && self.session_turn_running(&step).await == Some(true)
+        {
+            log::info!(
+                "[command-center] {}的一条{:?}收场没有当成结束：运行时说执行者的会话里还有一轮在跑，接着等它真正的收场",
+                step.label(),
+                outcome.end
+            );
+            self.rearm_turn(&step.id, self.now());
             return;
         }
         // 重启后重新执行的那一轮真的跑过了（说过话或调过工具）：执行者已经看到「被重启打断」的那句，标记到

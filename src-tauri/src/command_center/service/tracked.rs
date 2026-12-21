@@ -205,6 +205,38 @@ impl CommandCenterService {
         }
     }
 
+    /// 这一步的执行者会话里此刻有没有一轮在跑——**以运行时为准**（v0.10.2 需求15 批次12）：
+    /// 追踪表只是引擎自己的账，步骤一离开执行中它就撕了，可执行者那一轮不一定停了。先按追踪表里
+    /// 的键问，没有追踪就按档案里记的会话号问（临时号不算）。两边都没有、或运行时答不上来 → `None`；
+    /// 调用方只在拿到明确的 `Some(true)` 时才改变行为。
+    pub(in crate::command_center) async fn session_turn_running(
+        &self,
+        step: &Step,
+    ) -> Option<bool> {
+        let key = self
+            .tracked_key_for_step(&step.id)
+            .or_else(|| super::engine::resumable_session(step).map(str::to_string))?;
+        self.launcher.turn_running(key).await.ok().flatten()
+    }
+
+    /// 一份收场不作数（运行时说这一轮还在跑，批次12）：追踪重新挂上等它真正的收场——`end` 清掉、
+    /// 回合重新算在跑，上一份收场留下的来路标记一并清掉；`end_handled` 也清掉，下一份照常处理。
+    pub(in crate::command_center) fn rearm_turn(&self, step_id: &str, now: i64) {
+        let mut rt = self.lock_rt();
+        for tracked in rt.sessions.values_mut() {
+            if tracked.role == Role::Executor && tracked.step_id.as_deref() == Some(step_id) {
+                tracked.turn.end = None;
+                tracked.turn.active = true;
+                tracked.turn.end_handled = false;
+                tracked.turn.abort_requested = false;
+                tracked.turn.external_abort = None;
+                if tracked.turn.last_event_at < now {
+                    tracked.turn.last_event_at = now;
+                }
+            }
+        }
+    }
+
     /// 人在某个**步骤会话**里点了停止（`chat.rs` 的 `abort_chat`）：对在册的步骤回合先打「人停的」标记
     /// 再发取消——不然这一轮以中止收场时引擎分不清是谁停的，会把人停的当成被外人中止
     /// （v0.10.2 需求15 批次02，02 的 16.2 第 3 点）。别的会话（主会话、普通会话）没有步骤回合，什么都不做。

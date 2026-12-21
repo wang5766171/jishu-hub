@@ -554,6 +554,30 @@ impl TurnLauncher for HubLauncher {
         })
     }
 
+    /// 以进程表为准（v0.10.2 需求15 批次12）：临时键按真实会话号找（进程被回收后按真实会话号重拉过）；
+    /// 进程表里没有这个会话 → `None`。
+    fn turn_running(&self, session_key: String) -> BoxFut<Option<bool>> {
+        let app = self.app.clone();
+        let key = live_key(&app, &self.memo, &session_key);
+        Box::pin(async move {
+            let registered = app
+                .try_state::<Mutex<chat::ChatState>>()
+                .and_then(|state| {
+                    state
+                        .lock()
+                        .ok()
+                        .map(|chat| chat.processes.contains_key(&key))
+                })
+                .unwrap_or(false);
+            let running = if registered {
+                Some(turn_active(&app, &key))
+            } else {
+                None
+            };
+            Ok(running)
+        })
+    }
+
     fn resolve_approval(
         &self,
         session_key: String,

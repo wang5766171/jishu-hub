@@ -2171,6 +2171,10 @@ const clearPayload = process.env.FAKE_PI_CLEAR || '';
 const abortSettles = process.env.FAKE_PI_ABORT === 'settle';
 const abortSettleAborted = process.env.FAKE_PI_ABORT_SETTLE !== 'false';
 const abortSettleDelayMs = parseInt(process.env.FAKE_PI_ABORT_SETTLE_DELAY_MS || '0', 10);
+// 需求15 批次12：被 abort 时先发一条真的 turn_end(aborted)（真实 pi 这样），再 settle。
+const abortTurnEnd = process.env.FAKE_PI_ABORT_TURN_END === '1';
+// 需求15 批次12：旧版引擎的 agent_end 不带 willRetry 字段。
+const noWillRetry = process.env.FAKE_PI_NO_WILL_RETRY === '1';
 // 需求9：普通回合起完停在半路，等下一次 set_thinking_level 才收口。
 const turnHolds = process.env.FAKE_PI_TURN_HOLDS === '1';
 // FAKE_PI_TRAILING=1：收场之后紧跟再吐一行主循环不认识的（它会把这行丢掉）——
@@ -2197,6 +2201,17 @@ const settle = (aborted) => {
   send({ type: 'agent_end' });
   send({ type: 'agent_settled', aborted: aborted });
   if (trailing) send({ type: 'trailing_probe' });
+};
+// 需求15 批次12：模型接口连报两次可重试的错（429），pi 每次都 turn_end(error)、agent_end(willRetry)、
+// auto_retry_start，然后接着跑（agent_settled 要等重试用尽或真的做完才发）。
+const retryErrors = () => {
+  for (const attempt of [1, 2]) {
+    send({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: '' }], stopReason: 'error', errorMessage: '429 rate limit', timestamp: Date.now() } });
+    send({ type: 'turn_end', message: { role: 'assistant', content: [{ type: 'text', text: '' }], stopReason: 'error', errorMessage: '429 rate limit' } });
+    if (noWillRetry) send({ type: 'agent_end', messages: [] });
+    else send({ type: 'agent_end', willRetry: true, messages: [] });
+    send({ type: 'auto_retry_start', attempt: attempt, maxAttempts: 3, delayMs: 10, errorMessage: '429 rate limit' });
+  }
 };
 const turn = (m) => {
   send({ type: 'response', id: m.id, command: 'prompt', success: true, data: { disposition: 'started' } });
@@ -2257,6 +2272,41 @@ rl.on('line', (line) => {
       persistUser(m);
       return;
     }
+    if (mode === 'retry') {
+      // 需求15 批次12：两次 429 之后重试成功，这一轮接着跑完。
+      send({ type: 'response', id: m.id, command: 'prompt', success: true, data: { disposition: 'started' } });
+      send({ type: 'agent_start' });
+      log('SENT agent_start');
+      persistUser(m);
+      retryErrors();
+      send({ type: 'auto_retry_end', success: true, attempt: 2 });
+      send({ type: 'turn_end', message: { role: 'assistant', content: [{ type: 'text', text: '重试后答完了' }], stopReason: 'end_turn' } });
+      send({ type: 'agent_end', willRetry: false, messages: [] });
+      send({ type: 'agent_settled', aborted: false });
+      return;
+    }
+    if (mode === 'retry-hold' && !held) {
+      // 需求15 批次12：两次 429 之后卡在重试里不收场（执行者其实在干活），等 abort。
+      held = true;
+      send({ type: 'response', id: m.id, command: 'prompt', success: true, data: { disposition: 'started' } });
+      send({ type: 'agent_start' });
+      log('SENT agent_start');
+      persistUser(m);
+      retryErrors();
+      return;
+    }
+    if (mode === 'error-hold' && !held) {
+      // 需求15 批次12：一条出错收场之后既没 willRetry 也没 auto_retry_start、也不 settle（引擎卡在
+      // agent_end 的扩展钩子里）——攒着的出错收场留到了「停旧一轮重发」那一刻。
+      held = true;
+      send({ type: 'response', id: m.id, command: 'prompt', success: true, data: { disposition: 'started' } });
+      send({ type: 'agent_start' });
+      log('SENT agent_start');
+      persistUser(m);
+      send({ type: 'turn_end', message: { role: 'assistant', content: [{ type: 'text', text: '' }], stopReason: 'error', errorMessage: '429 rate limit' } });
+      send({ type: 'agent_end', messages: [] });
+      return;
+    }
     if (mode === 'turn-end-hold') {
       // v0.10.2 需求15 批次02：第一个回合 turn_end 收场了，agent_settled 压着不发
       //（agent_end 的扩展钩子还在跑）。引导来了以后才在同个 run 里跑第二个 turn_end。
@@ -2303,12 +2353,16 @@ rl.on('line', (line) => {
     send({ type: 'response', id: m.id, command: 'compact', success: true, data: { summary: 'done' } });
   } else if (m.type === 'abort') {
     if (mode === 'prehold') settle(true);
-    if (mode === 'hold' && abortSettles) {
+    if ((mode === 'hold' || mode === 'retry-hold' || mode === 'error-hold') && abortSettles) {
       const value = abortSettleAborted;
+      const finish = () => settle(value);
+      if (abortTurnEnd) {
+        send({ type: 'turn_end', message: { role: 'assistant', content: [{ type: 'text', text: '' }], stopReason: 'aborted' } });
+      }
       if (abortSettleDelayMs > 0) {
-        setTimeout(() => settle(value), abortSettleDelayMs);
+        setTimeout(finish, abortSettleDelayMs);
       } else {
-        settle(value);
+        finish();
       }
     }
     if (mode === 'compact-cancel-ok') {
@@ -2947,6 +3001,228 @@ async fn non_extension_prompt_during_prompting_keeps_stale_turn_resend() {
     assert_eq!(
         pi.engine_prompts(),
         vec!["hello".to_string(), "/skill:x".to_string()]
+    );
+}
+
+// ── v0.10.2 需求15 批次12：以运行时为准（2026-12-21 公司机「循环打断」的运行时这一半）────────
+//
+// 模型接口连报两次 429：pi 每次都 turn_end(error)、agent_end(willRetry=true)、auto_retry_start，然后
+// 退避重试接着跑。修前运行时把第一次的出错收场攒着、第二次 turn_end 一到就当「前一个收场」发了出去——
+// 指挥台把这一步记成失败、撕了追踪，执行者却还在跑；主会话每「让它接着做」一次，运行时就把正在跑的
+// 那一轮停掉，停掉的收场又被记成「被系统中止」。这里钉住：重试中的出错不算收场；「停旧一轮重发」
+// 只发一条收场（带重发标记的那条），指挥台才吞得干净。
+
+/// 两次 429、重试成功：界面上只见「重试中」横幅和最后一条收场，没有中间的出错收场。
+#[tokio::test]
+async fn a_retrying_provider_error_is_not_a_turn_end() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 回归测试");
+        return;
+    }
+    let pi = FakePi::spawn(
+        "req15-retry-errors",
+        "req15-retry-errors",
+        "retry",
+        Some("hello".to_string().into()),
+        &[],
+    )
+    .await;
+    pi.wait_event("turn_complete:Complete").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let turns: Vec<String> = pi
+        .events()
+        .into_iter()
+        .filter(|tag| tag.starts_with("turn_complete:"))
+        .collect();
+    assert_eq!(
+        turns,
+        vec!["turn_complete:Complete".to_string()],
+        "重试中的两次出错都不是收场：{:?}",
+        pi.events()
+    );
+    assert!(
+        pi.events().contains(&"auto_retry:true:1".to_string()),
+        "重试横幅照常有：{:?}",
+        pi.events()
+    );
+    assert!(
+        pi.events().contains(&"auto_retry:true:2".to_string()),
+        "第二次重试的横幅照常有：{:?}",
+        pi.events()
+    );
+}
+
+/// 正在退避重试的一轮被新话停掉重发：指挥台只收到一条收场（带重发标记的那条由它吞掉），没有旧一轮
+/// 的出错收场漏出去；新一轮照常跑完。
+#[tokio::test]
+async fn resending_over_a_retrying_turn_emits_a_single_settlement() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 回归测试");
+        return;
+    }
+    let pi = FakePi::spawn(
+        "req15-retry-resend",
+        "req15-retry-resend",
+        "retry-hold",
+        Some("hello".to_string().into()),
+        &[("FAKE_PI_ABORT", "settle"), ("FAKE_PI_ABORT_TURN_END", "1")],
+    )
+    .await;
+    pi.wait_event("auto_retry:true:2").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    pi.control
+        .send_prompt("接着做".to_string().into())
+        .await
+        .unwrap();
+    pi.wait_event("turn_complete:Complete").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let turns: Vec<String> = pi
+        .events()
+        .into_iter()
+        .filter(|tag| tag.starts_with("turn_complete:"))
+        .collect();
+    assert_eq!(
+        turns,
+        vec![
+            "turn_complete:Aborted".to_string(),
+            "turn_complete:Complete".to_string()
+        ],
+        "旧一轮只有一条收场，没有出错收场漏出去：{:?}",
+        pi.events()
+    );
+    assert_eq!(
+        pi.engine_prompts(),
+        vec!["hello".to_string(), "接着做".to_string()]
+    );
+}
+
+/// 旧版引擎的 agent_end 不带 willRetry：出错收场留到了「停旧一轮重发」那一刻——进这条路时攒着的出错收场
+/// 属于旧一轮，直接丢，不留给新一轮。
+#[tokio::test]
+async fn resending_over_a_retrying_turn_of_an_older_engine_emits_a_single_settlement() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 回归测试");
+        return;
+    }
+    let pi = FakePi::spawn(
+        "req15-retry-resend-old",
+        "req15-retry-resend-old",
+        "retry-hold",
+        Some("hello".to_string().into()),
+        &[
+            ("FAKE_PI_ABORT", "settle"),
+            ("FAKE_PI_ABORT_TURN_END", "1"),
+            ("FAKE_PI_NO_WILL_RETRY", "1"),
+        ],
+    )
+    .await;
+    pi.wait_event("auto_retry:true:2").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    pi.control
+        .send_prompt("接着做".to_string().into())
+        .await
+        .unwrap();
+    pi.wait_event("turn_complete:Complete").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let turns: Vec<String> = pi
+        .events()
+        .into_iter()
+        .filter(|tag| tag.starts_with("turn_complete:"))
+        .collect();
+    assert_eq!(
+        turns,
+        vec![
+            "turn_complete:Aborted".to_string(),
+            "turn_complete:Complete".to_string()
+        ],
+        "旧一轮的出错收场不留给新一轮：{:?}",
+        pi.events()
+    );
+}
+
+/// 出错收场之后引擎卡住（没有 willRetry、没有 auto_retry_start、也不 settle）：攒着的出错收场留到了「停旧一轮
+/// 重发」那一刻——它属于旧一轮，直接丢，不留给新一轮（没这一下，它会在 pi 真的 turn_end(aborted) 到时被当成
+/// 「前一个收场」发出去）。
+#[tokio::test]
+async fn resending_over_a_stalled_error_drops_the_stale_error_settlement() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 回归测试");
+        return;
+    }
+    let pi = FakePi::spawn(
+        "req15-error-stall-resend",
+        "req15-error-stall-resend",
+        "error-hold",
+        Some("hello".to_string().into()),
+        &[("FAKE_PI_ABORT", "settle"), ("FAKE_PI_ABORT_TURN_END", "1")],
+    )
+    .await;
+    pi.wait_engine("SENT agent_start").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !pi.events()
+            .iter()
+            .any(|tag| tag.starts_with("turn_complete:")),
+        "出错收场先攒着，不急着发：{:?}",
+        pi.events()
+    );
+
+    pi.control
+        .send_prompt("接着做".to_string().into())
+        .await
+        .unwrap();
+    pi.wait_event("turn_complete:Complete").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let turns: Vec<String> = pi
+        .events()
+        .into_iter()
+        .filter(|tag| tag.starts_with("turn_complete:"))
+        .collect();
+    assert_eq!(
+        turns,
+        vec![
+            "turn_complete:Aborted".to_string(),
+            "turn_complete:Complete".to_string()
+        ],
+        "旧一轮的出错收场不留给新一轮，只有一条中止收场：{:?}",
+        pi.events()
+    );
+}
+
+/// 人点停止、pi 真的 turn_end(aborted) 再 settle：界面只收一条收场（修前两条：合成的一条先发、真的一条
+/// settle 时再发）。
+#[tokio::test]
+async fn a_user_stop_with_a_real_turn_end_emits_a_single_settlement() {
+    if !node_available().await {
+        eprintln!("node 不可用，跳过假 pi 回归测试");
+        return;
+    }
+    let pi = FakePi::spawn(
+        "req15-stop-turn-end",
+        "req15-stop-turn-end",
+        "hold",
+        Some("hello".to_string().into()),
+        &[("FAKE_PI_ABORT", "settle"), ("FAKE_PI_ABORT_TURN_END", "1")],
+    )
+    .await;
+    pi.wait_engine("SENT agent_start").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    pi.control.send_cancel().await;
+    pi.wait_event("turn_complete:Aborted").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let turns: Vec<String> = pi
+        .events()
+        .into_iter()
+        .filter(|tag| tag.starts_with("turn_complete:"))
+        .collect();
+    assert_eq!(
+        turns,
+        vec!["turn_complete:Aborted".to_string()],
+        "一次停止只发一条收场：{:?}",
+        pi.events()
     );
 }
 

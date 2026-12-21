@@ -118,6 +118,8 @@ pub enum Call {
         message: String,
     },
     Abort(String),
+    /// 引擎问运行时「这条会话还有没有一轮在跑」（批次12：以运行时为准），按会话键记。
+    TurnRunning(String),
     /// 发起把用户先选的思考档位交给运行时，按这一次发起的临时键记
     /// （`None` = 发起没成，收回来，只清自己的键）。
     SetLaunchThinking {
@@ -153,6 +155,8 @@ struct FakeState {
     handle_replies: std::collections::VecDeque<Option<String>>,
     /// 被扣住的几次 `send`（从 1 数）：放行之前它一直不返回。
     held_sends: std::collections::HashMap<usize, Arc<HeldSend>>,
+    /// 运行时此刻「有一轮在跑」的会话键（批次12：以运行时为准）。不在表里的键答 `None`（进程表里没有）。
+    running: std::collections::HashSet<String>,
 }
 
 /// 被扣住的一次发起：`release_send` 之前它一直不返回（模拟引擎进程迟迟起不来、发起本身超过了时限）。
@@ -361,6 +365,35 @@ impl FakeLauncher {
         }
     }
 
+    /// 让运行时说这条会话此刻有一轮在跑（`turn_running` 对它答 `Some(true)`）。
+    pub fn mark_running(&self, key: &str) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running
+            .insert(key.to_string());
+    }
+
+    /// 让运行时不再说这条会话有一轮在跑（之后对它答 `None`，和「进程表里没有」一样）。
+    pub fn clear_running(&self, key: &str) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running
+            .remove(key);
+    }
+
+    /// 引擎问过「这条会话还有没有一轮在跑」的会话键（按先后）。
+    pub fn turn_running_calls(&self) -> Vec<String> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::TurnRunning(key) => Some(key),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// 之后所有答复执行者请求的调用都失败。
     pub fn fail_resolve(&self, message: &str) {
         self.fail_slot(Slot::Resolve, message);
@@ -462,6 +495,13 @@ impl TurnLauncher for FakeLauncher {
         state.calls.push(Call::Abort(session_key));
         let err = state.abort_error.clone();
         Box::pin(async move { err.map_or(Ok(()), Err) })
+    }
+
+    fn turn_running(&self, session_key: String) -> BoxFut<Option<bool>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.calls.push(Call::TurnRunning(session_key.clone()));
+        let answer = state.running.contains(&session_key).then_some(true);
+        Box::pin(async move { Ok(answer) })
     }
 
     fn resolve_approval(
@@ -764,7 +804,10 @@ impl Harness {
         svc.set_session_reader({
             let lead_session = Arc::clone(&lead_session);
             Arc::new(move |_agent: &str, _encoded: &str, _session: &str| {
-                Ok(lead_session.lock().unwrap_or_else(|e| e.into_inner()).clone())
+                Ok(lead_session
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone())
             })
         });
         // 处置那一轮默认自动回「交给人」（用例可以用 `script_handle` 另排）：
@@ -820,10 +863,8 @@ impl Harness {
 
     /// 给接下来的引子消息各排一句主会话的回话（按先后取；`None` = 这一轮不回——兜底判定会看到没回成）。
     pub fn script_lead_replies(&self, replies: Vec<Option<&str>>) {
-        *self.lead_replies.lock().unwrap_or_else(|e| e.into_inner()) = replies
-            .into_iter()
-            .map(|r| r.map(str::to_string))
-            .collect();
+        *self.lead_replies.lock().unwrap_or_else(|e| e.into_inner()) =
+            replies.into_iter().map(|r| r.map(str::to_string)).collect();
     }
 
     /// 引子消息落进假主会话的形态（与真实接入层同一形状：用户消息 + 排了的助手回话）。

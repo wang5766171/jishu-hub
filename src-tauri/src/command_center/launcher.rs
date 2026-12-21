@@ -90,6 +90,15 @@ pub trait TurnLauncher: Send + Sync {
     fn steer(&self, session_key: String, message: String) -> BoxFut<()>;
     /// 中止该会话当前这一轮。
     fn abort(&self, session_key: String) -> BoxFut<()>;
+    /// 这条会话此刻有没有一轮在跑——**以运行时为准**（进程表），不看引擎自己的追踪表。
+    /// `None` = 进程表里没有这个会话（没起来 / 已退出）；`Some(true)` = 有一轮在跑。
+    /// 引擎的追踪表只是缓存：步骤一离开执行中它就撕了，可执行者那一轮不一定停了（v0.10.2 需求15
+    /// 批次12：出错收场、重发杀掉的旧一轮都是这样）。要跟这条会话打交道之前——把一份收场当真、
+    /// 往里发新话、中止它——先问这里（[`CommandCenterService::session_turn_running`]）。
+    /// 默认答 `None`（不知道）：引擎只在拿到明确的 `Some(true)` 时才改变行为，不知道就照旧。
+    fn turn_running(&self, _session_key: String) -> BoxFut<Option<bool>> {
+        Box::pin(async move { Ok(None) })
+    }
     /// 答复工具有无权限的请求。
     fn resolve_approval(
         &self,

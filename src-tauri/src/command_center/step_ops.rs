@@ -91,9 +91,12 @@ impl CommandCenterService {
         Ok(())
     }
 
-    /// 中止一个任务名下所有还在追踪的执行者回合（尽力而为）。
+    /// 中止一个任务名下所有还在跑的执行者回合（尽力而为）。追踪表里的直接中止；此外按档案里每一步
+    /// 记的会话号再问一遍运行时（v0.10.2 需求15 批次12）——步骤的记录停过（失败 / 已打断 / 已跳过）
+    /// 追踪就撕了，执行者那一轮不一定停了（2026-12-21 公司机：取消过去 3 分多钟，步骤 3 的执行者
+    /// 还在跑）。没能通知到的记日志：任务已经关上，时间线写不进去。
     pub(super) async fn abort_task_turns(&self, task_id: &str) {
-        let keys: Vec<String> = {
+        let tracked: Vec<String> = {
             let rt = self.lock_rt();
             rt.sessions
                 .iter()
@@ -101,9 +104,50 @@ impl CommandCenterService {
                 .map(|(k, _)| k.clone())
                 .collect()
         };
-        for key in keys {
-            self.mark_abort_requested(&key);
-            let _ = self.launcher.abort(key).await;
+        let wanted = task_id.to_string();
+        let steps = self
+            .db(move |s| s.list_steps(&wanted))
+            .await
+            .unwrap_or_default();
+        let mut missed: Vec<String> = Vec::new();
+        let mut stopped = 0usize;
+        for key in &tracked {
+            self.mark_abort_requested(key);
+            match self.launcher.abort(key.clone()).await {
+                Ok(()) => stopped += 1,
+                Err(e) => missed.push(format!("{key}（{e}）")),
+            }
+        }
+        for step in &steps {
+            let Some(key) = super::engine::resumable_session(step).map(str::to_string) else {
+                continue;
+            };
+            // 追踪表里那条（临时键）中止时接入层会按真实会话号找进程，这里不重复中止同一个会话。
+            if tracked.iter().any(|k| k == &key) {
+                continue;
+            }
+            if !matches!(
+                self.launcher.turn_running(key.clone()).await,
+                Ok(Some(true))
+            ) {
+                continue;
+            }
+            log::info!(
+                "[command-center] 取消任务：{}的记录已经停了，执行者的会话里却还有一轮在跑，一并中止",
+                step.label()
+            );
+            match self.launcher.abort(key.clone()).await {
+                Ok(()) => stopped += 1,
+                Err(e) => missed.push(format!("{}（{e}）", step.label())),
+            }
+        }
+        if missed.is_empty() {
+            log::info!("[command-center] 取消任务 {task_id}：中止了 {stopped} 条执行者会话");
+        } else {
+            log::warn!(
+                "[command-center] 取消任务 {task_id}：中止了 {stopped} 条执行者会话；没能通知到：{}",
+                missed.join("、")
+            );
         }
     }
 
@@ -278,6 +322,11 @@ impl CommandCenterService {
                     }
                     return Err("这一步还有一轮没停下来，等它收场再推进".to_string());
                 }
+                // 以运行时为准（v0.10.2 需求15 批次12，E111）：追踪已经撕了、运行时却说执行者的会话里还有
+                // 一轮在跑——这句话插进正在跑的那一轮，不另起一轮（见 [`Self::advance_into_live_turn`]）。
+                if let Some(next) = self.advance_into_live_turn(&step, message, now).await? {
+                    return Ok(next);
+                }
                 let wanted = step.id.clone();
                 let landed = self
                     .db(move |s| {
@@ -329,6 +378,88 @@ impl CommandCenterService {
         }
     }
 
+    /// 推进一条「记录停了、运行时还在跑」的步骤（v0.10.2 需求15 批次12，E111）：步骤的记录是已打断 / 失败 /
+    /// 受阻 / 已完成，追踪已经撕了，可运行时（进程表）说执行者的会话里还有一轮在跑——多半是出错收场或
+    /// 旧一轮的幽灵收场把它记停了，执行者其实还在干活。这时不另起一轮（发了新话，运行时会先把正在跑的
+    /// 那一轮停掉，它做的活白做，停掉的收场又被记成「被系统中止」，又去请主会话）：这句话作为引导插进
+    /// 正在跑的那一轮，步骤回到执行中、领新租约、追踪重新挂上，等它自己的收场。
+    ///
+    /// 顺序照「先落库再拉起」：行先写成执行中（不然那一轮的收场到了会被当成「人已经动过这一步」丢掉），
+    /// 再挂追踪（插话一到事件就可能来），再送插话。插话送不进去（E112：运行时说在跑、却拒收引导）也
+    /// **不**另起一轮——步骤照旧回到执行中、追踪挂上，等它收场，时间线写明这句话没送进去；发新话等于
+    /// 把正在跑的那一轮杀掉，正是这一条要消掉的事。运行时说没在跑、答不上来、这条步骤没有可续的会话，
+    /// 回 `None`，调用方照旧。
+    async fn advance_into_live_turn(
+        self: &Arc<Self>,
+        step: &Step,
+        message: &str,
+        now: i64,
+    ) -> Result<Option<Step>, String> {
+        if self.tracked_key_for_step(&step.id).is_some() {
+            // 追踪还在（打断留下的、等收场的那条）：上面 `step_turn_working` 已经按它判过了，这里不问运行时。
+            return Ok(None);
+        }
+        let Some(key) = super::engine::resumable_session(step).map(str::to_string) else {
+            return Ok(None);
+        };
+        if !matches!(
+            self.launcher.turn_running(key.clone()).await,
+            Ok(Some(true))
+        ) {
+            return Ok(None);
+        }
+        let wanted = step.id.clone();
+        let landed = self
+            .db(move |s| s.human_step_row(&wanted, |step, _| advanced_restart_row(step, now)))
+            .await?;
+        let Some((_, _old, next)) = landed else {
+            return Err("没有找到这个步骤".to_string());
+        };
+        self.set_retrying(&step.id, false);
+        self.track(&key, &step.task_id, Some(&step.id), Role::Executor, true);
+        let steered = self.launcher.steer(key.clone(), message.to_string()).await;
+        let event = match &steered {
+            Ok(()) => {
+                log::info!(
+                    "[command-center] 推进{}：执行者的会话里其实还有一轮在跑，这句话插进了正在跑的那一轮，没有另起一轮",
+                    next.label()
+                );
+                step_event(
+                    &next,
+                    "step_advanced",
+                    format!(
+                        "已推进{}：执行者其实还在跑，这句话插进了正在跑的那一轮：{message}",
+                        next.label()
+                    ),
+                    now,
+                )
+            }
+            Err(e) => {
+                // 插话送不进去（E112）：也不另起一轮——步骤照旧回到执行中、追踪挂上，等它收场。
+                log::info!(
+                    "[command-center] 推进{}：执行者的会话里还有一轮在跑，可插话没送进去（{}）；没有另起一轮，等它收场",
+                    next.label(),
+                    truncate_chars(e.trim(), 300)
+                );
+                step_event(
+                    &next,
+                    "step_advance_refused",
+                    format!(
+                        "已推进{}：执行者其实还在跑，可这句话没能插进正在跑的那一轮（{}）；没有另起一轮，等它收场",
+                        next.label(),
+                        truncate_chars(e.trim(), 200)
+                    ),
+                    now,
+                )
+            }
+        };
+        // 话已处置、推进已落库：时间线这一笔写失败改走旁路记录，回执照实说。
+        if let Err(e) = self.push_event(event).await {
+            log::warn!("[command-center] 推进的时间线没写成（推进已落库）：{e}");
+        }
+        Ok(Some(next))
+    }
+
     /// 重试：步骤重新排队（回到就绪），马上重新执行；尝试与返工计数清零。
     ///
     /// 检查和落库在同一个事务里对着步骤此刻的行做（[`Store::human_step_row`]）：和换人重做
@@ -368,11 +499,39 @@ impl CommandCenterService {
         let Some((_, step, next)) = landed else {
             return Err("没有找到这个步骤".to_string());
         };
-        if step.status == StepStatus::Running {
-            if let Some(key) = self.tracked_key_for_step(&step.id) {
+        // 追踪在的直接中止；追踪已经撕了（记录停过——失败 / 已打断）而执行者那一轮还在跑的，按档案里
+        // 的会话号问运行时，在跑就中止（v0.10.2 需求15 批次12：跳过一个「已打断」的步骤时它其实还在跑，
+        // 以前没人通知它停下）。没能通知到的记日志——跳过是终态，时间线里不另写。
+        let mut abort_failed: Option<String> = None;
+        match self.tracked_key_for_step(&step.id) {
+            Some(key) => {
                 self.mark_abort_requested(&key);
-                let _ = self.launcher.abort(key).await;
+                if let Err(e) = self.launcher.abort(key).await {
+                    abort_failed = Some(e);
+                }
             }
+            None => {
+                if let Some(key) = super::engine::resumable_session(&step).map(str::to_string) {
+                    if matches!(
+                        self.launcher.turn_running(key.clone()).await,
+                        Ok(Some(true))
+                    ) {
+                        log::info!(
+                            "[command-center] 跳过{}：它的记录已经停了，执行者的会话里却还有一轮在跑，一并中止",
+                            next.label()
+                        );
+                        if let Err(e) = self.launcher.abort(key).await {
+                            abort_failed = Some(e);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(e) = abort_failed {
+            log::warn!(
+                "[command-center] 跳过{}：没能通知执行者停下，它这一轮可能还在跑：{e}",
+                next.label()
+            );
         }
         let event = step_event(
             &next,

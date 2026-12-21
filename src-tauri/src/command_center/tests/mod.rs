@@ -25,6 +25,9 @@ mod guards;
 mod guards_store;
 // v0.10.1 需求6（三段）：任务里换人重做——在步骤会话上切段（`handoff.rs`）。
 mod handoff;
+// v0.10.2 需求15 批次12：「这一步的会话里还有没有一轮在跑」以运行时为准——出错 / 重发的收场不作数、
+// 推进插话不另起一轮、发新话前先问、取消 / 跳过把不追踪的会话也停掉。
+mod live_turn;
 // v0.10.2 需求15 批次02：主会话的九个调度动作（look / continue / hold / release / skip / retry /
 // move / add_step / edit_step）。
 mod lead_actions;

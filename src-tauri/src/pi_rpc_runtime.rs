@@ -899,6 +899,10 @@ async fn pi_rpc_connection_loop(
     // Pi may run awaited agent_end handlers and queue another core run after the
     // final turn_end, so keep the GUI stream alive until agent_settled.
     let mut pending_turn_complete: Option<NormalizedEvent> = None;
+    // 攒着的那条收场是不是运行时自己合成的中止（取消 / 停旧一轮重发路径补的位），不是 pi 的
+    // turn_end（v0.10.2 需求15 批次12）。是：pi 真的 turn_end(aborted) 到了就**替换**它，不先发出去——
+    // 不然同一次取消会发出两条收场，指挥台那边只吞得掉第一条，第二条把刚起的新一轮记成「被系统中止」。
+    let mut pending_turn_end_synthetic = false;
     // 需求1 A3：进行中的 compact 请求回填通道（响应到达时 resolve IPC）。评审
     // 修复轮 R2：按请求号登记——响应按号路由，不再靠「谁在等就给谁」。
     let mut pending_compacts: std::collections::HashMap<
@@ -1068,6 +1072,27 @@ async fn pi_rpc_connection_loop(
                                     &mut pending_interaction_ids,
                                 )
                                 .await;
+                                // v0.10.2 需求15 批次12：攒着的收场属于旧一轮。要是「出错」（模型接口可重试的错，
+                                // pi 正在退避重试——旧版 pi 不带 willRetry 时它才会留到现在），直接丢：留着的话
+                                // 它会在 pi 下一个 turn_end 时被当成「前一个收场」发出去，落在刚起的新一轮头上，
+                                // 指挥台就把这一步记成「失败」——而执行者其实还在跑。真做完了的那种
+                                //（Complete / MaxTokens）照旧留给下面「前一个收场」的规矩。
+                                if matches!(
+                                    pending_turn_complete,
+                                    Some(NormalizedEvent::TurnComplete {
+                                        reason: TurnEndReason::Error,
+                                        ..
+                                    })
+                                ) {
+                                    devlog(
+                                        "info",
+                                        "停旧一轮重发：攒着的出错收场属于旧一轮，丢弃",
+                                        &session_id,
+                                        json!({}),
+                                    );
+                                    pending_turn_complete = None;
+                                    pending_turn_end_synthetic = false;
+                                }
                                 // v0.10.2 需求15 批次02：这一轮是运行时自己停的（不是用户、也不是
                                 // 引擎要求的中止）——先给指挥台打「系统停的」标记，再补回合结束；
                                 // 标记事件由事件门摘下，不发往界面。
@@ -1086,6 +1111,7 @@ async fn pi_rpc_connection_loop(
                                             reason: TurnEndReason::Aborted,
                                             usage: None,
                                         });
+                                    pending_turn_end_synthetic = true;
                                 }
                                 let _ = send_pi_command(&stdin_arc, &json!({
                                     "type": "clear_queue"
@@ -1304,6 +1330,7 @@ async fn pi_rpc_connection_loop(
                                             reason: TurnEndReason::Aborted,
                                             usage: None,
                                         });
+                                    pending_turn_end_synthetic = true;
                                 }
                                 // v0.9.1 需求3 #1：pi 的 abort 会继续执行残留的排队
                                 // 消息（rpc.md），hub 停止语义为「作废」——先清空
@@ -1335,6 +1362,7 @@ async fn pi_rpc_connection_loop(
                                             reason: TurnEndReason::Aborted,
                                             usage: None,
                                         });
+                                    pending_turn_end_synthetic = true;
                                 }
                             }
                             LoopState::Idle => {
@@ -1502,6 +1530,7 @@ async fn pi_rpc_connection_loop(
                                             turn_watchdog = None;
                                             cancel_settle_at = None;
                                             pending_turn_complete = None;
+                                            pending_turn_end_synthetic = false;
                                             // 停止善中期才到的「已处理」：缓冲着的
                                             // 后继消息照常送出（同回合收口）。
                                             let buffered = match std::mem::replace(
@@ -1710,6 +1739,7 @@ async fn pi_rpc_connection_loop(
                                                     "type": "abort"
                                                 })).await;
                                                 pending_turn_complete = None;
+                                                pending_turn_end_synthetic = false;
                                                 turn_watchdog = None;
                                                 state = LoopState::CancelPending { pending_prompt: None };
                                                 cancel_settle_at =
@@ -1740,6 +1770,7 @@ async fn pi_rpc_connection_loop(
                                             if matches!(state, LoopState::CancelPending { .. }) {
                                                 cancel_settle_at = None;
                                                 pending_turn_complete = None;
+                                                pending_turn_end_synthetic = false;
                                             }
                                             state = LoopState::Idle;
                                             // v0.9.5 三轮评审 P1-1：失败已终结名单
@@ -1973,6 +2004,7 @@ async fn pi_rpc_connection_loop(
                                     if matches!(state, LoopState::CancelPending { .. }) {
                                         cancel_settle_at = None;
                                         pending_turn_complete = None;
+                                        pending_turn_end_synthetic = false;
                                     }
                                     state = LoopState::Idle;
                                     continue;
@@ -2321,6 +2353,35 @@ async fn pi_rpc_connection_loop(
                             events
                         };
 
+                        // v0.10.2 需求15 批次12：重试中的出错不算收场。pi 的主轮自动重试（agent-session 的
+                        // `_prepareRetry`）：一次模型调用出错，这一小轮照常 turn_end(stopReason=error)、
+                        // agent_end（带 willRetry=true），随后 auto_retry_start，退避之后**接着跑**——
+                        // agent_settled 要等重试用尽或真的做完才发。攒着的那条出错收场在这一刻丢掉：
+                        // 留着的话，pi 下一个 turn_end 一到它就会被当成「前一个收场」发出去（下面那段
+                        // 规矩），指挥台就把这一步记成失败——而执行者其实还在跑（2026-12-21 公司机：
+                        // 两次 429 限流，第二次的 turn_end 把第一次的出错收场发了出去，步骤被记成失败，
+                        // 主会话每「让它接着做」一次就把正在跑的那一轮杀一次）。
+                        let retrying = (event_type == "agent_end"
+                            && msg
+                                .get("willRetry")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false))
+                            || event_type == "auto_retry_start";
+                        if retrying {
+                            if let Some(NormalizedEvent::TurnComplete {
+                                reason: TurnEndReason::Error,
+                                ..
+                            }) = pending_turn_complete.take()
+                            {
+                                pending_turn_end_synthetic = false;
+                                devlog(
+                                    "info",
+                                    "模型接口出错、引擎在重试：这一小轮的出错收场不算回合结束，丢弃",
+                                    &session_id,
+                                    json!({ "event": event_type }),
+                                );
+                            }
+                        }
                         // A final turn_end is only a candidate completion. Pi still
                         // awaits agent_end extension handlers, which may ask the user
                         // a question or enqueue follow-up work.
@@ -2333,7 +2394,24 @@ async fn pi_rpc_connection_loop(
                             // 收场的回合不能被后来这个覆盖——以前缓冲里只留最后一个，第一个
                             // TurnComplete 永远不出去，等它的那一路被扣到超时。先把前一个发出去，
                             // 再压新的。
-                            if let Some(previous) = pending_turn_complete.take() {
+                            // v0.10.2 需求15 批次12：前一个是运行时自己合成的中止（取消 / 停旧一轮重发
+                            // 时补的位）时不发——pi 真的 turn_end(aborted) 现在到了，用它替换合成的：
+                            // 同一次取消只发一条收场。发两条的话指挥台只吞得掉第一条（带重发标记的那条），
+                            // 第二条落在刚起的新一轮头上，把它记成「被系统中止」。
+                            let previous = if pending_turn_end_synthetic {
+                                devlog(
+                                    "info",
+                                    "取消 / 重发路径：引擎真的中止收场到了，替换合成的那条（只发一条收场）",
+                                    &session_id,
+                                    json!({}),
+                                );
+                                pending_turn_complete.take();
+                                None
+                            } else {
+                                pending_turn_complete.take()
+                            };
+                            pending_turn_end_synthetic = false;
+                            if let Some(previous) = previous {
                                 buf.push(previous);
                                 flush_buf(&emit, &session_id, &mut buf);
                                 last_flush = std::time::Instant::now();
@@ -2403,6 +2481,7 @@ async fn pi_rpc_connection_loop(
                                     reason: TurnEndReason::Aborted,
                                     usage: None,
                                 });
+                                pending_turn_end_synthetic = true;
                             }
                             // Settle fallback (B2.5 T3 / issue R4).
                             //
@@ -2448,6 +2527,7 @@ async fn pi_rpc_connection_loop(
                             // dividers still flush on the next run's first content.
                             pending_phase_divider = None;
                             if let Some(completion) = pending_turn_complete.take() {
+                                pending_turn_end_synthetic = false;
                                 buf.push(completion);
                             }
                             flush_buf(&emit, &session_id, &mut buf);
@@ -2762,6 +2842,7 @@ async fn pi_rpc_connection_loop(
                             "[watchdog] abort sent to pi after synthetic termination (session {session_id}) — syncing state"
                         );
                         pending_turn_complete = None; // TurnComplete 已合成发出，防 settle 双发
+                        pending_turn_end_synthetic = false;
                         turn_watchdog = None;
                         state = LoopState::CancelPending { pending_prompt: None };
                         cancel_settle_at =
