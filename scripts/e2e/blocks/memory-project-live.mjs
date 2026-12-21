@@ -4,7 +4,8 @@
  *
  * 界面定位全部走这一片自己的 data 标记与文案：
  * - 入口 `[data-memory-project-add]`（「添加项目记忆」）；选项目视图的行 `[data-memory-project-pick="<项目路径>"]`，
- *   取消 `[data-memory-project-pick-cancel]`；有记忆的项目行 `[data-memory-project-row="<路径>"]`；
+ *   取消 `[data-memory-project-pick-cancel]`；搜索框 `[data-memory-project-search]`、搜不到的说明
+ *   `[data-memory-project-search-none]`；有记忆的项目行 `[data-memory-project-row="<路径>"]`；
  * - 选完落进 `[data-memory-project-view="<路径>"]`，里面是 `[data-memory-manager="project"]`（新建态 = `[data-memory-editor]` 直接可见）；
  * - 退回清单 `[data-memory-back-to-projects]`；空态 `[data-memory-project-empty]`。
  *
@@ -20,6 +21,8 @@ import {
   openManage,
   manageMenu,
   twoStep,
+  createDisposableProject,
+  registerDisposableProject,
 } from "./common-v0100.mjs";
 
 const nonce = () => String(Date.now()).slice(-6);
@@ -92,6 +95,30 @@ async function deleteProjectMemory(ctx, projectPath, file) {
   await expect(rowLoc).toHaveCount(0, { timeout: 10000 });
   ctx.state.mpMemories = (ctx.state.mpMemories || []).filter((m2) => m2.file !== file);
   return "已删除";
+}
+
+/** 用真实命令登记一个新的一次性项目（会话记录落在它名下）。登记不了（没有命令行 / 模型不可用）→ ctx.skip。 */
+async function registerFreshProject(ctx, prefix) {
+  const proj = createDisposableProject(prefix);
+  (ctx.state.ccProjects ??= []).push(proj);
+  await registerDisposableProject(ctx, proj, { what: "选项目视图的真实路径用例" });
+  return proj;
+}
+
+/** 等选项目视图的行数和后端项目清单对上（进视图时会重读一次，要等一等）。返回后端清单。 */
+async function waitPickListSettled(ctx, timeout = 20000) {
+  let backend = [];
+  await expect
+    .poll(
+      async () => {
+        backend = await ctx.app.invoke("scan_projects").catch(() => []);
+        const ui = await ctx.page.locator("[data-memory-project-pick]").count();
+        return ui - backend.length;
+      },
+      { timeout },
+    )
+    .toBe(0);
+  return backend;
 }
 
 /** restore：删掉本文件建的测试记忆与测试会话（删不掉的如实列出来）。 */
@@ -205,19 +232,22 @@ export const memoryProjectCases = [
     id: "MP-2",
     name: "入口与选项目视图（全部已有项目都在、不能在这里新建项目、原有路径不落新建态）",
     feature: "记忆与进化 · 项目记忆",
-    steps: "记忆与进化 → 读「添加项目记忆」入口 → 点开选项目视图：拿后端项目清单对行数、看还没有记忆的项目行写什么、确认没有「新建」入口 → 取消回清单 → 从清单点进一个有记忆的项目（原有路径）→ 看编辑器是不是新建态 → 退回",
-    expect: "入口在页签里；选项目视图的行 = 后端项目清单全量（含还没有记忆的，行上写「还没有记忆」）；没有「新建项目」之类的入口；取消回清单；从清单点进已有项目的项目（原有路径）不自动落新建态",
-    needs: "none",
-    timeoutMs: 180000,
+    steps: "先用命令行往一个新目录里发一条话（登记它）→ 记忆与进化 → 读「添加项目记忆」入口 → 点开选项目视图：刚登记的那个在清单里、拿后端项目清单对行数、看还没有记忆的项目行写什么、确认没有「新建」入口 → 取消回清单 → 从清单点进一个有记忆的项目（原有路径）→ 看编辑器是不是新建态 → 退回",
+    expect: "入口在页签里；选项目视图的行 = 后端项目清单全量（含命令行刚登记的、还没有记忆的，行上写「还没有记忆」）；没有「新建项目」之类的入口；取消回清单；从清单点进已有项目的项目（原有路径）不自动落新建态",
+    needs: "model",
+    timeoutMs: 360000,
     restore: mpRestore,
-    // 判别线：入口不在 / 选项目清单和后端清单对不上 / 出现「新建」入口 / 原有路径自动落新建态 —— 会红
+    // 判别线：入口不在 / 命令行刚登记的不在清单里 / 选项目清单和后端清单对不上 / 出现「新建」入口 / 原有路径自动落新建态 —— 会红
     run: async (ctx) => {
       const { page, app } = ctx;
+      // 先用命令行登记一个新的：进选项目视图时它必须已经在清单里（界面手里那份清单不能是旧的）
+      const fresh = await registerFreshProject(ctx, "e2e-mp2-");
       await openEvolve(ctx);
       await ensureProjectSection(ctx);
       await expect(page.locator("[data-memory-project-add]")).toBeVisible({ timeout: 8000 });
       await page.locator("[data-memory-project-add]").click();
       await expect(page.getByText("选一个项目，给它添加项目记忆。")).toBeVisible({ timeout: 8000 });
+      await expect(page.locator(`[data-memory-project-pick="${cssEscape(fresh.dir)}"]`), { message: "命令行刚登记的项目不在选项目视图里" }).toBeVisible({ timeout: 15000 });
       const backend = await app.invoke("scan_projects").catch(() => null);
       if (!Array.isArray(backend) || !backend.length) ctx.skip("后端项目清单读不到或为空，选项目视图没得对");
       const uiPaths = await page.evaluate(() =>
@@ -268,6 +298,160 @@ export const memoryProjectCases = [
       }
       await ctx.shot("MP-入口与选项目");
       return { 后端项目数: backendPaths.length, 视图行数: uiPaths.length, 还没记忆的行核对: noMemory.length, 原有路径落点: originalPathNote };
+    },
+  },
+  {
+    id: "MP-3",
+    name: "选项目视图开着的时候命令行又登记了一个项目：不重开视图，它自己出现在清单里",
+    feature: "记忆与进化 · 项目记忆",
+    steps: "记忆与进化 → 项目记忆 → 点「添加项目记忆」（视图开着）→ 等清单和后端对上 → 命令行往一个新目录里发一条话（不碰界面）→ 等清单里出现它 → 点它",
+    expect: "新项目那一行自己出现（视图订阅了「项目可能变了」）；搜索框没被动过、还是空的；点它落进那个项目的新建态编辑器",
+    needs: "model",
+    timeoutMs: 360000,
+    restore: mpRestore,
+    // 判别线：登记完了清单里一直不出现（视图没订阅到）—— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openEvolve(ctx);
+      await ensureProjectSection(ctx);
+      await page.locator("[data-memory-project-add]").click();
+      await expect(page.getByText("选一个项目，给它添加项目记忆。")).toBeVisible({ timeout: 8000 });
+      await waitPickListSettled(ctx);
+      // 不碰界面：命令行登记一个新项目
+      const fresh = await registerFreshProject(ctx, "e2e-mp3-");
+      const row = page.locator(`[data-memory-project-pick="${cssEscape(fresh.dir)}"]`);
+      await expect(row, { message: "视图开着时命令行登记的项目没有自己出现" }).toBeVisible({ timeout: 20000 });
+      expect(await page.locator("[data-memory-project-search]").inputValue(), "搜索框不该被动过").toBe("");
+      await ctx.shot("MP-视图开着时登记的项目自己出现");
+      await row.click();
+      await expect(page.locator(`[data-memory-project-view="${cssEscape(fresh.dir)}"]`)).toBeVisible({ timeout: 8000 });
+      await expect(page.locator('[data-memory-manager="project"] [data-memory-editor]')).toBeVisible({ timeout: 8000 });
+      return { 新项目: fresh.name };
+    },
+  },
+  {
+    id: "MP-4",
+    name: "选项目视图能搜：按名称或路径、不分大小写；搜不到有说明；清空回全部",
+    feature: "记忆与进化 · 项目记忆",
+    steps: "点「添加项目记忆」→ 进视图就能直接打字 → 打一个项目名的末尾几个字 → 打它路径末段的英文大写 → 打一串不存在的 → 清空 → 取消",
+    expect: "搜索框自动聚焦；每次清单里只剩匹配的行（名称或完整路径命中，大小写、斜杠写法不算）；那个项目在结果里；搜不到时写「没有匹配的项目」；清空回全部；取消回清单",
+    needs: "none",
+    timeoutMs: 180000,
+    restore: mpRestore,
+    // 判别线：没有搜索框 / 没聚焦 / 结果里混进不匹配的行 / 目标项目搜不到 / 搜不到没有说明 —— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openEvolve(ctx);
+      await ensureProjectSection(ctx);
+      await page.locator("[data-memory-project-add]").click();
+      const search = page.locator("[data-memory-project-search]");
+      await expect(search).toBeVisible({ timeout: 8000 });
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.hasAttribute("data-memory-project-search") ?? false), { timeout: 3000 })
+        .toBe(true);
+      const backend = await waitPickListSettled(ctx);
+      if (!Array.isArray(backend) || backend.length < 2) ctx.skip("后端项目清单读不到或不足 2 个，搜索没得对");
+      const all = await page.locator("[data-memory-project-pick]").count();
+      const norm = (value) => String(value ?? "").replace(/\\/g, "/").toLowerCase();
+      const sample = backend.find((p) => String(p?.name ?? "").length >= 3) ?? backend[0];
+      const readRows = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll("[data-memory-project-pick]")].map((el) => ({
+            path: el.getAttribute("data-memory-project-pick"),
+            text: el.textContent ?? "",
+          })),
+        );
+      const check = async (label, typed, needle) => {
+        await search.fill(typed);
+        await expect.poll(async () => (await readRows()).length, { timeout: 5000 }).toBeGreaterThan(0);
+        const rows = await readRows();
+        const stray = rows.filter((r) => !norm(r.text).includes(needle) && !norm(r.path).includes(needle));
+        if (stray.length) throw new Error(`搜「${typed}」时清单里混进 ${stray.length} 行不匹配的：${stray[0].path}`);
+        if (!rows.some((r) => norm(r.path) === norm(sample.path))) throw new Error(`搜「${typed}」时目标项目 ${sample.path} 不在结果里`);
+        return rows.length;
+      };
+      // 按名称：项目名的最后几个字，全用小写打
+      const nameNeedle = String(sample.name).slice(-3);
+      const byName = await check("名称", nameNeedle.toLowerCase(), norm(nameNeedle));
+      // 按路径：路径最后一段，全用大写打、反斜杠写法
+      const lastSegment = String(sample.path).replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? sample.name;
+      const pathNeedle = lastSegment.length >= 2 ? lastSegment : norm(sample.path);
+      const byPath = await check("路径", pathNeedle.toUpperCase(), norm(pathNeedle));
+      await ctx.shot("MP-选项目视图搜索");
+      // 搜不到
+      await search.fill(`zz-no-such-project-${nonce()}`);
+      await expect(page.locator("[data-memory-project-search-none]")).toBeVisible({ timeout: 5000 });
+      await expect(page.locator("[data-memory-project-search-none]")).toHaveText("没有匹配的项目");
+      await expect(page.locator("[data-memory-project-pick]")).toHaveCount(0);
+      // 清空回全部
+      await search.fill("");
+      await expect(page.locator("[data-memory-project-pick]")).toHaveCount(all, { timeout: 5000 });
+      await expect(page.locator("[data-memory-project-search-none]")).toHaveCount(0);
+      // 取消回清单
+      await page.locator("[data-memory-project-pick-cancel]").click();
+      await expect(page.locator("[data-memory-project-add]")).toBeVisible({ timeout: 8000 });
+      await expect(search).toHaveCount(0);
+      return { 全部: all, 按名称命中: byName, 按路径命中: byPath, 样本: sample.name };
+    },
+  },
+  {
+    id: "MP-5",
+    name: "「记忆与进化」页的说明、按钮、清单不贴着内容区的边（两个页签，和其它子页同一档边距）",
+    feature: "记忆与进化 · 页边距",
+    steps: "记忆与进化 → 全局记忆页签量：搜索框离左边、导出按钮离右边 → 切到项目记忆页签量：说明块离左边、添加按钮离右边、页签离上边 → 各拍一张",
+    expect: "每一处离内容区的边都 ≥ 20px（24px 这一档）",
+    needs: "none",
+    timeoutMs: 120000,
+    // 判别线：哪一处贴边（< 20px）—— 会红
+    run: async (ctx) => {
+      const { page } = ctx;
+      await openEvolve(ctx);
+      const MIN = 20;
+      /** 元素离内容区（根容器）左 / 右边多远；找不到元素 → null。 */
+      const gap = (side, finder) =>
+        page.evaluate(
+          ({ side, finder }) => {
+            const root = document.querySelector("[data-memory-evolve-page]");
+            if (!root) return { error: "没有 [data-memory-evolve-page]" };
+            const box = root.getBoundingClientRect();
+            const byId = (id) => root.querySelector(`[data-${id}]`);
+            const byTablist = () => root.querySelector('[role="tablist"]');
+            const byExport = () => [...root.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "导出");
+            const bySearch = () => root.querySelector('input[type="search"]');
+            const el = { byId, byTablist, byExport, bySearch }[finder.split(":")[0]](finder.split(":")[1]);
+            if (!el) return { gap: null };
+            const r = el.getBoundingClientRect();
+            if (side === "left") return { gap: r.left - box.left };
+            if (side === "right") return { gap: box.right - r.right };
+            return { gap: r.top - box.top };
+          },
+          { side, finder },
+        );
+      const need = async (tab, label, side, finder) => {
+        const got = await gap(side, finder);
+        if (got.error) ctx.skip(got.error);
+        if (got.gap === null) ctx.skip(`${tab}页签找不到量「${label}」用的那个元素`);
+        if (got.gap < MIN) throw new Error(`${tab}页签：${label}贴边（离${side === "left" ? "左" : side === "right" ? "右" : "上"}边 ${got.gap.toFixed(1)}px，应 ≥ ${MIN}px）`);
+        return Math.round(got.gap * 10) / 10;
+      };
+      // 全局记忆页签：搜索框离左边、导出按钮离右边、页签离上边
+      const globalGaps = {
+        left: await need("全局记忆", "搜索框", "left", "bySearch:"),
+        right: await need("全局记忆", "导出按钮", "right", "byExport:"),
+        top: await need("全局记忆", "页签", "top", "byTablist:"),
+      };
+      await ctx.shot("MP-页边距-全局记忆");
+      await page.locator('[data-memory-evolve-page] [role="tab"]').filter({ hasText: "项目记忆" }).first().click();
+      await expect(projectSection(ctx)).toBeVisible({ timeout: 8000 });
+      // 项目记忆页签：说明块离左边、添加按钮离右边、页签离上边
+      const projectGaps = {
+        left: await need("项目记忆", "说明块", "left", "byId:memory-scope-note"),
+        right: await need("项目记忆", "添加按钮", "right", "byId:memory-project-add"),
+        top: await need("项目记忆", "页签", "top", "byTablist:"),
+      };
+      await ctx.shot("MP-页边距-项目记忆");
+      const gaps = { 全局记忆: globalGaps, 项目记忆: projectGaps };
+      return { 边距: gaps };
     },
   },
 ];

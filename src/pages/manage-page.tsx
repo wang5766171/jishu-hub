@@ -211,7 +211,7 @@ export function ManagePage({ onBack, backTo = "chat", onEnterProject, navigateTo
         {activeTab === "recommend" && <RecommendPage projects={projects ?? undefined} />}
         {/* v0.10.0 需求1：两个子页——独立页面（非 ConfigPage 子页）。 */}
         {activeTab === "memory-instruction" && <MemoryInstructionPage />}
-        {activeTab === "memory-evolve" && <MemoryEvolvePage projects={projects} projectMetas={projectMetas} />}
+        {activeTab === "memory-evolve" && <MemoryEvolvePage projects={projects} projectMetas={projectMetas} refetchProjects={refetchProjects} />}
         {activeTab === "commands" && <CommandsPage />}
         {/* v0.10.1 需求1 E-1：「关闭窗口时」单独一页 */}
         {activeTab === "window" && <WindowPage />}

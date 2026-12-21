@@ -25,6 +25,8 @@ pub(crate) mod packages;
 pub(crate) mod plugin_panel;
 pub(crate) mod plugins;
 pub(crate) mod presets;
+// v0.10.2 需求9 批次02：界面这一头收命令行的「项目可能变了」信号（通道在 crate::project_signals）。
+pub(crate) mod project_signals;
 pub(crate) mod projects;
 pub(crate) mod runtime_update;
 pub(crate) mod sessions;

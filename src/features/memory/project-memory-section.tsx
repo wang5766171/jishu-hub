@@ -9,11 +9,14 @@
  * v0.10.2 需求9：页签里直接加「添加项目记忆」——点开先在页内选一个项目（机枢认识的全部项目，
  * 含还没有记忆的；不能在这里新建项目），选完直接落进那个项目的新建态编辑器，存到那个项目名下。
  * 添加用的编辑器、保存命令都是现成的，这里只补「选哪个项目」这一层。
+ * 批次02：进选项目视图时让应用层重读一次项目清单（清单只在重读时更新，命令行刚登记的项目此前要等
+ * 重启 / 手动刷新才进得来）；视图顶部加搜索（项目多的时候找得到）。
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Plus } from "lucide-react";
+import { ArrowLeft, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { devLog } from "@/lib/dev-log";
 import { memoryProjectCounts } from "./api";
 import { MemoryPanel, MemoryScopeNote } from "./memory-panel";
 import type { ProjectMemoryCount } from "./types";
@@ -26,9 +29,11 @@ interface ProjectMemorySectionProps {
   projectMetas: Record<string, ProjectMeta> | null;
   /** 进来时请求落到某个项目（会话头悬浮窗的「进入记忆菜单」）。 */
   initialPath?: string | null;
+  /** 让应用层重读项目清单：进选项目视图时调一次。 */
+  refetchProjects?: () => Promise<unknown>;
 }
 
-export function ProjectMemorySection({ projects, projectMetas, initialPath = null }: ProjectMemorySectionProps) {
+export function ProjectMemorySection({ projects, projectMetas, initialPath = null, refetchProjects }: ProjectMemorySectionProps) {
   const { t } = useTranslation();
   const [counts, setCounts] = useState<ProjectMemoryCount[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,8 +44,21 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
   // 进面板直接落新建态，不用再点一次「添加」。
   const [picking, setPicking] = useState(false);
   const [autoCreate, setAutoCreate] = useState(false);
+  // 选项目视图里的搜索词（只在这个视图里用，退出就清）。
+  const [query, setQuery] = useState("");
 
   const allProjects = projects ?? [];
+
+  /** 进选项目视图：先按手里的清单画，同时让应用层重读一次——它手里那份可能旧了（命令行刚登记的项目）。 */
+  const startPicking = (): void => {
+    setQuery("");
+    setPicking(true);
+    refetchProjects?.().catch((err: unknown) => {
+      devLog("ipc", "[memory] 进选项目视图时重读项目清单失败", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  };
 
   const enterProject = (path: string, viaAdd: boolean): void => {
     setSelected(path);
@@ -92,6 +110,15 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
     return parent ? `${parent} / ${project.name}` : project.name;
   };
 
+  // 选项目视图的搜索：按显示名和完整路径匹配，不区分大小写；路径里斜杠的两种写法当成同一种
+  const needle = query.trim().replace(/\\/g, "/").toLowerCase();
+  const matched = needle
+    ? allProjects.filter((project) => {
+        const path = project.path.replace(/\\/g, "/").toLowerCase();
+        return displayName(project).toLowerCase().includes(needle) || path.includes(needle);
+      })
+    : allProjects;
+
   const withMemory = (projects ?? [])
     .map((project) => ({ project, count: counts?.find((entry) => entry.path === project.path)?.count ?? 0 }))
     .filter((entry) => entry.count > 0)
@@ -127,17 +154,39 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
         </div>
       ) : allProjects.length > 0 ? (
         <div className="flex shrink-0 justify-end">
-          <Button size="sm" onClick={() => setPicking(true)} data-memory-project-add>
+          <Button size="sm" onClick={startPicking} data-memory-project-add>
             <Plus className="h-3.5 w-3.5" />
             {t("memory.projectAdd")}
           </Button>
         </div>
       ) : null}
+      {picking && (
+        <div className="relative shrink-0">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="search"
+            data-memory-project-search=""
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label={t("memory.projectSearch")}
+            placeholder={t("memory.projectSearch")}
+            // 占位放不下时鼠标一放看得到全称
+            title={t("memory.projectSearch")}
+            className="h-(--control-h-md) w-full rounded-md border border-input bg-transparent pl-8 pr-2 text-sm outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          />
+        </div>
+      )}
       {counts === null && paths.length > 0 ? (
         <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
       ) : picking ? (
+        matched.length === 0 ? (
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground" data-memory-project-search-none>
+            {t("memory.projectSearchNone")}
+          </p>
+        ) : (
         <ul className="flex flex-col gap-1 overflow-y-auto">
-          {allProjects.map((project) => {
+          {matched.map((project) => {
             // 条数未知（还没问回来）不写结论；已知 0 条明说「还没有记忆」。
             const count = counts?.find((entry) => entry.path === project.path)?.count ?? null;
             return (
@@ -158,6 +207,7 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
             );
           })}
         </ul>
+        )
       ) : withMemory.length === 0 ? (
         <div className="rounded-lg border border-dashed border-l2 p-8 text-center text-sm text-muted-foreground" data-memory-project-empty>
           <p>{t("memory.projectListEmpty")}</p>

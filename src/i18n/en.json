@@ -2317,6 +2317,8 @@
     "projectAdd": "Add project memory",
     "projectPickHint": "Pick a project to add memory to.",
     "projectPickNone": "No memory yet",
+    "projectSearch": "Search projects (name or path)",
+    "projectSearchNone": "No matching projects",
     "projectListEmpty": "No project has project memory yet.",
     "projectListEmptyHint": "Click \"Add project memory\" to pick a project and add the first one, or let agents take notes in the project.",
     "projectEntryCount": "{{count}} entries",

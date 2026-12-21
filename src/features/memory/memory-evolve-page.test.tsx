@@ -4,7 +4,7 @@
  * 替身——保存之后条目真的在列表里，删除之后真的消失。
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryEvolvePage } from "@/pages/memory-evolve-page";
 import { LARGE_MEMORY_BYTES } from "./memory-editor";
@@ -672,5 +672,74 @@ describe("MemoryEvolvePage：项目记忆页签的「添加项目记忆」（v0.
     await waitFor(() => expect(backend.lastCall("memory_list")).toEqual({ scope: "project", projectPath: "D:\\q" }));
     // 重放会把「换层清空」再跑一遍、把选中抹掉；落新建态的那一笔不能被守卫接住不补——修前这里红在新建态没了
     await waitFor(() => expect(screen.getByRole("option", { name: "新建记忆" })).toHaveAttribute("aria-selected", "true"));
+  });
+  // ── v0.10.2 需求9 批次02：进视图重读清单、视图开着时清单变了、搜索、页边距 ──
+
+  it("进选项目视图时让应用层重读一次项目清单；视图开着时清单变了，多出来的项目自己出现", async () => {
+    const refetchProjects = vi.fn(async () => projects);
+    function Host() {
+      const [list, setList] = useState<Project[]>(projects);
+      return (
+        <>
+          <button type="button" onClick={() => setList([...projects, { name: "r", path: "D:\\r", encoded_name: "r" } as unknown as Project])}>
+            模拟清单变了
+          </button>
+          <MemoryEvolvePage projects={list} projectMetas={null} refetchProjects={refetchProjects} />
+        </>
+      );
+    }
+    render(<Host />);
+    await screen.findByRole("option", { name: /用户画像\.md/ });
+    expect(refetchProjects).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("tab", { name: "项目记忆" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加项目记忆" }));
+    await waitFor(() => expect(refetchProjects).toHaveBeenCalledTimes(1));
+    expect(pickFor("D:\\p")).not.toBeNull();
+    expect(pickFor("D:\\r")).toBeNull();
+
+    // 视图开着，应用层的清单多了一个（命令行登记 / 别处登记后的事件到了）：那一行自己出现
+    fireEvent.click(screen.getByRole("button", { name: "模拟清单变了" }));
+    await waitFor(() => expect(pickFor("D:\\r")).not.toBeNull());
+
+    // 取消再进：再重读一次
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加项目记忆" }));
+    await waitFor(() => expect(refetchProjects).toHaveBeenCalledTimes(2));
+  });
+
+  it("选项目视图能搜：按名称或路径匹配、不区分大小写；搜不到有一句说明；清空回全部；取消照常", async () => {
+    await openProjectTab();
+    fireEvent.click(screen.getByRole("button", { name: "添加项目记忆" }));
+    const search = screen.getByRole("searchbox", { name: "搜索项目（名称或路径）" });
+    // 进视图就能直接打字
+    expect(document.activeElement).toBe(search);
+    expect(document.querySelectorAll("[data-memory-project-pick]")).toHaveLength(2);
+
+    typeInto(search, "q");
+    expect(pickFor("D:\\q")).not.toBeNull();
+    expect(pickFor("D:\\p")).toBeNull();
+
+    // 路径的一段，大写写法也认
+    typeInto(search, "D:\\P");
+    expect(pickFor("D:\\p")).not.toBeNull();
+    expect(pickFor("D:\\q")).toBeNull();
+
+    typeInto(search, "zzz");
+    expect(screen.getByText("没有匹配的项目")).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-memory-project-pick]")).toHaveLength(0);
+
+    typeInto(search, "");
+    expect(screen.queryByText("没有匹配的项目")).toBeNull();
+    expect(document.querySelectorAll("[data-memory-project-pick]")).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.getByRole("button", { name: "添加项目记忆" })).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "搜索项目（名称或路径）" })).toBeNull();
+  });
+
+  it("根容器带页边距：说明、按钮、清单不贴内容区的边（两个页签共用一个根容器）", () => {
+    render(<MemoryEvolvePage projects={projects} projectMetas={null} />);
+    const root = document.querySelector("[data-memory-evolve-page]") as HTMLElement;
+    expect(root.className.split(/\s+/)).toContain("p-6");
   });
 });

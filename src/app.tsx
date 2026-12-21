@@ -64,6 +64,7 @@ import { openCommandCenterAtAttention } from "@/features/command-center/attentio
 import { useOpenStepSession } from "@/features/command-center/use-open-step-session";
 // v0.10.0 评审 R4-bis ②：「上次打开的项目」唯一的写入点——只在人自己挑项目的地方调。
 import { persistLastProjectChoice } from "@/lib/last-project";
+import { needsProjectRefetch, type ProjectsChangedPayload } from "@/lib/project-events";
 import { useLandingProject } from "@/hooks/use-landing-project";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -335,11 +336,19 @@ function AppContent() {
 
   // 任务指挥台在方案里自动登记了项目（v0.10.0 需求2 装包后第七轮反馈第 3 条）：项目列表变了，重读一次——
   // 和在项目页点「添加项目」之后一样，不然新项目要等重启才出现在项目标签里。
+  // v0.10.2 需求9 批次02：命令行在一个项目里跑完回合也发这个事件，载荷带 path（「这个路径的项目可能新登记了」）。
+  // 监听只挂一次、闭包里拿不到最新的清单：最新的一份放在 ref 里给它读。
+  const projectsRef = useRef<Project[] | null>(null);
+  useEffect(() => {
+    projectsRef.current = projects ?? null;
+  }, [projects]);
   useEffect(() => {
     let cancelled = false;
     let unlistenFn: (() => void) | null = null;
-    listen("projects-changed", () => {
+    listen<ProjectsChangedPayload>("projects-changed", (event) => {
       if (cancelled) return;
+      // 命令行往已经在清单里的项目发话也发这个事件：清单里已经有同路径的项目就不重读
+      if (!needsProjectRefetch(event.payload, projectsRef.current)) return;
       refetchProjects().catch((e: unknown) => devLog("ipc", "[app] projects-changed: refetch failed", { error: String(e) }));
     }).then((fn) => {
       if (cancelled) fn();

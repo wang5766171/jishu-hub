@@ -48,6 +48,7 @@ mod process_command;
 mod process_control;
 mod project;
 mod project_config;
+mod project_signals;
 mod session;
 // v0.9.7 需求14：会话级模型表（模型切换只影响当前会话）。
 mod session_models;
@@ -478,6 +479,9 @@ pub fn run() {
             // v0.10.1 需求6：打开聚合会话库，把「读会话 / 显示名」交给引擎（某一步换人重做要用）。
             // 必须在指挥台启动之后；库打不开不阻断启动，跨智能体会话共享不启用。
             commands::session_handoff::setup(app.handle());
+            // v0.10.2 需求9 批次02：起线程看数据目录里的信号文件，收命令行的「项目可能变了」信号
+            // （界面收到 projects-changed 才重读项目清单）。起不来只记日志。
+            commands::project_signals::setup(app.handle());
             if let Ok(pinned) = hub::load_always_on_top() {
                 if pinned {
                     if let Some(window) = app.get_webview_window("main") {

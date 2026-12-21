@@ -2306,6 +2306,8 @@
     "projectAdd": "添加项目记忆",
     "projectPickHint": "选一个项目，给它添加项目记忆。",
     "projectPickNone": "还没有记忆",
+    "projectSearch": "搜索项目（名称或路径）",
+    "projectSearchNone": "没有匹配的项目",
     "projectListEmpty": "还没有哪个项目有项目记忆。",
     "projectListEmptyHint": "点「添加项目记忆」选一个项目加第一条，或让智能体在项目里记。",
     "projectEntryCount": "{{count}} 条",

@@ -38,9 +38,11 @@ export interface MemoryEvolvePageProps {
   /** 管理页手里的项目清单与元信息（项目记忆分区用；不传 = 清单为空）。 */
   projects?: Project[] | null;
   projectMetas?: Record<string, ProjectMeta> | null;
+  /** 让应用层重读项目清单（项目记忆的选项目视图进来时调一次；不传 = 不重读）。 */
+  refetchProjects?: (silent?: boolean) => Promise<Project[]>;
 }
 
-export function MemoryEvolvePage({ projects = null, projectMetas = null }: MemoryEvolvePageProps = {}) {
+export function MemoryEvolvePage({ projects = null, projectMetas = null, refetchProjects }: MemoryEvolvePageProps = {}) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<MemoryTab>("global");
   const [requestedPath, setRequestedPath] = useState<string | null>(null);
@@ -59,9 +61,10 @@ export function MemoryEvolvePage({ projects = null, projectMetas = null }: Memor
   }, [request]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-memory-evolve-page>
+    // p-6：和管理页其它子页同一档页边距（内容区自己不给内边距）；这一页的两个页签共用这个根容器
+    <div className="flex h-full min-h-0 flex-col gap-4 p-6" data-memory-evolve-page>
       <div
-        className="mb-3 inline-flex w-fit rounded-lg border border-l2 bg-fill p-0.5"
+        className="inline-flex w-fit rounded-lg border border-l2 bg-fill p-0.5"
         role="tablist"
         aria-label={t("memory.evolveTabs")}
         data-memory-evolve-tabs
@@ -86,7 +89,7 @@ export function MemoryEvolvePage({ projects = null, projectMetas = null }: Memor
         {tab === "global" ? (
           <GlobalMemoryPage />
         ) : (
-          <ProjectMemorySection projects={projects} projectMetas={projectMetas} initialPath={requestedPath} />
+          <ProjectMemorySection projects={projects} projectMetas={projectMetas} initialPath={requestedPath} refetchProjects={refetchProjects} />
         )}
       </div>
     </div>

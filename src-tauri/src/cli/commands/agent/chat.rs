@@ -74,7 +74,7 @@ fn send(
         &registry,
         AgentTurnRequest {
             agent_id,
-            project_path: project,
+            project_path: project.clone(),
             session_id: session,
             message: msg,
             timeout_secs: 600,
@@ -89,6 +89,9 @@ fn send(
         None,
     )
     .map_err(CliError::Internal)?;
+    // 这个项目可能才刚被机枢认识（会话记录刚落在它名下）：告诉正在运行的界面项目清单可能变了。
+    // 回合没跑完也一样——记录已经落了。
+    announce_turn_in_project(&project);
 
     emit_runtime_events(&output.events, stream_json)?;
     if !output.exit_success {
@@ -98,6 +101,23 @@ fn send(
         )));
     }
     Ok(())
+}
+
+/// 在一个项目里跑过回合之后：告诉正在运行的界面「这个路径的项目可能新登记了」（v0.10.2 需求9 批次02）。
+/// 界面没在跑、这个平台没有这条通道，都当没事——不改退出码、不往输出里写。相对路径按当前目录补全。
+fn announce_turn_in_project(project: &str) {
+    let Some(path) = std::fs::canonicalize(project)
+        .ok()
+        .filter(|path| path.is_dir())
+    else {
+        return;
+    };
+    let path =
+        crate::os_adapter::file_reveal::strip_verbatim_prefix(&path.to_string_lossy()).to_string();
+    let line = crate::project_signals::format_signal(
+        &crate::project_signals::ProjectSignal::ProjectsChanged { path: Some(path) },
+    );
+    let _ = crate::project_signals::send(&line);
 }
 
 fn emit_runtime_events(events: &[NormalizedEvent], stream_json: bool) -> Result<(), CliError> {
@@ -171,15 +191,20 @@ fn start(agent_id: String, project: String) -> Result<(), CliError> {
     let agent = registry
         .get(&agent_id)
         .ok_or_else(|| CliError::NotFound(format!("Agent not found: {agent_id}")))?;
-    if matches!(agent.config_surface(), ConfigSurface::ModelStore { .. }) {
-        return run_jishu_self_interactive(&project, None);
-    }
-    run_native_interactive(agent, &project, None)
+    let result = if matches!(agent.config_surface(), ConfigSurface::ModelStore { .. }) {
+        run_jishu_self_interactive(&project, None)
+    } else {
+        run_native_interactive(agent, &project, None)
+    };
+    announce_turn_in_project(&project);
+    result
 }
 
 fn resume(id: &str) -> Result<(), CliError> {
     let location = pi_session::find_pi_session_location(id).map_err(CliError::Internal)?;
-    run_jishu_self_interactive(&location.project_path, Some(location.path.as_path()))
+    let result = run_jishu_self_interactive(&location.project_path, Some(location.path.as_path()));
+    announce_turn_in_project(&location.project_path);
+    result
 }
 
 /// 起引擎前先走机枢同一条自愈（D18 甲的口径：命令行直起的引擎装包时也要拿
