@@ -1072,7 +1072,7 @@ impl CommandCenterService {
                 step.label(),
                 outcome.end
             );
-            self.rearm_turn(&step.id, self.now());
+            self.rearm_turn(&step.id, outcome.end, self.now());
             return;
         }
         // 分派者「打断并继续」：这一轮是按它的判断打断的（租约对得上），接着把它的话发出去。

@@ -103,6 +103,49 @@ async fn a_retrying_provider_error_does_not_fail_the_step_while_the_turn_is_aliv
     h.settle().await;
 }
 
+/// 真收场在「这份不作数收场已被巡检交出去」和收场 job 实跑的间隙里到达：rearm 核对发现追踪里的
+/// 收场已经不是那份出错收场——不清它，只复位「已处理」，下一轮快照把真收场照常交出去；这一轮
+/// 照常复核收场，步骤不挂在「执行中」等看护来救。
+#[tokio::test]
+async fn a_true_settlement_arriving_inside_the_rearm_window_is_not_cleared() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    resolve_real_session(&h, &key);
+    ran_a_command(&h, &key);
+    h.launcher.mark_running(&key);
+
+    // 出错收场先到、被快照交出去处理（这一步只走到巡检的「已处理」置位，job 还没实跑）。
+    h.push(
+        &key,
+        vec![TapEvent::TurnComplete {
+            end: TurnEnd::Error,
+        }],
+    );
+    h.svc.mark_end_handled(&step.id);
+    // 真收场在窗口里到达，覆盖了那份出错收场（同轮：轮号不变，判别从 Error 变 Complete）。
+    h.push(
+        &key,
+        vec![text_event("做完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    // 收场 job 实跑到「不作数」分支：核对后不清真收场。
+    h.svc.rearm_turn(&step.id, TurnEnd::Error, h.svc.now());
+    let outcome = h
+        .svc
+        .tracker_snapshot()
+        .get(&step.id)
+        .and_then(|info| info.outcome.as_ref().map(|o| o.end));
+    assert_eq!(
+        outcome,
+        Some(TurnEnd::Complete),
+        "真收场还在、会被下一轮快照交出去"
+    );
+    // 下一轮巡检把它交出去：照常复核、照常收场（不等结算，先把复核的答复给上）。
+    h.tick_now().await;
+    h.dispatcher_reply(2, DONE).await;
+    until(|| step_of(&h, &task).status == StepStatus::Completed).await;
+    h.settle().await;
+}
+
 /// 运行时说这一轮已经不在跑了（答 `None` / `Some(false)`）：出错收场照旧处理——有产出后出错，
 /// 标失败、请主会话（原有行为不变）。
 #[tokio::test]
@@ -184,7 +227,7 @@ async fn a_resend_abort_behind_a_stale_error_does_not_interrupt_the_step() {
 #[tokio::test]
 async fn a_continue_on_a_step_whose_turn_is_still_running_steers_instead_of_killing() {
     let h = Harness::new();
-    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
     resolve_real_session(&h, &key);
     let step = interrupted_by_system(&h, &task, &key).await;
     let handles_before = h.handle_sends().len();
@@ -239,7 +282,7 @@ async fn a_continue_on_a_step_whose_turn_is_still_running_steers_instead_of_kill
 #[tokio::test]
 async fn a_continue_still_does_not_kill_the_turn_when_the_steer_is_refused() {
     let h = Harness::new();
-    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
     resolve_real_session(&h, &key);
     let step = interrupted_by_system(&h, &task, &key).await;
     h.launcher.mark_running("real-1");
@@ -277,7 +320,7 @@ async fn a_continue_still_does_not_kill_the_turn_when_the_steer_is_refused() {
 #[tokio::test]
 async fn a_continue_on_an_idle_session_goes_through_steer_and_the_runtime_resentds_it() {
     let h = Harness::new();
-    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
     resolve_real_session(&h, &key);
     let step = interrupted_by_system(&h, &task, &key).await;
     // 不标在跑：假运行时答 None（进程表里没有这条会话）。引导照旧送得进去（假的默认成功）。
@@ -317,7 +360,7 @@ async fn a_continue_on_an_idle_session_goes_through_steer_and_the_runtime_resent
 #[tokio::test]
 async fn a_continue_launches_a_new_round_only_when_the_session_process_is_gone() {
     let h = Harness::new();
-    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
     resolve_real_session(&h, &key);
     let step = interrupted_by_system(&h, &task, &key).await;
     h.launcher.fail_steer("没有正在运行的会话");
@@ -395,7 +438,7 @@ async fn an_advance_on_a_running_step_steers_whenever_the_runtime_says_the_turn_
 #[tokio::test]
 async fn a_retry_does_not_send_a_new_prompt_while_the_runtime_turn_is_alive() {
     let h = Harness::new();
-    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
     resolve_real_session(&h, &key);
     let step = interrupted_by_system(&h, &task, &key).await;
     h.launcher.mark_running("real-1");
@@ -457,7 +500,7 @@ async fn cancelling_the_task_leaves_untracked_sessions_that_are_not_running_alon
 #[tokio::test]
 async fn skipping_a_step_stops_a_turn_the_engine_no_longer_tracks() {
     let h = Harness::new();
-    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
     resolve_real_session(&h, &key);
     let step = interrupted_by_system(&h, &task, &key).await;
     h.launcher.mark_running("real-1");

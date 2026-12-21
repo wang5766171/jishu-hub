@@ -120,6 +120,14 @@ impl CommandCenterService {
         }
         for step in &steps {
             let Some(key) = super::engine::resumable_session(step).map(str::to_string) else {
+                // 没有会话号可问的执行中 / 重启打断步骤：指令发出后会话号还没落档、恰好撞上重启的
+                // 窗口里，执行者进程可能还在跑、却没有人通知它停下——记一句排查日志（真机上少见）。
+                if matches!(step.status, StepStatus::Running | StepStatus::Interrupted) {
+                    log::warn!(
+                        "[command-center] 取消任务：{}没有记会话号（指令刚发出就撞上重启的窗口），如果它的执行者还在跑，停不到它",
+                        step.label()
+                    );
+                }
                 continue;
             };
             // 追踪表里那条（临时键）中止时接入层会按真实会话号找进程，这里不重复中止同一个会话。
@@ -563,6 +571,13 @@ impl CommandCenterService {
                             abort_failed = Some(e);
                         }
                     }
+                } else if matches!(step.status, StepStatus::Running | StepStatus::Interrupted) {
+                    // 和取消任务同一个洞：指令刚发出就撞上重启、会话号没落档的步骤，执行者可能
+                    // 还在跑却停不到它——记一句排查日志。
+                    log::warn!(
+                        "[command-center] 跳过{}：它没有记会话号（指令刚发出就撞上重启的窗口），如果它的执行者还在跑，停不到它",
+                        next.label()
+                    );
                 }
             }
         }

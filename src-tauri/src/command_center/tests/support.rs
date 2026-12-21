@@ -845,8 +845,7 @@ impl Harness {
         }
     }
 
-    /// 把汇报轮超时窗拨小（批次11 兜底场景用例用：真实默认 600 秒太长，拨小了配合假时钟推）。
-    /// 把汇报轮超时窗拨小（批次11 兜底场景用例用：真实默认 600 秒太长，拨小了配合假时钟推）。
+    /// 把分派 / 汇报的等待窗拨小（真实默认太长，拨小了配合假时钟推，缩短用例里的无关等待）。
     pub fn set_dispatch_timeout(&self, secs: u64) {
         let mut settings = CcSettings::default();
         settings.dispatch_timeout_secs = secs;

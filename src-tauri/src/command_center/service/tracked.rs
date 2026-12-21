@@ -221,17 +221,28 @@ impl CommandCenterService {
 
     /// 一份收场不作数（运行时说这一轮还在跑，批次12）：追踪重新挂上等它真正的收场——`end` 清掉、
     /// 回合重新算在跑，上一份收场留下的来路标记一并清掉；`end_handled` 也清掉，下一份照常处理。
-    pub(in crate::command_center) fn rearm_turn(&self, step_id: &str, now: i64) {
+    /// `expected` 是这份不作数收场的判别（收场 job 手里的那份）：挂回去之前先核对追踪里的 `end`
+    /// 还是它——巡检把这份收场交出去（`end_handled` 置位）和 job 实跑之间的间隙里，真正的收场
+    /// 若已到达并覆盖了 `end`，就不能再清（清了这一轮永远等不到收场，步骤挂到看护来救）；
+    /// 只把 `end_handled` 复位，让下一轮快照把真收场照常交出去处理。
+    pub(in crate::command_center) fn rearm_turn(&self, step_id: &str, expected: TurnEnd, now: i64) {
         let mut rt = self.lock_rt();
         for tracked in rt.sessions.values_mut() {
             if tracked.role == Role::Executor && tracked.step_id.as_deref() == Some(step_id) {
-                tracked.turn.end = None;
-                tracked.turn.active = true;
-                tracked.turn.end_handled = false;
-                tracked.turn.abort_requested = false;
-                tracked.turn.external_abort = None;
-                if tracked.turn.last_event_at < now {
-                    tracked.turn.last_event_at = now;
+                match tracked.turn.end {
+                    Some(end) if end != expected => {
+                        tracked.turn.end_handled = false;
+                    }
+                    _ => {
+                        tracked.turn.end = None;
+                        tracked.turn.active = true;
+                        tracked.turn.end_handled = false;
+                        tracked.turn.abort_requested = false;
+                        tracked.turn.external_abort = None;
+                        if tracked.turn.last_event_at < now {
+                            tracked.turn.last_event_at = now;
+                        }
+                    }
                 }
             }
         }
