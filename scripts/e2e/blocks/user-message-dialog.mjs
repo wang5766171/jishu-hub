@@ -62,7 +62,7 @@ export const userMessageDialogCases = [
       }
       const indented = lines.find((l) => l.trim() === MARK_B.trim());
       if (!indented) throw new Error("弹窗里找不到缩进行（缩进那行丢了）");
-      if (!(await body.locator("pre, code").count())) throw new Error("弹窗里没有代码块（围栏没渲染成块）");
+      if (!lines.some((l) => l.trim() === MARK_C)) throw new Error("弹窗里代码围栏行不在（按原文渲染应逐字保留）");
       await ctx.shot("UM1-完整消息弹窗");
       await page.keyboard.press("Escape");
       await expect(page.locator("[data-full-message-body]")).toHaveCount(0, { timeout: 6000 });
@@ -80,7 +80,7 @@ export const userMessageDialogCases = [
         await expect(page.locator("[data-full-message-body]")).toHaveCount(0, { timeout: 6000 });
         staged = "待发送里那条整条可点、弹窗原文一致";
       }
-      return { 光标: cursor, 行数: lines.filter(Boolean).length, 代码块: true, 待发送: staged };
+      return { 光标: cursor, 行数: lines.filter(Boolean).length, 围栏行: true, 待发送: staged };
     },
   },
 ];

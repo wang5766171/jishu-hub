@@ -297,6 +297,19 @@ pub fn run() {
             if let Err(e) = migrations::run_pending(Some(app.handle().clone())) {
                 log::error!("[startup] 数据迁移未完成: {e}");
             }
+            // 资产协议的 scope 在 tauri.conf.json 里只登记了缺省安装目录（$HOME/.jishu-hub/plugins/**）；
+            // 开发构建缺省的 -dev 目录、JISHU_HUB_HOME 指开的目录都不在其中——组合插件的实时预览
+            // （component.js 按地址取脚本，`hybrid_preview_write` 落盘的那份）在这些目录上会吃 403。
+            // 启动时把运行时实际的 plugins 目录补进 scope（幂等；缺省位置等于重复允许，无害）。
+            {
+                let plugins_dir = agent::manifest::hub_home().join("plugins");
+                if let Err(e) = app.asset_protocol_scope().allow_directory(&plugins_dir, true) {
+                    log::warn!(
+                        "[startup] 资产 scope 没能补上 plugins 目录（{}）：{e}",
+                        plugins_dir.display()
+                    );
+                }
+            }
             // 需求4 D4-8：登记簿启动对账（注册面∪[[adapt]] 关系∪内置判定
             // 预置∪级联——索引层，失败不阻断启动）。
             agent::extensions_db::sync_all();

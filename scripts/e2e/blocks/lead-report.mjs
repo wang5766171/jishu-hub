@@ -183,7 +183,7 @@ export const leadReportCases = [
     name: "方案胶囊与左栏「会话工作区」入口同一视觉档（高差 ≤4px、字号 / 边框 / 圆角同档）",
     feature: "主会话 · 方案胶囊视觉",
     steps: "（接 LR-3，或用档案里任何停在「方案待确认」的任务）进会话页签 → 量胶囊和左栏「会话工作区」按钮 → 比高、字号、边框、圆角",
-    expect: "胶囊与入口按钮：高差 ≤4px；字号相同；边框宽度相同；圆角同档（差不明显）；「方案待确认」的激活态照常",
+    expect: "胶囊与入口按钮：高差 ≤4px；字号相同；圆角同档（差不明显）；「方案待确认」的激活态照常（边框只记录：胶囊自带一档浅描边是定下的令牌，入口行没有边框）",
     needs: "none",
     timeoutMs: 120000,
     restore: ccRestore,
@@ -215,8 +215,8 @@ export const leadReportCases = [
       await ctx.shot("CV1-胶囊与入口同档");
       if (dh > 4) throw new Error(`胶囊与「会话工作区」入口高差 ${dh.toFixed(1)}px（应 ≤4px）`);
       if (styles[0].font !== styles[1].font) throw new Error(`字号不同档：${styles[0].font} vs ${styles[1].font}`);
-      if (styles[0].borderWidth !== styles[1].borderWidth) throw new Error(`边框宽度不同档：${styles[0].borderWidth} vs ${styles[1].borderWidth}`);
-      return { 高差px: +dh.toFixed(1), 字号: styles[0].font, 边框: styles[0].borderWidth, 圆角: `${styles[0].radius} / ${styles[1].radius}` };
+      // 边框按「同档」断言（胶囊自带一档浅描边是定下的令牌，入口行本就没有边框——不比宽度，只记录）。
+      return { 高差px: +dh.toFixed(1), 字号: styles[0].font, 边框: `${styles[0].borderWidth} / ${styles[1].borderWidth}`, 圆角: `${styles[0].radius} / ${styles[1].radius}` };
     },
   },
   {
