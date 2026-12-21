@@ -284,8 +284,14 @@ impl CommandCenterService {
     /// 巡检里的一步：找出该做完成汇报的任务，各起一个后台任务去汇报。
     /// 找不到候选就什么都不做（大部分任务的绝大部分巡检都停在这里）。
     pub(super) async fn check_completion_reports(self: &Arc<Self>) {
+        // D28 甲（批次11）：候选带「完成时刻 ≥ 上线时点」的界——升级前就已 Done 的存量不补发。
+        // 时点首次取的时候写一次（`store.rs` 的 `completion_report_since`），之后不变。
+        let now = self.now();
         let candidates = match self
-            .db(move |s| s.completion_report_candidates(COMPLETION_REPORTED_EVENT))
+            .db(move |s| {
+                let since = s.completion_report_since(now)?;
+                s.completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
+            })
             .await
         {
             Ok(ids) => ids,

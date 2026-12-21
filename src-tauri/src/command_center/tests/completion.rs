@@ -76,7 +76,7 @@ async fn a_finished_task_reports_once_and_never_again() {
     assert!(
         again
             .store
-            .completion_report_candidates(COMPLETION_REPORTED_EVENT)
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, BASE_MS)
             .unwrap()
             .is_empty(),
         "候选判定为空"
@@ -109,6 +109,7 @@ async fn a_report_round_that_never_replies_leaves_the_fallback() {
 async fn a_task_that_never_ran_is_not_reported() {
     // 全跳过的任务（没有任何步骤真的跑过）：不汇报。直接在档案库上验证候选判定。
     let (store, _dir, _keep) = temp_db();
+    let since = store.completion_report_since(BASE_MS).unwrap();
     let mut task = sample_task("t-skip", TaskStatus::Done);
     task.finished_at = Some(BASE_MS);
     store.insert_task(&task, &TaskContext::default()).unwrap();
@@ -118,7 +119,7 @@ async fn a_task_that_never_ran_is_not_reported() {
     store.insert_step(&step).unwrap();
     assert!(
         store
-            .completion_report_candidates(COMPLETION_REPORTED_EVENT)
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
             .unwrap()
             .is_empty(),
         "全跳过（没跑过）的任务不在候选里"
@@ -129,7 +130,7 @@ async fn a_task_that_never_ran_is_not_reported() {
     store.update_step(&step).unwrap();
     assert_eq!(
         store
-            .completion_report_candidates(COMPLETION_REPORTED_EVENT)
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
             .unwrap(),
         vec!["t-skip".to_string()]
     );
@@ -145,10 +146,54 @@ async fn a_task_that_never_ran_is_not_reported() {
         .unwrap();
     assert!(
         store
-            .completion_report_candidates(COMPLETION_REPORTED_EVENT)
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
             .unwrap()
             .is_empty(),
         "汇报过的不在候选里"
+    );
+}
+
+/// D28 甲（批次11，用户裁决 2026-12-21 早「只汇报升级后完成的任务」）：候选加「任务完成
+/// 时刻 ≥ 上线时点」的界。上线时点（settings 键 `completion_report_since`）首次取的时候
+/// 写一次、之后不变；升级前就已 Done 的存量（完成时刻早于时点）一律不补发，升级后完成的
+/// 照常汇报。
+#[test]
+fn only_tasks_finished_after_the_feature_landed_are_candidates() {
+    let (store, _dir, _keep) = temp_db();
+    // 上线时点：首次取 = 当下的钟；再取（钟推过了也一样）不变——写一次。
+    let since = store.completion_report_since(BASE_MS).unwrap();
+    assert_eq!(since, BASE_MS, "首次取时点 = 当下");
+    assert_eq!(
+        store.completion_report_since(BASE_MS + 100_000).unwrap(),
+        since,
+        "再取不变（写一次）"
+    );
+    // 升级前就已 Done 的存量（完成时刻早于时点）：不在候选里。
+    let mut task = sample_task("t-old", TaskStatus::Done);
+    task.finished_at = Some(BASE_MS - 1_000);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let mut step = sample_step("t-old-s1", "t-old", StepStatus::Completed);
+    step.started_at = Some(BASE_MS - 2_000);
+    store.insert_step(&step).unwrap();
+    assert!(
+        store
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
+            .unwrap()
+            .is_empty(),
+        "升级前已完成的存量不补发"
+    );
+    // 升级后完成的（完成时刻 ≥ 时点）：在候选里。
+    let mut task = sample_task("t-new", TaskStatus::Done);
+    task.finished_at = Some(since);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let mut step = sample_step("t-new-s1", "t-new", StepStatus::Completed);
+    step.started_at = Some(since);
+    store.insert_step(&step).unwrap();
+    assert_eq!(
+        store
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
+            .unwrap(),
+        vec!["t-new".to_string()]
     );
 }
 
@@ -333,6 +378,7 @@ fn rewrite_completion_report_snapshot() {
 #[test]
 fn candidates_persist_until_the_event_is_written() {
     let (store, _dir, _keep) = temp_db();
+    let since = store.completion_report_since(BASE_MS).unwrap();
     let mut task = sample_task("t-retry", TaskStatus::Done);
     task.finished_at = Some(BASE_MS);
     store.insert_task(&task, &TaskContext::default()).unwrap();
@@ -341,7 +387,7 @@ fn candidates_persist_until_the_event_is_written() {
     store.insert_step(&step).unwrap();
     assert_eq!(
         store
-            .completion_report_candidates(COMPLETION_REPORTED_EVENT)
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
             .unwrap(),
         vec!["t-retry".to_string()]
     );
