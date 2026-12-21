@@ -26,6 +26,7 @@ import {
   prepareProjects,
   selectTask,
   showBoard,
+  showChat,
   waitTask,
 } from "./command-center.mjs";
 
@@ -69,6 +70,7 @@ export const leadReportCases = [
       if (reported.length !== 1) throw new Error(`时间线里 task_completion_reported 应恰好一笔，实为 ${reported.length}`);
 
       await selectTask(ctx, task.id);
+      await showChat(ctx);
       await expect(leadConversation(ctx)).toBeVisible({ timeout: 20000 });
       const texts = await messageTexts(ctx);
       const briefs = countBrief(texts);
@@ -81,6 +83,7 @@ export const leadReportCases = [
 
       await showBoard(ctx);
       await selectTask(ctx, task.id);
+      await showChat(ctx);
       await expect(leadConversation(ctx)).toBeVisible({ timeout: 20000 });
       const again = await messageTexts(ctx);
       const briefs2 = countBrief(again);
@@ -131,6 +134,7 @@ export const leadReportCases = [
       if (relay.length > 1) throw new Error(`同一停住转告了 ${relay.length} 次（应只一次）`);
 
       await selectTask(ctx, task.id);
+      await showChat(ctx);
       await expect(leadConversation(ctx)).toBeVisible({ timeout: 20000 });
       await expect(ccPage(ctx).locator("[data-stop-floating-bar], [data-task-stopped-bar]")).toHaveCount(0);
       const texts = await messageTexts(ctx);
@@ -194,6 +198,7 @@ export const leadReportCases = [
       }
       if (!found) ctx.skip("档案里没有带方案的任务：先跑 LR-3");
       await selectTask(ctx, found.task.id);
+      await showChat(ctx);
       const capsule = page.locator("[data-lead-plan-capsule]");
       await expect(capsule).toBeVisible({ timeout: 20000 });
       const entry = page.getByRole("button", { name: /会话工作区|Session workspace/ }).first();
@@ -234,6 +239,7 @@ export const leadReportCases = [
       }
       if (!found) ctx.skip("档案里没有带方案的任务：先跑 LR-3");
       await selectTask(ctx, found.task.id);
+      await showChat(ctx);
       const capsule = page.locator("[data-lead-plan-capsule]");
       await expect(capsule).toBeVisible({ timeout: 20000 });
       await page.evaluate(() => {

@@ -48,7 +48,10 @@ export const userMessageDialogCases = [
       await page.waitForTimeout(400);
       if (await page.locator("[data-full-message-body]").count()) throw new Error("拖选文字松开后弹窗自己开了（选区不应触发）");
 
-      // ④ 第二次普通点击：弹窗开，按原文渲染。
+      // ④ 选区挂着的第一次普通点击只收选区、不开弹窗；第二次普通点击才开（按原文渲染）。
+      await fold.click();
+      await page.waitForTimeout(300);
+      if (await page.locator("[data-full-message-body]").count()) throw new Error("选区还在的那次点击就把弹窗开了（应先收选区）");
       await fold.click();
       const body = page.locator("[data-full-message-body]");
       await expect(body).toBeVisible({ timeout: 8000 });
