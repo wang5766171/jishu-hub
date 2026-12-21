@@ -772,45 +772,13 @@ impl Store {
         )
     }
 
-    /// 完成汇报的上线时点（v0.10.2 需求15 批次11 评审修复 D28 甲，用户裁决：「只汇报升级后
-    /// 完成的任务」）：`settings` 表的键 `completion_report_since`，首次取的时候写一次当下
-    /// 的时刻，之后不再变。候选查询拿它当时间界——任务完成时刻早于它的（升级前就已 Done
-    /// 的存量）一律不补发。档案库版本不动（v11 不加列）：settings 表是现成的 kv（旧版留下
-    /// 的，指挥台设置已改存插件配置面，各键互不相干）；巡检单线程（`tick_inner` 串行），
-    /// 「写一次」没有竞态。
-    pub fn completion_report_since(&self, now: i64) -> Result<i64, String> {
-        let conn = self.connect()?;
-        let tx = immediate(&conn)?;
-        let existing: Option<String> = query_one(
-            &tx,
-            "SELECT value FROM settings WHERE key = 'completion_report_since'",
-            params![],
-            |row| row.get(0),
-        )?;
-        let since = match existing {
-            Some(text) => text
-                .parse::<i64>()
-                .map_err(|e| format!("上线时点读不成整数（{text}）：{e}"))?,
-            None => {
-                tx.execute(
-                    "INSERT INTO settings (key, value) VALUES ('completion_report_since', ?1)",
-                    params![now.to_string()],
-                )
-                .map_err(db_err)?;
-                now
-            }
-        };
-        tx.commit().map_err(db_err)?;
-        Ok(since)
-    }
-
     /// 该请主会话做完成汇报的任务（v0.10.2 需求15 批次08，02 的 25.1）：任务已完成（没归档——
     /// 归档是人收过的，不再打扰）、至少跑过一个步骤（`started_at` 有值；防「建了没跑」的空任务
     /// ——那类是已取消，到不了这里，全跳过的也没跑过）、时间线里还没有汇报事件（
     /// `reported_event_kind`，即 `task_completion_reported`——首次的判定依据，重开应用、重新读库
-    /// 都不再触发）、完成时刻不早于上线时点 `since`（批次11 D28 甲：升级前就已 Done 的存量
-    /// 一律不补发；`finished_at` 由任务转完成时写定，完成的任务都有）。巡检每轮查一次；
-    /// 候选一般是空的。
+    /// 都不再触发）、完成时刻不早于 `since`（批次13：`since` 是这次运行接管档案的时刻——应用启动
+    /// 以后不自动去问主会话，上一次运行里完成的、没来得及汇报的一律不补发；`finished_at` 由任务
+    /// 转完成时写定，完成的任务都有）。巡检每轮查一次；候选一般是空的。
     pub fn completion_report_candidates(
         &self,
         reported_event_kind: &str,
@@ -830,55 +798,62 @@ impl Store {
         )
     }
 
-    /// 发起后超过汇报轮超时窗还没收场的完成汇报（批次11）：任务已完成（没归档）、时间线
-    /// 里有汇报事件（`reported_event_kind`，最旧那笔算发起时刻）且发起已超过 `timeout_ms`
-    /// 、还没有收场事件（`settled_event_kind` 按 `data.reported_at` 对上同一笔发起——同一笔
-    /// 汇报只兜底一次）。行：(任务号, 发起时刻)。
-    pub fn completion_fallback_candidates(
-        &self,
-        reported_event_kind: &str,
-        settled_event_kind: &str,
-        timeout_ms: i64,
-        now: i64,
-    ) -> Result<Vec<(String, i64)>, String> {
+    /// 被应用重启打断、人还没处理的任务（v0.10.2 需求15 批次13）：有步骤停在「已打断」、身上还挂着
+    /// 没解决的「重启打断」那行说明。巡检不推进这些任务——应用启动以后不自动执行任何事，等人在
+    /// 那一步点了推进 / 重试 / 跳过 / 暂缓（步骤不再「已打断」，或那行说明被解决）才接着派。
+    pub fn restart_interrupted_task_ids(&self) -> Result<Vec<String>, String> {
         let conn = self.connect()?;
         query_all(
             &conn,
-            "SELECT t.id, r.at FROM tasks t \
-             JOIN events r ON r.seq = (SELECT MIN(e.seq) FROM events e WHERE e.task_id = t.id AND e.kind = ?1) \
-             WHERE t.status = 'done' AND t.archived = 0 \
-               AND r.at + ?3 <= ?4 \
-               AND NOT EXISTS (SELECT 1 FROM events f WHERE f.task_id = t.id AND f.kind = ?2 \
-                 AND json_extract(f.data, '$.reported_at') = r.at) \
-             ORDER BY r.at, t.id",
-            params![reported_event_kind, settled_event_kind, timeout_ms, now],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            "SELECT DISTINCT s.task_id FROM steps s \
+             JOIN step_stops st ON st.step_id = s.id AND st.resolved_at IS NULL AND st.kind = 'restart' \
+             WHERE s.status = 'interrupted' \
+             ORDER BY s.task_id",
+            params![],
+            |row| row.get(0),
         )
     }
 
     /// 该请主会话说明「为什么停」的任务与那条停下的说明（v0.10.2 需求15 批次08 第 4 件）：
     /// 任务停在「需要你处理」（没归档）、没有在跑的步骤（任务真的停了，不是别的步骤还在推进）、
     /// 存在没解决的停下的说明，且那行不是用户自己停的（人停的人自己知道，批次02 的规矩：
-    /// 人停的不请主会话）；同一个停住事件只问一次（时间线里没有对应这一刻的
-    /// `reported_event_kind` 事件——按停下时刻去重，防批次02 那种循环）。行：
-    /// (任务号, 停下时刻, 种类, 说明, 建议, 谁停的, 步骤号, 步骤标题)。
+    /// 人停的不请主会话）、也不是应用重启打断的（批次13：启动以后只标红点，不请主会话）、停下
+    /// 的时刻不早于 `since`（批次13：只对这次运行里新停下的发起，上一次运行留下的不补问）；
+    /// 同一个停住事件只问一次（时间线里没有对应这一刻的 `reported_event_kind` 事件——按停下
+    /// 时刻去重，防批次02 那种循环）。行：(任务号, 停下时刻, 种类, 说明, 建议, 谁停的, 步骤号,
+    /// 步骤标题)。
     pub fn stop_report_candidates(
         &self,
         reported_event_kind: &str,
-    ) -> Result<Vec<(String, i64, String, String, Option<String>, String, u32, String)>, String> {
+        since: i64,
+    ) -> Result<
+        Vec<(
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+            u32,
+            String,
+        )>,
+        String,
+    > {
         let conn = self.connect()?;
         query_all(
             &conn,
             "SELECT t.id, st.at, st.kind, st.text, st.suggestion, st.by, s.position, s.title \
              FROM tasks t \
              JOIN step_stops st ON st.task_id = t.id AND st.resolved_at IS NULL AND st.by != 'user' \
+                                  AND st.kind != 'restart' \
              JOIN steps s ON s.id = st.step_id \
              WHERE t.status = 'attention' AND t.archived = 0 \
+               AND st.at >= ?2 \
                AND NOT EXISTS (SELECT 1 FROM steps r WHERE r.task_id = t.id AND r.status = 'running') \
                AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ?1 \
                  AND json_extract(e.data, '$.step_at') = st.at) \
              ORDER BY st.at DESC",
-            params![reported_event_kind],
+            params![reported_event_kind, since],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,

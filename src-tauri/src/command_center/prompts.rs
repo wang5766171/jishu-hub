@@ -117,15 +117,11 @@ pub(super) fn schedule_receipt(kind: ScheduleReceipt, fills: &[(&str, &str)]) ->
     .to_string()
 }
 
-/// 执行者步骤指令的附注有六种情形，住同一份话术（`task-notes`）、留一个裁剪片段。
+/// 执行者步骤指令的附注有四种情形，住同一份话术（`task-notes`）、留一个裁剪片段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteKind {
     /// 上一次发送没有成功启动，这是自动重试。
     Retry,
-    /// 应用重启后自动重试，接回原来的会话。
-    RestartSession,
-    /// 应用重启后自动重试，原会话接不上、从头做。
-    RestartFresh,
     /// 重新执行一个已经有会话的步骤。
     Resume,
     /// 换执行者重做，用户说了不满意哪里（`reason`）。
@@ -145,8 +141,6 @@ pub(super) fn note_seg_with(kind: NoteKind, reason: &str) -> String {
         &internal_prompts::PROMPT_TASK_NOTES,
         &[
             ("retry", kind == NoteKind::Retry),
-            ("restart_session", kind == NoteKind::RestartSession),
-            ("restart_fresh", kind == NoteKind::RestartFresh),
             ("resume", kind == NoteKind::Resume),
             ("redo", kind == NoteKind::Redo),
             ("redo_no_reason", kind == NoteKind::RedoNoReason),
@@ -160,14 +154,12 @@ pub(super) fn note_seg_with(kind: NoteKind, reason: &str) -> String {
 }
 
 /// 工作树里有上一次留下的没提交的改动时多带的那一句（v0.10.2 需求16，02 第 2.2 节「重派复用」）：
-/// 和六种情形的附注**叠着用**（重派 / 恢复 / 重试的附注照旧，这句接在后面），所以单独渲染。
+/// 和四种情形的附注**叠着用**（重派 / 恢复 / 重试的附注照旧，这句接在后面），所以单独渲染。
 pub(super) fn dirty_tree_seg() -> String {
     render(
         &internal_prompts::PROMPT_TASK_NOTES,
         &[
             ("retry", false),
-            ("restart_session", false),
-            ("restart_fresh", false),
             ("resume", false),
             ("redo", false),
             ("redo_no_reason", false),

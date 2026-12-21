@@ -555,14 +555,13 @@ pub const PROMPT_TASK_PLAN_BRIEF: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-plan-brief.md"),
 };
 
-/// 执行者步骤指令的附注，六种情形住同一份、按情形留一个裁剪片段：`{{#retry}}`（发送失败自动重试）、
-/// `{{#restart_session}}` / `{{#restart_fresh}}`（应用重启后自动重试，接回原会话 / 从头做）、
+/// 执行者步骤指令的附注，四种情形住同一份、按情形留一个裁剪片段：`{{#retry}}`（发送失败自动重试）、
 /// `{{#resume}}`（重新执行）、`{{#redo}}` / `{{#redo_no_reason}}`（换执行者重做，用户说了 / 没说不满意哪里）。
-/// 另有 `{{#dirty_tree}}`（v0.10.2 需求16：工作树里有上一次留下的没提交的改动）——它和六种情形
+/// 另有 `{{#dirty_tree}}`（v0.10.2 需求16：工作树里有上一次留下的没提交的改动）——它和四种情形
 /// **叠着用**（重派 / 恢复 / 重试的附注后面单独再接这一句）。占位符 `{{reason}}`（只有 redo 用）。
 pub const PROMPT_TASK_NOTES: VersionedPrompt = VersionedPrompt {
     id: "task-notes",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-notes.md"),
 };
 
@@ -819,18 +818,23 @@ pub fn strip_internal_prompts(text: &str) -> String {
         &strip_worktree_notice_block(&strip_handoff_block(&strip_lead_turn_marker(
             &strip_task_talk_block(&strip_equip_catalog_block(&strip_image_dispatch_block(
                 &strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
-                    &strip_session_pinned_block(&strip_memory_guide_block(text),
+                    &strip_session_pinned_block(&strip_memory_guide_block(text)),
                 ))),
             ))),
         ))),
-    )))
+    ))
 }
 
 /// 剥离 <JISHU-TASK-STOPPED-REPORT>…</JISHU-TASK-STOPPED-REPORT>（停下等人时 hub 替用户转告、
 /// 附给主会话的说明要求，v0.10.2 需求15 批次08 第 4 件）：回放剥掉，用户气泡只留引子句。
 fn strip_task_stopped_report_block(text: &str) -> String {
-    strip_block(text, TASK_STOPPED_REPORT_OPEN, TASK_STOPPED_REPORT_CLOSE, false)
-        .unwrap_or_else(|| text.to_string())
+    strip_block(
+        text,
+        TASK_STOPPED_REPORT_OPEN,
+        TASK_STOPPED_REPORT_CLOSE,
+        false,
+    )
+    .unwrap_or_else(|| text.to_string())
 }
 
 /// 剥离 <JISHU-TASK-COMPLETION-REPORT>…</JISHU-TASK-COMPLETION-REPORT>（任务完成后请主会话
@@ -1340,8 +1344,6 @@ mod tests {
                 &PROMPT_TASK_NOTES,
                 vec![
                     "{{#retry}}",
-                    "{{#restart_session}}",
-                    "{{#restart_fresh}}",
                     "{{#resume}}",
                     "{{#redo}}",
                     "{{#redo_no_reason}}",

@@ -108,11 +108,21 @@ fn attention_titles_are_what_the_attention_count_counts_newest_first() {
     assert_eq!(h.svc.attention_tasks().unwrap(), vec!["t3", "t1"]);
 }
 
-/// 一页纸批注第 7 条（用户 2026-12-04：「改成自动重试」）：应用重启时还在执行的步骤自动重新
-/// 执行——重新排队，下一轮巡检接着**原来的会话**发指令，指令里带「被重启打断、先确认做到哪了」。
+/// v0.10.2 需求15 批次13（用户 2026-12-21：「启动没完成的任务、失败的任务不要重新执行了，
+/// 只是用红点标记下就行，需要人去手动触发」）：应用重启时还在执行的步骤一律标「已打断」、任务进
+/// 「需要你处理」——不重新排队、不自动执行，也不请主会话看；会话号留着，人推进之后接着原来的
+/// 会话做。同任务里还没开跑的步骤也停着，等那一步被人处理了才接着派。
 #[tokio::test]
-async fn startup_recovery_automatically_reruns_running_steps() {
+async fn startup_recovery_marks_running_steps_interrupted_and_waits_for_a_human() {
     let first = Harness::new();
+    // 同时最多两步：第三步排在后面没开跑——用来看「任务整体停下」。
+    first
+        .svc
+        .set_settings(CcSettings {
+            max_parallel_steps: 2,
+            ..CcSettings::default()
+        })
+        .unwrap();
     let task = first.create(Tier::FullAuto).await;
     first
         .dispatch_plan(
@@ -120,11 +130,14 @@ async fn startup_recovery_automatically_reruns_running_steps() {
             &plan(&[
                 ("s1", "干活", PROJECT_A, &[]),
                 ("s2", "另一件", PROJECT_B, &[]),
+                ("s3", "第三件", PROJECT_B, &[]),
             ]),
         )
         .await;
     first.tick().await;
     assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
+    assert_eq!(first.step(&task.id, "另一件").status, StepStatus::Running);
+    assert_eq!(first.step(&task.id, "第三件").status, StepStatus::Ready);
     // 两步的会话号都已经记到步骤上（真实运行里事件门会把会话号落盘）。
     for (title, native) in [("干活", "native-1"), ("另一件", "native-2")] {
         let key = first.step_key(&first.step(&task.id, title)).await;
@@ -139,6 +152,7 @@ async fn startup_recovery_automatically_reruns_running_steps() {
     let before: Vec<(String, Option<String>)> = first
         .steps(&task.id)
         .into_iter()
+        .filter(|s| s.status == StepStatus::Running)
         .map(|s| (s.title.clone(), s.session_id.clone()))
         .collect();
     assert!(before.iter().all(|(_, id)| id.is_some()), "{before:?}");
@@ -148,128 +162,75 @@ async fn startup_recovery_automatically_reruns_running_steps() {
     second.svc.recover().await.unwrap();
     for (title, session_id) in &before {
         let step = second.step(&task.id, title);
-        assert_eq!(step.status, StepStatus::Ready, "{title}：重新排队");
-        assert_eq!(step.attention, Attention::None, "{title}：不进处理面板");
+        assert_eq!(
+            step.status,
+            StepStatus::Interrupted,
+            "{title}：标「已打断」"
+        );
+        assert_eq!(step.attention, Attention::Blocked, "{title}：进入处理面板");
+        assert_eq!(step.error.as_deref(), Some("应用重启时步骤被中断"));
         assert!(step.lease_token.is_none(), "{title}：旧租约作废");
-        assert!(step.error.is_none());
-        assert_eq!(step.attempt, 0, "{title}：尝试次数从头数");
         assert_eq!(
             &step.session_id, session_id,
-            "{title}：会话号不动，接着原来的会话做"
+            "{title}：会话号不动，人推进时接着原来的会话做"
         );
     }
-    assert!(second
+    assert_eq!(second.step(&task.id, "第三件").status, StepStatus::Ready);
+    assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
+    assert_eq!(second.svc.attention_count().unwrap(), 1, "红点：需要你处理");
+    let texts: Vec<String> = second
         .store
         .list_events(&task.id, None)
         .unwrap()
-        .iter()
-        .any(|e| e
-            .text
-            .contains("应用重启时步骤被中断，已自动重新执行（接着原来的会话，先确认做到哪了）")));
-    assert_eq!(second.task(&task.id).status, TaskStatus::Active);
-    assert_eq!(second.svc.attention_count().unwrap(), 0, "没有要人处理的事");
-
-    // 下一轮巡检就重新执行：发回原来的会话，指令带「被重启打断」的说明。
-    second.tick().await;
-    assert_eq!(second.step(&task.id, "干活").status, StepStatus::Running);
-    let sends = second.executor_sends();
-    assert_eq!(sends.len(), 2, "两步都重新发起");
-    for sent in &sends {
-        assert!(sent.session_id.is_some(), "发回原来的会话：{sent:?}");
-        assert!(
-            sent.message.contains("上一轮执行被应用重启打断"),
-            "{:?}",
-            sent.message
-        );
-        assert!(sent.message.contains("接着这个会话做"));
-        assert!(sent.message.contains("已经完成的部分不要重做"));
-        assert!(
-            sent.message.contains("STEP_RESULT"),
-            "照旧要求以结束标记收尾"
-        );
-    }
-    // 说明只给重启后的第一轮：人打断再重试，新一轮不带它。
-    let rerun = second.step(&task.id, "干活");
-    let after = second.svc.interrupt_step(&rerun.id).await.unwrap();
-    assert_eq!(after.status, StepStatus::Interrupted);
-    let retried = second.svc.retry_step(&rerun.id).await.unwrap();
-    assert_eq!(retried.status, StepStatus::Running);
-    // 发指令是巡检里另起的后台任务：等它落地。
-    until(|| second.executor_sends().len() == 3).await;
-    let later = second.executor_sends();
-    assert_eq!(later.len(), 3, "打断不另起一轮；重试另起一轮");
+        .into_iter()
+        .map(|e| e.text)
+        .collect();
     assert!(
-        !later[2].message.contains("上一轮执行被应用重启打断"),
-        "人重试的不带自动重试的说明"
+        texts
+            .iter()
+            .any(|t| t.contains("应用重启时步骤被中断，已有产出保留，可推进或重试")),
+        "{texts:?}"
     );
-}
+    assert!(
+        !texts.iter().any(|t| t.contains("已自动重新执行")),
+        "不自动重新执行，不能这么说：{texts:?}"
+    );
+    let detail = second.svc.get_task(&task.id).expect("读任务详情");
+    assert!(
+        detail.steps.iter().any(|s| s
+            .stop_note
+            .as_ref()
+            .is_some_and(|n| n.kind == StopKind::Restart)),
+        "停下的说明写了「重启打断」那一行"
+    );
 
-/// 设置里关掉「重启后自动重试」（插件中心「任务指挥台」卡）：回到原先的做法——标「已打断」
-/// 进处理面板，不自动续跑，等人推进或重试。
-#[tokio::test]
-async fn with_automatic_retry_switched_off_running_steps_stay_interrupted() {
-    let first = Harness::new();
-    let task = first.create(Tier::FullAuto).await;
-    first
-        .dispatch_plan(
-            &task.id,
-            &plan(&[
-                ("s1", "干活", PROJECT_A, &[]),
-                ("s2", "另一件", PROJECT_B, &[]),
-            ]),
-        )
-        .await;
-    first.tick().await;
-    assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
+    // 巡检再跑：什么都不发生——不重新执行，同任务里没开跑的也不开跑；全托管下也不请主会话看。
+    second.tick().await;
+    second.settle().await;
+    assert!(
+        second.executor_sends().is_empty(),
+        "启动后不自动执行任何步骤"
+    );
+    assert!(
+        second.handle_sends().is_empty(),
+        "重启打断只标红点，不请主会话看（批次13）"
+    );
+    assert_eq!(second.step(&task.id, "第三件").status, StepStatus::Ready);
 
-    let second = first.reopen();
+    // 人跳过其中一步：另一步还挂着，任务照旧停着。
     second
         .svc
-        .set_settings(CcSettings {
-            auto_retry_after_restart: false,
-            ..CcSettings::default()
-        })
+        .skip_step(&second.step(&task.id, "另一件").id)
+        .await
         .unwrap();
-    second.svc.recover().await.unwrap();
-    for title in ["干活", "另一件"] {
-        let step = second.step(&task.id, title);
-        assert_eq!(step.status, StepStatus::Interrupted, "{title}");
-        assert_eq!(step.attention, Attention::Blocked, "{title}：进入处理面板");
-        assert_eq!(step.error.as_deref(), Some("应用重启时步骤被中断"));
-        assert!(step.lease_token.is_none());
-        assert!(step.finished_at.is_none());
-    }
-    assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
-    assert_eq!(second.svc.attention_count().unwrap(), 1);
-    assert!(second
-        .svc
-        .get_task(&task.id)
-        .unwrap()
-        .events
-        .iter()
-        .any(|e| e
-            .text
-            .contains("应用重启时步骤被中断，已有产出保留，可推进或重试")));
-    // 重启标下的「已打断」按「被系统中止」处理（v0.10.2 需求15 批次02）：全托管下两个步骤各请
-    // 主会话看一次（测试里它默认回「交给人」），步骤不动、还是「已打断」。
-    until(|| second.handle_sends().len() == 2).await;
-    second.settle().await;
-    for title in ["干活", "另一件"] {
-        assert_eq!(
-            second.step(&task.id, title).status,
-            StepStatus::Interrupted,
-            "{title}"
-        );
-    }
-    assert!(second.has_event("被系统中止后分派者看过，认为需要你来决定"));
-
-    // 不自动续跑；人推进之后才继续。
     second.tick().await;
-    assert!(second.executor_sends().is_empty());
-    assert_eq!(
-        second.step(&task.id, "干活").status,
-        StepStatus::Interrupted
+    assert!(
+        second.executor_sends().is_empty(),
+        "还有一步没处理：不接着派"
     );
+    assert_eq!(second.step(&task.id, "第三件").status, StepStatus::Ready);
+
+    // 人推进另一步：这一步接着原来的会话重新执行；挂着的步骤处理完了，任务恢复，排队的才开跑。
     let advanced = second
         .svc
         .advance_step(
@@ -280,18 +241,29 @@ async fn with_automatic_retry_switched_off_running_steps_stay_interrupted() {
         .await
         .unwrap();
     assert_eq!(advanced.status, StepStatus::Running);
-    assert_eq!(second.executor_sends().len(), 1);
-    assert!(second.executor_message("接着做").contains("接着做"));
-    assert!(
-        !second
-            .executor_message("接着做")
-            .contains("上一轮执行被应用重启打断"),
-        "人推进的不带自动重试的说明"
+    // 推进的话走引导送进原来那个会话（批次12：推进一律走引导），就是人写的那一句，不带任何
+    // 「自动重试」的说明。
+    assert_eq!(
+        second.launcher.steers(),
+        vec![("native-1".to_string(), "接着做".to_string())],
+        "接着原来的会话"
     );
+    assert!(
+        second.executor_sends().is_empty(),
+        "推进不另起一轮；同任务里排队的步骤要等下一轮巡检"
+    );
+    // 挂着的步骤处理完了，任务恢复，排队的才开跑。
+    second.tick().await;
+    until(|| second.executor_sends().len() == 1).await;
+    assert_eq!(
+        second.step(&task.id, "第三件").status,
+        StepStatus::Running,
+        "挂着的步骤处理完了，排队的步骤开跑"
+    );
+    assert_eq!(second.task(&task.id).status, TaskStatus::Active);
 }
 
-/// 「重启后自动重试」开着也只重新排队「执行中」的步骤：重启前人已经打断 / 跳过的步骤保持
-/// 原样，不会因为一次重启被自作主张地再做一遍。
+/// 重启前人自己已经打断 / 跳过的步骤：重启后原样不动，不会因为一次重启被自作主张地再做一遍。
 #[tokio::test]
 async fn steps_a_human_already_stopped_stay_stopped_after_a_restart() {
     let first = Harness::new();
@@ -328,149 +300,35 @@ async fn steps_a_human_already_stopped_stay_stopped_after_a_restart() {
         StepStatus::Interrupted
     );
     assert_eq!(second.step(&task.id, "另一件").status, StepStatus::Skipped);
-    assert_eq!(second.step(&task.id, "第三件").status, StepStatus::Ready);
-
-    second.tick().await;
-    let sends = second.executor_sends();
-    assert_eq!(sends.len(), 1, "只有重启时还在执行的那一步重新发起");
     assert_eq!(
-        second.step(&task.id, "干活").status,
-        StepStatus::Interrupted
+        second.step(&task.id, "第三件").status,
+        StepStatus::Interrupted,
+        "重启时还在执行的那一步标「已打断」，不重新执行"
     );
-    assert_eq!(second.step(&task.id, "另一件").status, StepStatus::Skipped);
-    assert!(!second
-        .store
-        .list_events(&task.id, None)
-        .unwrap()
-        .iter()
-        .any(
-            |e| e.step_id.as_deref() == Some(second.step(&task.id, "干活").id.as_str())
-                && e.text.contains("应用重启时步骤被中断，已自动重新执行")
-        ));
-}
-
-/// 重启后重新执行的第一轮没发出去：「被重启打断」的标记不能跟着丢——自动重试的那一轮还得
-/// 带这句说明（标记要到那一轮真的跑过才取走）。
-#[tokio::test]
-async fn a_failed_launch_keeps_the_restart_note_for_the_automatic_retry() {
-    let first = Harness::new();
-    let task = first.create(Tier::FullAuto).await;
-    first
-        .dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
-        .await;
-    first.tick().await;
-    assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
-    let key = first.step_key(&first.step(&task.id, "干活")).await;
-    first.push(
-        &key,
-        vec![TapEvent::SessionResolved {
-            native_id: "native-1".into(),
-        }],
-    );
-    first.tick().await;
-    assert_eq!(
-        first.step(&task.id, "干活").session_id.as_deref(),
-        Some("native-1")
-    );
-
-    let second = first.reopen();
-    second.launcher.fail_send(1, "引擎没起来");
-    second.svc.recover().await.unwrap();
-    // 不等后台任务清零：排定的自动重试在睡，`tick()` 会一直等它。
-    second.tick_now().await;
-    until(|| second.step(&task.id, "干活").attempt == 2).await;
-    second
-        .wait_event("这次没有跑起来（引擎没起来），10 秒后自动重试（第 1/2 次）")
-        .await;
-
-    second.clock.advance_secs(10);
-    until(|| second.executor_sends().len() == 2).await;
-    let sends = second.executor_sends();
-    assert!(sends[0].message.contains("上一轮执行被应用重启打断"));
+    let events = second.store.list_events(&task.id, None).unwrap();
     assert!(
-        sends[1].message.contains("上一轮执行被应用重启打断"),
-        "第一轮没发出去，自动重试的那一轮仍带「被重启打断」的说明：{}",
-        sends[1].message
+        !events
+            .iter()
+            .any(|e| e.text.contains("已自动重新执行") || e.text.contains("重新排队")),
+        "{events:?}"
     );
-    assert!(
-        sends[1].message.contains("接着这个会话做"),
-        "会话号在：接着原来的会话"
-    );
-    assert_eq!(sends[1].session_id.as_deref(), Some("native-1"));
+    // 人打断的那一步身上没有新写的时间线。
+    let human = second.step(&task.id, "干活").id;
+    assert!(!events.iter().any(|e| {
+        e.step_id.as_deref() == Some(human.as_str()) && e.text.contains("应用重启时步骤被中断")
+    }));
 
-    // 只是发出去了还不算「跑过」（上一次就是发出去之前失败的）：标记还在。
-    let rerun = second.step(&task.id, "干活");
-    assert!(
-        second.svc.is_restart_retry(&rerun.id),
-        "重试的那一轮发出去了、还没跑：标记得留着"
-    );
-
-    // 这一轮真的跑过了（说了话、正常收场）：标记取走，复核照常进行。
-    let key = second.step_key(&rerun).await;
-    second.push(
-        &key,
-        vec![text_event("STEP_RESULT: done"), complete_event()],
-    );
-    second.tick_now().await;
-    until(|| !second.svc.is_restart_retry(&rerun.id)).await;
-    second.await_dispatcher(1).await;
-    second.dispatcher_reply(1, r#"{"verdict": "done"}"#).await;
     second.tick().await;
-    assert_eq!(second.step(&task.id, "干活").status, StepStatus::Completed);
-}
-
-/// 重启后重新执行的那一轮发出去就死了、什么都没产出：不算「跑过」——标记留着，
-/// 自动重试的那一轮仍带「被重启打断」的说明。
-#[tokio::test]
-async fn a_restart_rerun_that_died_without_output_keeps_the_note_for_the_retry() {
-    let first = Harness::new();
-    let task = first.create(Tier::FullAuto).await;
-    first
-        .dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
-        .await;
-    first.tick().await;
-    let key = first.step_key(&first.step(&task.id, "干活")).await;
-    first.push(
-        &key,
-        vec![TapEvent::SessionResolved {
-            native_id: "native-1".into(),
-        }],
-    );
-    first.tick().await;
-
-    let second = first.reopen();
-    second.svc.recover().await.unwrap();
-    second.tick().await;
-    assert_eq!(second.executor_sends().len(), 1, "重启后自动重新执行");
-    let step = second.step(&task.id, "干活");
-    assert!(second.svc.is_restart_retry(&step.id));
-    let key = second.step_key(&step).await;
-    fail_turn(&second, &key, "模型进程崩了");
-    second.tick_now().await;
-    // 重启恢复把尝试次数清零了：重新执行那一次算第 1 次发起，这次是第 1 次自动重试、隔 10 秒。
-    until(|| second.step(&task.id, "干活").attempt == 2).await;
-    second
-        .wait_event("这次没有跑起来（模型进程崩了），10 秒后自动重试（第 1/2 次）")
-        .await;
     assert!(
-        second.svc.is_restart_retry(&step.id),
-        "没产出就死了：标记还在"
-    );
-
-    second.clock.advance_secs(10);
-    until(|| second.executor_sends().len() == 2).await;
-    let sends = second.executor_sends();
-    assert!(
-        sends[1].message.contains("上一轮执行被应用重启打断"),
-        "{}",
-        sends[1].message
+        second.executor_sends().is_empty(),
+        "启动后不自动执行任何步骤"
     );
 }
 
-/// 步骤还没有会话号就被重启打断（重启发生在这一轮刚发出、会话号还没记下来的时候）：
-/// 重新执行会开新会话，说明不能让人「接着这个会话做」。
+/// 步骤还没有会话号就被重启打断（重启发生在这一轮刚发出、会话号还没记下来的时候）：一样标
+/// 「已打断」等人；人推进时没有会话可接，开新会话从头做，不能让人「接着这个会话做」。
 #[tokio::test]
-async fn a_step_without_a_session_restarts_from_scratch() {
+async fn a_step_without_a_session_waits_and_starts_from_scratch_when_advanced() {
     let first = Harness::new();
     let task = first.create(Tier::FullAuto).await;
     first
@@ -481,34 +339,40 @@ async fn a_step_without_a_session_restarts_from_scratch() {
 
     let second = first.reopen();
     second.svc.recover().await.unwrap();
-    // 启动恢复写的时间线只进档案库（不走事件出口）。
-    assert!(second
-        .store
-        .list_events(&task.id, None)
-        .unwrap()
-        .iter()
-        .any(|e| e
-            .text
-            .contains("应用重启时步骤被中断，已自动重新执行（原来的会话没记下来，从头执行）")));
+    assert_eq!(
+        second.step(&task.id, "干活").status,
+        StepStatus::Interrupted
+    );
     second.tick().await;
+    assert!(second.executor_sends().is_empty(), "不自动执行");
+
+    second
+        .svc
+        .advance_step(
+            &second.step(&task.id, "干活").id,
+            "接着做",
+            FollowUpSource::User,
+        )
+        .await
+        .unwrap();
+    second.tick().await;
+    until(|| second.executor_sends().len() == 1).await;
     let sends = second.executor_sends();
-    assert_eq!(sends.len(), 1);
     assert!(sends[0].session_id.is_none(), "没有会话号可接：开新会话");
     assert!(sends[0].pending_key.is_some());
     assert!(
-        sends[0].message.contains("原来的会话接不上了"),
+        !sends[0].message.contains("接着这个会话做")
+            && !sends[0].message.contains("被应用重启打断"),
         "{}",
         sends[0].message
     );
-    assert!(!sends[0].message.contains("接着这个会话做"));
 }
 
-/// 任务停在「方案待确认」时，它名下还在执行的步骤被重启打断：照常重新排队，但这种任务要等人
-/// 确认方案（巡检不推进），时间线上不能写「已自动重新执行」；确认之后才接着跑。
-/// v0.10.2 需求15 起这个场景用人工审核的任务（调整后的方案照旧回「方案待确认」，02 第 4 节的
-/// 规则表）；全托管 / 智能审核的不再回，另有用例钉着。
+/// 任务停在「方案待确认」时，它名下还在执行的步骤被重启打断：一样标「已打断」；确认方案之后
+/// 这一步也不自己开始（等人推进）。v0.10.2 需求15 起这个场景用人工审核的任务（调整后的方案
+/// 照旧回「方案待确认」，02 第 4 节的规则表）；全托管 / 智能审核的不再回，另有用例钉着。
 #[tokio::test]
-async fn a_running_step_of_a_task_awaiting_confirmation_is_requeued_but_waits() {
+async fn a_running_step_of_a_task_awaiting_confirmation_is_interrupted_and_waits() {
     let first = Harness::new();
     let task = first.create_gated(Tier::ManualReview).await;
     first
@@ -555,7 +419,10 @@ async fn a_running_step_of_a_task_awaiting_confirmation_is_requeued_but_waits() 
         TaskStatus::Confirming,
         "任务还在等确认"
     );
-    assert_eq!(second.step(&task.id, "写接口").status, StepStatus::Ready);
+    assert_eq!(
+        second.step(&task.id, "写接口").status,
+        StepStatus::Interrupted
+    );
     let texts: Vec<String> = second
         .store
         .list_events(&task.id, None)
@@ -564,29 +431,42 @@ async fn a_running_step_of_a_task_awaiting_confirmation_is_requeued_but_waits() 
         .map(|e| e.text)
         .collect();
     assert!(
-        texts.iter().any(|t| t.contains(
-            "已重新排队，等你确认方案后执行（接着原来的会话，先确认做到哪了）"
-        )),
+        texts
+            .iter()
+            .any(|t| t.contains("应用重启时步骤被中断，已有产出保留，可推进或重试")),
         "{texts:?}"
     );
     assert!(
         !texts.iter().any(|t| t.contains("已自动重新执行")),
-        "没确认不会自己开始，不能这么说：{texts:?}"
+        "不自动重新执行，不能这么说：{texts:?}"
     );
     second.tick().await;
     assert!(second.executor_sends().is_empty(), "没确认不开始");
 
-    // 确认之后才接着跑，带的还是「被重启打断」的那句说明。
+    // 确认之后也不自己开始：这一步等人推进。
     second.svc.start_task(&task.id).await.unwrap();
     second.settle().await;
-    let sends = second.executor_sends();
-    assert_eq!(sends.len(), 1);
-    assert_eq!(sends[0].session_id.as_deref(), Some("native-1"));
+    second.tick().await;
     assert!(
-        sends[0].message.contains("上一轮执行被应用重启打断"),
-        "{}",
-        sends[0].message
+        second.executor_sends().is_empty(),
+        "确认方案不等于推进这一步"
     );
+    second
+        .svc
+        .advance_step(
+            &second.step(&task.id, "写接口").id,
+            "接着做",
+            FollowUpSource::User,
+        )
+        .await
+        .unwrap();
+    // 推进的话走引导送进原来那个会话（批次12：推进一律走引导），就是人写的那一句。
+    assert_eq!(
+        second.launcher.steers(),
+        vec![("native-1".to_string(), "接着做".to_string())],
+        "接着原来的会话"
+    );
+    assert!(second.executor_sends().is_empty(), "推进不另起一轮");
 }
 
 /// v0.10.2 需求15（02 第 4 节的规则表，D1）：第一次出方案看「自动执行」开关（不变）；**之后**的调整看
@@ -748,17 +628,33 @@ async fn startup_recovery_voids_open_requests_and_unfinished_dispatches() {
     let recovered = second.step(&task.id, "干活");
     assert_eq!(
         recovered.status,
-        StepStatus::Ready,
-        "所在步骤自动重新排队（一页纸批注第 7 条），不再标「需你答复」"
+        StepStatus::Interrupted,
+        "所在步骤被重启打断：标「已打断」等人推进 / 重试，不自动重新执行（批次13）"
     );
-    assert_eq!(recovered.attention, Attention::None);
+    assert_eq!(
+        recovered.attention,
+        Attention::Blocked,
+        "进处理面板的原因是「重启打断」，不是「需你答复」（请求已经答不了了）"
+    );
     let detail = second.svc.get_task(&task.id).unwrap();
     // 处理失败的请求仍回到界面（带答复控件）。
     assert_eq!(detail.open_requests.len(), 1);
     assert_eq!(detail.open_requests[0].state, "failed");
     assert!(detail.events.iter().any(|e| e
         .text
-        .contains("应用重启时执行者的请求没能处理完，已作废；所在步骤会自动重新执行")));
+        .contains("应用重启时执行者的请求没能处理完，已作废；推进或重试所在步骤即可")));
+    assert!(
+        detail.steps.iter().any(|s| s
+            .stop_note
+            .as_ref()
+            .is_some_and(|n| n.kind == StopKind::Restart)),
+        "停下的说明写的是重启打断：{:?}",
+        detail
+            .steps
+            .iter()
+            .map(|s| s.stop_note.clone())
+            .collect::<Vec<_>>()
+    );
 
     let pending = second.task(&stuck.id);
     assert_eq!(pending.status, TaskStatus::Attention);
@@ -770,9 +666,20 @@ async fn startup_recovery_voids_open_requests_and_unfinished_dispatches() {
         .iter()
         .any(|e| e.text.contains("应用重启时分派没有完成，请重新分派")));
     assert_eq!(
+        second.task(&task.id).status,
+        TaskStatus::Attention,
+        "被打断的那个任务也要人处理"
+    );
+    assert_eq!(
         second.svc.attention_count().unwrap(),
-        1,
-        "只有分派没完成的那个任务要人处理"
+        2,
+        "被打断的和分派没完成的都要人处理（红点）"
+    );
+    // 巡检不重新执行。
+    second.tick().await;
+    assert!(
+        second.executor_sends().is_empty(),
+        "启动后不自动执行任何步骤"
     );
     let _ = step;
 }
@@ -787,22 +694,21 @@ async fn start_runs_recovery_before_ticking() {
     first.tick().await;
     assert_eq!(first.step(&task.id, "干活").status, StepStatus::Running);
 
-    // 关掉「重启后自动重试」：恢复的落点才是「已打断」，才看得出恢复先于巡检
-    // （开着的话巡检一跑步骤就重新执行了）。
+    // 恢复的落点是「已打断」（批次13：启动后不自动重新执行），才看得出恢复先于巡检
+    // （巡检先跑的话步骤就还在「执行中」）。
     let second = first.reopen();
-    second
-        .svc
-        .set_settings(CcSettings {
-            auto_retry_after_restart: false,
-            ..CcSettings::default()
-        })
-        .unwrap();
     let loop_handle = second.svc.clone().start();
     until(|| second.step(&task.id, "干活").status == StepStatus::Interrupted).await;
     assert_eq!(second.task(&task.id).status, TaskStatus::Attention);
-    // 恢复按「被系统中止」处理（v0.10.2 需求15 批次02）：全托管下先请主会话看一次（默认回「交给人」）。
-    until(|| second.handle_sends().len() == 1).await;
     second.settle().await;
+    assert!(
+        second.executor_sends().is_empty(),
+        "启动后巡检不重新执行任何步骤"
+    );
+    assert!(
+        second.handle_sends().is_empty(),
+        "重启打断不请主会话看（批次13）"
+    );
     // 巡检循环在跑：推进这一步后，它会在下一轮被领取。
     second
         .svc
@@ -1481,7 +1387,8 @@ async fn a_restart_while_an_unconfirmed_plan_is_being_adjusted_leaves_it_awaitin
 }
 
 /// 人已经确认过、正在跑的方案再调整，调到一半应用重启：不用再确认一遍（确认过的就是确认过的），
-/// 在跑的步骤照旧自动接着跑。
+/// 时间线里也不写「调整方案没有完成」。但在跑的步骤被重启打断——标「已打断」等人，不自己接着跑
+/// （v0.10.2 需求15 批次13）；人推进之后任务直接回到进行中。
 #[tokio::test]
 async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again() {
     let first = Harness::new();
@@ -1505,10 +1412,10 @@ async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again()
 
     let second = first.reopen();
     second.svc.recover().await.unwrap();
-    assert_eq!(
+    assert_ne!(
         second.task(&task.id).status,
-        TaskStatus::Active,
-        "确认过的方案不用再确认"
+        TaskStatus::Dispatching,
+        "不再停在分派中"
     );
     let texts: Vec<String> = second
         .store
@@ -1521,13 +1428,40 @@ async fn a_restart_while_a_confirmed_plan_is_being_adjusted_does_not_ask_again()
         !texts.iter().any(|t| t.contains("调整方案没有完成")),
         "确认过的方案重起之后不该再问一遍：{texts:?}"
     );
-    second.tick().await;
     assert_eq!(
         second.step(&task.id, "写接口").status,
-        StepStatus::Running,
-        "在跑的步骤自动接着跑"
+        StepStatus::Interrupted,
+        "在跑的步骤被重启打断，标「已打断」等人"
     );
-    assert_eq!(second.executor_sends().len(), 1);
+    assert_eq!(
+        second.task(&task.id).status,
+        TaskStatus::Attention,
+        "任务进「需要你处理」（红点）"
+    );
+    second.tick().await;
+    assert!(second.executor_sends().is_empty(), "启动后不自动接着跑");
+
+    // 人推进：确认过的方案不用再确认，任务直接回到进行中。
+    second
+        .svc
+        .advance_step(
+            &second.step(&task.id, "写接口").id,
+            "接着做",
+            FollowUpSource::User,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        second.task(&task.id).status,
+        TaskStatus::Active,
+        "确认过的方案不用再确认：推进之后直接接着跑"
+    );
+    // 推进的话走引导送进原来那个会话（批次12：推进一律走引导）。
+    assert_eq!(
+        second.launcher.steers(),
+        vec![("native-1".to_string(), "接着做".to_string())],
+        "接着原来的会话"
+    );
 }
 
 /// v0.10.2 需求15（02 第 7 节）：重出方案的输出允许没改的步骤只写 `{"id": "s1"}`——解析时按

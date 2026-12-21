@@ -265,6 +265,7 @@
   单元拆」，原则句与同时执行的事实同上；第 2~6 条不动）。引擎侧本无总步数校验（model.rs 的
   PARALLEL_RANGE 限的是同时执行的步骤数，不动）；考卷与材料同源（split_rules_seg），
   task-dispatch / task-replan 不另升版（引用公共段，正文未动）。
+- 2026-12-21 v0.10.2 需求15 批次13（启动时不自动重跑）task-notes v2 → v3：去掉 `{{#restart_session}}` / `{{#restart_fresh}}` 两个裁剪片段——应用重启后不再自动重新执行步骤，标「已打断」等人推进 / 重试（用户 2026-12-21：「启动没完成的任务、失败的任务不要重新执行了，只是用红点标记下就行，需要人去手动触发」）；其余四种情形的正文未动。
 
 ## 各话术占位符
 
@@ -322,7 +323,7 @@
 | task-reminder | 2 | （无；渲染后不带换行收尾——拼在短轮模板最后一行里）；裁剪片段 `{{#tool}}` / `{{#text}}`。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::reminder_seg（一轮结尾提醒，同上二选一） |
 | task-request | 2 | `{{approval_lines}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |
 | task-plan-brief | 2 | `{{projects}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段 `{{#agent_unified}}`/`{{#agent_no_others}}`/`{{#agent_others}}` | command_center::talk::plan_brief_block（对话里【出方案的要求】整段，填进 task-talk-start 的 `{{plan_brief}}`） |
-| task-notes | 2 | `{{reason}}`（只有换人重做用）；裁剪片段 `{{#retry}}`、`{{#restart_session}}`、`{{#restart_fresh}}`、`{{#resume}}`、`{{#redo}}`、`{{#redo_no_reason}}`、`{{#dirty_tree}}`（v0.10.2 需求16，与六种情形叠着用） | command_center::prompts::note_seg / note_seg_with / dirty_tree_seg（执行者步骤指令的附注） |
+| task-notes | 3 | `{{reason}}`（只有换人重做用）；裁剪片段 `{{#retry}}`、`{{#resume}}`、`{{#redo}}`、`{{#redo_no_reason}}`、`{{#dirty_tree}}`（v0.10.2 需求16，与四种情形叠着用） | command_center::prompts::note_seg / note_seg_with / dirty_tree_seg（执行者步骤指令的附注） |
 | task-receipt-schedule | 1 | `{{result}}`、`{{reason}}`；裁剪片段 `{{#ok}}` / `{{#failed}}` | command_center::prompts::schedule_receipt（九个调度动作的回执，v0.10.2 需求15 批次02：做成 / 没做成各一句；`look` 的回执就是内容，不走这一份） |
 | task-since-seen | 1 | `{{lines}}` | command_center::lead_view::since_seen_segment（【自你上次看过以后】那一段的抬头；段落整体由代码拼） |
 | task-receipt-instruct | 2 | `{{position}}`、`{{title}}`、`{{step}}`、`{{steps}}`、`{{reason}}`；裁剪片段 `{{#ok}}` / `{{#missing}}` / `{{#failed}}` | command_center::prompts::instruct_receipt（补的话送到了 / 任务里没有这一步 / 话没送到；做成的那句前面拼「已交给引擎」） |

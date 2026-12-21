@@ -1,19 +1,23 @@
-//! 巡检的内部步骤：恢复的本体（`recover_now`，应用重启后把还在执行的步骤重新排队）、一轮巡检里
-//! 做的事（`tick_inner`）、把事件门留下的落盘工作做掉（`flush_work`）、任务收场以后清工作树
-//! （`sweep_settled_worktrees`）。入口 `start` / `recover` / `tick` 在 `service.rs`。
+//! 巡检的内部步骤：恢复的本体（`recover_now`，应用重启后把还在执行的步骤标「已打断」、记下这次运行
+//! 的起点）、一轮巡检里做的事（`tick_inner`）、把事件门留下的落盘工作做掉（`flush_work`）、任务收场
+//! 以后清工作树（`sweep_settled_worktrees`）。入口 `start` / `recover` / `tick` 在 `service.rs`。
 //!
 //! 从 `service.rs` 搬过来的，函数体原样（收尾项 D20，纯重构）。状态还在原来的结构体里
-//! （`Runtime` 的 `work` / `restart_retries` / `swept_worktree_tasks`）。
+//! （`Runtime` 的 `work` / `resumed_at` / `swept_worktree_tasks`）。
 
 use super::*;
 
 impl CommandCenterService {
     /// 恢复的本体（[`Self::recover`] 已经登记过实例、确认过档案没被占）。
+    ///
+    /// 应用启动以后任务指挥台不自动执行任何事、不自动去问主会话（v0.10.2 需求15 批次13）：还在
+    /// 执行的步骤标「已打断」等人处理（`recover.rs`）；这次运行接管档案的时刻记进 `resumed_at`，
+    /// 完成汇报、停住说明只对这之后发生的事发起（见 `tick_inner`）。
     pub(super) async fn recover_now(self: &std::sync::Arc<Self>) -> Result<(), String> {
         let now = self.now();
-        let auto_retry = self.settings().auto_retry_after_restart;
+        self.lock_rt().resumed_at = now;
         // 一个步骤一个执行者（v0.10.2 需求16）：租约还属于别的**活**实例的步骤不动——那边的进程
-        // 还在管它，这边重排就是第二个执行者。没归属的、归属已经不在了的照旧（B16-只有一个实例时照旧）。
+        // 还在管它，这边标打断就是第二个执行者。没归属的、归属已经不在了的照旧（B16-只有一个实例时照旧）。
         let me = self.instance_id.clone();
         let live_others: HashSet<String> = self
             .db(move |s| s.list_instances())
@@ -22,42 +26,16 @@ impl CommandCenterService {
             .into_iter()
             .filter(|id| id != &me)
             .collect();
-        let (requeued, interrupted) = self
-            .db(move |s| recover_in_store(s, now, auto_retry, &live_others))
+        let interrupted = self
+            .db(move |s| recover_in_store(s, now, &live_others))
             .await?;
-        {
-            let mut rt = self.lock_rt();
-            rt.restart_retries.extend(requeued);
-        }
-        // 应用重启后没有自动重试的「已打断」按「被系统中止」处理（v0.10.2 需求15 批次02，02 的 16.1）：
-        // 全托管、智能审核请主会话看一次；人工审核停给人（恢复时已标注意，任务在「需要你处理」里）。
-        for step_id in interrupted {
-            let wanted = step_id.clone();
-            let Ok((_step, task)) = self.db(move |s| s.get_step_with_task(&wanted)).await else {
-                continue;
-            };
-            if task.tier != Tier::ManualReview {
-                self.spawn_handle(
-                    &step_id,
-                    crate::command_center::handle::HandleTrigger::Interrupted {
-                        reason: "应用重启时步骤被中断，没有自动重试".to_string(),
-                    },
-                );
-            }
+        if !interrupted.is_empty() {
+            log::info!(
+                "[startup] 任务指挥台恢复：{} 个执行中的步骤被重启打断，已标「已打断」等人处理",
+                interrupted.len()
+            );
         }
         Ok(())
-    }
-
-    /// 这一步是不是「应用重启时被打断、现在重新执行」：是就把标记取走（只对紧接着的这一轮生效）。
-    pub(in crate::command_center) fn take_restart_retry(&self, step_id: &str) -> bool {
-        let mut rt = self.lock_rt();
-        rt.restart_retries.remove(step_id)
-    }
-
-    /// 这一步是不是「应用重启时被打断、等着重新执行」。只看不取：取走用
-    /// [`Self::take_restart_retry`]（只对紧接着的那一轮生效）。
-    pub(in crate::command_center) fn is_restart_retry(&self, step_id: &str) -> bool {
-        self.lock_rt().restart_retries.contains(step_id)
     }
 
     pub(super) async fn tick_inner(self: &Arc<Self>) -> Result<(), String> {
@@ -85,11 +63,21 @@ impl CommandCenterService {
             .filter_map(|r| r.step_id)
             .collect();
 
-        // 方案还没被人确认的任务（R1）：巡检不推进它们的步骤。看的是任务上记的「方案确认过没有」，不只看
-        // 状态——调整方案会把任务改成「分派中」，那几分钟里方案照样没确认（2026-12-10 真机回归 CQ-11：
-        // 只看状态时旧方案的第 1 步在这期间就被开跑了）。
+        // 巡检不推进的任务：方案还没被人确认的（R1）和被应用重启打断、人还没处理的（批次13）。
+        // 前者看的是任务上记的「方案确认过没有」，不只看状态——调整方案会把任务改成「分派中」，
+        // 那几分钟里方案照样没确认（2026-12-10 真机回归 CQ-11：只看状态时旧方案的第 1 步在这期间
+        // 就被开跑了）。后者：应用启动以后不自动执行任何事，那一步等人点了推进 / 重试 / 跳过 / 暂缓，
+        // 同任务里没开跑的步骤才接着派。
         let held: HashSet<String> = self
-            .db(move |s| s.unconfirmed_plan_task_ids())
+            .db(move |s| {
+                let mut ids = s.unconfirmed_plan_task_ids()?;
+                for id in s.restart_interrupted_task_ids()? {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                Ok(ids)
+            })
             .await?
             .into_iter()
             .collect();
@@ -100,13 +88,11 @@ impl CommandCenterService {
         self.sweep_settled_worktrees().await;
         // 任务首次完成时请主会话汇报（v0.10.2 需求15 批次08，02 的 25 节）：同样要在早退之前——
         // 任务完成的那一刻往往什么都不在跑，`all.is_empty()` 的早退就轮不到它了。候选一般没有，
-        // 只是一次小查询。
+        // 只是一次小查询。只汇报这次运行里完成的任务（批次13）。
         self.check_completion_reports().await;
-        // 发起后超过汇报轮超时还没收场的汇报（批次11）：主会话没回成就把保底摘要作为一条
-        // 普通消息落进对话。同样在早退之前——完成任务往往什么都不在跑。
-        self.check_completion_fallbacks().await;
         // 任务停下等人时请主会话在对话里说明情况（批次08 第 4 件，用户截图反馈：停住浮条不再
-        // 飘在胶囊上方，改由主会话在对话里反馈）：同一个停住事件按时间线去重只问一次。
+        // 飘在胶囊上方，改由主会话在对话里反馈）：同一个停住事件按时间线去重只问一次；只对这次
+        // 运行里新停下的发起（批次13）。
         self.check_stop_reports().await;
         if all.is_empty() {
             return Ok(());

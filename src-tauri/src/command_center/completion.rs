@@ -1,33 +1,36 @@
-//! 任务完成后的主会话汇报（v0.10.2 需求15 批次08，02 的 25 节；批次11 评审修复 R2 改形态，
-//! 用户 2026-12-21 早裁决：「主会话的汇报 这个需求完成不对，我是要其和普通会话一样发给我，
-//! 而不是现在固定在下面一大块，这个也修复」）。
+//! 任务完成后的主会话汇报（v0.10.2 需求15 批次08，02 的 25 节；批次11 改形态，批次13 收口）。
 //!
 //! 任务**首次**进入 `TaskStatus::Done`（`derive_task_status` 由步骤推得、`refresh_task_status`
-//! 写进档案库）、至少跑过一个步骤、且完成时刻不早于本功能的上线时点（D28 甲：升级前就已
-//! Done 的存量一律不补发，时点见 [`super::store::Store::completion_report_since`]）时触发
-//! **一次**：hub 把「任务已完成」连同保底摘要的事实行（[`completion_summary_of`]，确定性、
-//! 不依赖模型）作为**一条普通消息**经「用户在主会话里说话」的正常路径（
-//! `send_lead_messages`，与停住转告同一条路）送进主会话，汇报要求话术包在
-//! `<JISHU-TASK-COMPLETION-REPORT>` 标记对里附在同一条消息的后缀位（按注入硬边界，
-//! 禁止前缀；回放剥离链剥掉后用户气泡只剩引子），主会话用它正常的回话汇报一次——
+//! 写进档案库）、至少跑过一个步骤、且是**这次运行里**完成的（完成时刻不早于这次运行接管档案的
+//! 时刻 [`CommandCenterService::resumed_at`]，批次13）时触发**一次**：hub 把「任务已完成」连同
+//! 保底摘要的事实行（[`completion_summary_of`]，确定性、不依赖模型）作为**一条普通消息**经
+//! 「用户在主会话里说话」的正常路径（`send_lead_messages`，与停住转告同一条路）送进主会话，
+//! 汇报要求话术包在 `<JISHU-TASK-COMPLETION-REPORT>` 标记对里附在同一条消息的后缀位（按注入
+//! 硬边界，禁止前缀；回放剥离链剥掉后用户气泡只剩引子），主智能体用它正常的回话汇报一次——
 //! **这条回话就是对话流里一条普通的助手消息**，不再有固定在消息列尾部的汇报卡片。
 //!
-//! - 「已发起」记在时间线事件里（[`COMPLETION_REPORTED_EVENT`]，**发送前先写**——与停住
-//!   转告同款：防巡检重复发起，发送失败只丢这一次、不重试到死）；`data` 带保底摘要
-//!   （跨端 snake_case），卡片退役后前端不再消费它，只作排查凭据。档案库版本不动
-//!   （v11 不加列）。
-//! - 人在主会话说的话照旧排队（发言权被这一轮攥着，收场时照常送，E48 的机制不动）。
-//!   汇报轮经正常说话路径，主会话对它的回话走「人说话」轮次的既有链；话术写明这一轮
-//!   只是汇报、不许开新批次 / 改方案 / 交动作。
-//! - 主会话没回成（超时 / 失败，超时口径沿用处置轮的 `dispatch_timeout_secs`）：兜底挂
-//!   在巡检上（[`Self::check_completion_fallbacks`]）——发起超过超时窗还没收场的汇报，
-//!   看主会话回话没：回了，写一笔收场事件（[`COMPLETION_SETTLED_EVENT`]，按发起时刻
-//!   去重）不再判定；没回（或引子没送出去），先把收场事件写进时间线，再把保底摘要作为
-//!   一条普通消息落进对话（不固定、不飘；归属以「任务简报」开头自标识，读的人一眼可见
-//!   不是用户自己打的——气泡角标的视觉区分留决策清单）。不重试到死。
-//! - 汇报那一轮的消息照「内部提示词」的话术纪律：正文只存话术目录
-//!   （`resources/prompts/task-completion-report.md`，登记 `internal_prompts`），标记对
-//!   与剥离分支已登记（v1 时期落盘的历史消息照样剥得净）。
+//! - 「已汇报」记在时间线事件里（[`COMPLETION_REPORTED_EVENT`]，`data` 是跨端 snake_case
+//!   结构 [`CompletionReportData`]，前端 `features/command-center/completion.ts` 镜像）——
+//!   **不升档案库版本、不加列**（02 的 25.1）。
+//! - 触发判定每轮巡检查一次（`store.rs` 的 `completion_report_candidates`：已完成、没归档、
+//!   跑过至少一步、时间线里还没有汇报事件、这次运行里完成的）；同一轮应用生命周期里正在汇报的
+//!   任务记在内存（`Runtime::completion_reporting`）——汇报那几分钟里巡检不重复发起。事件写
+//!   成功之后判定天然为假，重开应用、重新读库都不再触发；**应用启动以后不自动去问主会话**
+//!   （批次13，用户 2026-12-21：「启动没完成的任务、失败的任务不要重新执行了」）——上一次运行
+//!   里完成、没来得及汇报的不补发。
+//! - 汇报那一轮的消息照「引擎请模型做事」的话术纪律：正文只存话术目录
+//!   （`resources/prompts/task-completion-report.md`，登记 `internal_prompts`），按注入硬边界
+//!   （架构文档「注入与标记的硬边界」）包上 `<JISHU-TASK-COMPLETION-REPORT>` 标记对走在消息的
+//!   后缀位（不做前缀），登记进回放剥离链；轮次标记 `LEAD_TURN` 由
+//!   `ask_dispatcher_holding` 统一加在开头（那是轮次标记，不是话术注入）。
+//! - 汇报是只读的：话术写明不许开新批次、不许改方案；这一轮的回复也不进动作执行链——
+//!   引擎自己问的轮次不经 `finish_lead_reply`（见 `service/absorb.rs` 的「引擎自己问它的轮次
+//!   用不上动作」），工具那头在这种轮次里本来就回绝。人在主会话说的话照旧排队
+//!   （发言权被这一轮攥着，收场时照常送，E48 的机制不动）。
+//! - 主会话没回成（超时 / 失败）：不重试到死——事件已写，不再触发。引子本身就带着小结
+//!   （任务已完成 + 每步的事实行），对话里看得到；**不再另落一份「没回成」的兜底小结**（批次13
+//!   去掉了批次11 的兜底：它把同一段摘要再发一遍、还多一次模型调用，2026-12-21 晚启动时对
+//!   74 个旧任务重复发起过 563 条消息）。超时口径沿用处置轮的既有设置（`dispatch_timeout_secs`）。
 
 use serde::Serialize;
 
@@ -40,13 +43,9 @@ use crate::agent::internal_prompts;
 /// 只作排查凭据。
 pub(crate) const COMPLETION_REPORTED_EVENT: &str = "task_completion_reported";
 
-/// 「完成汇报已收场」的时间线事件种类（批次11）：主会话回话成了（不再判定）或兜底小结
-/// 已落进对话，`data` 带对应的发起时刻（`reported_at`）——同一笔汇报只收场一次。
-pub(crate) const COMPLETION_SETTLED_EVENT: &str = "task_completion_settled";
-
 /// 引子消息的标识开头（批次11）：hub 落进主会话的「任务已完成」消息以它开头，回放剥离后
 /// 用户气泡上人看得到——读的人一眼可见这不是用户自己打的话（气泡角标的视觉区分留决策
-/// 清单），兜底判定也靠它定位引子。
+/// 清单）。
 pub(crate) const COMPLETION_BRIEF_MARK: &str = "【任务简报】";
 
 /// 「停下等人已请主会话说明过」的时间线事件种类（批次08 第 4 件）：同一个停住事件只问一次
@@ -202,7 +201,8 @@ fn human_duration(secs: i64) -> String {
 
 /// 汇报消息（批次11）：引子（任务已完成 + 保底摘要事实行）+ 话术块（汇报要求，整段包标记
 /// 对走后缀位，回放剥离后用户气泡只剩引子）。经「用户在主会话里说话」的正常路径送进主会话，
-/// 主会话的回话就是对话流里一条普通的助手消息。
+/// 主会话的回话就是对话流里一条普通的助手消息。主会话没回成时对话里留下的就是这条引子——
+/// 它自带小结，不再另落一份（批次13）。
 pub(crate) fn completion_report_message(summary: &CompletionSummary) -> String {
     let body = prompt_render::render(&internal_prompts::PROMPT_TASK_COMPLETION_REPORT, &[], &[]);
     format!(
@@ -214,38 +214,6 @@ pub(crate) fn completion_report_message(summary: &CompletionSummary) -> String {
         body,
         internal_prompts::TASK_COMPLETION_CLOSE
     )
-}
-
-/// 兜底消息（批次11）：主会话没回成时，把保底摘要作为一条普通消息落进对话——不固定、
-/// 不飘；归属以「任务简报」开头自标识（见 [`COMPLETION_BRIEF_MARK`]）。不带话术块：
-/// 不再要求主会话做事。
-pub(crate) fn completion_fallback_message(summary: &CompletionSummary) -> String {
-    format!(
-        "{}主会话没回成，小结如下：\n\n{}",
-        COMPLETION_BRIEF_MARK,
-        summary_lines_of(summary)
-    )
-}
-
-/// 兜底判定的事实（纯函数）：最后一条带「任务简报」标识的用户消息（引子）之后，有没有
-/// 助手说过话。引子不在（发送失败）算没回。
-pub(crate) fn lead_reply_after_brief(messages: &[crate::session::Message]) -> bool {
-    use crate::session::ContentBlock;
-    let brief_at = messages.iter().rposition(|m| {
-        m.role == "user"
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains(COMPLETION_BRIEF_MARK)))
-    });
-    let Some(brief_at) = brief_at else {
-        return false;
-    };
-    messages[brief_at + 1..].iter().any(|m| {
-        m.role == "assistant"
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text, .. } if !text.trim().is_empty()))
-    })
 }
 
 // ── 停下等人时的主会话说明（批次08 第 4 件）────────────────────────────────
@@ -291,15 +259,13 @@ use super::service::CommandCenterService;
 impl CommandCenterService {
     /// 巡检里的一步：找出该做完成汇报的任务，各起一个后台任务去汇报。
     /// 找不到候选就什么都不做（大部分任务的绝大部分巡检都停在这里）。
+    ///
+    /// 只汇报这次运行里完成的任务（批次13）：候选带「完成时刻 ≥ 这次运行接管档案的时刻」的界——
+    /// 应用启动以后不自动去问主会话，上一次运行里完成的、没来得及汇报的一律不补发。
     pub(super) async fn check_completion_reports(self: &Arc<Self>) {
-        // D28 甲（批次11）：候选带「完成时刻 ≥ 上线时点」的界——升级前就已 Done 的存量不补发。
-        // 时点首次取的时候写一次（`store.rs` 的 `completion_report_since`），之后不变。
-        let now = self.now();
+        let since = self.resumed_at();
         let candidates = match self
-            .db(move |s| {
-                let since = s.completion_report_since(now)?;
-                s.completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
-            })
+            .db(move |s| s.completion_report_candidates(COMPLETION_REPORTED_EVENT, since))
             .await
         {
             Ok(ids) => ids,
@@ -310,7 +276,7 @@ impl CommandCenterService {
         };
         for task_id in candidates {
             // 同一轮应用生命周期里只发起一次：汇报那几分钟里巡检不再重复。事件写成功后
-            // 库里的判定也翻成假；写事件之前退出的，重启后重新汇报（见模块说明）。
+            // 库里的判定也翻成假；写事件之前退出的，这次运行里不再汇报（引子没送出去）。
             if !self.lock_rt().completion_reporting.insert(task_id.clone()) {
                 continue;
             }
@@ -346,9 +312,7 @@ impl CommandCenterService {
             None,
             COMPLETION_REPORTED_EVENT,
             "任务完成，已请主会话汇报".to_string(),
-            Some(
-                serde_json::json!({ "summary": summary })
-            ),
+            Some(serde_json::json!({ "summary": summary })),
             self.now(),
         );
         if let Err(e) = self.push_event(event).await {
@@ -362,106 +326,13 @@ impl CommandCenterService {
         self.task_changed(&task_id);
     }
 
-    /// 巡检里的一步（批次11）：发起后超过汇报轮超时窗还没收场的汇报，看主会话回话没——
-    /// 回了写一笔收场事件不再判定；没回，先写收场事件（按发起时刻去重）再把保底摘要作为
-    /// 一条普通消息落进对话。候选一般没有。
-    pub(super) async fn check_completion_fallbacks(self: &Arc<Self>) {
-        let timeout_ms = (self.settings().dispatch_timeout_secs as i64) * 1000;
-        let now = self.now();
-        let candidates = match self
-            .db(move |s| {
-                s.completion_fallback_candidates(
-                    COMPLETION_REPORTED_EVENT,
-                    COMPLETION_SETTLED_EVENT,
-                    timeout_ms,
-                    now,
-                )
-            })
-            .await
-        {
-            Ok(rows) => rows,
-            Err(e) => {
-                self.record_error(format!("兜底候选查询失败：{e}"));
-                return;
-            }
-        };
-        for (task_id, reported_at) in candidates {
-            self.spawn_job(self.clone().run_completion_fallback(task_id, reported_at));
-        }
-    }
-
-    /// 一笔超时未收场的汇报的兜底：主会话回了话就只写收场事件（对话里已有它的回话，
-    /// 不再打扰）；没回（或引子没送出去），先写收场事件再落兜底消息——先写后发与停住
-    /// 转告同款，防巡检重复落话；发送失败只丢这一次。
-    pub(super) async fn run_completion_fallback(self: Arc<Self>, task_id: String, reported_at: i64) {
-        let detail = match self.get_task(&task_id) {
-            Ok(detail) => detail,
-            Err(e) => {
-                self.record_error(format!("完成汇报兜底读不到任务 {task_id}：{e}"));
-                return;
-            }
-        };
-        if detail.task.status != super::model::TaskStatus::Done {
-            return;
-        }
-        let replied = self.lead_replied_to_completion(&detail.task).await;
-        if replied {
-            let event = super::model::NewEvent::new(
-                &task_id,
-                None,
-                COMPLETION_SETTLED_EVENT,
-                "汇报已收场：主会话回了话".to_string(),
-                Some(serde_json::json!({ "reported_at": reported_at, "replied": true })),
-                self.now(),
-            );
-            // 写不进就算了：下一轮再判一次（读会话是轻的）。
-            let _ = self.push_event(event).await;
-            return;
-        }
-        let summary = completion_summary_of(&detail.task, &detail.steps, self.now());
-        let event = super::model::NewEvent::new(
-            &task_id,
-            None,
-            COMPLETION_SETTLED_EVENT,
-            "汇报收场：没回成已落小结".to_string(),
-            Some(serde_json::json!({ "reported_at": reported_at, "replied": false })),
-            self.now(),
-        );
-        if self.push_event(event).await.is_err() {
-            return;
-        }
-        let message = completion_fallback_message(&summary);
-        self.send_lead_messages(&task_id, vec![message]);
-        self.task_changed(&task_id);
-    }
-
-    /// 主会话对完成汇报的引子回话没有（兜底判定）：会话里最后一条「任务简报」引子之后，
-    /// 主会话有没有说过话。引子找不到（发送失败 / 会话读不出）按没回成算——兜底小结
-    /// 本身含摘要事实，落了它对话里就有汇报。
-    async fn lead_replied_to_completion(&self, task: &super::model::Task) -> bool {
-        let Some(session_id) = task.dispatcher_session_id.as_deref() else {
-            return false;
-        };
-        let Some(reader) = self.session_reader() else {
-            return false;
-        };
-        let agent_id = task.dispatcher_agent_id.clone();
-        let encoded = self.lead_workspace().project_encoded;
-        let session_id = session_id.to_string();
-        let read = tokio::task::spawn_blocking(move || reader(&agent_id, &encoded, &session_id))
-            .await;
-        let messages = match read {
-            Ok(Ok(messages)) => messages,
-            _ => return false,
-        };
-        lead_reply_after_brief(&messages)
-    }
-
     /// 巡检里的一步：找出该请主会话说明「为什么停」的任务（批次08 第 4 件），各起一个后台任务
     /// 去落话。候选一般没有。
     pub(super) async fn check_stop_reports(self: &Arc<Self>) {
+        // 批次13：只对这次运行里新停下的发起；应用重启打断的只标红点，不请主会话。
+        let since = self.resumed_at();
         let candidates = match self
-            .db(move |s| s.stop_report_candidates(STOP_REPORTED_EVENT))
+            .db(move |s| s.stop_report_candidates(STOP_REPORTED_EVENT, since))
             .await
         {
             Ok(rows) => rows,
@@ -471,8 +342,10 @@ impl CommandCenterService {
             }
         };
         // 同一任务只落一句（取停下最晚的那条说明）：几步同时挂着说明时，主会话一口气把情况说清。
-        let mut latest: std::collections::HashMap<String, (i64, String, String, Option<String>, String, u32, String)> =
-            std::collections::HashMap::new();
+        let mut latest: std::collections::HashMap<
+            String,
+            (i64, String, String, Option<String>, String, u32, String),
+        > = std::collections::HashMap::new();
         for (task_id, at, kind, text, suggestion, by, position, title) in candidates {
             let entry = latest.entry(task_id);
             match entry {
@@ -522,9 +395,10 @@ impl CommandCenterService {
         };
         if detail.task.status != super::model::TaskStatus::Attention
             || detail.steps.iter().any(|s| s.status == StepStatus::Running)
-            || !detail.steps.iter().any(|s| {
-                s.position == position && s.title == title && s.stop_note.is_some()
-            })
+            || !detail
+                .steps
+                .iter()
+                .any(|s| s.position == position && s.title == title && s.stop_note.is_some())
         {
             return;
         }

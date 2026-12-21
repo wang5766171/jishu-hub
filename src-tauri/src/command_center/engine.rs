@@ -16,8 +16,8 @@
 //! 处置里明确选了「打断并继续」（`handle.rs` → [`CommandCenterService::interrupt_and_continue`]）
 //! ——后者是引擎替分派者执行它的判断，不是引擎自己判断卡不卡。进程死掉、传输出错表现为回合以
 //! 出错收场，走出错恢复（没产出就自动重试 ≤2 次，否则转人工）——那是回合结束之后的处置，不是
-//! 打断正在执行的回合。应用重启时还在执行的步骤，按设置自动重新执行（`recover.rs`、
-//! [`restart_note`]）。
+//! 打断正在执行的回合。应用重启时还在执行的步骤不自动重新执行——标「已打断」等人推进或重试
+//! （`recover.rs`，v0.10.2 需求15 批次13）。
 //!
 //! 每次巡检（`plan_tick`）是纯计算：拿步骤快照 + 运行态快照算出「要改哪些
 //! 步骤、写哪些时间线、起哪些后台任务」，落盘成功后才执行副作用。
@@ -43,25 +43,13 @@ const RETRY_DELAYS_MS: [u64; 2] = [10_000, 30_000];
 /// 最近进展时刻落库的最小间隔（毫秒）：不必每个事件都写库。
 const PROGRESS_PERSIST_INTERVAL_MS: i64 = 30_000;
 
-// 步骤指令附注的措辞都在话术文件里（`task-notes`，登记见 `agent::internal_prompts`，六种情形各一个
-// 裁剪片段）：自动重试、应用重启后的自动重试（接回原会话 / 从头做）、重新执行。取料统一走
-// `prompts::note_seg`，这里只决定是哪一种。
+// 步骤指令附注的措辞都在话术文件里（`task-notes`，登记见 `agent::internal_prompts`，五个裁剪片段）：
+// 自动重试、接着原来的会话做、换执行者重做（说了 / 没说不满意哪里）、工作树里有上次留下的改动。
+// 取料统一走 `prompts::note_seg`，这里只决定是哪一种。
 
 /// 发送失败后的自动重试附注。
 fn retry_note() -> String {
     super::prompts::note_seg(super::prompts::NoteKind::Retry)
-}
-
-/// 应用重启后自动重新执行的一轮附的说明（v0.10.0 一页纸批注第 7 条，用户：「改成自动重试」）。
-/// 发回原来的会话：执行者看得到自己上一轮做到哪了，这里再明说一遍——哪些已经做过由它自己判断，
-/// 引擎不替它猜。步骤还没有会话号（重启发生在这一轮刚发出、会话号还没记下来的时候）用另一句：
-/// 这一轮会开新会话，执行者看不到上一轮——让它从头做，先看现场。
-pub(super) fn restart_note(step: &Step) -> String {
-    super::prompts::note_seg(if resumable_session(step).is_some() {
-        super::prompts::NoteKind::RestartSession
-    } else {
-        super::prompts::NoteKind::RestartFresh
-    })
 }
 
 /// 重试 / 重新执行一个已经有会话的步骤附的说明（v0.10.0 装包后第七轮反馈第 5 条：执行者的引擎
@@ -793,10 +781,6 @@ impl CommandCenterService {
         if step.status != StepStatus::Running || step.lease_token != lease {
             return; // 人已经动了这个步骤
         }
-        // 启动恢复重新排队的步骤：这一轮带「被应用重启打断」的说明；其余按是不是自动重试。
-        // 标记只看不取：取走是在这一轮「真的跑过」之后（`handle_turn_end`）——发出去了不算，这一轮没任何产出
-        // 就出错收场时引擎会按「没跑起来」自动重试，重试的那一轮还得带这句。
-        let restart_retry = self.is_restart_retry(&step.id);
         // 第一次派发前准备好这一步的工作树（v0.10.2 需求16，02 第 2.2 节）：已备好的原样返回——
         // 重派、恢复、重试复用同一棵。备不成（git 出错）按「这一轮没发出去」处理，不在主目录里凑合跑。
         let step = match super::step_worktree::ensure_step_tree(self.as_ref(), &step, &task).await {
@@ -807,9 +791,7 @@ impl CommandCenterService {
             }
         };
         // 已有会话的步骤被重新发起（人点了重试 / 改方案后重新执行）：接回原来的会话，并说清是接着做。
-        let plain_note = if restart_retry {
-            restart_note(&step)
-        } else if retry {
+        let plain_note = if retry {
             retry_note()
         } else if resumable_session(&step).is_some() {
             resume_note()
@@ -1033,7 +1015,6 @@ impl CommandCenterService {
             Ok((true, _)) => {
                 self.untrack_step(&step_id);
                 self.set_retrying(&step_id, false);
-                self.take_restart_retry(&step_id);
             }
             Ok((false, _)) => {}
             Err(e) => self.note_error(format!("写回步骤失败：{e}")),
@@ -1093,11 +1074,6 @@ impl CommandCenterService {
             );
             self.rearm_turn(&step.id, self.now());
             return;
-        }
-        // 重启后重新执行的那一轮真的跑过了（说过话或调过工具）：执行者已经看到「被重启打断」的那句，标记到
-        // 这里才取走。没有任何产出就收场的不算——引擎会按「没跑起来」自动重试，重试那一轮还带着这句。
-        if outcome.had_output {
-            self.take_restart_retry(&step.id);
         }
         // 分派者「打断并继续」：这一轮是按它的判断打断的（租约对得上），接着把它的话发出去。
         // 别的收场（自己跑完 / 出错 / 人打断的）顺手把没发出去的那句清掉。
@@ -1167,8 +1143,9 @@ impl CommandCenterService {
                         }
                     }
                     super::launcher::AbortSource::System => {
-                        // 系统停的（运行时自愈 / 重派撞车 / 应用重启不自动重试）：全托管、智能审核
-                        // 请主会话处置（02 的 16.1）；人工审核停给人（带注意标记，任务进「需要你处理」）。
+                        // 系统停的（运行时自愈 / 重派撞车）：全托管、智能审核请主会话处置（02 的 16.1）；
+                        // 人工审核停给人（带注意标记，任务进「需要你处理」）。应用重启打断的不走这里——
+                        // 启动后只标红点，不请主会话。
                         let event = step_event(
                             &step,
                             "step_interrupted",

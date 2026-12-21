@@ -624,7 +624,7 @@ impl CommandCenterService {
     }
 
     /// 步骤被人停下（打断 / 跳过）之后：作废它名下未完结的请求，取消排定的自动
-    /// 重试和「重启后重新执行」的标记，并停止追踪它的会话——除非 `keep_session`：S5 的
+    /// 重试，并停止追踪它的会话——除非 `keep_session`：S5 的
     /// 延迟打断还要靠这条追踪把中止送到一个尚未开始的回合，等回合结束由巡检撤掉。
     pub(super) async fn retire_step(
         &self,
@@ -644,7 +644,6 @@ impl CommandCenterService {
             self.untrack_step(step_id);
         }
         self.set_retrying(step_id, false);
-        self.take_restart_retry(step_id);
         self.forget_requests(&closed);
     }
 
@@ -681,7 +680,6 @@ impl CommandCenterService {
             rt.lead_pending_messages.remove(task_id);
             for step_id in step_ids {
                 rt.retrying.remove(step_id);
-                rt.restart_retries.remove(step_id);
             }
         }
         // 人在分派者会话里说话的那一轮还攥着发言权（`begin_lead_turn`）：它的归还只靠引擎看见

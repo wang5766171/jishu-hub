@@ -995,7 +995,7 @@ async fn a_second_live_instance_holds_the_archive() {
         let others = [first.clone()].into_iter().collect();
         let now = h2.clock.now();
         h2.svc
-            .db(move |s| crate::command_center::recover::recover_in_store(s, now, true, &others))
+            .db(move |s| crate::command_center::recover::recover_in_store(s, now, &others))
             .await
             .unwrap();
         let still = h2.step(&task.id, step.title.as_str());
@@ -1007,19 +1007,24 @@ async fn a_second_live_instance_holds_the_archive() {
         assert_eq!(still.lease_owner.as_deref(), Some(first.as_str()));
     }
 
-    // 那边退出了（把自己从活实例表里删掉）：这边立刻接管，恢复重新排队、下一轮巡检接上。
+    // 那边退出了（把自己从活实例表里删掉）：这边立刻接管。那边正在执行的步骤没了跑它的进程——
+    // 标「已打断」等人，不自己重新执行（v0.10.2 需求15 批次13：启动后不自动重跑）。
     h2.store.remove_instance(&first).expect("那边退出");
     h2.svc.recover().await.unwrap();
     assert_eq!(h2.svc.archive_held_by(), None, "占用解除");
     let taken = h2.step(&task.id, step.title.as_str());
-    assert_eq!(taken.status, StepStatus::Ready, "接管后重新排队");
-    assert_eq!(taken.lease_owner, None, "重排时清掉旧租约");
+    assert_eq!(taken.status, StepStatus::Interrupted, "接管后标「已打断」");
+    assert_eq!(taken.lease_owner, None, "打断时清掉旧租约");
     h2.tick().await;
     assert_eq!(
         h2.step(&task.id, step.title.as_str()).status,
-        StepStatus::Running
+        StepStatus::Interrupted,
+        "巡检不重新执行"
     );
-    assert_eq!(h2.executor_sends().len(), 1, "这次才真正由这边执行");
+    assert!(
+        h2.executor_sends().is_empty(),
+        "接管后不自动把这一步再开一遍"
+    );
 }
 
 #[tokio::test]
@@ -1035,5 +1040,9 @@ async fn a_stale_heartbeat_releases_the_archive() {
     h2.svc.recover().await.unwrap();
     assert_eq!(h2.svc.archive_held_by(), None, "过期的不算占着");
     let taken = h2.step(&task.id, "干活");
-    assert_eq!(taken.status, StepStatus::Ready, "接管后重新排队");
+    assert_eq!(
+        taken.status,
+        StepStatus::Interrupted,
+        "接管后标「已打断」等人，不重新排队"
+    );
 }

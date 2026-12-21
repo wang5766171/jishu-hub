@@ -1904,8 +1904,6 @@
         "autoRunDefaultDesc": "新建任务时，「方案出来直接开始执行」默认勾不勾；每个任务仍能单独改",
         "defaultTier": "默认审批方式",
         "defaultTierDesc": "新建任务时默认选哪一档；每个任务仍能单独改",
-        "autoRetry": "重启后自动重试被打断的步骤",
-        "autoRetryDesc": "应用重启时还在执行的步骤，重新打开后自动再执行一遍：接着原来的会话，先确认已经做到哪了",
         "dispatchTimeout": "等分派者回应的时间",
         "dispatchTimeoutDesc": "请分派者出方案、复核或处置时，最多等它多久",
         "unitSeconds": "秒"
@@ -3164,7 +3162,6 @@
     },
     "quitTitle": "还有任务在执行，确定要退出吗？",
     "quitDesc": "退出后下面这些会立刻中断，下次启动不会自动接着跑：",
-    "quitDescStepsResume": "退出后下面这些会立刻中断。其中的任务步骤下次启动会自动接着跑（可在插件中心「任务指挥台」卡里关掉）；普通会话的回合不会接着跑：",
     "quitWait": "继续等待",
     "quitAnyway": "仍然退出"
   },

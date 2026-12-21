@@ -214,19 +214,13 @@ describe("退出保护弹窗（需求7）", () => {
     expect(screen.getByText("还有任务在执行，确定要退出吗？")).toBeTruthy();
   });
 
-  it("一页纸批注第 7 条：任务步骤下次启动会自动接着跑时，弹窗不说「不会自动接着跑」；后端没说会接着跑时还是原句", async () => {
+  it("退出弹窗固定说「下次启动不会自动接着跑」（应用启动后不自动重跑任务步骤）", async () => {
     render(<WindowLifecycleGuard />);
     await waitFor(() => expect(handlers.has("quit-confirm-requested")).toBe(true));
-    await emit("quit-confirm-requested", { token: "tok-4", items: ITEMS, stepsAutoResume: true });
+    await emit("quit-confirm-requested", { token: "tok-4", items: ITEMS });
     await screen.findByText("还有任务在执行，确定要退出吗？");
     const dialog = screen.getByText("还有任务在执行，确定要退出吗？").closest('[role="dialog"]') as HTMLElement;
-    expect(dialog.textContent).toContain("下次启动会自动接着跑");
-    expect(dialog.textContent).not.toContain("不会自动接着跑");
-    // 老后端 / 开关关着：没带这个字段 → 原句。
-    await emit("quit-confirm-requested", { token: "tok-5", items: ITEMS });
-    await waitFor(() => expect(screen.getByText("还有任务在执行，确定要退出吗？")).toBeTruthy());
-    const plain = screen.getByText("还有任务在执行，确定要退出吗？").closest('[role="dialog"]') as HTMLElement;
-    expect(plain.textContent).toContain("下次启动不会自动接着跑");
-    expect(plain.textContent).not.toContain("会自动接着跑（");
+    expect(dialog.textContent).toContain("下次启动不会自动接着跑");
+    expect(dialog.textContent).not.toContain("会自动接着跑（");
   });
 });

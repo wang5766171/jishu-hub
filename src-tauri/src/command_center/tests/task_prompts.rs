@@ -915,7 +915,7 @@ fn shared_rule_sentences_live_in_one_prompt_file_only() {
     );
 }
 
-/// 同族话术并成一份之后，六种步骤附注和三种补话回执逐字不变（对照是并之前各自文件里的那一句）；
+/// 同族话术并成一份之后，四种步骤附注和三种补话回执逐字不变（对照是并之前各自文件里的那一句）；
 /// 成对的变体也不再各自登记。
 #[test]
 fn notes_and_receipts_read_exactly_as_before_the_merge() {
@@ -926,14 +926,6 @@ fn notes_and_receipts_read_exactly_as_before_the_merge() {
         (
             NoteKind::Retry,
             "上一次发送没有成功启动，这是一次自动重试。请照常执行本步骤。",
-        ),
-        (
-            NoteKind::RestartSession,
-            "上一轮执行被应用重启打断，这一轮是自动重试：接着这个会话做。先确认你已经做到哪一步（已经完成的部分不要重做），再把本步骤做完。",
-        ),
-        (
-            NoteKind::RestartFresh,
-            "上一轮执行被应用重启打断，原来的会话接不上了，这一轮是自动重试：从头把本步骤做完。先看一眼现场，已经落盘的部分不要重做。",
         ),
         (
             NoteKind::Resume,

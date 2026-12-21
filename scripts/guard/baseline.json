@@ -448,14 +448,8 @@
         "src-tauri/src/command_center/queries.rs::\"审批档已从「{}」改为「{}」，对之后到达的执行者请求生效\",",
         "src-tauri/src/command_center/queries.rs::return Err(\"任务已取消，不能再改审批档\".to_string());",
         "src-tauri/src/command_center/recover.rs::\"{}：应用重启时步骤被中断，已有产出保留，可推进或重试\",",
-        "src-tauri/src/command_center/recover.rs::\"已重新排队，等你确认方案后执行\"",
         "src-tauri/src/command_center/recover.rs::\"应用重启时分派没有完成，请重新分派\".to_string(),",
-        "src-tauri/src/command_center/recover.rs::\"应用重启时执行者的请求没能处理完，已作废；所在步骤会自动重新执行，需要的话它会再问\"",
-        "src-tauri/src/command_center/recover.rs::\"应用重启时执行者的请求没能处理完，已作废；所在步骤已重新排队，等你确认方案后才会执行\"",
-        "src-tauri/src/command_center/recover.rs::\"应用重启时执行者的请求没能处理完，已作废；推进或重试所在步骤即可\".to_string()",
         "src-tauri/src/command_center/recover.rs::\"应用重启时这次调整方案没有完成，方案没有改动，还在等你确认\".to_string(),",
-        "src-tauri/src/command_center/recover.rs::\"（原来的会话没记下来，从头执行）\"",
-        "src-tauri/src/command_center/recover.rs::\"（接着原来的会话，先确认做到哪了）\"",
         "src-tauri/src/command_center/recover.rs::&format!(\"{}在应用重启时被中断。已经做到的部分都还在\", step.label()),",
         "src-tauri/src/command_center/recover.rs::format!(\"应用重启时第 {} 批没有安排完成，需要重新安排\", batch.no),",
         "src-tauri/src/command_center/recover.rs::rec.final_answer = Some(\"应用重启时没能处理完，已作废\".to_string());",
@@ -482,7 +476,6 @@
         "src-tauri/src/command_center/service/record.rs::.ok_or_else(|| \"这个会话不是主智能体（分派者）的会话，动作没有交上\".to_string())?;",
         "src-tauri/src/command_center/service/record.rs::receipt.push_str(\"（这一轮之前交的验收标准作废，以这次为准）\");",
         "src-tauri/src/command_center/service/record.rs::return Err(\"这一轮已经收场，上报没有交上：等引擎的下一轮指令再报\".to_string());",
-        "src-tauri/src/command_center/service/tick.rs::reason: \"应用重启时步骤被中断，没有自动重试\".to_string(),",
         "src-tauri/src/command_center/service/tracked.rs::\"[command-center] 步骤 {step_id} 被打断后 {} 秒仍未收场，按已收场处理、接着发下一轮\",",
         "src-tauri/src/command_center/step_agent.rs::\"{}的执行者由 {from} 改回默认执行者（{}）{how}\",",
         "src-tauri/src/command_center/step_agent.rs::\"只有还没开始的步骤可以换执行者（{}现在是「{}」）\",",
@@ -744,7 +737,9 @@
         "src-tauri/src/window_lifecycle.rs::log::error!(\"[window] 退出确认请求发不出去，这次退出取消: {e}\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 没有应用图标，托盘图标换不了\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 读不到「需要你处理」的任务，托盘提示没改：{e}\");",
-        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");"
+        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");",
+        "src-tauri/src/command_center/recover.rs::\"应用重启时执行者的请求没能处理完，已作废；推进或重试所在步骤即可\".to_string(),",
+        "src-tauri/src/command_center/service/tick.rs::\"[startup] 任务指挥台恢复：{} 个执行中的步骤被重启打断，已标「已打断」等人处理\","
       ]
     },
     "e2e-palette-selector": {

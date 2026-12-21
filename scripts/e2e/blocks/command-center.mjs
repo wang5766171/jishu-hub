@@ -60,7 +60,7 @@ const getTask = (ctx, id) => must(ctx, "command_center_get_task", { taskId: id }
 // 在插件中心「任务指挥台」卡里：存的是插件配置（只存和默认不一样的键）；引擎每次用都现读。
 const CC_PLUGIN = "session.command-center";
 /** 卡的默认值（与前端 command-center-plugin.ts 的 configSchema 一致）。 */
-const CC_DEFAULTS = { stuckThresholdMinutes: 10, maxAutoHandles: 10, maxParallelSteps: 3, autoRunDefault: false, defaultTier: "full_auto", autoRetryAfterRestart: true, dispatchTimeoutSecs: 600 };
+const CC_DEFAULTS = { stuckThresholdMinutes: 10, maxAutoHandles: 10, maxParallelSteps: 3, autoRunDefault: false, defaultTier: "full_auto", dispatchTimeoutSecs: 600 };
 /** 「任务指挥台」卡里已经存了的键（原样；没存过是空对象）。 */
 export const storedSettings = async (ctx) => (await must(ctx, "plugin_config_get_all"))?.[CC_PLUGIN] ?? {};
 /** 现在生效的设置 = 默认值 + 已存的。 */
@@ -1209,8 +1209,8 @@ export const commandCenterCases = [
     id: "CC-7",
     name: "设置",
     feature: "指挥台设置 = 插件中心「任务指挥台」卡的配置面",
-    steps: "读原设置 → 打开卡：七项都在（卡住时间 / 自动处置次数 / 同时执行步骤数 / 自动执行默认勾选 / 默认审批方式 / 重启自动重试 / 等分派者时间）→ 卡住改 1 分钟、并行改 2 → 保存 → 读回 → 越界（卡住 61 / 0、并行 9 / 0）保存 → 读回是钳到范围内的值 → 调回原值",
-    expect: "卡里恰好这七项；保存即时落库（只存和默认不一样的键）；越界值落库前钳到范围内（卡住 1~60 分钟、并行 1~8）；卡里没有「方案确认门」这类按任务记的项；调回后读回 = 运行前",
+    steps: "读原设置 → 打开卡：六项都在（卡住时间 / 自动处置次数 / 同时执行步骤数 / 自动执行默认勾选 / 默认审批方式 / 等分派者时间）→ 卡住改 1 分钟、并行改 2 → 保存 → 读回 → 越界（卡住 61 / 0、并行 9 / 0）保存 → 读回是钳到范围内的值 → 调回原值",
+    expect: "卡里恰好这六项；保存即时落库（只存和默认不一样的键）；越界值落库前钳到范围内（卡住 1~60 分钟、并行 1~8）；卡里没有「方案确认门」这类按任务记的项；调回后读回 = 运行前",
     needs: "none",
     restore: ccRestore,
     // 判别线：卡里的项和清单对不上 / 保存后读回没变 / 越界值原样进了设置 / 调回后读回的不是运行前那份 —— 会红
@@ -1218,7 +1218,7 @@ export const commandCenterCases = [
       const orig = await saveSettingsForRestore(ctx);
       const card0 = await openSettings(ctx);
       const keys = await card0.locator("[data-config-field]").evaluateAll((els) => els.map((el) => el.getAttribute("data-config-field")));
-      const expected = ["stuckThresholdMinutes", "maxAutoHandles", "maxParallelSteps", "autoRunDefault", "defaultTier", "autoRetryAfterRestart", "dispatchTimeoutSecs"];
+      const expected = ["stuckThresholdMinutes", "maxAutoHandles", "maxParallelSteps", "autoRunDefault", "defaultTier", "dispatchTimeoutSecs"];
       if (JSON.stringify(keys) !== JSON.stringify(expected)) throw new Error(`卡里的设置项不对：${JSON.stringify(keys)}`);
       await expect(card0.getByText(/先确认分派方案|Confirm the dispatch plan/)).toHaveCount(0);
       await ctx.shot("CC7-任务指挥台卡的设置");

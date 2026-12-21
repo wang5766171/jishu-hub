@@ -1915,8 +1915,6 @@
         "autoRunDefaultDesc": "Whether “start executing as soon as the plan is ready” is checked when you create a task; each task can still change it",
         "defaultTier": "Default approval mode",
         "defaultTierDesc": "Which approval mode is selected when you create a task; each task can still change it",
-        "autoRetry": "Retry interrupted steps after a restart",
-        "autoRetryDesc": "Steps that were running when the app restarted are run again automatically: the same session continues and first checks how far it got",
         "dispatchTimeout": "Time to wait for the dispatcher",
         "dispatchTimeoutDesc": "How long to wait at most when asking the dispatcher for a plan, a review or a decision",
         "unitSeconds": "seconds"
@@ -3175,7 +3173,6 @@
     },
     "quitTitle": "Tasks are still running. Quit anyway?",
     "quitDesc": "Quitting stops the following immediately; they won't resume on the next launch:",
-    "quitDescStepsResume": "Quitting stops the following immediately. Task steps in the list resume automatically on the next launch (you can turn this off on the Command Center card in Plugins); plain conversation turns do not:",
     "quitWait": "Keep waiting",
     "quitAnyway": "Quit anyway"
   },

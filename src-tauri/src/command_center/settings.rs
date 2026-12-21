@@ -28,18 +28,16 @@ pub const KEY_STUCK_MINUTES: &str = "stuckThresholdMinutes";
 pub const KEY_MAX_AUTO_HANDLES: &str = "maxAutoHandles";
 pub const KEY_AUTO_RUN_DEFAULT: &str = "autoRunDefault";
 pub const KEY_DEFAULT_TIER: &str = "defaultTier";
-pub const KEY_AUTO_RETRY_AFTER_RESTART: &str = "autoRetryAfterRestart";
 pub const KEY_MAX_PARALLEL: &str = "maxParallelSteps";
 pub const KEY_DISPATCH_TIMEOUT: &str = "dispatchTimeoutSecs";
 
 /// 全部键（守卫用：前端描述符里的键必须恰好是这些）。
 #[cfg(test)]
-pub const ALL_KEYS: [&str; 7] = [
+pub const ALL_KEYS: [&str; 6] = [
     KEY_STUCK_MINUTES,
     KEY_MAX_AUTO_HANDLES,
     KEY_AUTO_RUN_DEFAULT,
     KEY_DEFAULT_TIER,
-    KEY_AUTO_RETRY_AFTER_RESTART,
     KEY_MAX_PARALLEL,
     KEY_DISPATCH_TIMEOUT,
 ];
@@ -48,12 +46,6 @@ pub const ALL_KEYS: [&str; 7] = [
 const STUCK_MINUTES_RANGE: (u64, u64) = (1, 60);
 
 /// 此刻生效的设置：读插件配置面。读不到文件、文件损坏、这一组不存在 → 全部默认值。
-/// 不记日志；要记日志的调用方走 [`load_reported`]（巡检每 2 秒读一次，同一个问题不能每次都记）。
-pub fn load() -> CcSettings {
-    load_reported().settings
-}
-
-/// 读出来的一份：设置 + 「哪里不对」的一句话（没问题 = `None`）+ 配置文件的修改时刻（没读到文件 = `None`）。
 pub(crate) struct Loaded {
     pub settings: CcSettings,
     pub problem: Option<String>,
@@ -89,7 +81,8 @@ pub(crate) fn note_problem(
     fresh
 }
 
-/// 同 [`load`]，把读到的问题带出来给调用方记日志。
+/// 读出来的一份：设置 + 「哪里不对」的一句话 + 配置文件的修改时刻。调用方拿那句话去记日志，
+/// 同一个问题只记一次（巡检每 2 秒读一次，判定见 [`note_problem`]）。
 pub(crate) fn load_reported() -> Loaded {
     read_reported(&crate::agent::plugin_options::config_path())
 }
@@ -234,9 +227,6 @@ pub(super) fn from_values(values: Option<&HashMap<String, Value>>) -> (CcSetting
         },
         Some(_) => rejected.push(KEY_DEFAULT_TIER.to_string()),
     }
-    if let Some(v) = flag(values, KEY_AUTO_RETRY_AFTER_RESTART, &mut rejected) {
-        settings.auto_retry_after_restart = v;
-    }
     (settings, rejected)
 }
 
@@ -271,7 +261,6 @@ mod tests {
             (KEY_MAX_AUTO_HANDLES, serde_json::json!(3)),
             (KEY_AUTO_RUN_DEFAULT, serde_json::json!(true)),
             (KEY_DEFAULT_TIER, serde_json::json!("manual_review")),
-            (KEY_AUTO_RETRY_AFTER_RESTART, serde_json::json!(false)),
             (KEY_MAX_PARALLEL, serde_json::json!(6)),
             (KEY_DISPATCH_TIMEOUT, serde_json::json!(120)),
             ("somethingElse", serde_json::json!(1)),
@@ -282,7 +271,6 @@ mod tests {
         assert_eq!(settings.max_auto_handles, 3);
         assert!(settings.auto_run_default);
         assert_eq!(settings.default_tier, Tier::ManualReview);
-        assert!(!settings.auto_retry_after_restart);
         assert_eq!(settings.max_parallel_steps, 6);
         assert_eq!(settings.dispatch_timeout_secs, 120);
     }
@@ -295,7 +283,6 @@ mod tests {
             (KEY_MAX_AUTO_HANDLES, serde_json::json!(101)),
             (KEY_AUTO_RUN_DEFAULT, serde_json::json!("yes")),
             (KEY_DEFAULT_TIER, serde_json::json!("no_such_tier")),
-            (KEY_AUTO_RETRY_AFTER_RESTART, serde_json::json!(1)),
             (KEY_MAX_PARALLEL, serde_json::json!(2.5)),
             (KEY_DISPATCH_TIMEOUT, serde_json::json!("600")),
         ]);
@@ -316,7 +303,6 @@ mod tests {
         let (settings, rejected) = from_values(Some(&all));
         assert!(rejected.is_empty());
         assert_eq!(settings.max_auto_handles, 0);
-        assert!(settings.auto_retry_after_restart, "重启后自动重试默认开");
         assert!(!settings.auto_run_default, "「自动执行」默认不勾");
         assert_eq!(settings.default_tier, Tier::FullAuto);
     }
@@ -443,7 +429,7 @@ mod tests {
         assert!(!note_problem(&mut noted, Some("坏值"), None));
     }
 
-    /// 守卫：前端描述符里的配置键恰好是 [`ALL_KEYS`] 这七个（两边逐字对得上），默认值与范围也一致——
+    /// 守卫：前端描述符里的配置键恰好是 [`ALL_KEYS`] 这六个（两边逐字对得上），默认值与范围也一致——
     /// 配置文件只存和默认值不同的键，默认值前后端各写一份，一边改了另一边不跟就悄悄错位。
     #[test]
     fn frontend_descriptor_declares_exactly_these_keys() {
@@ -504,11 +490,6 @@ mod tests {
                 KEY_AUTO_RUN_DEFAULT,
                 "default",
                 defaults.auto_run_default.to_string(),
-            ),
-            (
-                KEY_AUTO_RETRY_AFTER_RESTART,
-                "default",
-                defaults.auto_retry_after_restart.to_string(),
             ),
             (KEY_DEFAULT_TIER, "default", "\"full_auto\"".to_string()),
             (

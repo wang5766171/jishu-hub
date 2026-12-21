@@ -730,7 +730,6 @@ impl CommandCenterService {
             redone,
             skipped_running,
             skipped_ids,
-            delete: deleted_ids,
             ..
         } = landing;
         // 新方案落地 = 任务又动起来了：从「已清过树」的名单里拿出去（多批任务每批收场都要清一遍）。
@@ -746,11 +745,6 @@ impl CommandCenterService {
             self.register_redo_handoffs(&next, &redone, &reason).await;
         }
         drop(_hold_tick);
-        // 新方案不再保留的旧步骤行（已经结束的）：连同「重启后重新执行」的标记一起清掉，
-        // 免得之后恰好有个同 id 的步骤白白带着这个标记。还在执行中的那些走 `retire_step`，里面一并清。
-        for step_id in &deleted_ids {
-            self.take_restart_retry(step_id);
-        }
         // 先落盘再起副作用：新方案不再保留的执行中步骤，现在才中止。
         for step_id in &skipped_running {
             if let Some(key) = self.tracked_key_for_step(step_id) {

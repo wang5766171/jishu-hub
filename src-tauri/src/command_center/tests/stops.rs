@@ -206,19 +206,12 @@ async fn a_user_skip_leaves_a_resolved_note() {
     assert!(skip.1.is_some(), "写下来就已解决");
 }
 
-/// 应用重启打断、不自动重试（`restart`）。
+/// 应用重启打断（`restart`）：标「已打断」、不自动重试（v0.10.2 需求15 批次13）。
 #[tokio::test]
 async fn a_restart_interruption_writes_a_note() {
     let h = Harness::new();
     let (task, _step, _key) = h.start_single(Tier::ManualReview).await;
     let second = h.reopen();
-    second
-        .svc
-        .set_settings(CcSettings {
-            auto_retry_after_restart: false,
-            ..CcSettings::default()
-        })
-        .unwrap();
     second.svc.recover().await.unwrap();
     second.settle().await;
     let note = note_of(&second, &task, "干活").expect("重启打断要有说明");

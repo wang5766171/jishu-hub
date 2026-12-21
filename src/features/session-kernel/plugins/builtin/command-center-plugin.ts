@@ -112,15 +112,6 @@ export const commandCenterConfigSchema: PluginConfigField[] = [
     ],
   },
   {
-    key: "autoRetryAfterRestart",
-    type: "switch",
-    label: "重启后自动重试被打断的步骤",
-    labelKey: `${CONFIG_KEY}.autoRetry`,
-    description: "应用重启时还在执行的步骤，重新打开后自动再执行一遍：接着原来的会话，先确认已经做到哪了",
-    descriptionKey: `${CONFIG_KEY}.autoRetryDesc`,
-    default: true,
-  },
-  {
     key: "dispatchTimeoutSecs",
     type: "number",
     label: "等分派者回应的时间",

@@ -6,15 +6,15 @@
  * - ON-2  新建任务的默认值跟着那张卡走（「自动执行」默认勾不勾、默认智能体是内置的 jishu agent）；
  * - ON-3  同一件事不在一处以上重复显示；
  * - ON-4  看板上点产物 = 右侧栏里打开会话页那一个产物中心；
- * - ON-6a / ON-6b  重启后自动重试被打断的步骤（两半之间要重启开发实例，做法同 SK-CM-6a / 6b）。
+ * - ON-6a / ON-6b  应用重启后正在执行的步骤标「已打断」等人处理、不自动重跑（两半之间要重启开发实例，做法同 SK-CM-6a / 6b）。
  *   复核与否由分派者自己决定、自动处置有次数上限：这两条的真实路径由模型自由发挥，不设可判定的通过条件，
  *   只由 Rust 单测钉着（`tests/execution.rs` / `tests/auto_handle.rs`），这里不重复。
  *
- * 能力中心贴右上角在 FB-26 里（`command-center-feedback.mjs`）；「任务指挥台」卡的七项在 CC-7 里。
+ * 能力中心贴右上角在 FB-26 里（`command-center-feedback.mjs`）；「任务指挥台」卡的六项在 CC-7 里。
  */
 import fs from "node:fs";
 import path from "node:path";
-import { expect } from "../lib-pw.mjs";
+import { expect, readSessionUsers } from "../lib-pw.mjs";
 import {
   ccPage,
   ccRestore,
@@ -32,6 +32,7 @@ import {
   saveCardAndClose,
   selectTask,
   setCommandCenterSettings,
+  showBoard,
   storedSettings,
   taskDetail,
   timeline,
@@ -39,14 +40,13 @@ import {
 } from "./command-center.mjs";
 
 const CC_PLUGIN = "session.command-center";
-/** 「任务指挥台」卡的七个设置项（键 = 存进 plugins-config.json 的名字，顺序 = 表单里的先后）。 */
+/** 「任务指挥台」卡的六个设置项（键 = 存进 plugins-config.json 的名字，顺序 = 表单里的先后）。 */
 const CC_KEYS = [
   "stuckThresholdMinutes",
   "maxAutoHandles",
   "maxParallelSteps",
   "autoRunDefault",
   "defaultTier",
-  "autoRetryAfterRestart",
   "dispatchTimeoutSecs",
 ];
 /** 「上次建任务选的」记在浏览器存储里的键。 */
@@ -111,10 +111,10 @@ export const notesCases = [
     name: "看板右上角的设置钮直达插件中心「任务指挥台」卡的设置页",
     feature: "看板 / 插件中心",
     steps: "进指挥台选一个任务 → 看板右上角点设置钮 → 看打开了什么 → 关掉",
-    expect: "点的是看板右上角那一排里的设置钮；打开的是插件中心的详情弹窗、直接落在「设置」页签；卡里恰好七项（卡住时间 / 自动处置次数 / 同时执行步骤数 / 自动执行默认勾选 / 默认审批方式 / 重启自动重试 / 等分派者时间）；此时已经不在指挥台页",
+    expect: "点的是看板右上角那一排里的设置钮；打开的是插件中心的详情弹窗、直接落在「设置」页签；卡里恰好六项（卡住时间 / 自动处置次数 / 同时执行步骤数 / 自动执行默认勾选 / 默认审批方式 / 等分派者时间）；此时已经不在指挥台页",
     needs: "none",
     restore: ccRestore,
-    // 判别线：没有设置钮 / 点了还停在指挥台 / 弹窗落在「概览」页签 / 卡里的项和七项对不上 —— 会红（档案里没有任务时如实跳过）
+    // 判别线：没有设置钮 / 点了还停在指挥台 / 弹窗落在「概览」页签 / 卡里的项和六项对不上 —— 会红（档案里没有任务时如实跳过）
     run: async (ctx) => {
       const { page } = ctx;
       await openCommand(ctx);
@@ -337,8 +337,8 @@ export const notesCases = [
   },
   {
     id: "ON-6a",
-    name: "重启后自动重试（上半）：让一个步骤正在跑长命令时停在这里，等开发实例重启",
-    feature: "启动恢复（重启后自动重试）",
+    name: "重启后不自动重跑（上半）：让一个步骤正在跑长命令时停在这里，等开发实例重启",
+    feature: "启动恢复（重启后不自动重新执行）",
     steps: "建一个任务（全托管、自动执行）：先建一个文件，再前台跑一条约 3 分钟没有输出的命令，跑完再建一个文件 → 等到第一个文件已经在项目里、且有一步「执行中且有会话」（说明正跑在长命令上）→ 再等 45 秒确认还有步骤在执行 → 停（任务留着，不取消）",
     expect: "第一个文件已经写出来，此时有一步处在执行中且有会话；45 秒后还有步骤在执行；任务没结束；目标里带着独一无二的记号",
     needs: "model",
@@ -372,14 +372,14 @@ export const notesCases = [
   },
   {
     id: "ON-7",
-    name: "退出弹窗的说法和「重启后自动重试」一致：开关开着说「任务步骤下次启动会自动接着跑」，关着才是原句（要模型；接在 ON-6a 之后）",
-    feature: "退出保护 × 启动恢复（弹窗的说法要和「重启后自动重试」的默认行为一致，不说反话）",
-    steps: "（接着 ON-6a，有一步正在执行）选那个任务 → 卡上「重启后自动重试」打开 → 请求退出 → 读弹窗的那句说明 → 点「继续等待」→ 把卡上这一项关掉 → 回看板 → 再请求退出 → 读说明 → 点「继续等待」→ 把这一项调回原样",
-    expect: "开关开着：弹窗说明里有「下次启动会自动接着跑」、没有「不会自动接着跑」，清单里列着这个任务；点「继续等待」后弹窗没了、应用没退。开关关着：说明是原句（「下次启动不会自动接着跑」）。两项拍截图",
+    name: "退出弹窗的说法：有任务步骤在执行时说「下次启动不会自动接着跑」（要模型；接在 ON-6a 之后）",
+    feature: "退出保护 × 启动恢复（弹窗的说法和启动后的行为一致：重启后不自动重跑）",
+    steps: "（接着 ON-6a，有一步正在执行）选那个任务 → 请求退出 → 读弹窗的那句说明和清单 → 点「继续等待」→ 弹窗没了、应用没退",
+    expect: "弹窗说明里有「下次启动不会自动接着跑」、没有「会自动接着跑」；清单里列着这个任务；点「继续等待」后弹窗没了、应用没退。拍截图",
     needs: "model",
     timeoutMs: 600000,
     restore: ccRestore,
-    // 判别线：开关开着弹窗仍说「不会自动接着跑」/ 开关关着却说会接着跑 / 清单里没有这个任务 / 点「继续等待」后应用退了 —— 会红。
+    // 判别线：弹窗说任务步骤会自动接着跑 / 清单里没有这个任务 / 点「继续等待」后应用退了 —— 会红。
     // 档案里没有正在执行的任务时如实跳过（没有在执行的东西，请求退出会直接退，不能拿来试）。
     run: async (ctx) => {
       const { page } = ctx;
@@ -394,49 +394,31 @@ export const notesCases = [
       }
       if (!found) ctx.skip("档案里没有正在执行的任务：先跑 ON-6a，趁着步骤还在跑再跑这一条");
       (ctx.state.ccTasks ??= []).push(found.task.id);
-      const readDialog = async (shotName) => {
-        await ctx.app.invoke("request_quit");
-        await expect(page.locator("[data-quit-dialog]")).toBeVisible({ timeout: 8000 });
-        const desc = (await page.locator("[data-quit-desc]").textContent())?.trim() ?? "";
-        const items = await page.locator("[data-quit-items] li").allTextContents();
-        await ctx.shot(shotName);
-        await page.locator("[data-quit-dialog]").getByRole("button", { name: /^(继续等待|Keep waiting)$/ }).click();
-        await expect(page.locator("[data-quit-dialog]")).toHaveCount(0, { timeout: 6000 });
-        if (!(await page.locator("[data-task-view='board']").count())) throw new Error("点「继续等待」之后看板不在了：应用可能退了");
-        return { desc, items };
-      };
       await selectTask(ctx, found.task.id);
-      const before = await rememberSettings(ctx);
-      const facts = {};
-      if (!before.autoRetryAfterRestart) await setCardValues(ctx, { autoRetryAfterRestart: true });
-      await openCommand(ctx);
-      await selectTask(ctx, found.task.id);
-      const on = await readDialog("ON7-退出弹窗-会自动接着跑");
-      if (!on.desc.includes("下次启动会自动接着跑") || on.desc.includes("不会自动接着跑")) throw new Error(`开关开着，弹窗的说法不对：${on.desc}`);
-      if (!on.items.some((text) => text.includes(found.task.title))) throw new Error(`弹窗清单里没有这个任务：${found.task.title}；列的是 ${on.items.join(" | ")}`);
-      facts["开关开着"] = on.desc;
-
-      await setCardValues(ctx, { autoRetryAfterRestart: false });
-      await openCommand(ctx);
-      await selectTask(ctx, found.task.id);
-      const off = await readDialog("ON7-退出弹窗-不会自动接着跑");
-      if (!off.desc.includes("下次启动不会自动接着跑")) throw new Error(`开关关着，弹窗的说法不对：${off.desc}`);
-      facts["开关关着"] = off.desc;
-      // 调回原样（后面还要重启开发实例跑 ON-6b：那一条要开关开着）。
-      if (before.autoRetryAfterRestart) await setCardValues(ctx, { autoRetryAfterRestart: true });
-      return { 任务: found.task.id.slice(0, 8), ...facts };
+      await ctx.app.invoke("request_quit");
+      await expect(page.locator("[data-quit-dialog]")).toBeVisible({ timeout: 8000 });
+      const desc = (await page.locator("[data-quit-desc]").textContent())?.trim() ?? "";
+      const items = await page.locator("[data-quit-items] li").allTextContents();
+      await ctx.shot("ON7-退出弹窗-下次启动不会自动接着跑");
+      await page.locator("[data-quit-dialog]").getByRole("button", { name: /^(继续等待|Keep waiting)$/ }).click();
+      await expect(page.locator("[data-quit-dialog]")).toHaveCount(0, { timeout: 6000 });
+      if (!(await page.locator("[data-task-view='board']").count())) throw new Error("点「继续等待」之后看板不在了：应用可能退了");
+      if (!desc.includes("下次启动不会自动接着跑") || desc.includes("会自动接着跑（")) throw new Error(`弹窗的说法不对：${desc}`);
+      if (!items.some((text) => text.includes(found.task.title))) throw new Error(`弹窗清单里没有这个任务：${found.task.title}；列的是 ${items.join(" | ")}`);
+      return { 任务: found.task.id.slice(0, 8), 弹窗说明: desc, 下一步: "重启开发实例后跑 ON-6b" };
     },
   },
   {
     id: "ON-6b",
-    name: "重启后自动重试（下半）：重启回来，被打断的那一步自己重新执行，接着原来的会话把任务做完",
-    feature: "启动恢复（重启后自动重试）",
-    steps: "（接着 ON-6a，开发实例已重启）按目标里的记号找到那个任务 → 读时间线 → 等任务结束 → 核对两个文件都写出来了",
-    expect: "时间线里有「应用重启时步骤被中断，已自动重新执行」；步骤没有被改成「已打断」、没有新增步骤；任务最终完成；on6-start / on6-done 两个文件都在项目里",
+    name: "重启后不自动重跑（下半）：重启回来，被打断的那一步标「已打断」等人；人点「推进」才接着原来的会话做完",
+    feature: "启动恢复（重启后不自动重新执行）",
+    steps: "（接着 ON-6a，开发实例已重启）按目标里的记号找到那个任务 → 读时间线和步骤 → 等 30 秒再读一遍 → 看板上那一步是「已打断」、停下说明写的是重启打断 → 步骤卡片点「推进」、填一句带记号的话、点「发送」→ 读回步骤回到执行中、会话号没变 → 等任务结束 → 核对两个文件都写出来了",
+    expect: "时间线里有「应用重启时步骤被中断，已有产出保留，可推进或重试」、没有「已自动重新执行」、没有 step_requeued；那一步是「已打断」、任务在「需要你处理」、停下说明的种类是 restart；30 秒内没有任何变化（没有自己重新执行）；推进后步骤回到执行中、还是原来那个会话、时间线有 step_advanced；任务最终完成；on6-start / on6-done 两个文件都在项目里",
     needs: "model",
     timeoutMs: 1500000,
     restore: ccRestore,
-    // 判别线：时间线里没有自动重新执行的记录 / 那一步停在「已打断」等人点重试 / 任务最后没完成 —— 会红
+    // 判别线：重启后那一步自己重新执行了（步骤不在「已打断」/ 时间线多了重新执行的记录）/ 任务没进「需要你处理」/
+    // 时间线说「已自动重新执行」/ 推进后步骤没有接着原来的会话做完 —— 会红
     //（档案里没有 ON-6a 建的任务时如实跳过）
     run: async (ctx) => {
       await openCommand(ctx);
@@ -450,19 +432,55 @@ export const notesCases = [
       }
       if (!found) ctx.skip("档案里没有 ON-6a 建的任务：先跑 ON-6a、再重启开发实例");
       (ctx.state.ccTasks ??= []).push(found.task.id);
-      const requeued = found.events.filter((e) => e.kind === "step_requeued");
-      if (!requeued.length) throw new Error(`重启后那一步没有被自动重新执行：${timeline(found)}`);
-      if (!requeued.some((e) => e.text.includes("应用重启时步骤被中断，已自动重新执行"))) {
-        throw new Error(`自动重新执行那一条的时间线文案不对：${requeued.map((e) => e.text).join(" | ")}`);
+      const stopped = found.steps.find((s) => s.status === "interrupted") ?? null;
+      if (!stopped) throw new Error(`重启后没有步骤停在「已打断」（${found.steps.map((s) => `${s.position}.${s.status}`).join("、")}）：${timeline(found)}`);
+      if (found.task.status !== "attention") throw new Error(`任务没有停在「需要你处理」（状态 ${found.task.status}）：${timeline(found)}`);
+      if (found.events.some((e) => e.kind === "step_requeued")) throw new Error(`重启后有步骤被重新排队（自动重新执行）：${timeline(found)}`);
+      const note = found.events.find((e) => e.kind === "step_interrupted" && e.text.includes("应用重启时步骤被中断，已有产出保留，可推进或重试"));
+      if (!note) throw new Error(`时间线里没有「应用重启时步骤被中断，已有产出保留，可推进或重试」：${timeline(found)}`);
+      if (found.events.some((e) => e.text.includes("已自动重新执行"))) throw new Error(`时间线说了「已自动重新执行」：${timeline(found)}`);
+      if (stopped.stop_note?.kind !== "restart") throw new Error(`停下说明的种类不是 restart：${JSON.stringify(stopped.stop_note)}`);
+      if (!stopped.session_id) throw new Error(`重启打断的步骤没有会话号（ON-6a 停下时是带着会话在执行的）：${JSON.stringify(stopped)}`);
+      await selectTask(ctx, found.task.id);
+      if (!(await ctx.page.locator("[data-task-view='board']").count())) await showBoard(ctx);
+      await ctx.shot("ON6b-重启后标已打断等人");
+      // 等 30 秒再读：什么都不该变（启动后不自动执行）。
+      const eventsBefore = found.events.length;
+      await ctx.app.sleep(30000);
+      const later = await detailOf(ctx, found.task.id);
+      const still = later.steps.find((s) => s.id === stopped.id) ?? {};
+      if (still.status !== "interrupted" || later.task.status !== "attention") {
+        throw new Error(`重启 30 秒后这一步自己动起来了（${still.status}，任务 ${later.task.status}）：${timeline(later)}`);
       }
-      const stepIds = found.steps.map((s) => s.id).join(",");
+      if (later.events.length !== eventsBefore) throw new Error(`重启 30 秒内时间线多了记录（${eventsBefore} → ${later.events.length}）：${timeline(later)}`);
+      if (later.events.some((e) => e.kind === "task_completion_reported" || e.kind === "task_stop_reported")) {
+        throw new Error(`重启后自动去问了主会话：${timeline(later)}`);
+      }
+
+      // 人推进：这一步接着原来的会话做。
+      const tag = /on6-start-(\d+)/.exec(found.task.goal)?.[1] ?? null;
+      const marker = `E2E推进${nonce()}`;
+      const card = ctx.page.locator(`li[data-step-id="${stopped.id}"]`);
+      await card.getByRole("button", { name: "推进", exact: true }).click();
+      await card.getByLabel("推进", { exact: true }).fill(`${marker}：应用刚才重启，把这一步打断了。先看项目里已经有的文件，把这一步剩下的事做完（没跑完的命令重新跑完），做完回复一行 STEP_RESULT: done`);
+      await card.getByRole("button", { name: "发送", exact: true }).click();
+      await expect.poll(async () => (await detailOf(ctx, found.task.id)).steps.find((s) => s.id === stopped.id)?.status, { timeout: 20000 }).toBe("running");
+      const since = Date.now() - 120000;
+      let received = false;
+      for (let i = 0; i < 40 && !received; i++) {
+        received = readSessionUsers(stopped.session_id, since, [marker])?.found?.[marker]?.user ? true : false;
+        if (!received) await ctx.app.sleep(1500);
+      }
+      if (!received) throw new Error(`原来那个步骤会话的落盘里没有找到推进的那句话（${marker}）：推进没有接着原来的会话`);
+      const mid = await detailOf(ctx, found.task.id);
+      if (mid.steps.find((s) => s.id === stopped.id)?.session_id !== stopped.session_id) throw new Error("推进之后步骤换了会话");
+      if (!mid.events.some((e) => e.kind === "step_advanced")) throw new Error(`时间线没有记下推进：${timeline(mid)}`);
+
       const { detail, timedOut } = await waitTask(ctx, found.task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 1200000, stepMs: 4000 });
-      if (timedOut) throw new Error(`重启 20 分钟后任务还没结束（状态 ${detail.task.status}）：${timeline(detail)}`);
+      if (timedOut) throw new Error(`推进后 20 分钟任务还没结束（状态 ${detail.task.status}）：${timeline(detail)}`);
       if (detail.task.status !== "done") throw new Error(`任务没有完成（状态 ${detail.task.status}）：${timeline(detail)}`);
-      if (detail.steps.map((s) => s.id).join(",") !== stepIds) throw new Error(`步骤清单变了：重启前 ${stepIds}，现在 ${detail.steps.map((s) => s.id).join(",")}`);
       if (detail.steps.some((s) => s.status === "interrupted")) throw new Error(`有步骤停在「已打断」：${detail.steps.map((s) => `${s.position}.${s.status}`).join("、")}`);
       // 两个文件都在项目里（执行者可能放在子目录里，往下找两层）。任务的项目范围里存的是路径。
-      const tag = /on6-start-(\d+)/.exec(found.task.goal)?.[1] ?? null;
       const root = found.task.project_scope?.[0] ?? null;
       const exists = (name) => {
         if (!root || !name) return false;
@@ -478,10 +496,12 @@ export const notesCases = [
       const done = tag ? exists(`on6-done-${tag}.txt`) : null;
       if (start === false || done === false) throw new Error(`文件没都写出来：on6-start ${start}，on6-done ${done}（项目 ${root}）`);
       await selectTask(ctx, found.task.id);
-      await ctx.shot("ON6b-重启后任务自己做完");
+      await ctx.shot("ON6b-推进后任务做完");
       return {
         任务: found.task.id.slice(0, 8),
-        自动重新执行的记录: requeued.length,
+        重启后: `${stopped.position}.${stopped.title}：已打断，30 秒内没有变化`,
+        推进的话: `${marker}：…`,
+        接着原来的会话: received,
         步骤: detail.steps.map((s) => `${s.position}.${s.title}:${s.status}`),
         任务结束状态: detail.task.status,
         文件: start === null ? "（目标里没读到记号，没核对）" : `on6-start ${start}，on6-done ${done}`,

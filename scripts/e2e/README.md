@@ -37,7 +37,7 @@ node scripts/e2e/run.mjs --suite command        # 任务指挥台：入口 / 新
 node scripts/e2e/run.mjs --suite command-live   # 任务指挥台·真实路径：每块建一个真实任务让模型执行；要模型与已构建的 jishu-cli（花模型用量，每块 10~25 分钟）
 node scripts/e2e/run.mjs --suite full           # 全量（smoke + conversation + market）
 node scripts/e2e/run.mjs --suite notes          # 一页纸批注·界面：看板设置钮直达插件中心「任务指挥台」卡、新建任务默认值跟卡走、同一件事不写两遍、看板点产物开会话页的产物中心（不需要模型）
-node scripts/e2e/run.mjs --suite notes-live   # 一页纸批注·真实路径：重启后自动重试被打断的步骤、退出弹窗的说法和这个开关一致（要模型；ON-6a / ON-7 与 ON-6b 之间要重启开发实例）
+node scripts/e2e/run.mjs --suite notes-live   # 一页纸批注·真实路径：应用重启后正在执行的步骤标「已打断」等人、不自动重跑，退出弹窗的说法与此一致（要模型；ON-6a / ON-7 与 ON-6b 之间要重启开发实例）
 node scripts/e2e/run.mjs --suite claude-transport   # Claude Code 两种启动方式下的发消息与按停止：要 Claude Code 已装；平时启动的实例跑桥接方式的两条，带 --dead-bridge-shim 启动的实例跑命令行方式的四条
 node scripts/e2e/run.mjs --suite structure        # 结构快照：纯重构（只搬位置、不改行为）的前后对照用——重构前、重构后各跑一轮到不同目录，再比对
 node scripts/e2e/compare-structure.mjs <前一轮目录> <后一轮目录>   # 两轮逐字节比对（弹窗每次打开现编的 id 抹平后比）；全部一致退出码 0

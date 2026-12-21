@@ -1,14 +1,15 @@
 //! 任务完成后的主会话汇报（v0.10.2 需求15 批次08，02 的 25 节；批次11 评审修复 R2 改形态）：
-//! 任务**首次**进入 Done、至少跑过一个步骤、完成时刻不早于上线时点（D28 甲）时触发一次——
+//! 任务**首次**进入 Done、至少跑过一个步骤、是这次运行里完成的（完成时刻不早于这次运行接管
+//! 档案的时刻，批次13）时触发一次——
 //! hub 把「任务已完成」连同保底摘要的事实行作为一条普通消息经正常说话路径送进主会话
 //! （引子 + 后缀话术块，回放剥离后用户气泡只剩引子），主会话用它正常的回话汇报一次；
-//! 没回成（超时窗过去）时把保底摘要作为一条普通消息落进对话（按时间线事件去重一次）。
+//! 主会话没回成时不另落小结（引子自带，批次13）。只汇报**这次运行里**完成的任务（批次13：
+//! 应用启动以后不自动去问主会话）。
 
 use super::support::*;
 use crate::command_center::completion::{
-    completion_report_message, completion_summary_of, lead_reply_after_brief,
-    stopped_report_message, COMPLETION_BRIEF_MARK, COMPLETION_REPORTED_EVENT,
-    COMPLETION_SETTLED_EVENT, STOP_REPORTED_EVENT,
+    completion_report_message, completion_summary_of, stopped_report_message,
+    COMPLETION_BRIEF_MARK, COMPLETION_REPORTED_EVENT, STOP_REPORTED_EVENT,
 };
 use crate::command_center::model::*;
 
@@ -19,7 +20,10 @@ const LEAD_REPORT: &str = "任务做完啦：两个步骤都成功，产物在�
 async fn done_task(h: &Harness) -> (Task, String, usize) {
     let (task, _, key) = h.start_single(Tier::FullAuto).await;
     let n = h.dispatcher_calls() + 1;
-    h.push(&key, vec![text_event("建好了\nSTEP_RESULT: done"), complete_event()]);
+    h.push(
+        &key,
+        vec![text_event("建好了\nSTEP_RESULT: done"), complete_event()],
+    );
     h.tick_now().await;
     h.dispatcher_reply(n, DONE).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
@@ -41,11 +45,11 @@ async fn a_finished_task_reports_once_and_never_again() {
     let h = Harness::new();
     h.set_dispatch_timeout(60);
     let (task, _, _review) = done_task(&h).await;
-    // 主会话号落库（真实链路里由轮次收场事件异步落库；夹具直接写，兜底判定读主会话要用它）。
+    // 主会话号落库（真实链路里由轮次收场事件异步落库；夹具直接写）。
     h.store
         .set_task_dispatcher_session(&task.id, "lead-fixture")
         .expect("落主会话号");
-    // 主会话对引子回话（用例排的；不排就是不回，兜底场景另测）。
+    // 主会话对引子回话（用例排的；不排就是不回，另有用例）。
     h.script_lead_replies(vec![Some(LEAD_REPORT)]);
     // 任务完成的这一刻巡检就把引子送进主会话（不再有人为操作）。
     h.tick_now().await;
@@ -80,12 +84,20 @@ async fn a_finished_task_reports_once_and_never_again() {
     );
     // 回放剥离：用户气泡只剩引子（简报 + 事实行），话术块剥净。
     let stripped = crate::agent::internal_prompts::strip_internal_prompts(message);
-    assert!(!stripped.contains("JISHU-TASK-COMPLETION-REPORT"), "{stripped}");
+    assert!(
+        !stripped.contains("JISHU-TASK-COMPLETION-REPORT"),
+        "{stripped}"
+    );
     assert!(!stripped.contains("大白话"), "{stripped}");
     assert!(stripped.contains(COMPLETION_BRIEF_MARK), "{stripped}");
     // 假主会话里：引子（用户）+ 主会话的回话（助手）——对话流里就是两条普通消息。
     let session = h.lead_session_messages();
-    assert_eq!(session.len(), 2, "引子 + 回话都落进主会话：{}", session.len());
+    assert_eq!(
+        session.len(),
+        2,
+        "引子 + 回话都落进主会话：{}",
+        session.len()
+    );
     assert_eq!(session[0].role, "user");
     assert_eq!(session[1].role, "assistant");
 
@@ -98,7 +110,10 @@ async fn a_finished_task_reports_once_and_never_again() {
         data.get("report").is_none(),
         "回话直接落在对话里，事件不再带 report"
     );
-    assert!(data["summary"]["task_title"].is_string(), "摘要键是 snake_case");
+    assert!(
+        data["summary"]["task_title"].is_string(),
+        "摘要键是 snake_case"
+    );
     assert!(data["summary"]["batch_count"].is_number());
     assert!(data["summary"]["steps"][0]["started_at"].is_i64());
     assert!(
@@ -107,22 +122,10 @@ async fn a_finished_task_reports_once_and_never_again() {
         event.text
     );
 
-    // 主会话回话了：超时窗过去巡检判定「已收场」（不再判定），不落兜底。
+    // 超时窗过去：没有任何后续动作（批次13 去掉了兜底，不再判定「收场」）。
     h.clock.advance_secs(61);
     h.tick().await;
-    assert_eq!(h.lead_messages().len(), 1, "回话成了不落兜底");
-    let settled = h
-        .events
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .find(|ev| ev.kind == COMPLETION_SETTLED_EVENT)
-        .cloned()
-        .expect("收场事件写了（回话成了也算收场，巡检不再判定）");
-    assert_eq!(
-        settled.data.as_ref().expect("data")["replied"],
-        serde_json::Value::Bool(true)
-    );
+    assert_eq!(h.lead_messages().len(), 1, "只发起过一次");
 
     // 之后巡检再跑、重启再读库：不再汇报（引子不再新增）。
     h.tick().await;
@@ -130,6 +133,15 @@ async fn a_finished_task_reports_once_and_never_again() {
     let again = h.reopen();
     again.tick().await;
     assert_eq!(again.lead_messages().len(), 0, "重启后不再触发");
+    // 重启后的引擎：接管档案的时刻晚于任务的完成时刻——上一次运行里完成的不补发（批次13）。
+    assert!(
+        again
+            .store
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, again.clock.now())
+            .unwrap()
+            .is_empty(),
+        "上一次运行里完成的任务不在候选里"
+    );
     assert!(
         again
             .store
@@ -140,8 +152,11 @@ async fn a_finished_task_reports_once_and_never_again() {
     );
 }
 
+/// 主会话没回成（超时、出错）：对话里只有引子（它自带小结），不另落「没回成」的兜底小结；
+/// 同一笔汇报不重试到死（巡检再跑、重启再读库都不再发起）。批次13 去掉了批次11 的兜底——
+/// 2026-12-21 晚它对 74 个旧任务重复发起过 563 条消息。
 #[tokio::test]
-async fn a_report_round_that_never_replies_leaves_the_fallback() {
+async fn a_report_round_that_never_replies_leaves_the_brief_and_nothing_else() {
     let h = Harness::new();
     h.set_dispatch_timeout(60);
     let (_task, _, _) = done_task(&h).await;
@@ -153,90 +168,36 @@ async fn a_report_round_that_never_replies_leaves_the_fallback() {
     h.settle().await;
     assert_eq!(h.lead_messages().len(), 1, "引子已发出");
     assert!(h.has_kind(COMPLETION_REPORTED_EVENT), "去重事件已写");
-    assert!(!h.has_kind(COMPLETION_SETTLED_EVENT), "超时窗内不判定");
-
-    // 超时窗（用例拨到校验下限 60 秒）过去，巡检兜底：保底摘要作为一条普通消息
-    // 落进对话（不固定、不飘；归属以「任务简报」开头自标识）。
-    h.clock.advance_secs(61);
-    h.tick().await;
-    let msgs = h.lead_messages();
-    assert_eq!(msgs.len(), 2, "兜底消息已落：{msgs:?}");
-    assert!(msgs[1].contains("没回成"), "兜底说明主会话没回成：{}", msgs[1]);
-    assert!(msgs[1].contains("「干活」"), "兜底带保底摘要事实行：{}", msgs[1]);
-    assert!(msgs[1].starts_with(COMPLETION_BRIEF_MARK), "兜底归属自标识：{}", msgs[1]);
     assert!(
-        !msgs[1].contains("JISHU-TASK-COMPLETION-REPORT"),
-        "兜底不再要求主会话做事"
+        h.lead_messages()[0].contains("「干活」"),
+        "引子自带小结的事实行"
     );
-    let settled = h
-        .events
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .find(|ev| ev.kind == COMPLETION_SETTLED_EVENT)
-        .cloned()
-        .expect("收场事件写了");
-    assert_eq!(
-        settled.data.as_ref().expect("data")["replied"],
-        serde_json::Value::Bool(false)
-    );
-    assert!(settled.text.contains("没回成"), "{}", settled.text);
 
-    // 同一笔汇报只兜底一次（收场事件按发起时刻去重）：巡检再跑、重启再读库都不再重落。
+    // 超时窗过去再巡检：不再落任何消息。
     h.clock.advance_secs(600);
     h.tick().await;
-    assert_eq!(h.lead_messages().len(), 2, "不重落");
+    assert_eq!(
+        h.lead_messages().len(),
+        1,
+        "没回成也不另落小结：{:?}",
+        h.lead_messages()
+    );
+    // 重启再读库：也不再发起。
     let again = h.reopen();
     again.clock.advance_secs(600);
     again.tick().await;
-    assert_eq!(again.lead_messages().len(), 0, "重启后也不重落（收场事件在库里）");
+    assert_eq!(again.lead_messages().len(), 0, "重启后不再触发");
     // 事件已写：再巡检也不重试到死。
     let calls = h.dispatcher_calls();
     h.tick().await;
     assert_eq!(h.dispatcher_calls(), calls);
 }
 
-/// 主会话回话成了的汇报：超时窗过去巡检只写收场事件，不落兜底（引子 + 回话都已在对话里）。
-/// 与上一条用例合起来钉住兜底判定的两个分支。
-#[tokio::test]
-async fn a_replied_report_never_falls_back() {
-    let h = Harness::new();
-    h.set_dispatch_timeout(60);
-    let (_task, _, _) = done_task(&h).await;
-    h.store
-        .set_task_dispatcher_session(&_task.id, "lead-fixture")
-        .expect("落主会话号");
-    h.script_lead_replies(vec![Some(LEAD_REPORT)]);
-    h.tick_now().await;
-    h.settle().await;
-    h.clock.advance_secs(61);
-    h.tick().await;
-    assert_eq!(h.lead_messages().len(), 1, "回话成了：对话里只有引子 + 回话");
-}
-
-/// 兜底判定的事实（纯函数）：最后一条「任务简报」引子之后有没有助手说过话；引子不在算没回。
-#[test]
-fn fallback_decision_follows_the_brief() {
-    let brief = format!("{COMPLETION_BRIEF_MARK}任务「t」已完成：\n- 步骤 1");
-    let user = lead_message("user", &brief);
-    // 回话了。
-    let mut session = vec![user.clone(), lead_message("assistant", LEAD_REPORT)];
-    assert!(lead_reply_after_brief(&session));
-    // 只回了一句空白（空文本不算回话）。
-    session[1] = lead_message("assistant", "  ");
-    assert!(!lead_reply_after_brief(&session));
-    // 引子之前的话不算（旧轮次的助手消息在引子前面）。
-    session = vec![lead_message("assistant", "早先的对话"), user];
-    assert!(!lead_reply_after_brief(&session));
-    // 引子不在（发送失败）算没回。
-    assert!(!lead_reply_after_brief(&[lead_message("assistant", LEAD_REPORT)]));
-}
-
 #[tokio::test]
 async fn a_task_that_never_ran_is_not_reported() {
     // 全跳过的任务（没有任何步骤真的跑过）：不汇报。直接在档案库上验证候选判定。
     let (store, _dir, _keep) = temp_db();
-    let since = store.completion_report_since(BASE_MS).unwrap();
+    let since = BASE_MS;
     let mut task = sample_task("t-skip", TaskStatus::Done);
     task.finished_at = Some(BASE_MS);
     store.insert_task(&task, &TaskContext::default()).unwrap();
@@ -280,22 +241,14 @@ async fn a_task_that_never_ran_is_not_reported() {
     );
 }
 
-/// D28 甲（批次11，用户裁决 2026-12-21 早「只汇报升级后完成的任务」）：候选加「任务完成
-/// 时刻 ≥ 上线时点」的界。上线时点（settings 键 `completion_report_since`）首次取的时候
-/// 写一次、之后不变；升级前就已 Done 的存量（完成时刻早于时点）一律不补发，升级后完成的
-/// 照常汇报。
+/// 批次13（用户 2026-12-21：「启动没完成的任务、失败的任务不要重新执行了」）：候选带「任务
+/// 完成时刻 ≥ 这次运行接管档案的时刻」的界。上一次运行里完成的（包括升级前就已 Done 的存量、
+/// 发了汇报没回成的）一律不补发——应用启动以后不自动去问主会话；这次运行里完成的照常汇报。
 #[test]
-fn only_tasks_finished_after_the_feature_landed_are_candidates() {
+fn only_tasks_finished_in_this_run_are_reported() {
     let (store, _dir, _keep) = temp_db();
-    // 上线时点：首次取 = 当下的钟；再取（钟推过了也一样）不变——写一次。
-    let since = store.completion_report_since(BASE_MS).unwrap();
-    assert_eq!(since, BASE_MS, "首次取时点 = 当下");
-    assert_eq!(
-        store.completion_report_since(BASE_MS + 100_000).unwrap(),
-        since,
-        "再取不变（写一次）"
-    );
-    // 升级前就已 Done 的存量（完成时刻早于时点）：不在候选里。
+    let since = BASE_MS;
+    // 上一次运行里完成的（完成时刻早于这次运行接管档案的时刻）：不在候选里。
     let mut task = sample_task("t-old", TaskStatus::Done);
     task.finished_at = Some(BASE_MS - 1_000);
     store.insert_task(&task, &TaskContext::default()).unwrap();
@@ -307,9 +260,9 @@ fn only_tasks_finished_after_the_feature_landed_are_candidates() {
             .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
             .unwrap()
             .is_empty(),
-        "升级前已完成的存量不补发"
+        "上一次运行里完成的不补发"
     );
-    // 升级后完成的（完成时刻 ≥ 时点）：在候选里。
+    // 这次运行里完成的（完成时刻 ≥ 接管时刻）：在候选里。
     let mut task = sample_task("t-new", TaskStatus::Done);
     task.finished_at = Some(since);
     store.insert_task(&task, &TaskContext::default()).unwrap();
@@ -321,6 +274,74 @@ fn only_tasks_finished_after_the_feature_landed_are_candidates() {
             .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
             .unwrap(),
         vec!["t-new".to_string()]
+    );
+}
+
+/// 批次13：被应用重启打断、人还没处理的任务，巡检不推进——判定的查询。
+#[test]
+fn restart_interrupted_tasks_are_held_until_a_human_handles_the_step() {
+    let (store, _dir, _keep) = temp_db();
+    let task = sample_task("t-r", TaskStatus::Attention);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let step = sample_step("t-r-s1", "t-r", StepStatus::Interrupted);
+    store.insert_step(&step).unwrap();
+    assert!(
+        store.restart_interrupted_task_ids().unwrap().is_empty(),
+        "没有「重启打断」那行说明的不算"
+    );
+    store
+        .add_step_stop(
+            "t-r",
+            "t-r-s1",
+            StopKind::Restart,
+            "步骤 1在应用重启时被中断。已经做到的部分都还在",
+            Some("要继续，点「推进」或「重试」"),
+            StopBy::System,
+            BASE_MS,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        store.restart_interrupted_task_ids().unwrap(),
+        vec!["t-r".to_string()]
+    );
+    // 人重试了这一步：它回到就绪、还没开跑（那行说明要到它重新开跑时才标解决）——这期间任务不再
+    // 停着，巡检才派得出它。
+    let mut queued = sample_step("t-r-s1", "t-r", StepStatus::Ready);
+    queued.started_at = Some(BASE_MS + 1);
+    store.update_step(&queued).unwrap();
+    assert!(
+        store.restart_interrupted_task_ids().unwrap().is_empty(),
+        "人处理过了（重试回就绪）：不再停着"
+    );
+    // 重新开跑：那行说明标成已解决。
+    let mut running = sample_step("t-r-s1", "t-r", StepStatus::Running);
+    running.started_at = Some(BASE_MS + 2);
+    store.update_step(&running).unwrap();
+    assert!(
+        store.open_stop_of("t-r-s1").unwrap().is_none(),
+        "重新开跑以后那行说明不再挂着"
+    );
+    assert!(store.restart_interrupted_task_ids().unwrap().is_empty());
+    // 和重启无关的打断（人打断的，说明是 user_interrupt）：不算。
+    let mut again = sample_step("t-r-s1", "t-r", StepStatus::Interrupted);
+    again.started_at = None;
+    store.update_step(&again).unwrap();
+    store
+        .add_step_stop(
+            "t-r",
+            "t-r-s1",
+            StopKind::UserInterrupt,
+            "你打断了这一步",
+            None,
+            StopBy::User,
+            BASE_MS + 2,
+            None,
+        )
+        .unwrap();
+    assert!(
+        store.restart_interrupted_task_ids().unwrap().is_empty(),
+        "人打断的不把任务停住"
     );
 }
 
@@ -353,7 +374,11 @@ fn summary_covers_every_step_shape() {
         by: StopBy::Lead,
         at: BASE_MS,
     });
-    let summary = completion_summary_of(&task, &[done.clone(), failed.clone(), skipped], BASE_MS + 5_000);
+    let summary = completion_summary_of(
+        &task,
+        &[done.clone(), failed.clone(), skipped],
+        BASE_MS + 5_000,
+    );
     assert_eq!(summary.batch_count, 1);
     assert_eq!(summary.steps.len(), 3);
     let lines = crate::command_center::completion::summary_lines_of(&summary);
@@ -366,7 +391,10 @@ fn summary_covers_every_step_shape() {
     assert!(lines.contains("other-agent"), "指定了的执行者写上：{lines}");
     assert!(lines.contains("glm-5"), "模型写上：{lines}");
     assert!(lines.contains("已跳过"), "{lines}");
-    assert!(lines.contains("前置材料没准备好"), "跳过说明进摘要：{lines}");
+    assert!(
+        lines.contains("前置材料没准备好"),
+        "跳过说明进摘要：{lines}"
+    );
     assert!(lines.contains("共 1 批。"), "{lines}");
     // 多批：批次号取最大。
     let mut second_batch = sample_step("t1-s4", "t1", StepStatus::Completed);
@@ -388,14 +416,27 @@ fn completion_report_message_matches_the_registered_snapshot() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/command_center/tests/fixtures/completion-report");
     let want = std::fs::read_to_string(dir.join("normal.txt")).expect("读快照夹具");
-    assert_eq!(got, want.replace("\r\n", "\n"), "话术或摘要拼法变了：快照要跟着重出");
+    assert_eq!(
+        got,
+        want.replace("\r\n", "\n"),
+        "话术或摘要拼法变了：快照要跟着重出"
+    );
     assert!(!got.contains("{{"), "渲染结果残留占位符");
     assert!(
-        got.starts_with(&format!("{COMPLETION_BRIEF_MARK}任务「{}」已完成：", task.title)),
+        got.starts_with(&format!(
+            "{COMPLETION_BRIEF_MARK}任务「{}」已完成：",
+            task.title
+        )),
         "引子带简报标识与任务名"
     );
-    assert!(got.contains("<JISHU-TASK-COMPLETION-REPORT>\n"), "话术块整段包标记对（后缀块形态）");
-    assert!(got.ends_with("</JISHU-TASK-COMPLETION-REPORT>"), "标记对收尾");
+    assert!(
+        got.contains("<JISHU-TASK-COMPLETION-REPORT>\n"),
+        "话术块整段包标记对（后缀块形态）"
+    );
+    assert!(
+        got.ends_with("</JISHU-TASK-COMPLETION-REPORT>"),
+        "标记对收尾"
+    );
 }
 
 /// 剥离链：话术块照标记剥净（回放后用户气泡只剩引子）；与引擎问分派者的轮次标记叠加时
@@ -408,16 +449,29 @@ fn the_report_block_is_stripped_by_the_chain() {
         crate::agent::internal_prompts::TASK_COMPLETION_CLOSE
     );
     let stripped = crate::agent::internal_prompts::strip_internal_prompts(&message);
-    assert!(!stripped.contains("JISHU-TASK-COMPLETION-REPORT"), "{stripped}");
+    assert!(
+        !stripped.contains("JISHU-TASK-COMPLETION-REPORT"),
+        "{stripped}"
+    );
     assert!(!stripped.contains("里面的话术"));
-    assert!(stripped.contains(COMPLETION_BRIEF_MARK), "引子留下：{stripped}");
+    assert!(
+        stripped.contains(COMPLETION_BRIEF_MARK),
+        "引子留下：{stripped}"
+    );
     // 与引擎轮次标记叠加（引擎问分派者的历史轮次里也带过话术块）同样剥得净。
     let layered = format!(
-        "<JISHU-LEAD-TURN kind=\"handle\">\n</JISHU-LEAD-TURN>\n{}", message
+        "<JISHU-LEAD-TURN kind=\"handle\">\n</JISHU-LEAD-TURN>\n{}",
+        message
     );
     let stripped = crate::agent::internal_prompts::strip_internal_prompts(&layered);
-    assert!(!stripped.contains("JISHU-LEAD-TURN"), "轮次标记也剥净：{stripped}");
-    assert!(!stripped.contains("JISHU-TASK-COMPLETION-REPORT"), "{stripped}");
+    assert!(
+        !stripped.contains("JISHU-LEAD-TURN"),
+        "轮次标记也剥净：{stripped}"
+    );
+    assert!(
+        !stripped.contains("JISHU-TASK-COMPLETION-REPORT"),
+        "{stripped}"
+    );
     // 这一轮的判定不靠剥：engine_turn_rest 认得出它是引擎问分派者的轮次。
     assert!(crate::agent::internal_prompts::engine_turn_rest(layered.trim_start()).is_some());
     // 剥离是幂等的。
@@ -462,7 +516,14 @@ fn report_data_serializes_snake_case() {
     ] {
         assert!(step_json.get(key).is_some(), "step 缺键 {key}");
     }
-    for bad in ["taskId", "taskTitle", "batchCount", "agentId", "agentModel", "durationSecs"] {
+    for bad in [
+        "taskId",
+        "taskTitle",
+        "batchCount",
+        "agentId",
+        "agentModel",
+        "durationSecs",
+    ] {
         assert!(
             json.get(bad).is_none() && step_json.get(bad).is_none(),
             "出现了 camelCase 键 {bad}"
@@ -486,64 +547,13 @@ fn rewrite_completion_report_snapshot() {
     std::fs::write(dir.join("normal.txt"), completion_report_message(&summary)).unwrap();
 }
 
-/// 兜底候选判定（store 级）：汇报事件发起超过超时窗、没写收场事件的才在候选里；
-/// 收场事件（按发起时刻对上）写了就不再候选；未超时的不在候选。
-#[test]
-fn fallback_candidates_follow_the_conditions() {
-    let (store, _dir, _keep) = temp_db();
-    let mut task = sample_task("t-fb", TaskStatus::Done);
-    task.finished_at = Some(BASE_MS);
-    store.insert_task(&task, &TaskContext::default()).unwrap();
-    let mut step = sample_step("t-fb-s1", "t-fb", StepStatus::Completed);
-    step.started_at = Some(BASE_MS);
-    store.insert_step(&step).unwrap();
-    // 汇报事件（发起时刻 BASE_MS）。
-    store
-        .add_event(&NewEvent::new(
-            "t-fb",
-            None,
-            COMPLETION_REPORTED_EVENT,
-            "任务已完成，已请主会话汇报".to_string(),
-            None,
-            BASE_MS,
-        ))
-        .unwrap();
-    // 未超时（发起 + 120_000 > now）：不在候选。
-    assert!(store
-        .completion_fallback_candidates(COMPLETION_REPORTED_EVENT, COMPLETION_SETTLED_EVENT, 120_000, BASE_MS + 119_999)
-        .unwrap()
-        .is_empty());
-    // 超时了：在候选里，带发起时刻。
-    assert_eq!(
-        store
-            .completion_fallback_candidates(COMPLETION_REPORTED_EVENT, COMPLETION_SETTLED_EVENT, 120_000, BASE_MS + 120_000)
-            .unwrap(),
-        vec![("t-fb".to_string(), BASE_MS)]
-    );
-    // 收场事件（按发起时刻去重）写了：不再候选。
-    store
-        .add_event(&NewEvent::new(
-            "t-fb",
-            None,
-            COMPLETION_SETTLED_EVENT,
-            "完成汇报已收场".to_string(),
-            Some(serde_json::json!({ "reported_at": BASE_MS, "replied": false })),
-            BASE_MS + 121_000,
-        ))
-        .unwrap();
-    assert!(store
-        .completion_fallback_candidates(COMPLETION_REPORTED_EVENT, COMPLETION_SETTLED_EVENT, 120_000, BASE_MS + 130_000)
-        .unwrap()
-        .is_empty());
-}
-
 /// 候选判定只认「时间线里有没有汇报事件」：事件写进去之前任务一直在候选里——写入失败
 /// （档案库这一刻写不了）时 `run_completion_report` 清掉内存标记、不动库，下一轮巡检还会
 /// 选中它重试（不会因为失败一次就永远沉默）。
 #[test]
 fn candidates_persist_until_the_event_is_written() {
     let (store, _dir, _keep) = temp_db();
-    let since = store.completion_report_since(BASE_MS).unwrap();
+    let since = BASE_MS;
     let mut task = sample_task("t-retry", TaskStatus::Done);
     task.finished_at = Some(BASE_MS);
     store.insert_task(&task, &TaskContext::default()).unwrap();
@@ -572,16 +582,31 @@ fn stopped_report_message_carries_the_note_and_the_registered_prompt() {
         at: BASE_MS,
     };
     let message = stopped_report_message(16, "集成、二轮抽查与回写（主检出）", &note);
-    assert!(message.starts_with("步骤 16 在等「需求19」，它失败了。\n\n"), "引子句就是说明文本：{message}");
-    assert!(message.contains("<JISHU-TASK-STOPPED-REPORT>"), "话术走标记对的后缀块：{message}");
-    assert!(message.contains("步骤 16「集成、二轮抽查与回写（主检出）」"), "考卷里带上停的步骤：{message}");
-    assert!(message.contains("等「需求19」重新执行"), "系统建议供参考：{message}");
+    assert!(
+        message.starts_with("步骤 16 在等「需求19」，它失败了。\n\n"),
+        "引子句就是说明文本：{message}"
+    );
+    assert!(
+        message.contains("<JISHU-TASK-STOPPED-REPORT>"),
+        "话术走标记对的后缀块：{message}"
+    );
+    assert!(
+        message.contains("步骤 16「集成、二轮抽查与回写（主检出）」"),
+        "考卷里带上停的步骤：{message}"
+    );
+    assert!(
+        message.contains("等「需求19」重新执行"),
+        "系统建议供参考：{message}"
+    );
     assert!(message.contains("说明为主"), "话术要求说明为主：{message}");
     // 回放剥离：只剩引子句（用户气泡上人看得到的）。
     let stripped = crate::agent::internal_prompts::strip_internal_prompts(&message);
     assert_eq!(stripped, note.text);
     // 没有建议时考卷不带建议段。
-    let bare = StopNote { suggestion: None, ..note };
+    let bare = StopNote {
+        suggestion: None,
+        ..note
+    };
     let message = stopped_report_message(16, "集成、二轮抽查与回写（主检出）", &bare);
     assert!(!message.contains("系统给的建议"), "{message}");
 }
@@ -595,12 +620,24 @@ async fn a_stopped_task_is_reported_by_the_lead_once_and_never_again() {
     // 执行者受阻（STEP_RESULT: blocked）→ 分派者复核判 blocked → 处置轮答「交给人」（StopBy::Lead
     // 的说明落到步骤上，任务停在「需要你处理」）。
     let n = h.dispatcher_calls() + 1;
-    h.push(&key, vec![text_event("卡住了\nSTEP_RESULT: blocked — 需要口令"), complete_event()]);
+    h.push(
+        &key,
+        vec![
+            text_event("卡住了\nSTEP_RESULT: blocked — 需要口令"),
+            complete_event(),
+        ],
+    );
     h.tick_now().await;
     h.dispatcher_reply(n, r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#).await;
     // 处置轮（handle 轮不计入 dispatcher_calls）：按它的会话键回「交给人」。
     let handle_key = h.handle_key(1).await;
-    h.push(&handle_key, vec![text_event(r#"{"action": "escalate", "reason": "要用户给口令"}"#), complete_event()]);
+    h.push(
+        &handle_key,
+        vec![
+            text_event(r#"{"action": "escalate", "reason": "要用户给口令"}"#),
+            complete_event(),
+        ],
+    );
     h.settle().await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
     // 停下的说明在任务详情里补（list_steps 不补）。
@@ -616,36 +653,65 @@ async fn a_stopped_task_is_reported_by_the_lead_once_and_never_again() {
     assert!(h.has_kind(STOP_REPORTED_EVENT), "时间线写了转告事件");
 
     // 同一个停住事件不再问（巡检再跑、重启再读库都不再触发新事件）。
-    let count = h.kinds().iter().filter(|k| **k == STOP_REPORTED_EVENT).count();
+    let count = h
+        .kinds()
+        .iter()
+        .filter(|k| **k == STOP_REPORTED_EVENT)
+        .count();
     h.tick().await;
     assert_eq!(
-        h.kinds().iter().filter(|k| **k == STOP_REPORTED_EVENT).count(),
+        h.kinds()
+            .iter()
+            .filter(|k| **k == STOP_REPORTED_EVENT)
+            .count(),
         count,
         "同一个停住事件只问一次"
     );
     let again = h.reopen();
     again.tick().await;
     assert_eq!(
-        again.kinds().iter().filter(|k| **k == STOP_REPORTED_EVENT).count(),
+        again
+            .kinds()
+            .iter()
+            .filter(|k| **k == STOP_REPORTED_EVENT)
+            .count(),
         0,
         "重启后去重事件在库里，不再重新问"
     );
 }
 
-/// 候选判定：任务在跑的步骤（别的步还在推进）不问；人自己停的说明不问；
-/// 说明解决（步骤重新开跑）后不再问。
+/// 候选判定：任务在跑的步骤（别的步还在推进）不问；人自己停的说明不问；应用重启打断的不问；
+/// 上一次运行里停下的不问（批次13）；同一个停住事件问过的不再问。
 #[test]
 fn stop_report_candidates_follow_the_conditions() {
     let (store, _dir, _keep) = temp_db();
+    // 这次运行接管档案的时刻取在所有说明之前（说明都记在 BASE_MS）：先看「运行里新停下的」照常问。
+    let since = BASE_MS - 1;
     // ① 任务停在「需要你处理」、步骤挂着系统落的说明：在候选里。
     let task = sample_task("t-stop", TaskStatus::Attention);
     store.insert_task(&task, &TaskContext::default()).unwrap();
     let step = sample_step("t-stop-s1", "t-stop", StepStatus::Interrupted);
     store.insert_step(&step).unwrap();
     store
-        .add_step_stop("t-stop", "t-stop-s1", StopKind::SystemAbort, "被系统中止", Some("重试"), StopBy::System, BASE_MS, None)
+        .add_step_stop(
+            "t-stop",
+            "t-stop-s1",
+            StopKind::SystemAbort,
+            "被系统中止",
+            Some("重试"),
+            StopBy::System,
+            BASE_MS,
+            None,
+        )
         .unwrap();
-    assert_eq!(store.stop_report_candidates(STOP_REPORTED_EVENT).unwrap().len(), 1, "系统停的在候选里");
+    assert_eq!(
+        store
+            .stop_report_candidates(STOP_REPORTED_EVENT, since)
+            .unwrap()
+            .len(),
+        1,
+        "系统停的在候选里"
+    );
     // ② 同一个停住事件写过事件后不再在候选里（按停下时刻去重）。
     store
         .add_event(&NewEvent::new(
@@ -657,22 +723,102 @@ fn stop_report_candidates_follow_the_conditions() {
             BASE_MS,
         ))
         .unwrap();
-    assert!(store.stop_report_candidates(STOP_REPORTED_EVENT).unwrap().is_empty(), "问过的不再问");
+    assert!(
+        store
+            .stop_report_candidates(STOP_REPORTED_EVENT, since)
+            .unwrap()
+            .is_empty(),
+        "问过的不再问"
+    );
     // ③ 人自己停的不问。
     let task = sample_task("t-user", TaskStatus::Attention);
     store.insert_task(&task, &TaskContext::default()).unwrap();
     let step = sample_step("t-user-s1", "t-user", StepStatus::Interrupted);
     store.insert_step(&step).unwrap();
     store
-        .add_step_stop("t-user", "t-user-s1", StopKind::UserInterrupt, "你打断了这一步", None, StopBy::User, BASE_MS, None)
+        .add_step_stop(
+            "t-user",
+            "t-user-s1",
+            StopKind::UserInterrupt,
+            "你打断了这一步",
+            None,
+            StopBy::User,
+            BASE_MS,
+            None,
+        )
         .unwrap();
     let ids: Vec<String> = store
-        .stop_report_candidates(STOP_REPORTED_EVENT)
+        .stop_report_candidates(STOP_REPORTED_EVENT, since)
         .unwrap()
         .into_iter()
         .map(|(id, ..)| id)
         .collect();
     assert!(!ids.contains(&"t-user".to_string()), "人停的不问：{ids:?}");
+    // ⑤ 应用重启打断的不问（批次13：启动以后只标红点）。
+    let task = sample_task("t-restart", TaskStatus::Attention);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let step = sample_step("t-restart-s1", "t-restart", StepStatus::Interrupted);
+    store.insert_step(&step).unwrap();
+    store
+        .add_step_stop(
+            "t-restart",
+            "t-restart-s1",
+            StopKind::Restart,
+            "在应用重启时被中断",
+            Some("要继续，点「推进」或「重试」"),
+            StopBy::System,
+            BASE_MS,
+            None,
+        )
+        .unwrap();
+    let ids: Vec<String> = store
+        .stop_report_candidates(STOP_REPORTED_EVENT, since)
+        .unwrap()
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert!(
+        !ids.contains(&"t-restart".to_string()),
+        "重启打断的不问：{ids:?}"
+    );
+    // ⑥ 上一次运行里停下的不问：单独造一个「系统停的、没问过」的任务——上面那几个各有别的原因不在
+    // 候选里，分不出时间界。接管时刻（since）在它之后它就不在候选里；在上面的 since（它之前）才在。
+    let task = sample_task("t-old-stop", TaskStatus::Attention);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let step = sample_step("t-old-stop-s1", "t-old-stop", StepStatus::Interrupted);
+    store.insert_step(&step).unwrap();
+    store
+        .add_step_stop(
+            "t-old-stop",
+            "t-old-stop-s1",
+            StopKind::TurnError,
+            "出错了",
+            None,
+            StopBy::System,
+            BASE_MS,
+            None,
+        )
+        .unwrap();
+    let ids: Vec<String> = store
+        .stop_report_candidates(STOP_REPORTED_EVENT, since)
+        .unwrap()
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert!(
+        ids.contains(&"t-old-stop".to_string()),
+        "这次运行里停下的在候选里：{ids:?}"
+    );
+    let later: Vec<String> = store
+        .stop_report_candidates(STOP_REPORTED_EVENT, BASE_MS + 1)
+        .unwrap()
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert!(
+        later.is_empty(),
+        "接管时刻取在所有说明之后：一个候选都没有：{later:?}"
+    );
     // ④ 任务里有在跑的步骤（还在推进）不问。
     let task = sample_task("t-run", TaskStatus::Attention);
     store.insert_task(&task, &TaskContext::default()).unwrap();
@@ -683,13 +829,120 @@ fn stop_report_candidates_follow_the_conditions() {
     running.position = 2;
     store.insert_step(&running).unwrap();
     store
-        .add_step_stop("t-run", "t-run-s1", StopKind::TurnError, "出错", None, StopBy::System, BASE_MS, None)
+        .add_step_stop(
+            "t-run",
+            "t-run-s1",
+            StopKind::TurnError,
+            "出错",
+            None,
+            StopBy::System,
+            BASE_MS,
+            None,
+        )
         .unwrap();
     let ids: Vec<String> = store
-        .stop_report_candidates(STOP_REPORTED_EVENT)
+        .stop_report_candidates(STOP_REPORTED_EVENT, since)
         .unwrap()
         .into_iter()
         .map(|(id, ..)| id)
         .collect();
-    assert!(!ids.contains(&"t-run".to_string()), "任务还在跑不问：{ids:?}");
+    assert!(
+        !ids.contains(&"t-run".to_string()),
+        "任务还在跑不问：{ids:?}"
+    );
+}
+
+/// 上一次运行里完成 / 停下的任务，重启以后一条都不补（v0.10.2 需求15 批次13）：完成汇报、停住说明
+/// 只对这次运行里发生的事发起，界是「这次运行接管档案的时刻」（启动恢复记下的 `resumed_at`）。
+/// 2026-12-21 晚的启动风暴就是这个形态——启动时档案里有 74 个「已完成、发起过汇报没收场」的旧任务，
+/// 每一轮巡检把它们全选中。这次运行里新完成 / 新停下的照常。
+#[tokio::test]
+async fn nothing_from_a_previous_run_is_reported_after_a_restart() {
+    let first = Harness::new();
+    // 上一次运行里留下的：一个任务做完了（没来得及汇报），一个任务停下等人（系统落的说明）。
+    let mut done = sample_task("t-prev-done", TaskStatus::Done);
+    done.finished_at = Some(BASE_MS);
+    first
+        .store
+        .insert_task(&done, &TaskContext::default())
+        .unwrap();
+    let mut ran = sample_step("t-prev-done-s1", "t-prev-done", StepStatus::Completed);
+    ran.started_at = Some(BASE_MS);
+    first.store.insert_step(&ran).unwrap();
+    let stopped = sample_task("t-prev-stop", TaskStatus::Attention);
+    first
+        .store
+        .insert_task(&stopped, &TaskContext::default())
+        .unwrap();
+    let step = sample_step("t-prev-stop-s1", "t-prev-stop", StepStatus::Interrupted);
+    first.store.insert_step(&step).unwrap();
+    first
+        .store
+        .add_step_stop(
+            "t-prev-stop",
+            "t-prev-stop-s1",
+            StopKind::TurnError,
+            "出错了",
+            None,
+            StopBy::System,
+            BASE_MS,
+            None,
+        )
+        .unwrap();
+
+    // 过一阵应用重启：上一次运行里的事都在这次接管之前。
+    let again = first.reopen();
+    again.clock.advance_secs(3600);
+    again.svc.recover().await.unwrap();
+    again.tick().await;
+    again.settle().await;
+    assert!(
+        again.lead_messages().is_empty(),
+        "上一次运行里完成 / 停下的，重启后一条都不补：{:?}",
+        again.lead_messages()
+    );
+    assert!(!again.has_kind(COMPLETION_REPORTED_EVENT), "没发起完成汇报");
+    assert!(!again.has_kind(STOP_REPORTED_EVENT), "没发起停住说明");
+
+    // 这次运行里新完成 / 新停下的：照常各发起一次。
+    let now = again.clock.now();
+    let mut fresh = sample_task("t-fresh-done", TaskStatus::Done);
+    fresh.finished_at = Some(now);
+    again
+        .store
+        .insert_task(&fresh, &TaskContext::default())
+        .unwrap();
+    let mut ran = sample_step("t-fresh-done-s1", "t-fresh-done", StepStatus::Completed);
+    ran.started_at = Some(now);
+    again.store.insert_step(&ran).unwrap();
+    let fresh_stop = sample_task("t-fresh-stop", TaskStatus::Attention);
+    again
+        .store
+        .insert_task(&fresh_stop, &TaskContext::default())
+        .unwrap();
+    let step = sample_step("t-fresh-stop-s1", "t-fresh-stop", StepStatus::Interrupted);
+    again.store.insert_step(&step).unwrap();
+    again
+        .store
+        .add_step_stop(
+            "t-fresh-stop",
+            "t-fresh-stop-s1",
+            StopKind::TurnError,
+            "出错了",
+            None,
+            StopBy::System,
+            now,
+            None,
+        )
+        .unwrap();
+    again.tick().await;
+    again.settle().await;
+    assert_eq!(
+        again.lead_messages().len(),
+        2,
+        "这次运行里完成的汇报一次、停下的说明一次：{:?}",
+        again.lead_messages()
+    );
+    assert!(again.has_kind(COMPLETION_REPORTED_EVENT));
+    assert!(again.has_kind(STOP_REPORTED_EVENT));
 }

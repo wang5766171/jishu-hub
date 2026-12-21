@@ -869,9 +869,6 @@ pub struct CcSettings {
     /// 新建任务时审批档位的初始值（默认全托管）。新建任务的请求里档位是必填项，
     /// 后端不消费这一项；读配置时照常校验（坏值会被点名），卡上的值由新建任务表单直接读。
     pub default_tier: Tier,
-    /// 应用重启后，被重启打断、还在「执行中」的步骤自动重新执行（默认开）。
-    /// 用户 2026-12-04（一页纸第 7 条）：「改成自动重试」。
-    pub auto_retry_after_restart: bool,
     // 「方案先确认再执行」不再是一个全局设置（v0.10.0 公司实测反馈轮第 1 条：用户原话
     // 「不能在开始前确认，而且也不能直接影响所有任务」）——改按任务记在 `tasks.auto_run`。
     // 卡上没有这一项；配置里就算写了这一项也不读（不认识的键不理）。
@@ -892,9 +889,6 @@ fn default_max_auto_handles() -> u32 {
 fn default_tier() -> Tier {
     Tier::FullAuto
 }
-fn default_auto_retry_after_restart() -> bool {
-    true
-}
 impl Default for CcSettings {
     fn default() -> CcSettings {
         CcSettings {
@@ -904,7 +898,6 @@ impl Default for CcSettings {
             max_auto_handles: default_max_auto_handles(),
             auto_run_default: false,
             default_tier: default_tier(),
-            auto_retry_after_restart: default_auto_retry_after_restart(),
         }
     }
 }

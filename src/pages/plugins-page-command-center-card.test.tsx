@@ -45,14 +45,13 @@ const COMMAND_CENTER = {
   form: null,
 };
 
-/** 「任务指挥台」卡的七个设置项（键 = 存进 plugins-config.json 的名字，顺序 = 表单里的先后）。 */
+/** 「任务指挥台」卡的六个设置项（键 = 存进 plugins-config.json 的名字，顺序 = 表单里的先后）。 */
 const KEYS = [
   "stuckThresholdMinutes",
   "maxAutoHandles",
   "maxParallelSteps",
   "autoRunDefault",
   "defaultTier",
-  "autoRetryAfterRestart",
   "dispatchTimeoutSecs",
 ];
 
@@ -130,7 +129,7 @@ describe("插件中心 ·「任务指挥台」卡（一页纸批注第 5 条）"
     expect(await screen.findByRole("switch", { name: "开发日志中心" })).toBeInTheDocument();
   });
 
-  it("点「设置」→ 详情直接落在「设置」页签：七项都在（不多不少）、默认值对、文案是中文", async () => {
+  it("点「设置」→ 详情直接落在「设置」页签：六项都在（不多不少）、默认值对、文案是中文", async () => {
     await openSettings();
     // 只多不少：没有清单之外的项混进来。
     expect(fieldsInForm()).toEqual(KEYS);
@@ -138,13 +137,11 @@ describe("插件中心 ·「任务指挥台」卡（一页纸批注第 5 条）"
     expect(within(field("maxAutoHandles")).getByText("自动处置次数")).toBeInTheDocument();
     expect(within(field("autoRunDefault")).getByText("「自动执行」默认勾选")).toBeInTheDocument();
     expect(within(field("defaultTier")).getByText("默认审批方式")).toBeInTheDocument();
-    expect(within(field("autoRetryAfterRestart")).getByText("重启后自动重试被打断的步骤")).toBeInTheDocument();
     expect(numberInput("stuckThresholdMinutes")).toHaveValue(10);
     expect(numberInput("maxAutoHandles")).toHaveValue(10);
     expect(numberInput("maxParallelSteps")).toHaveValue(3);
     expect(numberInput("dispatchTimeoutSecs")).toHaveValue(600);
     expect(field("autoRunDefault").querySelector('[role="switch"]')).toHaveAttribute("aria-checked", "false");
-    expect(field("autoRetryAfterRestart").querySelector('[role="switch"]')).toHaveAttribute("aria-checked", "true");
     expect(field("defaultTier").querySelector("select")).toHaveValue("full_auto");
     // 这张卡没有任何挂载：不出空的「使用行为」段（评审修复：以前留一个空标题）。
     expect(screen.queryByText("使用行为")).toBeNull();
