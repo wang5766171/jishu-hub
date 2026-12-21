@@ -66,7 +66,12 @@ export const leadReportCases = [
       });
       const { detail } = await waitTask(ctx, task.id, (d) => ENDED.includes(d.task.status), { budgetMs: 600000, stepMs: 3000 });
       if (detail.task.status !== "done") ctx.skip(`任务没有完成（${detail.task.status}），没有走到完成汇报`);
-      const reported = detail.events.filter((e) => e.kind === "task_completion_reported");
+      // 汇报事件也是完成后异步写的：轮询等它落档。
+      let reported = [];
+      for (let i = 0; i < 20 && reported.length === 0; i += 1) {
+        reported = (await detailOf(ctx, task.id)).events.filter((e) => e.kind === "task_completion_reported");
+        if (reported.length === 0) await ctx.app.sleep(1500);
+      }
       if (reported.length !== 1) throw new Error(`时间线里 task_completion_reported 应恰好一笔，实为 ${reported.length}`);
 
       await selectTask(ctx, task.id);
