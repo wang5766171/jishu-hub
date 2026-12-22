@@ -1,10 +1,8 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { listSessionPlugins } from "../registry";
 import { getPluginBehavior } from "../config-plane";
-// 批次5 能力中心常驻定位（动作位）+ 差异性完善（06 ui.confirm）。
-import { useInstallSpotlight } from "../../shell/install-spotlight";
 import type { HeaderActionMount, SessionKernelContext, SessionPluginDescriptor } from "../types";
 
 /**
@@ -30,7 +28,7 @@ export function visibleHeaderActions(
 /**
  * 执行一个头部动作（v0.9.2 需求1 M4 确立、v0.10.3 需求6 收成单源）：
  * 行为键「执行前确认」（ui.confirm）开着就先弹确认框，确认了才调挂载点的
- * onClick。按钮行宿主与「…」菜单项共用这一条。
+ * onClick。原来按钮行宿主与现在「…」菜单项共用这一条。
  */
 async function runHeaderAction(
   action: HeaderActionMount,
@@ -52,9 +50,15 @@ async function runHeaderAction(
 }
 
 /**
- * 「…」菜单第二组的数据源（v0.10.3 需求6）：可见的插件头部动作收进会话头的
- * 「…」菜单当文字行。挂载点契约（HeaderActionMount）不动，挂法只换渲染位置——
- * 从排在按钮行末尾改为进菜单；动作变多菜单跟着变长，不另起二级菜单。
+ * 会话头部动作宿主（v0.9.2 需求1 M4）→ v0.10.3 需求6 拆走：头部动作从「排在按钮
+ * 行末尾」改收进会话头的「…」菜单第二组，本文件只留数据面——可见性过滤
+ * （visibleHeaderActions）、执行单源（runHeaderAction）、菜单项数据源
+ * （useSessionPluginMenuItems）。挂载点契约（HeaderActionMount）不动；
+ * 「执行前确认」（ui.confirm）口径不变；装后定位脉冲由会话头的「…」触发钮承接
+ * （pages/session-header.tsx）。
+ *
+ * 「…」菜单第二组的数据源：可见的插件头部动作收进会话头的「…」菜单当文字行。
+ * 动作变多菜单跟着变长，不另起二级菜单。
  *
  * 返回的 confirmNode 必须挂在组件树里（useConfirmDialog 契约），菜单关了也要
  * 在：菜单项点下去先关菜单再弹确认框。
@@ -88,79 +92,4 @@ export function useSessionPluginMenuItems(
     };
   });
   return { items, confirmNode: dialogNode };
-}
-
-/**
- * 会话头部动作宿主（v0.9.2 需求1 M4）：渲染已启用插件的 header-action
- * 挂载点（导出等轻动作按钮）。通用容器，无插件专属逻辑。
- *
- * v0.10.3 需求6：头部动作从「排在按钮行末尾」改收进会话头的「…」菜单第二组——
- * 本文件另导出菜单项的数据源 hook（useSessionPluginMenuItems），按钮行宿主由
- * 会话头改版接走后删除。
- *
- * 行为键「执行前确认」（ui.confirm）：点击后先弹
- * 确认框再执行动作。快捷键触发（ui.shortcut）由 panel-layer 快捷键框架
- * 统一承接（面板 toggle 语义；纯动作键位后续批次）。
- */
-export function SessionPluginActions({
-  ctx,
-  enabled,
-}: {
-  ctx: SessionKernelContext;
-  enabled: Set<string>;
-}) {
-  const { t } = useTranslation();
-  const { confirm: confirmDialog, dialogNode: confirmDialogNode } = useConfirmDialog();
-  // 能力中心「常驻挂件 · 点击定位」：动作位按钮脉冲一次。
-  const spotlight = useInstallSpotlight();
-  const [pulsing, setPulsing] = useState(false);
-  useEffect(() => {
-    if (!spotlight) return;
-    // 任意 spotlight 目标含 header-action 挂载即脉冲本区（定位语义）。
-    const target = listSessionPlugins().find(
-      (p) =>
-        p.id === spotlight.pluginId && p.mounts.some((m) => m.kind === "header-action"),
-    );
-    if (!target) return;
-    setPulsing(true);
-    const timer = window.setTimeout(() => setPulsing(false), 3000);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spotlight?.seq]);
-
-  const actions = visibleHeaderActions(listSessionPlugins(), enabled, ctx);
-
-  const runAction = async (action: HeaderActionMount, pluginId: string, label: string) => {
-    await runHeaderAction(action, pluginId, label, ctx, confirmDialog, t);
-  };
-
-  if (actions.length === 0) return null;
-
-  if (actions.length === 0) return null;
-  return (
-    <span
-      className={
-        pulsing ? "inline-flex animate-pulse rounded-md ring-2 ring-primary/60" : "inline-flex"
-      }
-    >
-      {actions.map(({ mount: action, pluginId }, index) => {
-        const Icon = action.icon;
-        const label = t(action.labelKey, action.labelFallback);
-        return (
-          <button
-            key={`${pluginId}:${index}`}
-            type="button"
-            title={label}
-            aria-label={label}
-            onClick={() => void runAction(action, pluginId, label)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
-          >
-            {Icon ? <Icon className="h-4 w-4" /> : null}
-          </button>
-        );
-      })}
-      {/* useConfirmDialog 契约：须渲染 dialogNode，否则 confirm() 永不落定。 */}
-      {confirmDialogNode}
-    </span>
-  );
 }

@@ -64,7 +64,7 @@ const otherPlugin = plugin("session.other", [action("别的动作")]);
 const ids = (ctx: SessionKernelContext, enabled = new Set(["session.export", "session.other"])) =>
   visibleHeaderActions([enabledPlugin, otherPlugin], enabled, ctx).map((a) => a.mount.labelFallback);
 
-describe("SessionPluginActions 的可见性过滤（v0.10.2 需求13）", () => {
+describe("header-action 的可见性过滤 visibleHeaderActions（v0.10.2 需求13）", () => {
   it("jishu-agent（jishu-self）会话：声明的动作全部渲染", () => {
     expect(ids(ctxFor("jishu-self"))).toEqual(["导出会话", "导出会话文件", "别的动作"]);
   });

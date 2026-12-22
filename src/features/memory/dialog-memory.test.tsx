@@ -202,6 +202,8 @@ describe("插件描述符与会话页接线", () => {
     expect(page).not.toContain("MemoryBadge");
     expect(page).not.toContain("PinBadge");
     expect(page).toContain("useDialogMemoryWrites(");
-    expect(page).toContain("<SessionPluginActions");
+    // v0.10.3 需求6：头部动作宿主从按钮行换成「…」菜单的数据源（会话头新件渲染菜单）。
+    expect(page).toContain("useSessionPluginMenuItems(");
+    expect(page).toContain("SessionHeaderBar");
   });
 });
