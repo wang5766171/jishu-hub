@@ -46,6 +46,8 @@
  *                再手动压缩；真的改一次行为页的两个开关再改回去，设置文件按原样写回；跑的时候别改仓库里的文件）
  *   tray        托盘上的「需要你处理」提示（TR-1 不要模型；TR-2 要模型：建一个「人工审核」的任务，
  *                窗口缩在托盘期间它进「需要你处理」；经 Windows 界面自动化读真实的托盘图标，会在屏幕上点开一次「隐藏的图标」浮层）
+ *   menu-icons  右键菜单每一项都带图标（不要模型与网络）：CI-1 标签、CI-2 任务行、CI-3 会话行三个菜单逐项带图标、
+ *                尺寸与间距同一规矩（规矩本身见需求16 批次01 的 02「图标规矩」）；CI-4 英文界面下同样（临时切英文，restore 切回）
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
@@ -105,6 +107,7 @@ import { panelPillsCases } from "./blocks/panel-pills-live.mjs";
 import { memoryProjectCases } from "./blocks/memory-project-live.mjs";
 import { messageActionCases } from "./blocks/message-actions-live.mjs";
 import { req11Cases } from "./blocks/req11-tabs-drafts.mjs";
+import { contextMenuIconsCases } from "./blocks/context-menu-icons.mjs";
 import { cases as req17Cases } from "./blocks/req17-live.mjs";
 import { req10Cases } from "./blocks/req10-live.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
@@ -380,6 +383,11 @@ export const SUITES = {
     name: "切换项目时的体验·真实路径",
     desc: "不要模型（只打字不发送）。TD-1 标签右键菜单四项与置顶顺序（后置顶的更靠前、落盘）；TD-2 关闭其他/关闭右侧（当前被关落到幸存者左邻，确认36；名单快照还原）；TD-3 切项目落点与草稿（已有会话/新对话哨兵各一格、串字消失按后端真值逐字比）；TD-4 切管理页/从指挥台回来（三路落点与草稿）；重启实例行后 TD-5 跨重启（置顶序+TD-4 留下的那笔已知草稿）。只用 e2e 测试项目，标签名单/置顶序/测试草稿用例内还原",
     cases: req11Cases,
+  },
+  "menu-icons": {
+    name: "右键菜单每一项都带图标",
+    desc: "不要模型与网络（只开菜单看长相，不点会改数据的项）。CI-1 标签右键菜单四项逐项带图标、尺寸与间距同一规矩（关其他=CopyX、关右侧=PanelRightClose）；CI-2 任务列表行右键菜单逐项带图标（取消=Ban、删除=Trash2 带危险色；档案里没有任务时如实跳过）；CI-3 会话列表行右键菜单逐项带图标（现状已齐，钉住防回归；当前项目没有会话行时如实跳过）；CI-4 英文界面下三个菜单同样（临时切英文，restore 切回中文并读回）",
+    cases: contextMenuIconsCases,
   },
   "req10-live": {
     name: "会话列表局部刷新·真实路径",
