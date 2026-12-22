@@ -4,6 +4,7 @@ import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";
 import { AddCommandDialog } from "@/components/commands/add-command-dialog";
 import { Button } from "@/components/ui/button";
+import { SectionHeaderRow } from "@/components/ui/section-header-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Plus, Play, Pencil, Trash2, Terminal } from "lucide-react";
 import { useAgent, AgentSwitcher } from "@/agents";
@@ -73,23 +74,26 @@ export function CommandsPage() {
   }
 
   return (
-    <div className="space-y-6 p-6 h-full overflow-auto">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <h2 className="text-xl font-semibold">{t("commands.title")}</h2>
-          <AgentSwitcher value={activeId} onChange={setManageAgent}>
-            {active && (
-              <span className="text-2xs font-medium text-muted-foreground">{active.display_name}</span>
-            )}
-          </AgentSwitcher>
-        </div>
-        <div className="flex items-center gap-2">
+    <div className="max-w-(--settings-content-max-w) space-y-6 p-6 h-full overflow-auto">
+      {/* v0.10.3 需求17：区块标题行共用件——「新增命令」紧跟标题，不再两端对齐（页头行尾不放东西） */}
+      <SectionHeaderRow
+        heading={
+          <div className="flex items-center gap-3">
+            <h2 className="text-xl font-semibold">{t("commands.title")}</h2>
+            <AgentSwitcher value={activeId} onChange={setManageAgent}>
+              {active && (
+                <span className="text-2xs font-medium text-muted-foreground">{active.display_name}</span>
+              )}
+            </AgentSwitcher>
+          </div>
+        }
+        actions={
           <Button size="sm" onClick={handleAddNew}>
             <Plus className="h-4 w-4" />
             {t("commands.addCommand")}
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Built-in commands */}
       <div className="space-y-3">

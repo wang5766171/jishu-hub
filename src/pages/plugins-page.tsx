@@ -3,6 +3,7 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { NativeMcpSection } from "./native-mcp-section";
 import { useAgent } from "@/agents";
 import { Button } from "@/components/ui/button";
+import { SectionHeaderRow } from "@/components/ui/section-header-row";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
@@ -354,7 +355,7 @@ export function PluginsPage({
     });
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-6">
+    <div className="flex h-full min-h-0 max-w-(--settings-content-max-w) flex-col gap-4 overflow-y-auto p-6">
       {dialogNode}
       {/* 扩展包详情弹窗在 ext-detail-dialog.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
       {renderExtDetailDialog({ extDetailMeta, setExtDetailMeta, tr })}
@@ -418,42 +419,49 @@ export function PluginsPage({
         mcpResolverEnabled={mcpResolverEnabled}
         skillResolverEnabled={skillResolverEnabled}
       />
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold">{tr("plugins.title", "插件中心")}</h2>
-          <p className="text-xs text-muted-foreground mt-1">{tr("plugins.desc", "")}</p>
-          {/* v0.9.0 需求11/12 终版裁决：页外零 MCP 入口——MCP/skills 等一切能力
-              经插件机制统一管控（创建走「新建插件」；四家注入由启停/启动自动同步）。 */}
-          <p className="text-2xs text-muted-foreground/70 mt-0.5">
-            {tr("plugins.unifiedNote", "MCP、skills、面板等能力统一通过插件机制管理")}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            onClick={() => {
-              setEditPluginId(null);
-              setEntryOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" />
-            <span className="ml-1.5">{tr("plugins.createTitle", "创建插件")}</span>
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleImportExtension()}
-            title={tr("plugins.importExtTitle", "导入 .ts 智能体扩展文件（安全摘要确认后复制，默认不启用）")}
-          >
-            <FileCode2 className="h-4 w-4" />
-            <span className="ml-1.5">{tr("plugins.importExt", "导入扩展")}</span>
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleReload} disabled={loading}>
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            <span className="ml-1.5">{tr("plugins.reload", "重新加载")}</span>
-          </Button>
-        </div>
-      </div>
+      {/* v0.10.3 需求17：区块标题行共用件——创建 / 导入 / 重载紧跟标题，不再两端对齐；
+          多行标题块（页头描述），操作和标题首行对齐 */}
+      <SectionHeaderRow
+        align="start"
+        heading={
+          <div>
+            <h2 className="text-lg font-semibold">{tr("plugins.title", "插件中心")}</h2>
+            <p className="text-xs text-muted-foreground mt-1">{tr("plugins.desc", "")}</p>
+            {/* v0.9.0 需求11/12 终版裁决：页外零 MCP 入口——MCP/skills 等一切能力
+                经插件机制统一管控（创建走「新建插件」；四家注入由启停/启动自动同步）。 */}
+            <p className="text-2xs text-muted-foreground/70 mt-0.5">
+              {tr("plugins.unifiedNote", "MCP、skills、面板等能力统一通过插件机制管理")}
+            </p>
+          </div>
+        }
+        actions={
+          <>
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditPluginId(null);
+                setEntryOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              <span className="ml-1.5">{tr("plugins.createTitle", "创建插件")}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleImportExtension()}
+              title={tr("plugins.importExtTitle", "导入 .ts 智能体扩展文件（安全摘要确认后复制，默认不启用）")}
+            >
+              <FileCode2 className="h-4 w-4" />
+              <span className="ml-1.5">{tr("plugins.importExt", "导入扩展")}</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleReload} disabled={loading}>
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              <span className="ml-1.5">{tr("plugins.reload", "重新加载")}</span>
+            </Button>
+          </>
+        }
+      />
 
       {/* v0.9.7 需求3 C2：插件中心二级页签——已安装（原管理面）| 插件市场。 */}
       <div className="flex items-center gap-1.5 border-b border-l1 pb-2">

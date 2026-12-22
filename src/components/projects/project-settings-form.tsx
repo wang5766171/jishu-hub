@@ -5,6 +5,7 @@ import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2, Save } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
+import { SettingRow } from "@/components/ui/setting-row";
 import { Label } from "@/components/ui/label";
 import { devLog } from "@/lib/dev-log";
 import type { ProjectSettings } from "@/types";
@@ -166,21 +167,25 @@ export function ProjectSettingsForm({
             {t("projectConfig.compaction")}
             <SectionHelp content={t("projectConfig.fieldMapCompaction")} />
           </span>
-          <div className="flex items-center justify-between rounded-md border px-3 py-2.5">
-            <span className="text-sm">{t("projectConfig.compactionEnabled")}</span>
-            <Switch
-              checked={settings.compaction?.enabled !== false}
-              onCheckedChange={(v) =>
-                update({
-                  compaction: {
-                    enabled: v,
-                    thresholdPercent: settings.compaction?.thresholdPercent ?? null,
-                    keepRecentTokens: settings.compaction?.keepRecentTokens ?? null,
-                  },
-                })
-              }
-            />
-          </div>
+          {/* v0.10.3 需求17：设置行共用件（说明在左开关在右，整行加边界） */}
+          <SettingRow
+            label={<span id="project-compaction-enabled-label" className="text-sm">{t("projectConfig.compactionEnabled")}</span>}
+            control={
+              <Switch
+                aria-labelledby="project-compaction-enabled-label"
+                checked={settings.compaction?.enabled !== false}
+                onCheckedChange={(v) =>
+                  update({
+                    compaction: {
+                      enabled: v,
+                      thresholdPercent: settings.compaction?.thresholdPercent ?? null,
+                      keepRecentTokens: settings.compaction?.keepRecentTokens ?? null,
+                    },
+                  })
+                }
+              />
+            }
+          />
           {/* v0.8.0 需求9：阈值百分比 + 保留近期 token，说明经问号查看，输入框窄幅。 */}
           <div className="flex flex-wrap gap-3">
             <div className="w-36 space-y-1.5">
