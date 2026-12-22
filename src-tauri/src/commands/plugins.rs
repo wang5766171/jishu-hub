@@ -300,7 +300,25 @@ pub(crate) fn plugin_get(
             file.skill = Some(agent::manifest::schema::SkillDecl::Many(entries));
         }
     }
-    serde_json::to_value(&file).map_err(|e| e.to_string())
+    let mut value = serde_json::to_value(&file).map_err(|e| e.to_string())?;
+    // 需求22 确认89：表单打开时的内容快照（名字 → SHA-256），保存时随
+    // skill_expect 带回——文件在表单开着时被别处改过、又在表单里改了描述，
+    // 保存前要提示「听表单」。未知键对 parseManifest 透明（表单只认认识的键）。
+    if is_dir_form {
+        if let Some(obj) = value.as_object_mut() {
+            let skills_root = path
+                .parent()
+                .expect("plugin.toml has parent")
+                .join("skills");
+            let files: Vec<serde_json::Value> =
+                crate::commands::skill_save::skill_file_hashes(&skills_root, &plugin_id)
+                    .into_iter()
+                    .map(|(name, hash)| serde_json::json!({ "name": name, "hash": hash }))
+                    .collect();
+            obj.insert("skill_files".to_string(), serde_json::Value::Array(files));
+        }
+    }
+    Ok(value)
 }
 
 /// 编辑模式：校验 → 覆盖写回原文件 → 热重建。id 不可变（后端防御：
@@ -545,6 +563,11 @@ pub(crate) fn plugin_update(
     state: tauri::State<'_, Mutex<AppState>>,
     plugin_id: String,
     manifest: serde_json::Value,
+    // 需求22 确认89：表单打开时的 SKILL.md 内容快照（技能名 → SHA-256）与
+    // 「听表单」确认位。冲突且未确认时整笔拒绝（错误串带
+    // SKILL_FILE_CHANGED: 前缀，前端弹确认卡后带 confirmOverwrite 重试）。
+    skill_expect: Option<HashMap<String, String>>,
+    confirm_overwrite: Option<bool>,
 ) -> Result<PluginCreated, String> {
     let mut file: agent::manifest::schema::AgentManifestFile =
         serde_json::from_value(manifest).map_err(|e| format!("invalid manifest payload: {e}"))?;
@@ -581,16 +604,16 @@ pub(crate) fn plugin_update(
             .parent()
             .expect("plugin.toml has parent")
             .join("skills");
-        for (name, description, body) in decl.entries() {
-            let dir_name = name.unwrap_or(&plugin_id);
-            let target = root.join(dir_name).join("SKILL.md");
-            if !target.exists() {
-                continue; // 表单条目对应目录不存在（新建 skill 走创建流程）
-            }
-            let md = agent::skill_deploy::render_skill_md(dir_name, description, body);
-            crate::util::atomic_write(&target, md.as_bytes())
-                .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
-        }
+        // 需求22 确认89：没改不写、写就写全（只换描述与正文）、文件在表单
+        // 打开后变过先提示听表单。规则与冲突闸都在 skill_save（单测覆盖），
+        // 这里只接线。
+        crate::commands::skill_save::apply_skill_form_edits(
+            &root,
+            &plugin_id,
+            &decl.entries(),
+            skill_expect.as_ref(),
+            confirm_overwrite.unwrap_or(false),
+        )?;
     }
     rebuild_registry(&app, &state);
     log::info!("[plugin] updated {} ({})", plugin_id, path.display());
