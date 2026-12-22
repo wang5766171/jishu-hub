@@ -229,7 +229,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   // tool_use 块（call id 增量）匹配声明（tool 名 + inputContains 字段）→
   // showPanel（幂等）。首轮消息（历史回放）只记 seen 不触发；程序化通道
   // （CustomEvent）保留供插件运行时逻辑使用。
-  // v0.10.3 需求13 批次01 §1.1（修「不自动弹开」）：「已见调用」与「首拍
+  // v0.10.3 需求13（修「不自动弹开」）：「已见调用」与「首拍
   // 只记不弹」原先记在 effect 局部变量——effect 依赖 [enabled, ctx]，而
   // ctx 随每条消息更新重建（chat-page 的 useMemo 依赖 ctxMessages），重建
   // 即重头再来：刚到的 create 在重订阅的首次回放里被当成历史记掉，之后的
@@ -329,8 +329,8 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       setLayout((prev) => {
         // 需求13 五轮（用户裁决）：非最大化点击外部 = 缩小——float 悬浮窗
         // 缩为胶囊（hidden+collapsed，与手动缩小同形态）。
-        // v0.10.3 需求13（02 §1.1 / 01 核查6）：停靠槽豁免——侧边栏是「停住
-        // 的」，点外面不缩成胶囊也不收起；只有 float 悬浮窗照旧缩小。
+        // v0.10.3 需求13：停靠槽豁免——侧边栏是「停住的」，点外面不缩成
+        // 胶囊也不收起；只有 float 悬浮窗照旧缩小（悬浮形态不变）。
         const hasVisible = Object.values(prev.panels).some((p) => !p.hidden);
         if (!hasVisible) return prev;
         const next = { ...prev, panels: { ...prev.panels } };

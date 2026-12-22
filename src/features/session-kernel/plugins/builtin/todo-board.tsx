@@ -175,7 +175,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
   // 需求12 测试期二轮：分批展示——历史批折叠为可展开条目；当前批（最后一批）
   // v0.10.3 需求13 按「正在进行 / 已完成」两组展示（确认59）：derive 已把
   // 批内排成 正在做 → 没开始 → 已完成，这里按状态切成两组；已完成组可收起
-  // （details，默认展开）。旧的批照旧折叠、排在当前批下面（02 §1.2
+  // （details，默认展开）。旧的批照旧折叠、排在当前批下面（需求口径
   // 「旧的批照旧折叠在最下面」——此前实现画在当前批上面，这次一并对齐）。
   const visible = state.batches.flat();
   const completed = visible.filter((task) => task.status === "completed");
