@@ -8,19 +8,25 @@
  * 的那一条标出来（`memory-writes.ts` 登记）。只读后端给的数字，不在前端推断。
  */
 import { useEffect, useState } from "react";
-import { Brain, FolderOpen, Pin } from "lucide-react";
+import { Brain, ChevronRight, FolderOpen, History, Pin } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { devLog } from "@/lib/dev-log";
 import { openManagePage } from "@/lib/app-nav";
 import type { SessionKernelContext } from "@/features/session-kernel/plugins/types";
-import { memoryCounts, memoryHeads, memoryPinList } from "./api";
+import { memoryCounts, memoryHeads, memoryInjectTraceGet, memoryPinList } from "./api";
+import { formatDateTime, timingLabelKey } from "./format";
 import { useRecentMemoryWrites } from "./memory-writes";
 import { requestMemoryScope } from "./memory-scope-request";
 import { requestPinnedPageOpen, usePinVersion } from "./pin-events";
-import type { MemoryCounts, MemoryHead, PinListView } from "./types";
+import type { InjectLogEntry, MemoryCounts, MemoryHead, PinListView } from "./types";
 
 /** 摘要里最多列几条。 */
 export const DIALOG_MEMORY_HEADS_LIMIT = 5;
+
+/** 内置智能体的 agent_id（与它不同的会话，第一笔注入带「只有第一条消息带」标注）。 */
+export const BUILTIN_AGENT_ID = "jishu-self";
 
 export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
   const { t } = useTranslation();
@@ -31,6 +37,7 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
   const [counts, setCounts] = useState<MemoryCounts | null>(null);
   const [heads, setHeads] = useState<MemoryHead[] | null>(null);
   const [pins, setPins] = useState<PinListView | null>(null);
+  const [trace, setTrace] = useState<InjectLogEntry[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +66,7 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
     let cancelled = false;
     if (!sessionId) {
       setPins(null);
+      setTrace(null);
       return;
     }
     memoryPinList(sessionId)
@@ -67,6 +75,20 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
       })
       .catch(() => {
         if (!cancelled) setPins(null);
+      });
+    // v0.10.3 需求12：本会话的注入追踪（按会话存的那一串，新在前）。打开面板、
+    // 换会话、钉住变动时重读；注入记录在后端发送时落库，下次打开面板能看到新笔。
+    memoryInjectTraceGet(sessionId)
+      .then((rows) => {
+        if (!cancelled) {
+          // 状态变化 + 关键数据：追踪读到几笔（不记正文）。
+          devLog("ipc", "[session.dialog-memory] 记忆追踪已加载", { sessionId, count: rows.length });
+          setTrace(rows);
+        }
+      })
+      .catch((err: unknown) => {
+        devLog("ipc", "[session.dialog-memory] 记忆追踪读取失败", { sessionId, error: String(err).slice(0, 200) });
+        if (!cancelled) setTrace([]);
       });
     return () => {
       cancelled = true;
@@ -183,6 +205,83 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
           </ul>
         )}
       </section>
+      <section className="flex flex-col gap-1.5 border-t border-l1 pt-2" data-memory-trace="" data-testid="memory-inject-trace">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-medium">
+            <History className="h-3.5 w-3.5" aria-hidden />
+            {t("memory.dialogPanelTrace")}
+          </span>
+        </div>
+        {!sessionId ? (
+          <p className="text-xs text-muted-foreground">{t("memory.dialogPanelTraceEmpty")}</p>
+        ) : trace === null ? (
+          <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+        ) : trace.length === 0 ? (
+          <p className="text-xs text-muted-foreground">{t("memory.dialogPanelTraceEmpty")}</p>
+        ) : (
+          /* 高度封顶、内部滚动：悬浮与停靠两种形态都看得全、滚得到底
+             （验收只验两种形态都能滚，具体数字集中测试对着界面定）。*/
+          <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
+            {trace.map((record, index) => (
+              <TraceRow
+                key={`${record.at}:${index}`}
+                record={record}
+                isOldest={index === trace.length - 1}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
+  );
+}
+
+/** 一笔注入追踪：时间 · 时机 · 带几条；点开看条目、钉住几条、这一块多少字。
+ *  第三方智能体（非内置）的会话，最老那笔（第一笔注入）带标注。 */
+function TraceRow({ record, isOldest }: { record: InjectLogEntry; isOldest: boolean }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const thirdParty = isOldest && record.agent_id !== BUILTIN_AGENT_ID && record.agent_id !== "";
+  return (
+    <li className="rounded-md bg-fill px-2 py-1.5" data-memory-trace-row={record.at}>
+      <button
+        type="button"
+        className="flex w-full items-center gap-1.5 text-left text-xs"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        data-testid="memory-trace-toggle"
+      >
+        <ChevronRight className={cn("h-3 w-3 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
+        <span className="shrink-0">{formatDateTime(record.at)}</span>
+        <span aria-hidden className="shrink-0 text-muted-foreground">·</span>
+        <span className="shrink-0">{t(timingLabelKey(record.timing))}</span>
+        <span aria-hidden className="shrink-0 text-muted-foreground">·</span>
+        <span className="min-w-0 truncate text-2xs text-muted-foreground">{t("memory.dialogPanelTraceEntries", { count: record.entries.length })}</span>
+      </button>
+      {thirdParty && (
+        <p className="mt-1 text-2xs text-muted-foreground" data-testid="memory-trace-third-party">
+          {t("memory.dialogPanelTraceOnlyFirst")}
+        </p>
+      )}
+      {open && (
+        <div className="mt-1 border-t border-l1 pt-1" data-memory-trace-detail>
+          {record.entries.length > 0 ? (
+            <ul className="list-disc pl-4 text-2xs leading-relaxed text-muted-foreground">
+              {record.entries.map((line, index) => (
+                <li key={`${index}:${line}`} className="break-words">{line}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-2xs text-muted-foreground">{t("memory.injectNoEntries")}</p>
+          )}
+          <p className="mt-1 text-2xs text-muted-foreground">
+            {t("memory.blockChars", { count: record.block_chars })}
+            {record.instructions_chars > 0 ? <>{" · "}{t("memory.instructionsChars", { count: record.instructions_chars })}</> : null}
+            {" · "}
+            {t("memory.pinnedCount", { count: record.pinned_count })}
+          </p>
+        </div>
+      )}
+    </li>
   );
 }
