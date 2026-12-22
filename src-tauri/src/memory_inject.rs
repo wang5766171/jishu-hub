@@ -838,6 +838,18 @@ fn compose_suffix_with(
             if let Err(e) = crate::memory_settings::push_inject_log(&send.log_entry) {
                 log::warn!("[memory-inject] 记注入记录失败 {session_id}：{e}");
             }
+            // v0.10.3 需求12：同一笔进按会话存的追踪（面板「记忆追踪」与
+            // 「按会话查」命令的数据源）；临时号先进暂存区，id 解析时迁移。
+            if let Err(e) = crate::memory_settings::push_inject_trace(&send.log_entry) {
+                log::warn!("[memory-inject] 记注入追踪失败 {session_id}：{e}");
+            }
+            // 时序锚点：每次注入的时间点、时机与条目数（不打正文，不打凭据）。
+            log::info!(
+                "[memory-inject] 注入已记 {session_id} 时机={} 条目={} 钉住={}",
+                send.log_entry.timing,
+                send.log_entry.entries.len(),
+                send.log_entry.pinned_count
+            );
             send.text
         }
         Ok(None) => String::new(),
@@ -942,6 +954,9 @@ fn render_send(
     let log_entry = InjectLogEntry {
         at: chrono::Utc::now().timestamp_millis(),
         session_id: session_id.to_string(),
+        // v0.10.3 需求12：项目根进记录——设置页「注入记录」表「点一下进那个会话」
+        // 的跳转依据（旧记录没有这个字段，缺省 None，旧行只显示、跳不动）。
+        project_path: Some(project_path.to_string()),
         agent_id: agent_id.to_string(),
         timing: timing.map(Timing::as_str).unwrap_or_default().to_string(),
         water_percent: water.used_percent,
@@ -2143,10 +2158,24 @@ mod tests {
         assert_eq!(entry.instructions_chars, "回答用中文".chars().count());
         assert!(entry.block_chars > 0 && entry.block_chars < first.chars().count());
         assert!(entry.at > 0);
+        // v0.10.3 需求12：项目根路径进记录（设置页「点一下进那个会话」的跳转依据）。
+        assert_eq!(entry.project_path.as_deref(), Some(project_path.as_str()));
+
+        // v0.10.3 需求12：按会话存的追踪同笔落库（面板「记忆追踪」的数据源），
+        // 内容与全局表同一条。
+        let trace = crate::memory_settings::session_injections("s1").unwrap();
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0], log[0]);
 
         // 第二条：低位、清单没变 → 不带，不再记
         assert_eq!(suffix("s1", &project_path, no_usage), "");
         assert_eq!(inject_log().len(), 1);
+        assert_eq!(
+            crate::memory_settings::session_injections("s1")
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     /// 阈值模式：过线补发一次（带状态行）、同周期不再补、压缩后再补；切到
