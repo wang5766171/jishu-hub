@@ -111,7 +111,7 @@ async function chatOnce(ctx, text, { budget = 240000 } = {}) {
   await ctx.app.waitIdle(4000, budget);
   if (!turn.done) throw new Error("回合没有在时限内结束");
   let head = await ctx.app.sessionHeader();
-  if (head && /^pending/.test(head.id)) {
+  if (head && head.id.startsWith("pending")) {
     await ctx.app.waitSessionResolved(15000);
     head = await ctx.app.sessionHeader();
   }

@@ -344,7 +344,8 @@ export class MemoryBackend {
 
   /** 按会话查注入记录（新在前）。 */
   memory_inject_trace_get(args: Args): InjectLogEntry[] {
-    return (this.state.injectTrace.get(String(args.sessionId ?? "")) ?? []).map((entry) => ({ ...entry }));
+    const sessionId = typeof args.sessionId === "string" ? args.sessionId : "";
+    return (this.state.injectTrace.get(sessionId) ?? []).map((entry) => ({ ...entry }));
   }
 
   /** 跨项目会话索引（设置页解析「哪个会话」用；与后端同形 snake_case）。 */
