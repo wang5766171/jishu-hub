@@ -1474,14 +1474,10 @@ export function ChatPage({
       if (selectedSessionRef.current === sessionId) {
         setSessionMessages(visibleMessages);
       }
-      // 同时刷新列表元数据（名称/排序/活跃时间）——非选中会话刷新时列表
-      // 变化即点击反馈的一部分。
-      // v0.10.2 需求10：行级补丁替换整表重拉——刷新一行从此真正只刷一行：
-      // 这一行的消息与最后活跃时间就地换上，别的行不重拉、不重画。
-      patchSessionRow(sessionId, {
-        messages: visibleMessages,
-        last_active: new Date().toISOString(),
-      });
+      // 同时刷新这一行——非选中会话刷新时这一行的变化即点击反馈的一部分。
+      // v0.10.2 需求10：行级补丁替换整表重拉——刷新一行从此真正只刷一行：只换这一行的消息，别的行不重拉、不重画。
+      // 最后活跃时间不动：它决定这一行排在哪个分区，而刷新不是一次对话——写成「现在」，旧会话刷新一下就挪进「今天」。
+      patchSessionRow(sessionId, { messages: visibleMessages });
     } catch (e) {
       devLog("session", "refresh_session（刷新会话）failed:", e);
       void alertDialog({
