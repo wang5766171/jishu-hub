@@ -30,6 +30,10 @@
  *   task-float  任务列表右键「悬浮窗口」——TF-1 ~ TF-5 都不需要模型：开任务主会话的悬浮窗（再点不新开）、
  *                悬浮窗「恢复」回指挥台这个任务的「会话」页、主会话没建出来时灰掉写着原因、归档了的任务照样能悬浮
  *                （用例内归档、收尾取消归档）、英文界面同样；只用档案里现成的任务，合用的没有时如实跳过
+ *   task-rename 任务列表右键「重命名」——TR-1 ~ TR-5 都不需要模型：右键改名回车生效（重进指挥台还是新名字）、
+ *                Esc 取消、空名字存不了（点别处放弃恢复原名）、点别处也算保存、英文界面（Rename）；
+ *                改名在用例收尾改回原名。TR-6（要模型）是核心场景：方案落地不盖改过的名、任务做完名字不被冲回
+ *                （经界面建真实任务，随集中测试跑）
  *   command-feedback  任务指挥台任务全流程——FB-1（不需要模型：点「新建任务」后点得回原任务）；
  *                FB-2 / FB-4（要模型：回合在后台跑时切档位不打断、切页回来用户消息还在、不切页再发一条）；
  *                FB-3（要模型 + 已构建的 jishu-cli：经界面建真实任务，步骤在跑时切档位，任务正常完成）。
@@ -118,6 +122,7 @@ import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
 // 任务列表右键「悬浮窗口」（开任务主会话的悬浮窗、恢复回指挥台、灰态；只用档案里现成的任务）
 import { taskFloatCases } from "./blocks/task-float.mjs";
+import { taskRenameCases } from "./blocks/task-rename.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -180,6 +185,11 @@ export const SUITES = {
     name: "任务列表右键悬浮窗口",
     desc: "任务列表右键「悬浮窗口」（TF-1 ~ TF-5，都不需要模型）：右键有主会话的任务开出主会话的悬浮窗（再点不新开）、悬浮窗「恢复」回指挥台这个任务的「会话」页、主会话没建出来时这一项灰掉写着原因、归档了的任务照样能悬浮（用例内归档、收尾取消归档）、英文界面同样。只用档案里现成的任务，合用的没有时如实跳过（造数办法写在跳过原因里：跑 command-live 建真实任务）",
     cases: taskFloatCases,
+  },
+  "task-rename": {
+    name: "任务列表右键重命名",
+    desc: "任务列表右键「重命名」（v0.10.3 需求20）——TR-1 ~ TR-5 都不需要模型：右键改名回车生效（重进指挥台还是新名字）、Esc 取消、空名字存不了（点别处放弃恢复原名）、点别处也算保存、英文界面（Rename）。只用档案里现成的任务，改名在用例收尾改回原名；TR-6（要模型）是核心场景：方案落地不盖改过的名、任务做完名字不被冲回（经界面建真实任务，随集中测试跑）。TR-1 ~ TR-5 合用的任务没有时如实跳过",
+    cases: taskRenameCases,
   },
   "command-feedback": {
     name: "任务指挥台·任务全流程",

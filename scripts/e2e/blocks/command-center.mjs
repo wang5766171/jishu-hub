@@ -374,7 +374,7 @@ async function startTaskGui(ctx, id) {
   await expect.poll(async () => (await getTask(ctx, id)).task.status, { timeout: 20000 }).not.toBe("confirming");
 }
 /** 等分派方案出来（有了步骤、不再「分派中」）。返回 { detail, cards, requestCards }。 */
-async function waitPlan(ctx, taskId, budgetMs = 300000) {
+export async function waitPlan(ctx, taskId, budgetMs = 300000) {
   return waitTask(ctx, taskId, (d) => d.steps.length > 0 && d.task.status !== "dispatching", { budgetMs });
 }
 /**
