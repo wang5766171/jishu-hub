@@ -997,6 +997,21 @@ select option {
   background: hsl(240 4% 70% / 0.5);
 }
 
+/* 设置页左栏的滚动提示（v0.10.3 需求14）：收紧间距后 1440×900 放得下，更矮的窗口仍放不下——
+   导航能滚但看着像到头。底部渐隐层盖在导航最后 24px 上、渐到左栏底色（组件按 canScroll && !atBottom
+   挂卸，data-settings-nav-fade）；滚动条 thumb 从全局的 30% 透明度提亮一档——「常显看得见」，
+   悬停再亮一点。状态属性（data-nav-scrollable / data-nav-at-bottom）由 use-settings-nav-overflow.ts 维护，
+   供 e2e 观测。 */
+[data-settings-nav-fade] {
+  background: linear-gradient(to bottom, transparent, var(--color-layer-1));
+}
+[data-settings-nav]::-webkit-scrollbar-thumb {
+  background: hsl(240 4% 70% / 0.45);
+}
+[data-settings-nav]::-webkit-scrollbar-thumb:hover {
+  background: hsl(240 4% 70% / 0.6);
+}
+
 /* Markdown prose styles */
 .markdown-prose {
   /* 1.6→1.7：行距同步放宽（测试期正文紧凑反馈） */

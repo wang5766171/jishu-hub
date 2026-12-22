@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { Globe, ArrowLeft } from "lucide-react";
+// v0.10.3 需求14：左栏溢出测量——渐隐提示的状态（canScroll / atBottom）与重测时机在这里
 import { ProjectsPage } from "./projects-page";
 import { ConfigPage } from "./config-page";
 import { CommandsPage } from "./commands-page";
@@ -27,6 +28,7 @@ import { OnboardingWizard } from "@/pages/onboarding-wizard";
 // v0.10.1 需求1 E-1：左栏分几组、哪些页归哪一组、先后如何，只在 settings-tabs.ts 里定；
 // 页签的 id 没改，所以别处跳进来的深链照旧落得对。
 import { AGENT_SECTION_TAB, AGENT_TAB_SECTION, SETTINGS_GROUPS, isManageTab } from "./settings-tabs";
+import { useSettingsNavOverflow } from "./use-settings-nav-overflow";
 
 interface ManagePageProps {
   onBack: () => void;
@@ -101,6 +103,9 @@ export function ManagePage({ onBack, backTo = "chat", onEnterProject, navigateTo
 
   const tr = (key: string, fallback: string) => (t(key) === key ? fallback : t(key));
   const agentSection = AGENT_TAB_SECTION[activeTab];
+  // v0.10.3 需求14：左栏放不下时的滚动提示——还有藏着的且没到底就在导航底部盖一层渐隐
+  // （data-settings-nav-fade）；测量、重测与 devLog 都在 use-settings-nav-overflow.ts 里
+  const { navRef, overflow: navOverflow } = useSettingsNavOverflow();
 
   /** 配置页内部跳转（v0.7.6 需求2）：切左栏的页签到目标智能体设置子页。 */
   const handleNavigateAgentSection = (section: AgentConfigSection) => {
@@ -135,12 +140,18 @@ export function ManagePage({ onBack, backTo = "chat", onEnterProject, navigateTo
         {/* v0.10.1 需求1 E-1：一级分组 + 组内页签。分组和页签都在 settings-tabs.ts 里。
             v0.10.3 需求14：行高收到 --row-h（32px，随密度缩放，和返回钮同高）、组间距收到 16px、
             顶距收到 12px——1440×900 下 5 组 16 项不用滚动全看得见；data-settings-nav 是这一栏的
-            测试锚点（e2e 与滚动提示样式都认它，不再拴在间距类名上）。 */}
-        <nav
-          className="mt-3 flex-1 space-y-4 overflow-y-auto px-3"
-          data-settings-nav=""
-          aria-label={t("manage.navLabel")}
-        >
+            测试锚点（e2e 与滚动提示样式都认它，不再拴在间距类名上）。
+            外面这层 relative 是渐隐层的定位宿主：还有藏着的且没到底时，盖在导航底部 24px 上
+            （渐到左栏底色）；到滚到底就收掉。min-h-0 让它随窗口矮下去、导航在里面滚。 */}
+        <div className="relative mt-3 min-h-0 flex-1">
+          <nav
+            ref={navRef}
+            className="h-full space-y-4 overflow-y-auto px-3"
+            data-settings-nav=""
+            data-nav-scrollable={navOverflow.canScroll || undefined}
+            data-nav-at-bottom={navOverflow.atBottom || undefined}
+            aria-label={t("manage.navLabel")}
+          >
           {SETTINGS_GROUPS.map((group) => (
             <div key={group.id} className="space-y-1" data-settings-group={group.id}>
               <div className="px-2 pb-0.5 text-2xs font-medium tracking-wide text-muted-foreground/70">
@@ -170,7 +181,17 @@ export function ManagePage({ onBack, backTo = "chat", onEnterProject, navigateTo
               ))}
             </div>
           ))}
-        </nav>
+          </nav>
+
+          {/* 需求14：还有藏着的且没滚到底才画——aria-hidden，不接指针事件，不挡点击 */}
+          {navOverflow.canScroll && !navOverflow.atBottom && (
+            <div
+              aria-hidden
+              data-settings-nav-fade=""
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-6"
+            />
+          )}
+        </div>
 
         <button
           onClick={() => {
