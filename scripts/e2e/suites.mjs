@@ -85,6 +85,7 @@ import { structureCases } from "./blocks/structure-snapshot.mjs";
 import { lensCases } from "./blocks/lenses.mjs";
 import { noticeCases } from "./blocks/notices.mjs";
 import { trayCases } from "./blocks/tray.mjs";
+import { todoPanelCases } from "./blocks/todo-panel.mjs";
 import { sessionWaitingCases } from "./blocks/session-waiting.mjs";
 import { engineNameCases } from "./blocks/engine-name.mjs";
 import { infoArchitectureCases } from "./blocks/info-architecture.mjs";
@@ -422,5 +423,10 @@ export const SUITES = {
     name: "方案面板在胶囊上方展开·真实路径",
     desc: "两条都要模型（任务走分派模型默认挑 flash），各登记一个一次性项目、经表单建一个不开始执行的任务。PC-1 点胶囊，面板在胶囊正上方展开：竖中线对准胶囊、下沿离胶囊 8px、左右不伸出会话区域、宽度按方案给（三步三列），面板里是方案卡；视口拉窄到 880 以后被会话区域截住、还原后回去；Esc 收起后面板从页面上拿掉，再点开、点面板外也收起。PC-2 二十四步的方案：视口按量到的内容高调矮到「装不下」以后，面板到最大高度就停、里面能滚到底（步骤少到量不出滚动时如实跳过）",
     cases: planCapsuleCases,
+  },
+  "v0103-todo": {
+    name: "待办面板自动弹开（v0.10.3 需求13）",
+    desc: "真实路径，要模型（一律 flash）：R13-TP1 新对话发一句「用 todo 工具建 2 条待办再逐条做」——智能体第一条 todo create 出现时面板自己弹开（全程不碰能力中心）、停靠在右缘（确认58，不再悬浮右上角）、「正在进行」分组可见；回合结束后点会话区空白，面板保持展开（停靠槽点外面不缩成胶囊）。智能体没建待办时读落盘定性、如实跳过。布局记忆（localStorage v5 键）用例开始时记下、清掉、收尾原样写回；测试会话留在项目里。真机核查旧缺陷时开日志中心看面板类别的「自动打开（工具触发）」日志。跑的时候别改仓库里的文件（开发实例的 Vite 会整页重载）",
+    cases: todoPanelCases,
   },
 };
