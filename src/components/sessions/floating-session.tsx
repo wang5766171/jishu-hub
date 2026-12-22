@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
 import { ThemeProvider, useTheme } from "@/hooks/use-theme";
 import { usePluginTheme } from "@/features/theme/plugin-theme";
+import { streamStore, useSessionStream } from "@/hooks/use-stream-store";
 import type { AgentEventPayload } from "@/types";
 
 /**
@@ -27,7 +28,6 @@ export function FloatingSessionApp() {
     </ThemeProvider>
   );
 }
-
 /** 悬浮窗里的主题桥：装载主题插件的样式表；监听主窗口的切主题广播（theme-changed），
  *  收到后走同一条 setTheme 链路——装载器、基座属性、快照全自动跟上。改自己存的配色 / 换背景图
  *  不走这条：后端广播 plugins-changed，装载器订阅它实现热更（与主窗口同一套）。 */
@@ -57,6 +57,20 @@ function FloatingThemeBridge({ children }: { children: ReactNode }) {
 }
 
 /**
+ * 取正在输出的内容的**最新一行**（v0.10.3 需求21 确认76：思考时是思考内容、回答时是正文；
+ * 悬浮窗只有一行高）。从末尾往前找第一个非空行，全空返回空串——调用方自己退回「思考中」。
+ * 与会话页直播区读的是同一条流、同一套累加（streamStore），这里只决定「一行里显示哪一段」。
+ */
+export function latestLine(source: string): string {
+  const lines = source.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (line) return line;
+  }
+  return "";
+}
+
+/**
  * Floating mini window content for monitoring a session's streaming status.
  * Rendered when the app detects `?floating=<sessionId>` in the URL.
  */
@@ -73,12 +87,15 @@ export function FloatingSessionView() {
   const taskId = params.get("task") || "";
 
   const [status, setStatus] = useState<"idle" | "running" | "complete">("idle");
-  const [lastText, setLastText] = useState("");
-  const [toolName, setToolName] = useState("");
-  const textRef = useRef("");
+  /** 内容显示阶段（确认76）：思考时显示思考、回答时换成正文；调工具时照旧工具名、工具回来回到内容。
+   *  store 只累加内容不记阶段，这一步是悬浮窗自己的显示状态。 */
+  const [phase, setPhase] = useState<"thinking" | "text">("thinking");
   const acceptedSessionIdsRef = useRef(new Set(sessionId ? [sessionId] : []));
   const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(null);
   const restoreSessionId = resolvedSessionId || sessionId;
+  // v0.10.3 需求21：与会话页直播区同一条流、同一套累加——事件喂进 streamStore（同一份
+  // reducer，含快照回声守卫），渲染层从这里读累加结果；不再自己拼末尾几十个字。
+  const stream = useSessionStream(restoreSessionId || null);
 
   const handleRestore = useCallback(async () => {
     await emit("floating-restore", { sessionId: restoreSessionId, agentId, projectEncoded, taskId: taskId || undefined });
@@ -116,33 +133,35 @@ export function FloatingSessionView() {
         if (chunk.data.kind === "session_resolved") {
           acceptedSessionIdsRef.current.add(chunk.data.session_id);
           setResolvedSessionId(chunk.data.session_id);
-        } else if (chunk.data.kind === "thinking") {
+        } else if (chunk.data.kind === "user_message") {
+          // 新回合开始（后端报「用户消息进了会话历史」，输入框 / 指挥台派发都发）：
+          // 悬浮窗没有主窗口那套回合收口管线，上一回合的累加自己清——drop 后 pushTracked
+          // 会起新流，显示回到新回合的内容。
+          streamStore.drop(chunk.session_id);
+          streamStore.pushTracked(chunk.session_id, chunk);
+          devLog("panel", "[floating] 新回合开始，上一回合累加已清", { session: chunk.session_id.slice(0, 8) });
           setStatus("running");
-          setToolName("");
-          textRef.current = "";
-          setLastText("");
-        } else if (chunk.data.kind === "tool_use_start") {
-          setStatus("running");
-          setToolName(chunk.data.tool);
-          textRef.current = "";
-          setLastText("");
-        } else if (chunk.data.kind === "tool_use_result") {
-          setToolName("");
-        } else if (chunk.data.kind === "text_delta") {
-          setStatus("running");
-          setToolName("");
-          textRef.current += chunk.data.delta;
-          // Show last ~60 chars
-          const t = textRef.current;
-          setLastText(t.length > 60 ? "..." + t.slice(-57) : t);
-        } else if (chunk.data.kind === "turn_complete") {
-          setStatus("complete");
-          textRef.current = "";
-          setLastText("");
-          setToolName("");
-        } else if (chunk.data.kind === "error") {
-          setStatus("complete");
-          setToolName("");
+          setPhase("thinking");
+        } else {
+          // 同一套累加规则：lifecycle 之外的内容事件都进 store（无流时的内容事件会自动起流）。
+          streamStore.pushTracked(chunk.session_id, chunk);
+          if (chunk.data.kind === "thinking") {
+            setStatus("running");
+            setPhase("thinking");
+          } else if (chunk.data.kind === "text_delta") {
+            setStatus("running");
+            setPhase("text");
+          } else if (chunk.data.kind === "tool_use_start") {
+            setStatus("running");
+            devLog("panel", "[floating] 工具调用中", { session: chunk.session_id.slice(0, 8), tool: chunk.data.tool });
+          } else if (chunk.data.kind === "turn_complete") {
+            // 流终结：isStreaming 翻 false（主窗口是收口管线调 end/drop，悬浮窗自己翻）。
+            streamStore.end(chunk.session_id);
+            setStatus("complete");
+            devLog("panel", "[floating] 回合结束", { session: chunk.session_id.slice(0, 8), reason: chunk.data.reason });
+          } else if (chunk.data.kind === "error") {
+            setStatus("complete");
+          }
         }
       }
     }).then((fn) => {
@@ -157,28 +176,8 @@ export function FloatingSessionView() {
   }, [sessionId, agentId, acceptsSession]);
 
   // Also listen for new messages sent (reset to running)
-  useEffect(() => {
-    if (!sessionId) return;
-    let cancelled = false;
-    let unlistenFn: (() => void) | null = null;
-
-    listen<{ session_id: string }>("chat-message-sent", (event) => {
-      if (acceptsSession(event.payload.session_id)) {
-        setStatus("running");
-        textRef.current = "";
-        setLastText("");
-        setToolName("");
-      }
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlistenFn = fn;
-    });
-
-    return () => {
-      cancelled = true;
-      unlistenFn?.();
-    };
-  }, [sessionId, acceptsSession]);
+  // v0.10.3 需求21 删掉：chat-message-sent 全仓没有发送方（死监听）；用户发新消息后
+  // 后端的 user_message 事件就是「新回合开始」的信号，上面的 agent-event 分支已处理。
 
   return (
     <div className="flex flex-col h-screen w-screen select-none overflow-hidden bg-background border border-l2 rounded-lg">
@@ -240,25 +239,7 @@ export function FloatingSessionView() {
         {status === "idle" && (
           <span className="text-xs text-muted-foreground">{t("sessions.floatingIdle", "等待任务...")}</span>
         )}
-        {status === "running" && (
-          <div className="flex flex-col gap-1 min-w-0 w-full">
-            {toolName && (
-              <div className="flex items-center gap-1.5">
-                <Loader2 className="h-3 w-3 animate-spin text-primary-ink shrink-0" />
-                <span className="text-xs text-foreground font-medium truncate">{toolName}</span>
-              </div>
-            )}
-            {lastText && (
-              <p className="text-2xs text-muted-foreground truncate leading-tight">{lastText}</p>
-            )}
-            {!toolName && !lastText && (
-              <div className="flex items-center gap-1.5">
-                <Loader2 className="h-3 w-3 animate-spin text-primary-ink shrink-0" />
-                <span className="text-xs text-muted-foreground">{t("sessions.thinkingDots")}</span>
-              </div>
-            )}
-          </div>
-        )}
+        {status === "running" && <RunningLine stream={stream} phase={phase} />}
         {status === "complete" && (
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-(--state-ok-ink) shrink-0" />
@@ -283,5 +264,44 @@ function StatusIndicator({ status }: { status: "idle" | "running" | "complete" }
       )}
       style={status === "running" ? { backgroundColor: "var(--floating-indicator, var(--color-primary))" } : undefined}
     />
+  );
+}
+
+/**
+ * 正在跑的那一行（v0.10.3 需求21 确认76）：显示「正在输出的内容的最新一行」。
+ *
+ * 内容读 streamStore（与会话页直播区同一条流、同一套累加），这里只决定优先级：
+ * 调工具时照旧显示工具名（活跃工具 = 最后一个还没结束的），工具回来回到内容；
+ * 思考时显示思考的最新一行、回答时换成正文的最新一行（phase 跟着事件走）；
+ * 内容还没到（阶段刚开始、增量在途中）退回「思考中...」。一行里放不下由 truncate
+ * 末尾省略（收法：取最新一行 + CSS 截断，不再像以前那样拼末尾几十个字）。
+ */
+function RunningLine({ stream, phase }: { stream: ReturnType<typeof useSessionStream>; phase: "thinking" | "text" }) {
+  const { t } = useTranslation();
+  const activeToolName = stream?.tools.filter((tool) => !tool.endedAt);
+  const activeTool = activeToolName && activeToolName.length > 0 ? activeToolName[activeToolName.length - 1]!.name : "";
+  const thinkingLine = latestLine(stream?.thinking ?? "");
+  const textLine = latestLine(stream?.text ?? "");
+  const line = phase === "thinking" ? (thinkingLine || textLine) : (textLine || thinkingLine);
+
+  if (activeTool) {
+    return (
+      <div className="flex flex-col gap-1 min-w-0 w-full">
+        <div className="flex items-center gap-1.5">
+          <Loader2 className="h-3 w-3 animate-spin text-primary-ink shrink-0" />
+          <span className="text-xs text-foreground font-medium truncate">{activeTool}</span>
+        </div>
+        {line && <p className="text-2xs text-muted-foreground truncate leading-tight">{line}</p>}
+      </div>
+    );
+  }
+  if (line) {
+    return <p className="text-2xs text-muted-foreground truncate leading-tight w-full">{line}</p>;
+  }
+  return (
+    <div className="flex items-center gap-1.5">
+      <Loader2 className="h-3 w-3 animate-spin text-primary-ink shrink-0" />
+      <span className="text-xs text-muted-foreground">{t("sessions.thinkingDots")}</span>
+    </div>
   );
 }

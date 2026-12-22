@@ -8,7 +8,7 @@
  * Tauri 桥全部替身（组件挂载即监听事件、ThemeProvider 走 IPC）：event 的 listen/emit、
  * window 的 getCurrentWindow、invokeCommand。
  */
-import { render, waitFor, act } from "@testing-library/react";
+import { render, waitFor, act, screen } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 type EventHandler = (event: { payload: unknown }) => void;
@@ -30,9 +30,10 @@ vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: (...args: unknown[]) => mo
 
 import { resetFontSizeStoreForTest } from "@/hooks/use-font-size";
 import { resetDensityStoreForTest } from "@/hooks/use-density";
+import { streamStore } from "@/hooks/use-stream-store";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { reloadComposed } from "@/features/session-kernel/capabilities/composition/loader";
-import { FloatingSessionApp } from "./floating-session";
+import { FloatingSessionApp, latestLine } from "./floating-session";
 
 const THEME_KEY = "jishu-hub-theme";
 const BASE_KEY = "jishu-hub-theme-base";
@@ -226,5 +227,110 @@ describe("悬浮窗跟主题走（确认75）", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(mockInvoke).not.toHaveBeenCalledWith("save_theme", expect.anything());
+  });
+});
+
+// ───── 那一行显示正在输出的内容（确认76）─────
+
+const SID = "session-floating-21";
+const AGENT = "agent-a";
+
+function chunkOf(data: Record<string, unknown>): unknown {
+  return { session_id: SID, agent_id: AGENT, event_type: "normalized", data };
+}
+
+function openFloatingWindow(): void {
+  window.history.replaceState(null, "", `?floating=${SID}&agent=${AGENT}&name=测试会话&agentName=测试智能体`);
+  localStorage.setItem(THEME_KEY, "dark");
+  localStorage.setItem(BASE_KEY, "dark");
+  render(<FloatingSessionApp />);
+}
+
+describe("那一行显示正在输出的内容（确认76）", () => {
+  beforeEach(() => {
+    streamStore.drop(SID);
+  });
+
+  it("思考时显示的是思考内容（不是固定的「思考中...」）——核心，改前增量被丢会红", async () => {
+    openFloatingWindow();
+    // 空闲 → 等待任务
+    expect(screen.getByText("等待任务...")).toBeTruthy();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "thinking", delta: "先看看项目结构。\n再查一下悬浮窗的入口在哪。\n" }));
+    });
+    // 显示思考的最新一行（按换行取最后一行非空），不是「思考中...」
+    expect(screen.getByText("再查一下悬浮窗的入口在哪。")).toBeTruthy();
+    expect(screen.queryByText("思考中...")).toBeNull();
+  });
+
+  it("思考还在继续：增量到达后那一行跟着变（最新一行）", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "thinking", delta: "第一段思路。" }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "thinking", delta: "，补充第二段。" }));
+    });
+    await waitFor(() => expect(screen.getByText("第一段思路。，补充第二段。")).toBeTruthy());
+  });
+
+  it("回答时换成正文最新一行；与会话页同一套累加（快照回声不重复）", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "thinking", delta: "想好了。" }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "text_delta", delta: "实现方案如下。" }));
+    });
+    await waitFor(() => expect(screen.getByText("实现方案如下。")).toBeTruthy());
+    // 快照回声（delta == 全部已累加）被守卫丢掉：内容不重复
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "text_delta", delta: "实现方案如下。" }));
+    });
+    await waitFor(() => expect(screen.getByText("实现方案如下。")).toBeTruthy());
+    expect(screen.queryByText("实现方案如下。实现方案如下。")).toBeNull();
+  });
+
+  it("多行正文取最新一行，只占一行", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "text_delta", delta: "第一段。\n第二段。\n第三段重点。" }));
+    });
+    await waitFor(() => expect(screen.getByText("第三段重点。")).toBeTruthy());
+    expect(screen.queryByText(/第一段/)).toBeNull();
+  });
+
+  it("调工具时照旧显示工具名，工具回来后回到内容", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "thinking", delta: "需要先读文件。" }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "tool_use_start", call_id: "c1", tool: "read_file", input: {} }));
+    });
+    await waitFor(() => expect(screen.getByText("read_file")).toBeTruthy());
+    // 工具结果到达：回到内容（thinking 阶段没变，显示思考的最新一行）
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "tool_use_result", call_id: "c1", output: "...", is_error: false }));
+    });
+    await waitFor(() => expect(screen.getByText("需要先读文件。")).toBeTruthy());
+  });
+
+  it("user_message（新回合）清上一回合累加，显示新回合的内容", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "thinking", delta: "上一回合的思考。" }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "turn_complete", reason: "Complete", usage: null }));
+    });
+    await waitFor(() => expect(screen.getByText("任务已完成")).toBeTruthy());
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "user_message", content: "再改一下" }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "thinking", delta: "新回合的思考。" }));
+    });
+    await waitFor(() => expect(screen.getByText("新回合的思考。")).toBeTruthy());
+    // 上一回合的内容不再显示
+    expect(screen.queryByText(/上一回合的思考/)).toBeNull();
+  });
+
+  it("latestLine：取最新非空行，全空返回空串", () => {
+    expect(latestLine("a\nb\nc")).toBe("c");
+    expect(latestLine("a\n\n\nb")).toBe("b");
+    expect(latestLine("  \n   ")).toBe("");
+    expect(latestLine("")).toBe("");
+    expect(latestLine("单行")).toBe("单行");
   });
 });
