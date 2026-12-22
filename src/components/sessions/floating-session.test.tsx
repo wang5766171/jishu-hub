@@ -31,9 +31,10 @@ vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: (...args: unknown[]) => mo
 import { resetFontSizeStoreForTest } from "@/hooks/use-font-size";
 import { resetDensityStoreForTest } from "@/hooks/use-density";
 import { streamStore } from "@/hooks/use-stream-store";
+import i18n from "@/i18n";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { reloadComposed } from "@/features/session-kernel/capabilities/composition/loader";
-import { FloatingSessionApp, latestLine } from "./floating-session";
+import { FloatingSessionApp, latestLine, turnOutcomeOf } from "./floating-session";
 
 const THEME_KEY = "jishu-hub-theme";
 const BASE_KEY = "jishu-hub-theme-base";
@@ -332,5 +333,115 @@ describe("那一行显示正在输出的内容（确认76）", () => {
     expect(latestLine("  \n   ")).toBe("");
     expect(latestLine("")).toBe("");
     expect(latestLine("单行")).toBe("单行");
+  });
+});
+
+// ───── 三种情况如实显示（确认77）─────
+
+describe("出错、已停止、等你确认如实显示（确认77）", () => {
+  beforeEach(() => {
+    streamStore.drop(SID);
+  });
+
+  it("出错显示「出错了」和原因（不再是「任务已完成」）", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "text_delta", delta: "先写一半……" }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "error", message: "模型连接超时", recoverable: false }));
+    });
+    await waitFor(() => expect(screen.getByText("出错了")).toBeTruthy());
+    expect(screen.getByText("模型连接超时")).toBeTruthy();
+    expect(screen.queryByText("任务已完成")).toBeNull();
+  });
+
+  it("turn_complete(Error) 也落「出错了」（原因取流上已记的错误文本）", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "error", message: "HTTP 429 Too Many Requests", recoverable: false }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "turn_complete", reason: "Error", usage: null }));
+    });
+    await waitFor(() => expect(screen.getByText("出错了")).toBeTruthy());
+    expect(screen.getByText("HTTP 429 Too Many Requests")).toBeTruthy();
+  });
+
+  it("turn_complete(MaxTokens) 落「出错了」，原因写「输出超出长度上限」", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "turn_complete", reason: "MaxTokens", usage: null }));
+    });
+    await waitFor(() => expect(screen.getByText("出错了")).toBeTruthy());
+    expect(screen.getByText("输出超出长度上限")).toBeTruthy();
+  });
+
+  it("被你停止显示「已停止」（不再是「任务已完成」）", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "text_delta", delta: "回答到一半" }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "turn_complete", reason: "Aborted", usage: null }));
+    });
+    await waitFor(() => expect(screen.getByText("已停止")).toBeTruthy());
+    expect(screen.queryByText("任务已完成")).toBeNull();
+  });
+
+  it("会话等你确认时显示「等你确认」（以前什么都不提示）；回答后回到内容", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "tool_use_start", call_id: "c1", tool: "write_file", input: {} }));
+      fireTauriEvent("agent-event", chunkOf({ kind: "approval_request", request_id: "r1", approval_kind: "tool", payload: {} }));
+    });
+    await waitFor(() => expect(screen.getByText("等你确认")).toBeTruthy());
+    // 用户在主窗口确认，回合继续：自动回到内容显示
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({ kind: "text_delta", delta: "已确认，继续写。" }));
+    });
+    await waitFor(() => expect(screen.getByText("已确认，继续写。")).toBeTruthy());
+    expect(screen.queryByText("等你确认")).toBeNull();
+  });
+
+  it("interaction_request（提问卡）同样显示「等你确认」", async () => {
+    openFloatingWindow();
+    act(() => {
+      fireTauriEvent("agent-event", chunkOf({
+        kind: "interaction_request",
+        request_id: "r2",
+        prompt: "要继续吗？",
+        options: [],
+        allow_multiple: false,
+        allow_custom_text: false,
+        required: true,
+      }));
+    });
+    await waitFor(() => expect(screen.getByText("等你确认")).toBeTruthy());
+  });
+
+  it("turnOutcomeOf：终态映射集中在一处（Aborted/Error/MaxTokens/有错误文本/Complete）", () => {
+    expect(turnOutcomeOf("Aborted", undefined)).toBe("stopped");
+    expect(turnOutcomeOf("Error", "连接失败")).toBe("error");
+    expect(turnOutcomeOf("MaxTokens", undefined)).toBe("error");
+    expect(turnOutcomeOf("Complete", "早先的错误文本")).toBe("error");
+    expect(turnOutcomeOf("Complete", "")).toBe("complete");
+    expect(turnOutcomeOf("Handled", undefined)).toBe("complete");
+  });
+
+  it("英文界面下三种情况同样如实显示（验收10）", async () => {
+    await i18n.changeLanguage("en");
+    try {
+      openFloatingWindow();
+      act(() => {
+        fireTauriEvent("agent-event", chunkOf({ kind: "error", message: "boom", recoverable: false }));
+      });
+      await waitFor(() => expect(screen.getByText("Error")).toBeTruthy());
+      act(() => {
+        fireTauriEvent("agent-event", chunkOf({ kind: "user_message", content: "retry" }));
+        fireTauriEvent("agent-event", chunkOf({ kind: "approval_request", request_id: "r3", approval_kind: "tool", payload: {} }));
+      });
+      await waitFor(() => expect(screen.getByText("Waiting for you")).toBeTruthy());
+      act(() => {
+        fireTauriEvent("agent-event", chunkOf({ kind: "turn_complete", reason: "Aborted", usage: null }));
+      });
+      await waitFor(() => expect(screen.getByText("Stopped")).toBeTruthy());
+    } finally {
+      await i18n.changeLanguage("zh");
+    }
   });
 });

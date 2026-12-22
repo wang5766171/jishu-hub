@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, type ReactNode } from "react"
 import { listen, emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, Loader2, Bot, X, Maximize2 } from "lucide-react";
+import { CheckCircle2, CircleSlash2, Bell, Loader2, Bot, X, Maximize2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
 import { ThemeProvider, useTheme } from "@/hooks/use-theme";
@@ -70,6 +70,14 @@ export function latestLine(source: string): string {
   return "";
 }
 
+/** turn_complete 落哪个终态（确认77）：Aborted = 你点过停止 → stopped；Error / MaxTokens 或
+ *  流上已有错误文本 → error；其余（Complete 等）→ complete。纯函数，终态映射在这一个地方。 */
+export function turnOutcomeOf(reason: string, storeError: string | undefined): "stopped" | "error" | "complete" {
+  if (reason === "Aborted") return "stopped";
+  if (reason === "Error" || reason === "MaxTokens" || (storeError ?? "") !== "") return "error";
+  return "complete";
+}
+
 /**
  * Floating mini window content for monitoring a session's streaming status.
  * Rendered when the app detects `?floating=<sessionId>` in the URL.
@@ -86,7 +94,16 @@ export function FloatingSessionView() {
   // 主窗口据此回指挥台这个任务（不带 = 普通会话的悬浮窗，照旧回常规会话页）。
   const taskId = params.get("task") || "";
 
-  const [status, setStatus] = useState<"idle" | "running" | "complete">("idle");
+  /**
+   * 悬浮窗状态（确认76/77）：idle 等任务、running 在跑（那一行显示正在输出的内容）、
+   * awaiting 等你确认（审批 / 提问卡挂着）、error 出错了（带原因）、stopped 被你停止、
+   * complete 任务已完成。以前 error/Aborted 都落 complete（都显示「任务已完成」）、
+   * awaiting 无提示——三种情况如实显示（确认77）。
+   */
+  const [status, setStatus] = useState<"idle" | "running" | "awaiting" | "error" | "stopped" | "complete">("idle");
+  /** 出错时的原因（error 事件的 message；turn_complete(Error) 时 store 也已记下）。
+   *  只打摘要不打整段正文（日志纪律）：渲染层 truncate。 */
+  const [errorMsg, setErrorMsg] = useState("");
   /** 内容显示阶段（确认76）：思考时显示思考、回答时换成正文；调工具时照旧工具名、工具回来回到内容。
    *  store 只累加内容不记阶段，这一步是悬浮窗自己的显示状态。 */
   const [phase, setPhase] = useState<"thinking" | "text">("thinking");
@@ -141,6 +158,7 @@ export function FloatingSessionView() {
           streamStore.pushTracked(chunk.session_id, chunk);
           devLog("panel", "[floating] 新回合开始，上一回合累加已清", { session: chunk.session_id.slice(0, 8) });
           setStatus("running");
+          setErrorMsg("");
           setPhase("thinking");
         } else {
           // 同一套累加规则：lifecycle 之外的内容事件都进 store（无流时的内容事件会自动起流）。
@@ -154,13 +172,31 @@ export function FloatingSessionView() {
           } else if (chunk.data.kind === "tool_use_start") {
             setStatus("running");
             devLog("panel", "[floating] 工具调用中", { session: chunk.session_id.slice(0, 8), tool: chunk.data.tool });
+          } else if (chunk.data.kind === "approval_request" || chunk.data.kind === "interaction_request") {
+            // 等你确认（确认77）：审批卡 / 提问卡挂着——以前悬浮窗什么都不提示。
+            // 回答后回合继续（thinking/text 继续）自动回到 running；回合终结时落终态。
+            streamStore.end(chunk.session_id);
+            setStatus("awaiting");
+            devLog("panel", "[floating] 会话在等你确认", { session: chunk.session_id.slice(0, 8), kind: chunk.data.kind });
+          } else if (chunk.data.kind === "error") {
+            // 出错（确认77）：如实显示原因——以前并入 complete 显示「任务已完成」。
+            streamStore.end(chunk.session_id);
+            setErrorMsg(chunk.data.message);
+            setStatus("error");
+            devLog("panel", "[floating] 回合出错", { session: chunk.session_id.slice(0, 8), message: chunk.data.message.slice(0, 80) });
           } else if (chunk.data.kind === "turn_complete") {
             // 流终结：isStreaming 翻 false（主窗口是收口管线调 end/drop，悬浮窗自己翻）。
+            // 终态按 reason 分流（确认77，映射在 turnOutcomeOf）：Aborted = 已停止；
+            // Error / MaxTokens → 出错了（原因 store 里 error 事件已带）；其余 → 任务已完成。
+            const { reason } = chunk.data;
             streamStore.end(chunk.session_id);
-            setStatus("complete");
-            devLog("panel", "[floating] 回合结束", { session: chunk.session_id.slice(0, 8), reason: chunk.data.reason });
-          } else if (chunk.data.kind === "error") {
-            setStatus("complete");
+            const outcome = turnOutcomeOf(reason, streamStore.getState(chunk.session_id)?.error);
+            if (outcome === "error") {
+              setErrorMsg((prev) => prev || streamStore.getState(chunk.session_id)?.error
+                || (reason === "MaxTokens" ? "__MAX_TOKENS__" : ""));
+            }
+            setStatus(outcome);
+            devLog("panel", `[floating] 回合结束（${reason} → ${outcome}）`, { session: chunk.session_id.slice(0, 8) });
           }
         }
       }
@@ -240,6 +276,37 @@ export function FloatingSessionView() {
           <span className="text-xs text-muted-foreground">{t("sessions.floatingIdle", "等待任务...")}</span>
         )}
         {status === "running" && <RunningLine stream={stream} phase={phase} />}
+        {status === "awaiting" && (
+          <div className="flex items-center gap-2">
+            <Bell className="h-4 w-4 text-(--attention-waiting) shrink-0" />
+            <span className="text-xs font-medium text-(--attention-waiting)">
+              {t("sessions.floatingAwaiting", "等你确认")}
+            </span>
+          </div>
+        )}
+        {status === "stopped" && (
+          <div className="flex items-center gap-2">
+            <CircleSlash2 className="h-4 w-4 text-muted-foreground shrink-0" />
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("sessions.floatingStopped", "已停止")}
+            </span>
+          </div>
+        )}
+        {status === "error" && (
+          <div className="flex flex-col gap-0.5 min-w-0 w-full">
+            <div className="flex items-center gap-2">
+              <XCircle className="h-4 w-4 text-(--state-err-ink) shrink-0" />
+              <span className="text-xs font-medium text-(--state-err-ink)">
+                {t("sessions.floatingError", "出错了")}
+              </span>
+            </div>
+            {errorMsg && (
+              <p className="text-2xs text-muted-foreground truncate leading-tight" title={errorMsg}>
+                {errorMsg === "__MAX_TOKENS__" ? t("sessions.floatingMaxTokens", "输出超出长度上限") : errorMsg}
+              </p>
+            )}
+          </div>
+        )}
         {status === "complete" && (
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-(--state-ok-ink) shrink-0" />
@@ -253,13 +320,16 @@ export function FloatingSessionView() {
   );
 }
 
-function StatusIndicator({ status }: { status: "idle" | "running" | "complete" }) {
+function StatusIndicator({ status }: { status: "idle" | "running" | "awaiting" | "error" | "stopped" | "complete" }) {
   return (
     <div
       className={cn(
         "h-2 w-2 rounded-full shrink-0",
         status === "idle" && "bg-muted-foreground/40",
         status === "running" && "animate-pulse",
+        status === "awaiting" && "bg-(--attention-waiting)",
+        status === "error" && "bg-(--state-err)",
+        status === "stopped" && "bg-muted-foreground/60",
         status === "complete" && "bg-(--state-ok)",
       )}
       style={status === "running" ? { backgroundColor: "var(--floating-indicator, var(--color-primary))" } : undefined}
