@@ -36,8 +36,8 @@ const AGENT_ID = "jishu-self";
 /** 路径归一（斜杠 / 大小写 / 尾斜杠）。 */
 const normPath = (p) => String(p ?? "").trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "").toLowerCase();
 
-/** 枚举资源管理器文件夹窗口：[{ url(已解码), hwnd }]。 */
-async function shellWindows() {
+/** 枚举资源管理器文件夹窗口：[{ url(已解码), hwnd }]。（v0.10.3 会话头改版的用例也用，导出共用） */
+export async function shellWindows() {
   const r = await runCommand(
     "powershell",
     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
@@ -49,8 +49,8 @@ async function shellWindows() {
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
-/** 关掉指定 hwnd 的资源管理器窗口。 */
-async function quitShellWindow(hwnd) {
+/** 关掉指定 hwnd 的资源管理器窗口。（导出共用） */
+export async function quitShellWindow(hwnd) {
   await runCommand(
     "powershell",
     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `$sh = New-Object -ComObject Shell.Application; foreach ($w in $sh.Windows()) { if ($w.HWND -eq ${hwnd}) { $w.Quit() } }`],
@@ -59,7 +59,8 @@ async function quitShellWindow(hwnd) {
 }
 
 /** 等出现一个 LocationURL 对上目录的资源管理器窗口；等不到返回 null。 */
-async function waitShellWindowOn(ctx, dir, { timeoutMs = 12000, excludeHwnds = [] } = {}) {
+/** 等一个开在指定目录的资源管理器窗口出现（排除已存在的 hwnd）。（导出共用） */
+export async function waitShellWindowOn(ctx, dir, { timeoutMs = 12000, excludeHwnds = [] } = {}) {
   const want = normPath(dir);
   const deadline = Date.now() + timeoutMs;
   for (;;) {

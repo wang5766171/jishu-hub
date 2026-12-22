@@ -120,6 +120,8 @@ import { req11Cases } from "./blocks/req11-tabs-drafts.mjs";
 import { cases as req17Cases } from "./blocks/req17-live.mjs";
 import { req10Cases } from "./blocks/req10-live.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
+// 会话头改版：右上角收三个 + 会话名旁的「…」菜单（只写未跑，集中测试时跑）
+import { sessionHeaderCases } from "./blocks/session-header-menu.mjs";
 // 模型与渠道设置（输入框里选的即默认、应用一条龙；先写不跑）
 import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
 import { settingsSidebarR14Cases } from "./blocks/settings-sidebar-r14.mjs";
@@ -433,6 +435,11 @@ export const SUITES = {
     name: "会话记录导出与定位·真实路径",
     desc: "会话右上角「导出会话文件」「打开会话原始目录」的真实路径，只在内置智能体的会话上验。SR-1（要模型）：点「导出会话文件」→ 系统选目录窗口由窗口消息代答（只认开发实例）→ 「已导出会话文件」提示 → 目标目录（带空格和中文）里以会话标题命名的文件夹、文件和源文件逐字节相同；后端命令另做契约锚定（locate_session_record → path/reason；export_session_files → folder/files/missed，字段名逐字段对）；SR-2（不要模型）：点「打开会话原始目录」→ 资源管理器窗口开在原始文件的父目录，看完 Quit（选中那个文件的半边由既有命令的行为与后端单测钉住，自动化断到「窗口开在父目录」）；SR-3（要模型 + 本机有第二个已安装智能体，没有则如实跳过）：会话切到另一家再切回，导出文件夹里只有内置引擎段落的文件。导出是复制，源文件不动；测试会话、目标目录、窗口都清干净",
     cases: sessionRecordCases,
+  },
+  "session-header-menu": {
+    name: "会话头改版·右上角收三个与「…」菜单",
+    desc: "会话头改版的界面层（SH-1~SH-6 不要模型；SH-7 要模型 flash）。SH-1 量会话头结构（右上角恰好三个且文件夹最前、「…」跟在会话号后面、菜单两组带分隔线、Esc / 点外面收起、短号不重复仍 8 位）；SH-2 点文件夹资源管理器开在项目目录；SH-3 第一组逐个点（悬浮窗真弹、刷新不切走）；SH-4 第二组逐个点（导出走窗口消息代答的选目录、原始目录开在父目录）；SH-5 新对话页文件夹在能用、「…」不出现；SH-6 指挥台主会话页同一套；SH-7 输出中刷新行灰掉写原因、结束恢复。测试会话、临时目录、资源管理器窗口、悬浮窗页面都清干净",
+    cases: sessionHeaderCases,
   },
   "install-progress": { name: "安装进度显示", desc: "需要联网；真实安装扩展核对装中进度（一秒内安装中、已用时、走到哪一步、在途跨页存活、冲突卡与失败横幅照旧；装完即卸；冲突卡一律取消，冲突取消留在共享池的包文件由用例内 npm 卸载清掉）", cases: installProgressCases },
   full: { name: "全量", desc: "冒烟 + 对话 + 市场；不含修复验证、斜杠命令与压缩、搜索、未读标记、工具执行审批、记忆与指令体系、任务指挥台这几个专项包（各自有模型用量或环境代价，单独跑）", cases: [...smoke, ...conversationCases, ...orderedMarket] },

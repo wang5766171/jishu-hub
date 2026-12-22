@@ -39,7 +39,6 @@ import { requestPanelActivation, requestPanelClose } from "@/features/session-ke
 import { closeSessionSidebar, getSessionSidebarState } from "@/features/session-kernel/shell/session-sidebar";
 import { BlockRenderersProvider } from "@/features/session-kernel/plugins/mounts/use-block-renderers";
 import { PluginSignalBridge } from "@/features/session-kernel/plugins/mounts/plugin-signal-bridge";
-import { SessionPluginActions } from "@/features/session-kernel/plugins/mounts/session-plugin-actions";
 // v0.10.0 需求1：会话头的记忆 / 钉住徽标、钉住页面（盖在消息区上的整页视图）；
 // 钉住页面的开合与右键钉入要用的会话上下文都在 useSessionPinnedEntry 里。
 import { useDialogMemoryWrites } from "@/features/memory/use-dialog-memory-writes";
@@ -88,7 +87,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Pencil, RotateCw, FolderOpen, ArrowLeftRight, ChevronDown, PictureInPicture2, Cpu,
+import { FolderOpen, ArrowLeftRight, ChevronDown, Cpu,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
@@ -130,6 +129,10 @@ import {
   type SessionUsageRowFromHub,
 } from "@/lib/session-usage";
 import { SessionComposerTrailing } from "@/features/session-kernel/plugins/mounts/session-composer-trailing";
+// v0.10.3 需求6：头部动作收进「…」菜单第二组——数据源 hook（挂载点契约不动）。
+import { useSessionPluginMenuItems } from "@/features/session-kernel/plugins/mounts/session-plugin-actions";
+// v0.10.3 需求6：会话头新件——右上角三个钮、「…」菜单、文件夹入口、短号重复自动加长。
+import { SessionFolderButton, SessionHeaderBar } from "./session-header";
 import { UserTextWithPills, useSessionToolNames } from "@/components/sessions/embedded-tools";
 import {
   modelControlStateOf,
@@ -159,7 +162,6 @@ import {
   filterInvisibleUserMessages,
   isLeadEngineTurnRejection,
   LEAD_ENGINE_TURN_ERROR_PREFIX,
-  TerminalIcon,
   uniqueSessionsById,
 } from "./chat-page-utils";
 import type {
@@ -1499,6 +1501,22 @@ export function ChatPage({
     openFloatingSession(sessionId, name, activeId || "", currentProject?.encoded_name || "", active?.display_name);
   }, [sessionNames, sessions, activeId, active, currentProject]);
 
+  // v0.10.3 需求6：会话头新加的文件夹钮——用系统的文件管理器打开会话实际所在
+  // （或当前项目）的目录。不在项目目录里的会话按它实际所在的目录打开（确认32）；
+  // 失败弹窗说清楚（和刷新会话的失败反馈同款），不静默。
+  const openProjectDir = useCallback(async (dir: string) => {
+    try {
+      await invokeCommand<void>("open_with_default_app", { path: dir });
+      devLog("session", "会话头打开项目目录", { dir });
+    } catch (err) {
+      devLog("session", "打开项目目录失败:", err);
+      void alertDialog({
+        title: t("sessions.openProjectDirFailedTitle", "打开目录失败"),
+        description: userFacingError(err),
+      });
+    }
+  }, [alertDialog, t]);
+
   // v0.9.2 测试期修复：离开会话页（切管理页等，chat-page 卸载）时收起会话
   // 侧栏。面板本体由 chat-page 承载随卸载消失，但顶开 margin 在 app 层
   //（ViewerPushRow 读 session-sidebar 壳层状态）——不收起则管理页布局被
@@ -1766,6 +1784,10 @@ export function ChatPage({
     },
     [turnSummaries, activeTurnIndex, handleJumpToTurn, selectedSession, sessions, ctxMessages, ctxStreamState, ctxSessionMeta, searchMessages, scrollToMessage, insertToComposer, sessionNames, confirmDialog, alertDialog, openViewer, dataHub],
   );
+
+  // v0.10.3 需求6：头部动作收进「…」菜单第二组——可见的插件头部动作映成菜单项；
+  // 确认框节点随 hook 返回，挂在会话头里（菜单关了也要在：菜单项先关菜单再弹确认）。
+  const pluginMenu = useSessionPluginMenuItems(sessionKernelCtx, enabledSessionPlugins);
 
   // v0.9.3 需求3：数据面变更 → 枢纽 publish（订阅者逐个回调）。
   useEffect(() => {
@@ -2056,7 +2078,19 @@ export function ChatPage({
           // ChatInput instance — and its stagedMessagesBySession state — is
           // preserved across session switches). This branch collapses the
           // message area so the unified block can take flex-1 and center.
-          <div className="hidden" />
+          // v0.10.3 需求6 验收 8：空态屏顶上补一条与会话头同款的地——文件夹入口
+          // 在这屏上要能用；刷新 / 悬浮 / 插件动作都要有会话才有定义，「…」没有能
+          // 用的项，不出现（v0.10.1 需求1 B2-7 定的空态结构不动：品牌区 + 推荐条 + 输入框）。
+          <>
+            <div
+              className="flex items-center justify-end px-5 h-[44px] border-b border-l1"
+              style={{ background: "var(--color-layer-1)" }}
+              data-session-new-bar=""
+            >
+              <SessionFolderButton dir={currentProject?.path ?? null} onOpen={(dir) => void openProjectDir(dir)} />
+            </div>
+            <div className="hidden" />
+          </>
         ) : (
           <>
             {/* Session header。发起态排最前（v0.10.2 需求2 第 3 件）：发起那一次当前会话已切到直播编号，
@@ -2070,71 +2104,57 @@ export function ChatPage({
                   {active?.display_name && <span className="text-xs text-muted-foreground truncate">{active.display_name}</span>}
                   {/* 主智能体的会话还没建出来、一条回复也没有：写发起时选的模型（下一条回复会用的那个）。 */}
                   <ActiveModelLabel label={modelControl === "menu" && pickerValue ? activeModelLabel : null} />
+                  {/* v0.10.3 需求6：发起中就有文件夹入口——打开项目目录不要会话才有定义；
+                      刷新 / 悬浮 / 插件动作等有会话才有的按钮，等会话号到了随真正的会话头一起出来。 */}
+                  <SessionFolderButton dir={currentProject?.path ?? null} onOpen={(dir) => void openProjectDir(dir)} />
                 </span>
               </div>
             ) : selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
-              <div className="flex items-center justify-between px-5 h-[44px] border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
-                <div className="flex items-center gap-2 min-w-0">
-                  {/* v0.10.1 需求6：聚合会话的标题一个（切换过智能体的会话，标题跟着聚合会话走）。 */}
-                  <span className="font-medium text-sm truncate" data-session-title="">{handoff.title ?? displayName}</span>
-                  <span className="text-2xs text-muted-foreground/50 font-mono shrink-0">{selectedSession.slice(0, 8)}</span>
-                  {/* v0.10.1 需求1 C-8：这个会话里有事等你回答时，头上挂一枚标记，点一下定位到那张卡。 */}
+              // v0.10.3 需求6：会话头收进 session-header 新件——右上角只留文件夹（新加）/ 打开终端 /
+              // 重命名三个，刷新、悬浮窗口和插件头部动作收进跟在会话名后面的「…」菜单（两组、
+              // 灰态写原因、点外或 Esc 收起）；短号同项目重复时自动加长（D1 甲）。身份区和分界线不动。
+              <SessionHeaderBar
+                title={handoff.title ?? displayName}
+                sessionId={selectedSession}
+                sessionIds={displaySessions.map((s) => s.id)}
+                titleTrailing={
+                  /* v0.10.1 需求1 C-8：这个会话里有事等你回答时，头上挂一枚标记，点一下定位到那张卡。 */
                   <SessionWaitingPill sessionId={selectedSession} onLocate={() => locateWaitingPanel()} />
-                </div>
-                <div className="flex items-center gap-1">
-                  {/* v0.10.1 需求6：会话头的智能体处——点开直接选，在原会话上切到另一家智能体。 */}
-                  <HandoffSwitcher
-                    currentId={activeId ?? ""}
-                    currentLabel={active?.display_name ?? ""}
-                    candidates={handoff.candidates}
-                    disabled={handoff.switchDisabled}
-                    disabledHint={handoff.finishedSegmentView ? t("sessionHandoff.finishedSegmentHint") : t("sessionHandoff.busyHint")}
-                    onSelect={(agentId) => void handoff.switchTo(agentId)}
-                  />
-                  {/* 会话头右上角：智能体旁只读地摆上正在回答的模型（要换去输入框的模型菜单；
-                      换了没发出去，这里不变）；第三方智能体没有模型清单时不显示。 */}
-                  <ActiveModelLabel label={headerModelLabel} />
-                  {/* 分界线：左边是「谁在回答」（智能体 + 模型，只读），右边是操作钮（悬浮 / 刷新 / 终端 / 重命名 / 插件动作）。
-                      以前只隔 4px、没有线，两样挤成一团，分不清哪段是身份、哪段是按钮（v0.10.1 需求1，用户 2026-12-15 晚）。 */}
-                  <span className="mx-1.5 h-4 w-px shrink-0 bg-l2" aria-hidden="true" data-session-head-divider="" />
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => handleFloatSession(selectedSession)}
-                    title={t("sessions.float", "悬浮窗口")}
-                  >
-                    <PictureInPicture2 className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => void handleRefreshSession(selectedSession)}
-                    disabled={Boolean(currentStream) || refreshingSessionId === selectedSession}
-                    title={currentStream ? t("sessions.refreshDisabledWhileStreaming") : t("sessions.refreshSession", "刷新会话")}
-                  >
-                    <RotateCw className={cn("h-3.5 w-3.5", refreshingSessionId === selectedSession && "animate-spin")} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => handleResumeSession(selectedSession)}
-                    disabled={loadingSessionId === selectedSession}
-                    title={t("sessions.openTerminal")}
-                  >
-                    <TerminalIcon className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button variant="ghost" size="icon-xs" onClick={() => setRenameOpen(true)} title={t("sessions.rename")}>
-                    <Pencil className="h-3 w-3" />
-                  </Button>
-                  {/* v0.10.0 公司实测反馈轮第 3 条：会话头原来两个小图标（记忆条数 / 钉住条数）换成
-                      「对话记忆」插件头部入口（带文字，点开悬浮窗）——在下面的插件头部动作宿主里。 */}
-                  {/* v0.9.2 需求1 M4：插件头部动作宿主（会话导出等轻动作）。 */}
-                  <SessionPluginActions ctx={sessionKernelCtx} enabled={enabledSessionPlugins} />
-                </div>
-              </div>
+                }
+                identity={
+                  <>
+                    {/* v0.10.1 需求6：会话头的智能体处——点开直接选，在原会话上切到另一家智能体。 */}
+                    <HandoffSwitcher
+                      currentId={activeId ?? ""}
+                      currentLabel={active?.display_name ?? ""}
+                      candidates={handoff.candidates}
+                      disabled={handoff.switchDisabled}
+                      disabledHint={handoff.finishedSegmentView ? t("sessionHandoff.finishedSegmentHint") : t("sessionHandoff.busyHint")}
+                      onSelect={(agentId) => void handoff.switchTo(agentId)}
+                    />
+                    {/* 会话头右上角：智能体旁只读地摆上正在回答的模型（要换去输入框的模型菜单；
+                        换了没发出去，这里不变）；第三方智能体没有模型清单时不显示。 */}
+                    <ActiveModelLabel label={headerModelLabel} />
+                  </>
+                }
+                streaming={Boolean(currentStream)}
+                refreshing={refreshingSessionId === selectedSession}
+                terminalBusy={loadingSessionId === selectedSession}
+                projectDir={displaySessions.find((s) => s.id === selectedSession)?.project_path || currentProject?.path || null}
+                onRefresh={() => void handleRefreshSession(selectedSession)}
+                onFloat={() => handleFloatSession(selectedSession)}
+                onOpenTerminal={() => handleResumeSession(selectedSession)}
+                onRename={() => setRenameOpen(true)}
+                onOpenProjectDir={(dir) => void openProjectDir(dir)}
+                pluginItems={pluginMenu.items}
+                pluginConfirmNode={pluginMenu.confirmNode}
+              />
             ) : (
-              <div className="px-5 h-[44px] flex items-center border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
+              <div className="px-5 h-[44px] flex items-center justify-between border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
                 <span className="font-medium text-sm text-muted-foreground">{t("sessions.newChat")}</span>
+                {/* v0.10.3 需求6 验收 8：还没开始对话的新对话页上文件夹入口在、能用；
+                    「…」里没有能用的项（刷新 / 悬浮 / 插件动作都要有会话），不出现。 */}
+                <SessionFolderButton dir={currentProject?.path ?? null} onOpen={(dir) => void openProjectDir(dir)} />
               </div>
             )}
               {/* Messages */}
