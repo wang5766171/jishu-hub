@@ -346,6 +346,23 @@ pub(crate) async fn archive_set_tasks(
     Ok(changed)
 }
 
+/// 改任务的名字（v0.10.3 需求20）：右键「重命名」的后端。只写名字这一列（`title`，见
+/// `Store::set_task_title`），不被任务状态变化时的整行覆盖冲回；改完发一次「有变化，重读」
+/// （任务清单、托盘提示跟着刷新）。名字先在 service 层过口径（空白存不了、超 40 截断），
+/// 返回改完的任务。
+#[tauri::command]
+pub(crate) async fn command_center_rename_task(
+    app: tauri::AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+    title: String,
+) -> Result<Task, String> {
+    let service = service(&cc)?;
+    let task = service.rename_task(&task_id, &title).await?;
+    super::notify_all_changed(&app);
+    Ok(task)
+}
+
 /// 「需要你处理」的任务 id，最近有动静的在前（角标点进来跳到第一个）。
 #[tauri::command]
 pub(crate) async fn command_center_attention_tasks(

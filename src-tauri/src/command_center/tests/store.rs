@@ -263,6 +263,7 @@ fn task_roundtrip_keeps_context_across_updates() {
     assert_eq!(store.get_task("t1").unwrap(), task);
     assert_eq!(store.load_task_context("t1").unwrap(), context);
 
+    // 名字不在整行覆盖里（v0.10.3 需求20）：手里改了 title，写回去库里的名字不动。
     task.title = "改名".into();
     task.status = TaskStatus::Done;
     task.finished_at = Some(now() + 5);
@@ -270,7 +271,12 @@ fn task_roundtrip_keeps_context_across_updates() {
     store
         .transition_task(&task, &[TaskStatus::Active], None)
         .unwrap();
-    assert_eq!(store.get_task("t1").unwrap(), task);
+    task.title = "任务 t1".into();
+    assert_eq!(
+        store.get_task("t1").unwrap(),
+        task,
+        "除了名字以外的列照写，名字保持旧值"
+    );
     // 整行覆盖不动建任务时解析的清单。
     assert_eq!(store.load_task_context("t1").unwrap(), context);
     // 分派者会话号只由定向写点落盘，整行覆盖不碰它（talk.rs 的 overwriting_a_task_row_…）。
@@ -804,6 +810,7 @@ fn batch_and_plan_writes_are_atomic_units() {
             &[],
             None,
             &[TaskStatus::Dispatching],
+            None,
         )
         .unwrap()
         .expect("还在分派中的任务照常落地");

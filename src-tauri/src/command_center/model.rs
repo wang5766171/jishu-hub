@@ -1017,9 +1017,16 @@ impl CreateTaskRequest {
 
     /// 用户看得到的任务标题：目标的第一行，过长截断。
     pub fn draft_title(&self) -> String {
-        let first = self.goal.lines().next().unwrap_or_default().trim();
-        truncate_chars(first, 40)
+        initial_task_title(&self.goal)
     }
+}
+
+/// 任务名字的初始值（v0.10.3 需求20 提出来的共用）：建任务时从目标的第一行截 40 个字；
+/// 首版方案落地判断「人改过名没有」也用它重算——名字的写点只有建任务、改名命令和方案
+/// 落地的条件写，改过的名字必然不再等于这个初始值。
+pub fn initial_task_title(goal: &str) -> String {
+    let first = goal.lines().next().unwrap_or_default().trim();
+    truncate_chars(first, 40)
 }
 
 /// 路径比较用的归一化：统一斜杠、去掉末尾斜杠；Windows 下不分大小写。

@@ -46,6 +46,8 @@ mod prompts;
 mod step_edits;
 // 读一致性：任务详情不能读到「方案落地」撕开的两半（并发复现用例）。
 mod queries;
+// v0.10.3 需求20：任务改名——只写名字一列的命令、整行覆盖不冲回新名、方案落地不盖改过的名。
+mod rename;
 mod review_round;
 mod risk;
 mod store;

@@ -324,7 +324,8 @@ fn archiving_a_task_that_already_needs_you_keeps_it_archived_until_it_needs_you_
     insert(&store, "t", TaskStatus::Attention);
     store.set_tasks_archived(["t"], true).unwrap();
 
-    // 还在「需要你处理」时再写这一行（别的字段变了、状态没变）：不清
+    // 还在「需要你处理」时再写这一行（别的字段变了、状态没变）：不清。手里这份带着改过的
+    // 标题（v0.10.3 需求20 起整行覆盖不写名字）：状态照写，名字不被旧值冲掉。
     let mut task = store.get_task("t").unwrap();
     task.title = "改了标题".to_string();
     task.updated_at += 1;
@@ -336,7 +337,12 @@ fn archiving_a_task_that_already_needs_you_keeps_it_archived_until_it_needs_you_
         Some(TaskStatus::Attention),
         "这一行写上了"
     );
-    assert_eq!(store.get_task("t").unwrap().title, "改了标题");
+    assert_ne!(task.title, "任务 t", "手里的确是别的标题");
+    assert_eq!(
+        store.get_task("t").unwrap().title,
+        "任务 t",
+        "整行覆盖不碰名字（需求20）"
+    );
     assert_eq!(archived_tasks(&store), vec!["t"], "状态没变，不清");
     assert_eq!(
         store
@@ -362,7 +368,8 @@ fn archiving_a_task_that_already_needs_you_keeps_it_archived_until_it_needs_you_
     );
 }
 
-/// 整行覆盖时手里的任务多半是更早读出来的（归档之前读的）：照着它写回去不会把人刚归档的冲掉。
+/// 整行覆盖时手里的任务多半是更早读出来的（归档之前读的）：照着它写回去不会把人刚归档的冲掉，
+/// 也不会把人刚改的新名字冲掉（v0.10.3 需求20 起名字不在整行覆盖里）。
 #[test]
 fn overwriting_the_whole_row_from_an_older_snapshot_keeps_the_archive_mark() {
     let (store, _, _dir) = temp_db();
@@ -379,8 +386,8 @@ fn overwriting_the_whole_row_from_an_older_snapshot_keeps_the_archive_mark() {
         .unwrap();
     assert_eq!(
         store.get_task("t").unwrap().title,
-        "按旧快照改的标题",
-        "这一行写上了"
+        "任务 t",
+        "名字不照旧快照写（需求20）"
     );
     assert_eq!(archived_tasks(&store), vec!["t"], "归档没被旧快照冲掉");
 }

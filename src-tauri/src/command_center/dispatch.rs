@@ -542,6 +542,9 @@ impl CommandCenterService {
         };
         let stored = next.clone();
         let from = from.to_vec();
+        // 方案里的标题（确认87）：只在人没改过名时才落库（条件写在 apply_plan 的事务里；
+        // 改过的名字保留）。next.title 已被方案标题盖过，这里传的就是它。
+        let plan_title = next.title.clone();
         // 比较后再写（D1）：任务此刻还在 `from` 里的状态才落地；被取消 / 删除的，方案作废。
         let written = self
             .db(move |s| {
@@ -554,6 +557,7 @@ impl CommandCenterService {
                     &moved,
                     Some(&revision),
                     &from,
+                    Some(&plan_title),
                 )
             })
             .await?;
