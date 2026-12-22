@@ -796,10 +796,10 @@ export const requirement6Cases = [
   },
   {
     id: "R6-CM1",
-    name: "A 会话选高档位跑一轮 → 新开 B 继承「高」跑一轮；B 改选「低」后再开的 C 继承「低」（要模型）",
+    name: "A 会话选高档位跑一轮 → 新开 B 继承「高」跑一轮；B 改选「超高」后再开的 C 继承「超高」（要模型）",
     feature: "新会话继承最近选择的思考等级（v0.10.3 需求23）",
-    steps: "新对话 A：档位选「高」→ 发一句短的 → 等回合结束 → 读 A 的档位 → 新对话 B：显示「高」→ 发一句短的 → 等结束 → 读 B 的档位 → B 里改选「低」发一句 → 新对话 C：显示「低」",
-    expect: "A 的档位 = 高；B 开出来时选择器就是「高」、跑完也是 high（继承最近选择，不再落模型默认「中」）；B 改「低」后 C 显示「低」",
+    steps: "新对话 A：档位选「高」→ 发一句短的 → 等回合结束 → 读 A 的档位 → 新对话 B：显示「高」→ 发一句短的 → 等结束 → 读 B 的档位 → B 里改选「超高」发一句 → 新对话 C：显示「超高」",
+    expect: "A 的档位 = 高；B 开出来时选择器就是「高」、跑完也是 high（继承最近选择，不再落模型默认「中」）；B 改「超高」后 C 显示「超高」",
     needs: "model",
     timeoutMs: 600000,
     run: async (ctx) => {
@@ -838,15 +838,16 @@ export const requirement6Cases = [
       const levelB = await levelOf();
       if (levelB !== "high") throw new Error(`B 的档位是「${levelB}」，应为 high——继承没生效，落到了模型默认档`);
       await ctx.shot("R6-CM1-B的档位");
-      // B 里改选「低」→ 再开的 C 继承「低」
-      await pickLevel("低");
+      // B 里改选「超高」→ 再开的 C 继承「超高」（第二档挑当前模型菜单里一定有的：
+      // flash 的表把 off/minimal/low 显式剔除，medium/high 未声明默认支持，xhigh/max 显式声明）
+      await pickLevel("超高");
       await ctx.app.send(`只回复两个字：收到。${Date.now().toString().slice(-6)}`);
       if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
       await ctx.app.waitTurn({ budgetMs: 180000 });
       await ctx.app.newConversation();
       await sleep(600);
       const labelC = await thinkingLabel(page);
-      if (labelC !== "低") throw new Error(`B 改选「低」后，新开的 C 显示「${labelC}」，应为「低」——最近选择没跟着更新`);
+      if (labelC !== "超高") throw new Error(`B 改选「超高」后，新开的 C 显示「${labelC}」，应为「超高」——最近选择没跟着更新`);
     },
   },
 ];
