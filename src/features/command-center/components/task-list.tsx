@@ -22,8 +22,8 @@
  * （components/sidebar/sidebar-multi-select）。批量删除和单个删除同一条路：没结束的先取消再删除。
  */
 import { useTranslation } from "react-i18next";
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ListChecks, Trash2 } from "lucide-react";
+import { useContext, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Archive, ArchiveRestore, ListChecks, PictureInPicture2, Trash2 } from "lucide-react";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -34,6 +34,9 @@ import {
 } from "@/components/ui/context-menu";
 import { useConfirmDialog, type ConfirmDialogOptions } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AgentContext } from "@/agents/AgentContext";
+import { devLog } from "@/lib/dev-log";
+import { openFloatingSession } from "@/lib/floating-window";
 import { cn } from "@/lib/utils";
 import {
   SidebarGroupHeader,
@@ -52,6 +55,7 @@ import {
   TASK_STATUS_LABEL_KEY,
 } from "../labels";
 import type { TaskGroup } from "../labels";
+import { getLeadSession } from "../api";
 import { PartialDeleteError, useCommandCenter } from "../use-command-center";
 import type { TaskListItem } from "../types";
 import { InlineNotice } from "./inline-notice";
@@ -72,6 +76,18 @@ export function taskLight(task: Pick<TaskListItem, "status" | "running_steps" | 
   if (task.attention_steps > 0 || task.status === "attention") return "attention" as const;
   if (task.running_steps > 0 || task.status === "dispatching") return "running" as const;
   return "none" as const;
+}
+
+/**
+ * 行数据里的主会话号能不能直接开悬浮窗（v0.10.3 需求18）：档案里写的是真实会话号（追踪到之后才由
+ * 巡检落库），但更早的写法放过临时号（`pending-…` / `new_session_…`，与后端 `is_transient_session_id`
+ * 同一条规则）——空、临时号都算「会话还没开始」。这只是菜单项的先判：点开时还会问一次权威值
+ * （`command_center_lead_session`，行数据是清单快照、可能滞后一拍）。
+ */
+export function usableLeadSessionId(sessionId: string | null | undefined): string | null {
+  if (!sessionId) return null;
+  if (sessionId.startsWith("pending-") || sessionId.startsWith("new_session_")) return null;
+  return sessionId;
 }
 
 /** 清单里这一行的按钮（归档 / 取消归档以后焦点跟过去用）。 */
@@ -113,6 +129,7 @@ function TaskRow({
 }) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
+  const agentsApi = useContext(AgentContext);
   const involves = involvesLabel(task.project_paths, cc.projectLabel, t);
   const light = taskLight(task);
   const needsAttention = light === "attention";
@@ -139,6 +156,31 @@ function TaskRow({
   );
   // 已结束（已完成 / 已取消）的任务不能再取消，也只能删这一种；还在走的任务要先取消。
   const ended = isEndedTask(task.status);
+  // 需求18：主会话建出来了没有——行数据先判（清单快照可能滞后一拍，点开了再问一次权威值）。
+  const leadReady = usableLeadSessionId(task.dispatcher_session_id) !== null;
+  /**
+   * 右键「悬浮窗口」（v0.10.3 需求18）：开任务主会话的悬浮窗——同一个任务只开一个、再点聚焦都在
+   * openFloatingSession 里；开窗要的四样（会话号、智能体、目录）从 `command_center_lead_session` 来，
+   * 窗口名用任务标题（与指挥台「会话」页签里悬浮主会话的同一口径）；任务号带在 URL 上，「恢复」
+   * 才回得来指挥台。会话号还没落下来（刚发起）不开窗，照实说。
+   */
+  const floatLeadSession = async () => {
+    onActionError(null);
+    const info = await getLeadSession(task.id).catch((err: unknown) => {
+      onActionError(err instanceof Error ? err.message : String(err));
+      return null;
+    });
+    if (!info) return;
+    if (!info.session_id) {
+      // 行数据说有、权威值说还没有（清单快照滞后一拍）：不开窗，把原因浮到列表顶上。
+      onActionError(t("commandCenter.list.floatNoSession"));
+      return;
+    }
+    const agentName = agentsApi?.agents?.find((candidate) => candidate.id === info.agent_id)?.display_name;
+    devLog("session", `[task-list]「悬浮窗口」开任务主会话：任务 ${task.id} → 会话 ${info.session_id}`,
+      { taskId: task.id, sessionId: info.session_id, agentId: info.agent_id });
+    void openFloatingSession(info.session_id, task.title, info.agent_id, info.project_encoded, agentName, task.id);
+  };
   const cancelTask = async () => {
     onActionError(null);
     try {
@@ -248,6 +290,26 @@ function TaskRow({
               {t("commandCenter.detail.deleteTask")}
             </ContextMenuItem>
             <ContextMenuSeparator />
+            {/* v0.10.3 需求18：开任务主会话的悬浮窗。主会话还没建出来（刚发起、会话号还没落下来）时
+                灰掉、旁边写原因——不用 `disabled`（灰项收不到点击，原因也不藏在问号里：验收要求「写着
+                原因」），照取消任务那项的写法用 aria-disabled 自己补灰的样子、把选中挡回去。 */}
+            <ContextMenuItem
+              aria-disabled={!leadReady || undefined}
+              className={cn("gap-1.5 flex-wrap", !leadReady && "opacity-50")}
+              onSelect={(event) => {
+                if (!leadReady) {
+                  event.preventDefault();
+                  return;
+                }
+                void floatLeadSession();
+              }}
+            >
+              <PictureInPicture2 className="h-3.5 w-3.5 mr-2" />
+              {t("sessions.float", "悬浮窗口")}
+              {!leadReady && (
+                <span className="text-2xs text-muted-foreground">· {t("commandCenter.list.floatNoSession")}</span>
+              )}
+            </ContextMenuItem>
             {/* v0.10.1 需求11：归档 / 取消归档（只是清单上的标记，任务自己照常跑）和多选的入口 */}
             <ContextMenuItem onSelect={onArchive}>
               {task.archived ? <ArchiveRestore className="h-3.5 w-3.5 mr-2" /> : <Archive className="h-3.5 w-3.5 mr-2" />}

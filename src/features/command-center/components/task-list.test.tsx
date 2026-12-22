@@ -16,6 +16,22 @@ vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: vi.fn(async () => null),
 }));
 
+// 需求18：开窗与主会话信息各是一份替身，原样交回给用例去数调用。其余 api 导出保留原样（本文件
+// 的用例不碰它们，摊开保留是为了不牵动模块图里别处的加载期引用）。
+const { getLeadSessionStub, openFloatingSessionStub } = vi.hoisted(() => ({
+  getLeadSessionStub: vi.fn(),
+  openFloatingSessionStub: vi.fn(),
+}));
+vi.mock("../api", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getLeadSession: getLeadSessionStub,
+}));
+vi.mock("@/lib/floating-window", () => ({
+  openFloatingSession: openFloatingSessionStub,
+  closeFloatingSession: vi.fn(),
+  isFloatingOpen: vi.fn(() => false),
+}));
+
 function rowOf(overrides: Partial<TaskListItem>): TaskListItem {
   return makeTask(overrides) as TaskListItem;
 }
@@ -384,5 +400,127 @@ describe("任务列表 · 归档与多选——需求11", () => {
     enterMulti("进行中的任务");
     rightClick("进行中的任务");
     expect(menuItem("删除 1 项")).toBeInTheDocument();
+  });
+});
+
+/**
+ * 需求18 · 任务列表右键「悬浮窗口」：点了开任务主会话的悬浮窗（同一个任务只开一个、再点聚焦由
+ * openFloatingSession 自己管，这里数调用与入参）；主会话还没建出来时这一项灰掉、旁边写「会话还没开始」；
+ * 归档了的任务照样能悬浮；多选态不加这一项。开窗要的四样（会话号、会话名、智能体、项目）从
+ * `command_center_lead_session` 来，窗口名用任务标题——与指挥台「会话」页签里悬浮主会话的同一口径。
+ */
+describe("任务列表右键「悬浮窗口」——需求18", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("zh");
+    getLeadSessionStub.mockReset();
+    openFloatingSessionStub.mockClear();
+  });
+
+  it("主会话已建出来：这一项可点（带图标、合需求16 的规矩），点了问主会话信息、开悬浮窗——会话号、任务名、智能体、目录、任务号都带对", async () => {
+    getLeadSessionStub.mockResolvedValue({
+      task_id: "t-live",
+      session_id: "sess-lead-1234",
+      project_path: "D:\\hub\\command-center\\dispatcher",
+      project_encoded: "hub-dispatcher",
+      agent_id: "jishu-self",
+    });
+    renderArchiveList([
+      rowOf({ id: "t-live", title: "进行中的任务", status: "active", dispatcher_session_id: "sess-lead-1234" }),
+    ]);
+    fireEvent.contextMenu(row("进行中的任务"), { button: 2, clientX: 10, clientY: 10 });
+    const item = menuItem("悬浮窗口");
+    expect(item).not.toHaveAttribute("aria-disabled");
+    // 需求16 的图标规矩：lucide 图标在前、h-3.5 w-3.5 mr-2
+    const icon = item.querySelector("svg");
+    expect(icon).not.toBeNull();
+    expect(icon).toHaveClass("h-3.5", "w-3.5", "mr-2");
+    fireEvent.click(item);
+    await waitFor(() =>
+      expect(openFloatingSessionStub).toHaveBeenCalledWith(
+        "sess-lead-1234",
+        "进行中的任务",
+        "jishu-self",
+        "hub-dispatcher",
+        undefined,
+        "t-live",
+      ),
+    );
+    expect(getLeadSessionStub).toHaveBeenCalledWith("t-live");
+  });
+
+  it("主会话还没建出来（会话号为空）：这一项灰掉、旁边写「会话还没开始」，点了不开窗也不问", () => {
+    renderArchiveList([rowOf({ id: "t-new", title: "刚发起的任务", status: "active", dispatcher_session_id: null })]);
+    fireEvent.contextMenu(row("刚发起的任务"), { button: 2, clientX: 10, clientY: 10 });
+    const item = menuItem(/^悬浮窗口/);
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveClass("opacity-50");
+    expect(item).toHaveTextContent("会话还没开始");
+    fireEvent.click(item);
+    expect(getLeadSessionStub).not.toHaveBeenCalled();
+    expect(openFloatingSessionStub).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+
+  it("会话号还是临时号（pending-）：也算「还没开始」，同样灰掉（与后端 is_transient_session_id 同一条规则）", () => {
+    renderArchiveList([
+      rowOf({ id: "t-pending", title: "临时号的任务", status: "active", dispatcher_session_id: "pending-abc" }),
+    ]);
+    fireEvent.contextMenu(row("临时号的任务"), { button: 2, clientX: 10, clientY: 10 });
+    const item = menuItem(/^悬浮窗口/);
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent("会话还没开始");
+    fireEvent.click(item);
+    expect(getLeadSessionStub).not.toHaveBeenCalled();
+    expect(openFloatingSessionStub).not.toHaveBeenCalled();
+  });
+
+  it("点了、但权威值说会话还没落下来（行数据滞后一拍）：不开窗，把原因浮到列表顶上", async () => {
+    getLeadSessionStub.mockResolvedValue({
+      task_id: "t-live",
+      session_id: null,
+      project_path: "",
+      project_encoded: "",
+      agent_id: "jishu-self",
+    });
+    renderArchiveList([
+      rowOf({ id: "t-live", title: "进行中的任务", status: "active", dispatcher_session_id: "sess-lead" }),
+    ]);
+    rightClick("进行中的任务");
+    fireEvent.click(menuItem("悬浮窗口"));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(screen.getByText("会话还没开始")).toBeInTheDocument();
+    expect(openFloatingSessionStub).not.toHaveBeenCalled();
+  });
+
+  it("归档了的任务照样能悬浮；问主会话信息出了错，原因浮到列表顶上", async () => {
+    getLeadSessionStub.mockRejectedValue(new Error("档案库被占用"));
+    renderArchiveList([
+      rowOf({ id: "t-arch", title: "归档的任务", status: "done", archived: true, dispatcher_session_id: "sess-arch" }),
+    ]);
+    fireEvent.click(archivedHeader());
+    rightClick("归档的任务");
+    expect(menuItem("悬浮窗口")).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(menuItem("悬浮窗口"));
+    await screen.findByText("档案库被占用");
+    expect(openFloatingSessionStub).not.toHaveBeenCalled();
+  });
+
+  it("多选态的右键菜单里没有「悬浮窗口」（一次悬浮几个没有意义）", () => {
+    renderArchiveList([
+      rowOf({ id: "t-live", title: "进行中的任务", status: "active", dispatcher_session_id: "sess-1" }),
+    ]);
+    enterMulti("进行中的任务");
+    rightClick("进行中的任务");
+    expect(screen.queryByRole("menuitem", { name: /悬浮窗口/ })).toBeNull();
+  });
+
+  it("英文界面下同样：菜单项与灰态原因都是英文", async () => {
+    renderArchiveList([rowOf({ id: "t-new", title: "Fresh task", status: "active", dispatcher_session_id: null })]);
+    await i18n.changeLanguage("en");
+    fireEvent.contextMenu(row("Fresh task"), { button: 2, clientX: 10, clientY: 10 });
+    const item = screen.getByRole("menuitem", { name: /Floating Window/ });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent("Session not started yet");
+    await i18n.changeLanguage("zh");
   });
 });

@@ -2631,6 +2631,7 @@
       "deleteRunningConfirmBody": "「{{title}}」还没结束，会先取消它，再连同它的步骤与记录一起删除，不再出现，无法恢复。",
       "deleteRunningConfirmGo": "取消并删除",
       "cancelledButNotDeleted": "任务已经取消，但没有删掉：{{reason}}",
+      "floatNoSession": "会话还没开始",
       "groupArchived": "已归档",
       "archive": "归档",
       "unarchive": "取消归档",

@@ -25,6 +25,9 @@ export function FloatingSessionView() {
   const agentId = params.get("agent") || "";
   const agentName = decodeURIComponent(params.get("agentName") || agentId);
   const projectEncoded = params.get("project") || "";
+  // v0.10.3 需求18：悬浮的是哪个任务的主会话（任务列表右键开窗时 URL 带）。「恢复」时随事件带回去，
+  // 主窗口据此回指挥台这个任务（不带 = 普通会话的悬浮窗，照旧回常规会话页）。
+  const taskId = params.get("task") || "";
 
   const [status, setStatus] = useState<"idle" | "running" | "complete">("idle");
   const [lastText, setLastText] = useState("");
@@ -35,9 +38,9 @@ export function FloatingSessionView() {
   const restoreSessionId = resolvedSessionId || sessionId;
 
   const handleRestore = useCallback(async () => {
-    await emit("floating-restore", { sessionId: restoreSessionId, agentId, projectEncoded });
+    await emit("floating-restore", { sessionId: restoreSessionId, agentId, projectEncoded, taskId: taskId || undefined });
     getCurrentWindow().destroy();
-  }, [restoreSessionId, agentId, projectEncoded]);
+  }, [restoreSessionId, agentId, projectEncoded, taskId]);
 
   // Apply theme on mount
   useEffect(() => { applyStoredTheme(); }, []);

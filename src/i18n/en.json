@@ -2642,6 +2642,7 @@
       "deleteRunningConfirmBody": "\"{{title}}\" hasn't finished. It will be cancelled first, then deleted along with its steps and records. This cannot be undone.",
       "deleteRunningConfirmGo": "Cancel and delete",
       "cancelledButNotDeleted": "The task was cancelled but couldn't be deleted: {{reason}}",
+      "floatNoSession": "Session not started yet",
       "groupArchived": "Archived",
       "archive": "Archive",
       "unarchive": "Unarchive",
