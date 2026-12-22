@@ -188,6 +188,26 @@ describe("useCommandCenterState", () => {
     expect(argsOf(invokeMock, "command_center_list_tasks").length).toBe(listBefore + 8);
   });
 
+  it("右键「重命名」（需求20）：改名命令发出去后重查，清单与选中详情里的名字跟着变", async () => {
+    const { result } = renderHook(() => useCommandCenterState({ initialTaskId: "task-1" }));
+    await waitFor(() => expect(result.current.detail?.task.title).toBe("给登录页加验证码"));
+    const listBefore = argsOf(invokeMock, "command_center_list_tasks").length;
+    const detailBefore = argsOf(invokeMock, "command_center_get_task").length;
+
+    await act(async () => {
+      await result.current.renameTask("task-1", "登录页验证码");
+    });
+
+    // 命令入参形状；返回的改完任务不加工。
+    expect(argsOf(invokeMock, "command_center_rename_task")).toEqual([{ taskId: "task-1", title: "登录页验证码" }]);
+    // 成功后重查列表与选中详情（afterChange）：数据层刷新后各显示处（列表、会话头、方案摘要、
+    // 任务面板——都读 task.title）拿到的就是新名字。
+    expect(argsOf(invokeMock, "command_center_list_tasks").length).toBe(listBefore + 1);
+    expect(argsOf(invokeMock, "command_center_get_task").length).toBe(detailBefore + 1);
+    expect(result.current.tasks.find((task) => task.id === "task-1")?.title).toBe("登录页验证码");
+    expect(result.current.detail?.task.title).toBe("登录页验证码");
+  });
+
   it("动作失败时原样抛出，由调用方决定在哪里提示", async () => {
     installBackend(invokeMock, { fail: { command_center_interrupt_step: "只有执行中的步骤可以打断" } });
     const { result } = renderHook(() => useCommandCenterState());

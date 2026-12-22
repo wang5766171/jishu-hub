@@ -498,6 +498,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_release_step",
       // v0.10.2 需求15 批次01：删一步（原来依赖它的步骤改成依赖「它自己的依赖」）。
       "command_center_remove_step",
+      // v0.10.3 需求20：右键「重命名」——只写名字这一列的命令。
+      "command_center_rename_task",
       "command_center_replan_task",
       // v0.10.1 需求4：「没拿到方案」之后重试（出方案超时 / 人点了停止）。
       "command_center_retry_plan",

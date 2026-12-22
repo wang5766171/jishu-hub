@@ -163,6 +163,18 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
         if (data.details) delete data.details[taskId];
         return null;
       }
+      case "command_center_rename_task": {
+        // v0.10.3 需求20：改名。真实后端返回改完的任务；替身只把清单与详情里的名字改掉。
+        const taskId = String(args.taskId);
+        const title = String(args.title);
+        if (data.tasks) data.tasks = data.tasks.map((item) => (item.id === taskId ? { ...item, title } : item));
+        if (data.details?.[taskId]) {
+          const detail = data.details[taskId];
+          const current = typeof detail === "function" ? detail() : detail;
+          data.details[taskId] = { ...current, task: { ...current.task, title } };
+        }
+        return makeTask({ id: taskId, title });
+      }
       case "archive_set_tasks": {
         const taskIds = Array.isArray(args.taskIds) ? (args.taskIds as string[]).map(String) : [];
         const archived = Boolean(args.archived);

@@ -157,6 +157,11 @@ export function cancelCommandCenterTask(taskId: string): Promise<void> {
   return invokeCommand<void>("command_center_cancel_task", { taskId });
 }
 
+/** 改任务的名字（v0.10.3 需求20，右键「重命名」）：只写名字这一列，返回改完的任务。 */
+export function renameCommandCenterTask(taskId: string, title: string): Promise<CommandCenterTask> {
+  return invokeCommand<CommandCenterTask>("command_center_rename_task", { taskId, title });
+}
+
 /** 确认分派方案：之后才开始执行（方案待确认的状态下才可用）。 */
 export function startCommandCenterTask(taskId: string): Promise<CommandCenterTask> {
   return invokeCommand<CommandCenterTask>("command_center_start_task", { taskId });

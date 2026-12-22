@@ -524,3 +524,119 @@ describe("任务列表右键「悬浮窗口」——需求18", () => {
     await i18n.changeLanguage("zh");
   });
 });
+
+/**
+ * 任务列表右键「重命名」——需求20：菜单里多一项（带图标，照需求16 的规矩），点了名字原地
+ * 变成输入框：回车保存、Esc 取消、点别处也算保存、空名存不了、超过 40 个字截到 40。
+ * 改名命令是数据层的一个函数（替身），这里数调用；「列表里显示新名字」按数据层重查回来的
+ * 清单重渲染后核对（真实链路：命令成功 → afterChange 重查 → 行显示新名）。
+ */
+function renderRenameList(tasks: TaskListItem[]) {
+  const renameTask = vi.fn(async (_taskId: string, _title: string) => {});
+  const state = { ...stateOf(tasks), renameTask } as unknown as CommandCenterState;
+  const view = render(
+    <CommandCenterContext.Provider value={state}>
+      <TaskList />
+    </CommandCenterContext.Provider>,
+  );
+  const rerenderWith = (next: TaskListItem[]) =>
+    view.rerender(
+      <CommandCenterContext.Provider value={{ ...state, tasks: next } as unknown as CommandCenterState}>
+        <TaskList />
+      </CommandCenterContext.Provider>,
+    );
+  return { renameTask, rerenderWith };
+}
+
+const renameItem = () => screen.getByRole("menuitem", { name: /重命名/ });
+/** 右键 →「重命名」→ 行内的输入框。 */
+async function openEditor(title: string) {
+  rightClick(title);
+  fireEvent.click(renameItem());
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  const box = screen.getByRole("textbox") as HTMLInputElement;
+  expect(box).toHaveValue(title);
+  return box;
+}
+
+describe("任务列表右键「重命名」——需求20", () => {
+  it("菜单里有「重命名」这一项，带图标（照需求16 的规矩：lucide 图标在前、h-3.5 w-3.5 mr-2）；多选态没有这一项", () => {
+    renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    // 先验多选态（这一项没有；一次改几个没有意义），退出多选后再验单项菜单与图标。
+    enterMulti("要改名的任务");
+    rightClick("要改名的任务");
+    expect(screen.queryByRole("menuitem", { name: /重命名/ })).toBeNull();
+    // 菜单开着时行被 aria-hidden：先把菜单关掉（Esc），再退出多选。
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    fireEvent.keyDown(row("要改名的任务"), { key: "Escape" });
+    rightClick("要改名的任务");
+    const item = renameItem();
+    const icon = item.querySelector("svg");
+    expect(icon).not.toBeNull();
+    expect(icon).toHaveClass("h-3.5", "w-3.5", "mr-2");
+  });
+
+  it("输入新名字回车：调改名命令；数据层重查回来后列表行显示新名字", async () => {
+    const original = [rowOf({ id: "t1", title: "要改名的任务", status: "active" })];
+    const { renameTask, rerenderWith } = renderRenameList(original);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "支架" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(renameTask).toHaveBeenCalledWith("t1", "支架"));
+    // 数据层重查回来的清单（替身模拟）：行的标题、悬浮提示都是新名字。
+    rerenderWith([rowOf({ id: "t1", title: "支架", status: "active" })]);
+    expect(row("支架")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("Esc 取消：不调命令，名字不变", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "改了一半" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(renameTask).not.toHaveBeenCalled();
+    expect(row("要改名的任务")).toBeInTheDocument();
+  });
+
+  it("点别处（失焦）：也算保存", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "点了别处" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(renameTask).toHaveBeenCalledWith("t1", "点了别处"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("空名字、只有空格的名字存不了：回车不关编辑框，失焦恢复原名，都不调命令", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "   " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(renameTask).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    fireEvent.blur(box);
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(renameTask).not.toHaveBeenCalled();
+    expect(row("要改名的任务")).toBeInTheDocument();
+  });
+
+  it("超过 40 个字：提交时截到 40（后端还会再截一道）", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "字".repeat(50) } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(renameTask).toHaveBeenCalled());
+    // 与建任务同一条口径：39 个字 + 省略号（后端 truncate_chars）。
+    expect(renameTask.mock.calls[0][1]).toBe("字".repeat(39) + "…");
+  });
+
+  it("英文界面下同样：这一项叫 Rename", () => {
+    renderRenameList([rowOf({ id: "t1", title: "Fresh task", status: "active" })]);
+    return i18n.changeLanguage("en").then(() => {
+      fireEvent.contextMenu(row("Fresh task"), { button: 2, clientX: 10, clientY: 10 });
+      expect(screen.getByRole("menuitem", { name: /Rename/ })).toBeInTheDocument();
+      return i18n.changeLanguage("zh");
+    });
+  });
+});

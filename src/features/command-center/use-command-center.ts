@@ -34,6 +34,7 @@ import {
   getCommandCenterStepForSession,
   holdCommandCenterStep,
   insertCommandCenterStep,
+  renameCommandCenterTask,
   startCommandCenterTaskFromConversation,
   interruptCommandCenterStep,
   listCommandCenterTasks,
@@ -138,6 +139,8 @@ export interface CommandCenterState {
    */
   archiveTasks(taskIds: string[], archived: boolean): Promise<void>;
   replanTask(taskId: string, instruction: string): Promise<void>;
+  /** 右键「重命名」（v0.10.3 需求20）：改任务的名字；后端只写名字这一列，成功后重查（各处显示跟着变）。 */
+  renameTask(taskId: string, title: string): Promise<void>;
   /**
    * 安排下一批（任务批次）：只能对走完的任务（已完成 / 需要处理 / 已取消）调用；和重新分派
    * 一样等到分派者把方案出完才返回，失败时抛出后端给的那句话。
@@ -511,6 +514,17 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     await afterChange(taskId);
   }, [afterChange]);
 
+  /** 右键「重命名」（v0.10.3 需求20）：改任务的名字。后端只写名字这一列（状态变化的整行
+   *  覆盖不再碰它），改完重查——清单、详情、托盘上显示的名字跟着变。 */
+  const renameTask = useCallback(
+    async (taskId: string, title: string) => {
+      const task = await renameCommandCenterTask(taskId, title);
+      devLog("panel", `[task-list]「重命名」任务改名：${taskId}「${task.title}」`, { taskId, title: task.title });
+      await afterChange(taskId);
+    },
+    [afterChange],
+  );
+
   const addBatch = useCallback(async (taskId: string, instruction: string) => {
     await addCommandCenterBatch(taskId, instruction);
     await afterChange(taskId);
@@ -627,6 +641,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     deleteTasks,
     archiveTasks,
     replanTask,
+    renameTask,
     addBatch,
     setTier,
     interruptStep,

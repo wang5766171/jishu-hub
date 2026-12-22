@@ -22,8 +22,8 @@
  * （components/sidebar/sidebar-multi-select）。批量删除和单个删除同一条路：没结束的先取消再删除。
  */
 import { useTranslation } from "react-i18next";
-import { useContext, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ListChecks, PictureInPicture2, Trash2 } from "lucide-react";
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Archive, ArchiveRestore, ListChecks, Pencil, PictureInPicture2, Trash2 } from "lucide-react";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -69,6 +69,89 @@ export function taskMatchesQuery(
   if (task.title.toLowerCase().includes(needle)) return true;
   if (task.goal.toLowerCase().includes(needle)) return true;
   return task.project_paths.some((path) => (labelOf(path) ?? path).toLowerCase().includes(needle));
+}
+
+/** 名字的上限：与建任务时一致——取目标第一行截 40 个字（确认88；v0.10.3 需求20）。 */
+export const TASK_TITLE_MAX_CHARS = 40;
+
+/**
+ * 重命名的名字截断：超过 40 个字时截到 39 个字 + 省略号，与建任务时的初始标题同一条口径
+ * （后端 `truncate_chars`；两边一致，方案落地的「改过没有」判断也按同一条口径重算）。
+ * 按字（码点）截，不切坏多字节字符。
+ */
+export function truncateTaskTitle(text: string, maxChars = TASK_TITLE_MAX_CHARS): string {
+  let total = 0;
+  for (const _ of text) {
+    total += 1;
+    if (total > maxChars) break;
+  }
+  if (total <= maxChars) return text;
+  const chars: string[] = [];
+  let index = 0;
+  for (const ch of text) {
+    if (index >= maxChars - 1) break;
+    chars.push(ch);
+    index += 1;
+  }
+  return chars.join("") + "…";
+}
+
+/**
+ * 重命名的行内输入框（v0.10.3 需求20）：回车保存、Esc 取消、点别处（失焦）也算保存；空名字、
+ * 只有空格的名字存不了——回车时留着让人接着写，失焦时放弃恢复原名。挂上就聚焦并全选，一次。
+ */
+function TaskRenameInput({
+  initial,
+  onCommit,
+  onCancel,
+}: {
+  initial: string;
+  /** 提交改名；返回 false = 空白存不了，编辑框留着（失焦时由调用方收起恢复原名）。 */
+  onCommit: (draft: string) => boolean;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(initial);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    const node = inputRef.current;
+    if (!node) return;
+    // Radix 关菜单时会把焦点还原给触发行（同步动作，跑在本组件的被动效果前后不定）；
+    // 等它还原完再聚焦输入框——同步聚焦会被还原动作抢走，抢走那一刻的 blur 会被当成
+    // 「点别处」把还没改过的名字提交上去（2026-12-23 单测抓到的真 bug）。
+    const timer = window.setTimeout(() => {
+      node.focus();
+      node.select();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <input
+      data-task-rename-input
+      ref={inputRef}
+      value={draft}
+      maxLength={TASK_TITLE_MAX_CHARS}
+      title={t("commandCenter.list.renameHint")}
+      aria-label={t("commandCenter.list.renameInputAria")}
+      onChange={(event) => setDraft(event.target.value)}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          onCommit(draft);
+        } else if (event.key === "Escape") {
+          // 取消：不存，恢复显示原来的名字。
+          event.preventDefault();
+          onCancel();
+        }
+      }}
+      onBlur={() => {
+        // 点别处也算保存；空白（存不了的那类）就放弃，恢复显示原来的名字。
+        if (!onCommit(draft)) onCancel();
+      }}
+      className="w-full min-w-0 bg-transparent text-left text-xs text-foreground outline-none"
+    />
+  );
 }
 
 /** 行首灯：需要你处理 > 正在执行 > 不亮。 */
@@ -133,6 +216,23 @@ function TaskRow({
   const involves = involvesLabel(task.project_paths, cc.projectLabel, t);
   const light = taskLight(task);
   const needsAttention = light === "attention";
+  // v0.10.3 需求20：右键「重命名」的名字原地编辑——编辑中与否。
+  const [renaming, setRenaming] = useState(false);
+  /** 提交改名：空白存不了（返回 false，编辑框留着）；超长截到 40 个字；后端报错浮到列表顶上。 */
+  const commitRename = (draft: string): boolean => {
+    const trimmed = draft.trim();
+    if (!trimmed) return false;
+    if (trimmed === task.title.trim()) {
+      // 名字没变（点开又点别处）：不调命令，只收起编辑框。
+      setRenaming(false);
+      return true;
+    }
+    setRenaming(false);
+    cc.renameTask(task.id, truncateTaskTitle(trimmed)).catch((err: unknown) => {
+      onActionError(err instanceof Error ? err.message : String(err));
+    });
+    return true;
+  };
   // 第二行由哪几段拼成。画出来用下面的 JSX，悬浮全文用这几段拼成的字符串——两处必须一样。
   const statusText = t(TASK_STATUS_LABEL_KEY[task.status]);
   const batchesText = task.batch_count > 1 ? t("commandCenter.list.batches", { count: task.batch_count }) : null;
@@ -252,6 +352,12 @@ function TaskRow({
               )
             }
             title={task.title}
+            // 重命名中：标题原地变成输入框（回车保存 / Esc 取消 / 点别处保存；空名存不了）。
+            titleNode={
+              renaming ? (
+                <TaskRenameInput initial={task.title} onCommit={commitRename} onCancel={() => setRenaming(false)} />
+              ) : undefined
+            }
             // 标题被截断时悬浮要能看到完整的标题；要做成什么行上不显示，也放在这里（第二行）。
             titleAttr={`${task.title}\n${task.goal}`}
             trailing={
@@ -270,6 +376,15 @@ function TaskRow({
         </ContextMenuTrigger>
         {multiMenu ?? (
           <ContextMenuContent>
+            {/* v0.10.3 需求20：名字原地编辑。任何状态都能改（名字只是元数据，已结束的也能改）。 */}
+            <ContextMenuItem
+              onSelect={() => {
+                setRenaming(true);
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5 mr-2" />
+              {t("commandCenter.list.rename")}
+            </ContextMenuItem>
             <ContextMenuItem
               // 已结束的不能取消。不用 `disabled`（禁用的项整项收不到点击，问号也点不到）：
               // 用 aria-disabled 表示不能点、自己补上灰掉的样子，在 onSelect 里把选中挡回去。

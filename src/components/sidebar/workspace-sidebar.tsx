@@ -496,6 +496,7 @@ export function SidebarListRow({
   onClick,
   leading,
   title,
+  titleNode,
   titleAttr,
   trailing,
   secondLine,
@@ -507,6 +508,9 @@ export function SidebarListRow({
   onClick: () => void;
   leading: ReactNode;
   title: string;
+  /** 给了就取代 title 字符串渲染在同一个位置（v0.10.3 需求20：任务列表的行内改名输入框用；
+   *  不给照旧）。输入框自己负责挡住点击冒泡，不把行选中触发。 */
+  titleNode?: ReactNode;
   titleAttr?: string;
   trailing?: ReactNode;
   secondLine?: ReactNode;
@@ -529,7 +533,7 @@ export function SidebarListRow({
       <div className="flex items-center gap-3 w-full">
         {leading}
         <span className="truncate flex-1 text-left min-w-0 leading-none pt-[1px] pb-[2px]" title={titleAttr ?? title}>
-          {title}
+          {titleNode ?? title}
         </span>
         {trailing}
       </div>
