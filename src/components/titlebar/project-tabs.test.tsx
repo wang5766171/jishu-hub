@@ -631,3 +631,71 @@ describe("需求11：右键菜单（关闭/关闭其他/关闭右侧/置顶标�
     expect(labels).toEqual(["third", "jishu-hub", "other-work"]);
   });
 });
+
+/**
+ * 需求16：右键菜单每一项都带图标。四个菜单项都是「图标 + 文字」，图标尺寸（h-3.5 w-3.5）
+ * 与和文字的间距（mr-2）是同一条规矩；置顶项在已置顶时换「取消置顶」、图标实心（fill-current）。
+ * 图标规矩见需求16 批次01 的 02-分析与方案「图标规矩」一节。
+ */
+describe("需求16：右键菜单每一项都带图标", () => {
+  /** 图标规矩：14px（h-3.5 w-3.5）+ 与文字间距 8px（mr-2）。 */
+  const ICON_RULE = ["h-3.5", "w-3.5", "mr-2"];
+  const PROBES = ["close", "close-others", "close-right", "top"] as const;
+  const openMenuOn = (label: string) => {
+    fireEvent.contextMenu(screen.getByText(label), { button: 2, clientX: 10, clientY: 10 });
+  };
+  const expectEveryItemIconed = () => {
+    const items = PROBES.map((probe) => document.querySelector(`[data-tab-menu-${probe}]`));
+    for (const item of items) {
+      expect(item, `菜单项 ${PROBES[items.indexOf(item)]} 没画出来`).not.toBeNull();
+      const svg = item!.querySelector("svg");
+      expect(svg, `菜单项「${item!.textContent}」没有图标`).not.toBeNull();
+      const cls = (svg!.getAttribute("class") ?? "").split(/\s+/);
+      for (const token of ICON_RULE) {
+        expect(cls, `「${item!.textContent}」的图标缺 ${token}`).toContain(token);
+      }
+    }
+  };
+
+  it("中文界面：四个菜单项都是「图标 + 文字」，图标尺寸与和文字的间距同一规矩", () => {
+    const tabs = makeTabs({ pins: ["enc-b"], tabOrder: ["enc-b"] });
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]} tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} onCloseOthers={vi.fn()} onCloseRight={vi.fn()} />,
+    );
+    openMenuOn("other-work");
+    expectEveryItemIconed();
+    // 具体图标各归各位：关标签=X、关其他=CopyX、关右侧=PanelRightClose、置顶=Pin
+    expect(document.querySelector("[data-tab-menu-close] svg.lucide-x")).not.toBeNull();
+    expect(document.querySelector("[data-tab-menu-close-others] svg.lucide-copy-x")).not.toBeNull();
+    expect(document.querySelector("[data-tab-menu-close-right] svg.lucide-panel-right-close")).not.toBeNull();
+    expect(document.querySelector("[data-tab-menu-top] svg.lucide-pin")).not.toBeNull();
+  });
+
+  it("置顶以后那一项变成「取消置顶」、图标跟着变实心（fill-current）；图标规矩不变", () => {
+    const tabs = makeTabs({ pins: ["enc-b"], tabOrder: ["enc-b"], topped: ["enc-b"] });
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]} tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} onCloseOthers={vi.fn()} onCloseRight={vi.fn()} />,
+    );
+    openMenuOn("other-work");
+    expectEveryItemIconed();
+    expect(document.querySelector("[data-tab-menu-top]")!.textContent).toContain("取消置顶");
+    const pin = document.querySelector("[data-tab-menu-top] svg.lucide-pin");
+    expect(pin).not.toBeNull();
+    expect((pin!.getAttribute("class") ?? "").split(/\s+/)).toContain("fill-current");
+  });
+
+  it("英文界面下同样：四个菜单项都是「图标 + 文字」，规矩不变", async () => {
+    const tabs = makeTabs({ pins: ["enc-b"], tabOrder: ["enc-b"] });
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, PROJECT_B]} tabs={tabs} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} onCloseOthers={vi.fn()} onCloseRight={vi.fn()} />,
+    );
+    await i18n.changeLanguage("en");
+    try {
+      openMenuOn("other-work");
+      expect(document.querySelector("[data-tab-menu-close-others]")!.textContent).toContain("Close other tabs");
+      expectEveryItemIconed();
+    } finally {
+      await i18n.changeLanguage("zh");
+    }
+  });
+});
