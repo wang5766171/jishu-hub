@@ -496,3 +496,29 @@ describe("主题编辑 · 覆盖保存（R11-02 / R11-03 / R11-05）", () => {
   });
 });
 
+describe("主题编辑 · 改名只改显示名（R11-04，确认56）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_read_file") return { path: "C:\\plugins\\session.theme-ocean\\theme.css", content: EDIT_CSS };
+      return null;
+    });
+  });
+  afterEach(cleanup);
+
+  it("改名称保存：toml 的 name 是新名、id 还是原来的；样式表的主题块选择器不变（还是同一套主题）", async () => {
+    openEditor();
+    await waitFor(() => expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝"));
+    fireEvent.change(document.getElementById("theme-wizard-name") as HTMLElement, { target: { value: "深海蓝" } });
+    await clickSaveEdits();
+    await waitFor(() => expect(screen.getByText(/「深海蓝」已保存/)).toBeInTheDocument());
+    const [save] = savedCall("composed_plugin_save");
+    expect(save.id).toBe("session.theme-ocean");
+    expect(save.toml).toContain('"深海蓝"');
+    expect(save.toml).not.toContain('"海洋蓝"');
+    const [write] = savedCall("plugin_write_theme_css");
+    expect(write.css).toContain('[data-jishu-theme="session.theme-ocean"] {');
+    expect(write.css).not.toContain("[data-jishu-theme=\"session.theme-shenhai");
+  });
+});
+
