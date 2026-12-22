@@ -646,7 +646,11 @@ impl AgentRegistry {
                 .collect()
         });
 
-        crate::project::merge_projects(per_agent.into_iter().flatten().collect())
+        let mut all: Vec<crate::project::Project> = per_agent.into_iter().flatten().collect();
+        // v0.10.3 需求7：登记簿里目录还在、没被移除的，还没有会话也列出来——「人主动添加的目录一添加
+        // 就算项目」（目录已删的落不下；已移除 / 合并掉的由 merge_projects 统一挡）。
+        crate::project::append_manual_registry_projects(&mut all);
+        crate::project::merge_projects(all)
     }
 
     #[allow(dead_code)]

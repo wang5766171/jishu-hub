@@ -27,6 +27,28 @@ pub(crate) async fn scan_projects(
     result
 }
 
+/// 人主动「添加项目」的命令体（界面「添加项目」「打开新目录」都走它；测试直调这一层）。
+fn add_project_impl(
+    registry: &agent::AgentRegistry,
+    agent_id: &str,
+    path: &str,
+) -> Result<project::Project, String> {
+    let added = registry
+        .require_agent(agent_id)?
+        .add_project(path)
+        .ok_or_else(|| format!("No project directory found at: {}", path))?;
+    // 人主动添加的项目不能还留在「已移除」里。各家智能体的添加动作各管各的，内置智能体那一份
+    // 不会把它从「已移除」里放出来（移除以后再添加，项目却不在清单里）——所以放在这里，哪一家都走一遍。
+    project::unhide_added_project(&added)?;
+    // v0.10.3 需求7：人主动添加的目录，一添加就算项目——写进「人手动添加的项目」登记簿。
+    // 各家智能体的添加动作各管各的：只有 claude 那一路的 adapter 自己会写这一笔，内置智能体
+    // 那一份只建会话目录、漏了它——新目录要等第一句话落盘才被清单认出来，切走标签就没了（需求7 的根因）。
+    // 登记簿写失败如实报错（人主动添加这一路的既有口径，同 unhide：登记不上，刷新后清单里就没有它）。
+    hub::add_manual_project(path).map_err(|e| format!("没能写项目登记簿：{e}"))?;
+    log::info!("[projects] add_project: 已写项目登记簿 agent={agent_id} path={path}");
+    Ok(added)
+}
+
 #[tauri::command]
 pub(crate) fn add_project(
     state: tauri::State<'_, Mutex<AppState>>,
@@ -36,15 +58,7 @@ pub(crate) fn add_project(
     let s = state
         .lock()
         .map_err(|_| "App state lock poisoned".to_string())?;
-    let added = s
-        .registry
-        .require_agent(&agent_id)?
-        .add_project(&path)
-        .ok_or_else(|| format!("No project directory found at: {}", path))?;
-    // 人主动添加的项目不能还留在「已移除」里。各家智能体的添加动作各管各的，内置智能体那一份
-    // 不会把它从「已移除」里放出来（移除以后再添加，项目却不在清单里）——所以放在这里，哪一家都走一遍。
-    project::unhide_added_project(&added)?;
-    Ok(added)
+    add_project_impl(&s.registry, &agent_id, &path)
 }
 
 #[tauri::command]
@@ -588,5 +602,78 @@ mod instruction_tests {
         // 未知智能体 → 错误（页面收不到清单就不出编辑区）
         assert!(instruction_list_impl(&registry, "no-such-agent", &path).is_err());
         assert!(instruction_read_impl(&registry, "no-such-agent", &path, "CLAUDE.md").is_err());
+    }
+}
+
+/// v0.10.3 需求7：人主动添加的目录，一添加就算项目——添加命令体写「人手动添加的项目」登记簿。
+#[cfg(test)]
+mod add_project_tests {
+    use super::*;
+
+    /// 登记簿和「已移除」清单换到临时目录：这几个用例会往里写，不能碰开发机真实的 `~/.jishu-hub`。
+    /// 调用方持有共享的测试锁（同一进程里动这些文件的测试串行）。
+    fn isolated_registry() -> (tempfile::TempDir, std::sync::MutexGuard<'static, ()>) {
+        let guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        hub::set_state_dir_for_test(Some(dir.path().to_path_buf()));
+        (dir, guard)
+    }
+
+    /// 内建智能体的 id：按能力位找（测试里不写具体 id——内建 adapter 的目录是唯一可以知道自己 id 的地方）。
+    fn builtin(registry: &agent::AgentRegistry) -> String {
+        registry
+            .list_agents()
+            .into_iter()
+            .find(|info| registry.get(&info.id).is_some_and(|a| a.is_builtin()))
+            .map(|info| info.id)
+            .expect("registry always loads the builtin agent")
+    }
+
+    fn registry_has(path: &str) -> bool {
+        hub::load_manual_projects()
+            .unwrap()
+            .iter()
+            .any(|listed| listed == path)
+    }
+
+    /// 需求7 的根因就在这一条上：内置智能体的添加动作只建会话目录、不写登记簿（以前只有 claude
+    /// 那一路写），新目录要等第一句话落盘才进清单——切走标签就没了。命令体补上这一笔之后，
+    /// 哪一家的添加路径都写。判别线：拿掉命令体里的 `hub::add_manual_project` → 断言红。
+    #[test]
+    fn human_add_writes_the_manual_registry_even_for_the_builtin_agent() {
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let (_state_dir, _guard) = isolated_registry();
+        let registry = agent::AgentRegistry::new();
+        let agent_id = builtin(&registry);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().to_string();
+
+        let added = add_project_impl(&registry, &agent_id, &path).expect("存在的目录添加得进来");
+        assert_eq!(
+            added.encoded_name,
+            project::encode_project_path(&path),
+            "返回的项目就是添加的那个目录"
+        );
+        assert!(registry_has(&path), "登记簿里有这个目录");
+
+        // 再添加一次（幂等）：登记簿不重复记
+        add_project_impl(&registry, &agent_id, &path).expect("再添加一次也成功");
+        assert_eq!(
+            hub::load_manual_projects()
+                .unwrap()
+                .iter()
+                .filter(|listed| listed.as_str() == path)
+                .count(),
+            1,
+            "同一个目录登记簿里只有一条"
+        );
+
+        // 目录不存在：添加照旧失败，登记簿不动
+        let missing = dir.path().join("no-such-dir-7f3a");
+        assert!(add_project_impl(&registry, &agent_id, &missing.to_string_lossy()).is_err());
+        assert!(!registry_has(&missing.to_string_lossy()));
+        hub::set_state_dir_for_test(None);
     }
 }
