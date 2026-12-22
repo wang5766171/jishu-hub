@@ -361,6 +361,8 @@ export function SidebarGroupHeader({
   id,
   badge = null,
   check,
+  labelNode,
+  onContextMenu,
 }: {
   label: string;
   count: number | null;
@@ -370,6 +372,14 @@ export function SidebarGroupHeader({
   id?: string;
   badge?: ReactNode;
   check?: { state: "none" | "some" | "all"; label: string; onToggle: () => void };
+  /**
+   * 换掉标题字的那一个节点（v0.10.3 需求19：任务分组标题条的行内改名）。给了就用它当标题
+   * （展开箭头 / 计数照旧）——给的人自己管输入框的提交与取消。
+   */
+  labelNode?: ReactNode;
+  /** 右键处理器（v0.10.3 需求19：分组标题条的「重命名分组 / 删除分组」菜单，
+   *  由 ContextMenuTrigger asChild 递进来；转发给内部按钮）。 */
+  onContextMenu?: React.MouseEventHandler;
 }) {
   const toggle = (
     <button
@@ -378,12 +388,13 @@ export function SidebarGroupHeader({
       data-sidebar-group={dataAttr}
       aria-expanded={open}
       onClick={onToggle}
+      onContextMenu={onContextMenu}
       className={cn(
         "flex w-full items-center gap-1.5 pr-2 pt-2.5 pb-1 text-2xs font-medium text-muted-foreground transition-fast hover:text-foreground",
         check ? "min-w-0 flex-1 pl-1" : "pl-[calc(0.75rem+0.625rem)]",
       )}
     >
-      <span className="truncate">{label}</span>
+      {labelNode ?? <span className="truncate">{label}</span>}
       {badge}
       <span className="tabular-nums">({count ?? "–"})</span>
       <span className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-hover hover:text-foreground">
@@ -496,6 +507,7 @@ export function SidebarListRow({
   onClick,
   leading,
   title,
+  titleNode,
   titleAttr,
   trailing,
   secondLine,
@@ -507,6 +519,9 @@ export function SidebarListRow({
   onClick: () => void;
   leading: ReactNode;
   title: string;
+  /** 给了就取代 title 字符串渲染在同一个位置（v0.10.3 需求20：任务列表的行内改名输入框用；
+   *  不给照旧）。输入框自己负责挡住点击冒泡，不把行选中触发。 */
+  titleNode?: ReactNode;
   titleAttr?: string;
   trailing?: ReactNode;
   secondLine?: ReactNode;
@@ -529,7 +544,7 @@ export function SidebarListRow({
       <div className="flex items-center gap-3 w-full">
         {leading}
         <span className="truncate flex-1 text-left min-w-0 leading-none pt-[1px] pb-[2px]" title={titleAttr ?? title}>
-          {title}
+          {titleNode ?? title}
         </span>
         {trailing}
       </div>

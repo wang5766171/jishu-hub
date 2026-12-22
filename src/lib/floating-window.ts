@@ -13,6 +13,8 @@ export async function openFloatingSession(
   agentId: string,
   projectEncoded: string,
   agentName?: string,
+  /** 悬浮的是哪个任务的主会话（v0.10.3 需求18，任务列表右键开出窗时带）——「恢复」回指挥台全靠它。 */
+  taskId?: string,
 ) {
   // If already open, focus it
   const existing = floatingWindows.get(sessionId);
@@ -56,7 +58,10 @@ export async function openFloatingSession(
   y += existingCount * (FLOAT_HEIGHT + FLOAT_GAP);
 
   const label = `floating-${sessionId.slice(0, 8)}`;
-  const url = `index.html?floating=${sessionId}&name=${encodeURIComponent(sessionName)}&agent=${encodeURIComponent(agentId)}&project=${encodeURIComponent(projectEncoded)}&agentName=${encodeURIComponent(agentName ?? agentId)}`;
+  const url =
+    `index.html?floating=${sessionId}&name=${encodeURIComponent(sessionName)}&agent=${encodeURIComponent(agentId)}` +
+    `&project=${encodeURIComponent(projectEncoded)}&agentName=${encodeURIComponent(agentName ?? agentId)}` +
+    (taskId ? `&task=${encodeURIComponent(taskId)}` : "");
 
   const win = new WebviewWindow(label, {
     url,

@@ -1017,9 +1017,16 @@ impl CreateTaskRequest {
 
     /// 用户看得到的任务标题：目标的第一行，过长截断。
     pub fn draft_title(&self) -> String {
-        let first = self.goal.lines().next().unwrap_or_default().trim();
-        truncate_chars(first, 40)
+        initial_task_title(&self.goal)
     }
+}
+
+/// 任务名字的初始值（v0.10.3 需求20 提出来的共用）：建任务时从目标的第一行截 40 个字；
+/// 首版方案落地判断「人改过名没有」也用它重算——名字的写点只有建任务、改名命令和方案
+/// 落地的条件写，改过的名字必然不再等于这个初始值。
+pub fn initial_task_title(goal: &str) -> String {
+    let first = goal.lines().next().unwrap_or_default().trim();
+    truncate_chars(first, 40)
 }
 
 /// 路径比较用的归一化：统一斜杠、去掉末尾斜杠；Windows 下不分大小写。
@@ -1089,6 +1096,11 @@ pub struct TaskListItem {
     /// （`archive.rs`），整行覆盖不照着手里的旧任务写它。
     #[serde(default)]
     pub archived: bool,
+    /// 这个任务在哪个自己建的分组里（v0.10.3 需求19）；`None` = 没进分组。和归档标记同一套
+    /// 存法：不在 [`Task`] 里，由定向写点改（`task_groups.rs`），整行覆盖不碰它——清空的
+    /// 时机只有一个（它所在的分组被删了，`Store::delete_task_group`）。
+    #[serde(default)]
+    pub group_id: Option<String>,
 }
 
 impl TaskListItem {
@@ -1104,6 +1116,7 @@ impl TaskListItem {
             project_paths,
             batch_count,
             archived: false,
+            group_id: None,
         }
     }
 
@@ -1112,6 +1125,22 @@ impl TaskListItem {
         self.archived = archived;
         self
     }
+
+    /// 清单上这一行的分组号（读清单时从任务行的 `group_id` 列补上，见 `admin.rs`）。
+    pub fn in_group(mut self, group_id: Option<String>) -> TaskListItem {
+        self.group_id = group_id;
+        self
+    }
+}
+
+/// 一个自己建的任务分组（v0.10.3 需求19）：名字与建的先后。存档案库的 `task_groups` 表里，
+/// 跟着档案备份、导出、恢复都在；读写见 `task_groups.rs`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskGroupInfo {
+    pub id: String,
+    pub name: String,
+    /// 建的时间（毫秒）：分组的先后按它排，同毫秒按落库先后（见 [`Store::list_task_groups`]）。
+    pub created_at: i64,
 }
 
 /// 分派者对话里的一轮（只读时间线）。

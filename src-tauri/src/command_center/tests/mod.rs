@@ -46,6 +46,8 @@ mod prompts;
 mod step_edits;
 // 读一致性：任务详情不能读到「方案落地」撕开的两半（并发复现用例）。
 mod queries;
+// v0.10.3 需求20：任务改名——只写名字一列的命令、整行覆盖不冲回新名、方案落地不盖改过的名。
+mod rename;
 mod review_round;
 mod risk;
 mod store;
@@ -63,3 +65,5 @@ mod task_session;
 mod steer_queue;
 // v0.10.2 需求16：Worktree 模式——方案字段、备树、共用组、重试复用、清树、一个步骤一个执行者。
 mod worktree;
+// v0.10.3 需求19：任务分组——分组表与任务上的分组列、上限、删除不删任务、档案库升到 v12。
+mod task_groups;

@@ -241,6 +241,13 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     );
   });
 
+  // v0.10.3 需求19：自己建的任务分组（号 / 名字 / 建的时间，模型在 model.rs）。
+  it.each([["TaskGroupInfo", "TaskGroupInfo"]])("Rust %s ↔ TS %s 字段集合一致（任务分组）", (rustStruct, tsInterface) => {
+    expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, tsInterface))).toEqual(
+      sortedFields(rustStructFieldsIn(commandCenterModelRs, rustStruct, "model.rs")),
+    );
+  });
+
   // v0.10.2 需求15 六个跨端结构（评审修复 D25：字段一律 snake_case，上线时曾用 camelCase）。
   // 镜像类型逐字段对锚；ExecutionSettingsView 前端没有镜像接口（api.ts 内联返回形状），另锚。
   const commandCenterPlanRevisionsRs = readFileSync(
@@ -400,18 +407,21 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
       "archived",
       "batch_count",
       "counters",
+      "group_id",
       "project_paths",
       "task",
     ]);
-    // TS：`TaskListItem extends CommandCenterTask` 自己只多出四个计数、project_paths、batch_count 与 archived，与 Rust 一致。
+    // TS：`TaskListItem extends CommandCenterTask` 自己只多出四个计数、project_paths、batch_count、
+    // archived 与 group_id（自己建的分组，需求19），与 Rust 一致。
     const counters = rustStructFieldsIn(commandCenterModelRs, "TaskSummaryCounters", "model.rs");
     expect(sortedFields(counters)).toEqual(["attention_steps", "completed_steps", "running_steps", "total_steps"]);
     expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, "TaskListItem"))).toEqual(
-      sortedFields([...counters, "project_paths", "batch_count", "archived"]),
+      sortedFields([...counters, "project_paths", "batch_count", "archived", "group_id"]),
     );
-    // 归档标记只在清单这一层：任务自己（Task）和计数里都没有它，摊平后不会重名。
+    // 归档标记与分组号只在清单这一层：任务自己（Task）和计数里都没有它们，摊平后不会重名。
     const taskFields = rustStructFieldsIn(commandCenterModelRs, "Task", "model.rs");
     expect(taskFields).not.toContain("archived");
+    expect(taskFields).not.toContain("group_id");
     expect(counters.filter((c) => taskFields.includes(c))).toEqual([]);
     expect(taskFields).not.toContain("project_paths");
   });
@@ -466,7 +476,10 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       // v0.10.0 评审轮：入口跳转落到第一个需要你处理的任务（R4 ②）。
       "command_center_attention_tasks",
       "command_center_cancel_task",
+      // v0.10.3 需求19：任务分组——建分组（上限后端再拦）、删除分组（不删任务）。
+      "command_center_create_group",
       "command_center_create_task",
+      "command_center_delete_group",
       "command_center_delete_task",
       // v0.10.2 需求15 批次02：执行设置的「开启时 / 现在」两份（只读面板用）。
       "command_center_execution_settings",
@@ -484,6 +497,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_lead_task_for_session",
       // v0.10.0 需求2 装包后第八轮反馈第 3 条：发起页就是常规会话页，任务还没建时问分派者的会话在哪个目录。
       "command_center_lead_workspace",
+      // v0.10.3 需求19：全部分组按建的先后（分组节、子菜单都按它画）。
+      "command_center_list_groups",
       "command_center_list_tasks",
       // v0.10.2 需求15 批次01：上移 / 下移 / 挪到某一步后面。
       "command_center_move_step",
@@ -498,11 +513,16 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       "command_center_release_step",
       // v0.10.2 需求15 批次01：删一步（原来依赖它的步骤改成依赖「它自己的依赖」）。
       "command_center_remove_step",
+      // v0.10.3 需求20：右键「重命名」——只写名字这一列的命令。
+      "command_center_rename_group",
+      "command_center_rename_task",
       "command_center_replan_task",
       // v0.10.1 需求4：「没拿到方案」之后重试（出方案超时 / 人点了停止）。
       "command_center_retry_plan",
       "command_center_retry_step",
+      // v0.10.3 需求19：任务放进 / 挪到 / 移出分组（一个任务只在一个分组里）。
       "command_center_set_step_agent",
+      "command_center_set_task_group",
       "command_center_set_tier",
       "command_center_skip_step",
       "command_center_start_task",

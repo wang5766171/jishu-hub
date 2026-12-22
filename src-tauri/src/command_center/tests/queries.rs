@@ -42,6 +42,7 @@ fn get_task_never_reads_a_torn_plan_landing() {
                         &[],
                         None,
                         &[TaskStatus::Dispatching],
+                        None,
                     )
                 } else {
                     store.apply_plan(
@@ -53,6 +54,7 @@ fn get_task_never_reads_a_torn_plan_landing() {
                         &[],
                         None,
                         &[TaskStatus::Confirming],
+                        None,
                     )
                 }
                 .expect("落地 / 清空的事务");

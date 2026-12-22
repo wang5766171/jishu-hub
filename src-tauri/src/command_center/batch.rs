@@ -229,6 +229,8 @@ impl CommandCenterService {
                     &moved,
                     Some(&revision),
                     &[TaskStatus::Dispatching],
+                    // 下一批不碰任务标题（确认87：只有首版方案在人没改过名时才写标题）。
+                    None,
                 )
             })
             .await?;

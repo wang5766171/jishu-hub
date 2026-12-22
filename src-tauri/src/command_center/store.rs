@@ -495,11 +495,24 @@ impl Store {
         reposition: &[(String, u32)],
         revision: Option<&super::plan_revisions::NewPlanRevision>,
         from: &[TaskStatus],
+        // 首版方案里的标题（v0.10.3 需求20，确认87）：`Some` 时只在人**没改过名**才写入——
+        // 「没改过」按「库里此刻的名字还等于按目标重算的初始标题」判（名字的写点只有建任务、
+        // 改名命令和这一笔，改过的名字必然不再等于初始标题；写在同一个事务里，改名的窗口
+        // 也就关上了）。`None`（调整方案 / 下一批）不碰名字：后续的方案不再动标题。
+        title: Option<&str>,
     ) -> Result<Option<Vec<TaskEvent>>, String> {
         let conn = self.connect()?;
         let tx = immediate(&conn)?;
         if !task_in_state(&tx, &task.id, from)? {
             return Ok(None);
+        }
+        if let Some(plan_title) = title {
+            let initial = super::model::initial_task_title(&task.goal);
+            tx.execute(
+                "UPDATE tasks SET title = ?2 WHERE id = ?1 AND title = ?3",
+                params![task.id, plan_title, initial],
+            )
+            .map_err(db_err)?;
         }
         let written = write_plan_rows(
             &tx, task, insert, delete, update, events, reposition, revision,

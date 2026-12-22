@@ -52,6 +52,7 @@ mod admin;
 // v0.10.1 需求11：会话、任务的归档标记（档案库里的一张表、任务行上的一列）。
 mod approval;
 mod archive;
+// v0.10.3 需求19：任务分组（分组表、任务行上的分组列；读写都收在这里）。
 pub(crate) mod artifacts;
 mod batch;
 mod batch_prompts;
@@ -60,6 +61,7 @@ mod caretaker;
 mod completion;
 mod confirm;
 mod decision;
+mod task_groups;
 // v0.10.1 需求4 L5：请分派者出方案的重试循环和方案落地（一个整体，不按行数切开）。
 mod dispatch;
 mod engine;

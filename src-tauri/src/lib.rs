@@ -818,6 +818,14 @@ pub fn run() {
             commands::command_center::command_center_start_task_from_conversation,
             commands::command_center::command_center_list_tasks,
             commands::command_center::command_center_get_task,
+            // v0.10.3 需求20：任务右键「重命名」——只写名字这一列的命令。
+            commands::command_center::command_center_rename_task,
+            // v0.10.3 需求19：任务分组——列表、建（上限后拦）、改名、删除（不删任务）、任务进出分组。
+            commands::command_center::command_center_list_groups,
+            commands::command_center::command_center_create_group,
+            commands::command_center::command_center_rename_group,
+            commands::command_center::command_center_delete_group,
+            commands::command_center::command_center_set_task_group,
             commands::command_center::command_center_cancel_task,
             // v0.10.0 评审修复轮：方案确认（R1）、删除已结束任务、需要处理的任务（S7）。
             commands::command_center::command_center_start_task,
