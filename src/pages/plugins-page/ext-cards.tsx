@@ -46,6 +46,9 @@ export interface ExtCardsDeps {
   setExtUpdates: Dispatch<SetStateAction<ExtensionUpdateStatus[] | null>>;
   setExtVersions: Dispatch<SetStateAction<Record<string, string>>>;
   setUpdateBusy: Dispatch<SetStateAction<string | null>>;
+  /** v0.10.3 需求9（确认40）：刚拨过开关的卡提示「下一句生效」（包名，null = 无）。 */
+  extToggleNotice: string | null;
+  setExtToggleNotice: Dispatch<SetStateAction<string | null>>;
 }
 
 export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
@@ -54,6 +57,7 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
     extGui, extPins, extUpdates, extVersions, piindexMeta, checkingUpdates, updateBusy,
     mergeExtUpdate, refresh, refreshExtGui,
     setExtDetailMeta, setExtInstalled, setExtInstalledUnreadable, setExtUpdates, setExtVersions, setUpdateBusy,
+    extToggleNotice, setExtToggleNotice,
   } = deps;
   if (sources.length === 0) {
     return (
@@ -66,17 +70,29 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
     // 第三轮评审修复：正则单源（NPM_SOURCE_RE）——与 pkgOfSource 同款
     // 内联拷贝删除，改解析只改一处。
     const m = src.match(NPM_SOURCE_RE);
-    const pkg = m?.[1] ?? src.replace(/^npm:/, "");
-    const pin = extPins.find((p) => p.package === pkg);
+    // v0.10.3 需求9（确认41）：关着的卡也要有名字——关闭是一种状态，不是消失。
+    // 登记簿的源串拆不出包名（剥掉 npm: 后为空）时按整条源串补查：钉版清单存的
+    // 是安装时的完整注册串，对上就用它的包名；还不行用登记簿条目（pkg_key 恒为
+    // npm:<目录名>，关的那一下落账时算好）。拆得出包名的照旧用包名。
+    const parsedPkg = m?.[1] ?? src.replace(/^npm:/, "");
+    const entryBySource = parsedPkg ? undefined : [...extGui.values()].find((e) => e.source === src);
+    const pinBySource = parsedPkg ? undefined : extPins.find((p) => p.source === src);
+    const pkg = parsedPkg || pinBySource?.package || entryBySource?.pkg_key.replace(/^npm:/, "") || "";
+    // 登记簿条目：按包名关系键查，拆不出包名时按源串补查（同一张卡的状态/徽章不丢）。
+    const entry = (pkg && extGui.get(`npm:${pkg}`)) || entryBySource;
+    const pin = pinBySource ?? extPins.find((p) => p.package === pkg);
     // 十七轮⑧：版本三级兜底——实装目录（真源）→ 源串 @version 钉定
     //（浮动安装无此后缀）→ 钉版快照（还原锚点）。
     const ver = extVersions[pkg] ?? m?.[2] ?? pin?.version ?? "";
     const meta = piindexMeta?.find((e) => e.npm_package === pkg);
     const upd = extUpdates?.find((u) => u.package === pkg);
     const busyCard = updateBusy === pkg || batchUpdates.extensionRunning;
+    /** 这张卡上的名字：包名；拆不出包名且登记簿/钉版都对不上时用登记簿存的展示名。 */
+    const name = pkg || entry?.display || "";
+    // 十七轮⑧：版本三级兜底——实装目录（真源）→ 源串 @version 钉定
+    //（浮动安装无此后缀）→ 钉版快照（还原锚点）。
     /** 这张卡的开关态（v0.10.0 需求6 补修）：登记簿说停用才是关。被别的扩展替代而
      *  停用的（替代者还在）不能从这里打开——开关留着但不可点，提示先卸载替代者。 */
-    const entry = extGui.get(`npm:${pkg}`);
     const extOn = entry?.state !== "disabled";
     const stoppedBy = (entry?.replaced_by ?? "").trim();
     const replacedByOther = !extOn && stoppedBy !== "" && !stoppedBy.startsWith("runtime:");
@@ -140,12 +156,19 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
       await runPkg(() => invokeCommand("pi_package_set_enabled", { package: pkg, enabled: checked }), false);
       await refresh();
       refreshExtGui();
+      // v0.10.3 需求9（确认40）：卡上写「下一句生效」——关 / 开只改磁盘登记与预热
+      // 池，正在跑的会话不打断；后端日志记状态变化，这里给界面留一句提示（几秒后收）。
+      devLog("plugin", `ext ${pkg} ${checked ? "enabled" : "disabled"}; running sessions pick up on next message`);
+      setExtToggleNotice(pkg);
+      window.setTimeout(() => {
+        setExtToggleNotice((cur) => (cur === pkg ? null : cur));
+      }, 8000);
     })();
     return (
-      <div key={src} className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3">
+      <div key={src} data-ext-card={pkg} className="flex flex-col gap-1.5 rounded-lg border border-l2 bg-background p-3">
         <div className="flex items-center gap-2">
           <Package className="h-4 w-4 shrink-0 text-primary-ink/70" />
-          <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium" title={pkg}>{pkg}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium" title={name}>{name}</span>
           {pin ? (
             <Badge variant="secondary" className="shrink-0 px-1 py-0 text-2xs">{tr("plugins.identityBuiltin", "内置")}</Badge>
           ) : (
@@ -178,6 +201,12 @@ export function renderExtCards(sources: string[], deps: ExtCardsDeps) {
             />
           )}
         </div>
+        {/* v0.10.3 需求9（确认40）：刚拨过开关的卡提示——正在跑的会话不打断，下一句生效。 */}
+        {extToggleNotice === pkg && (
+          <p className="text-2xs leading-snug text-(--state-warn-ink)" data-ext-toggle-notice="">
+            {tr("plugins.extToggleNotice", "正在跑的会话不打断，下一句生效")}
+          </p>
+        )}
         {meta?.description ? (
           <p className="line-clamp-2 min-h-[26px] text-2xs leading-[13px] text-muted-foreground/80" title={meta.description}>
             {meta.description}

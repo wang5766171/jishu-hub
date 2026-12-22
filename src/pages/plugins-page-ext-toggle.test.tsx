@@ -282,6 +282,29 @@ describe("插件中心 · 扩展包卡有开关（EF-1：关掉的包留在清�
     );
   });
 
+  it("R9-E6b 对齐失败（随包扩展没对齐）：报错写明原因（D1-c，与插件开关同口径）", async () => {
+    // v0.10.3 需求9 (c)：pi_package_set_enabled 对齐结果不再丢弃——没对齐清单非空
+    // 时命令报 Err（后端单测锁行为），前端弹「操作失败」把原因原样给人。
+    let stopped = false;
+    setup({
+      sources: () => (stopped ? [] : ["npm:pkg-a@1.0.0"]),
+      registry: () => [ledgerEntry("pkg-a", stopped ? "disabled" : "active")],
+      onCommand: (cmd) => {
+        if (cmd === "pi_package_set_enabled") {
+          stopped = true;
+          return Promise.reject("「pkg-a」已记录关闭，但部署到智能体扩展目录的文件没删掉——下次启动会重试；在这之前新开的会话里用不了它");
+        }
+        return undefined;
+      },
+    });
+    await openExtensionTab();
+    await click(toggleOf("pkg-a"));
+    const title = await screen.findByText("操作失败");
+    const dialog = title.closest('[role="dialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("没删掉");
+    expect(dialog.textContent).toContain("下次启动会重试");
+  });
+
   it("EF-9 关着的卡不出「检查更新」「更新」「卸载更新」：开关和卡都在", async () => {
     setup({
       pins: PINS,
@@ -343,6 +366,57 @@ describe("插件中心 · 扩展包卡有开关（EF-1：关掉的包留在清�
     await waitFor(() => expect(callsOf("extension_check_updates")).toHaveLength(1));
     expect(within(cardOf("pkg-x")).queryByText("→ v2.0.0")).toBeNull();
     expect(screen.queryByRole("button", { name: "全部更新" })).toBeNull();
+  });
+
+  it("R9-F1 源串拆不出包名的关着的卡：名字从登记簿关系键补，状态不丢（需求9 验收5）", async () => {
+    // 登记簿停用记录的源串拆不出包名（历史坏登记，公司电脑现象的两类成因之一）；
+    // pkg_key 恒为 npm:<目录名>（关的那一下落账时算好）——名字/徽章/状态从这里补。
+    // 修前卡上名字一格是空的。钉版在 → 徽章「内置」与版本也能对上号（截图形态）。
+    setup({
+      pins: [{ source: "npm:pi-lens@4.3.0", package: "pi-lens", version: "4.3.0" }],
+      sources: [],
+      registry: [ledgerEntry("pi-lens", "disabled", { source: "npm:", display: "写后诊断" })],
+    });
+    await openExtensionTab();
+    await screen.findByText("pi-lens");
+    const card = screen.getByText("pi-lens").closest("[class*='rounded']") as HTMLElement;
+    expect(within(card).getByText("内置")).toBeTruthy();
+    expect(within(card).getByText("v4.3.0")).toBeTruthy();
+    expect(within(card).getByText("已禁用")).toBeTruthy();
+  });
+
+  it("R9-F2 源串拆不出包名、钉版清单按整条源串对得上：用钉版的包名（需求9 验收5）", async () => {
+    setup({
+      pins: [{ source: "npm:legacy-pkg@1.2.3", package: "legacy-pkg", version: "1.2.3" }],
+      sources: [],
+      registry: [ledgerEntry("legacy-pkg", "disabled", { source: "npm:", display: "旧件" })],
+    });
+    await openExtensionTab();
+    expect(await screen.findByText("legacy-pkg")).toBeTruthy();
+  });
+
+  it("R9-F3 开关成功后卡上提示「下一句生效」：正在跑的会话不打断（确认40）", async () => {
+    let stopped = false;
+    setup({
+      sources: () => (stopped ? [] : ["npm:pkg-a@1.0.0"]),
+      registry: () => [ledgerEntry("pkg-a", stopped ? "disabled" : "active")],
+      onCommand: (cmd) => {
+        if (cmd === "pi_package_set_enabled") {
+          stopped = true;
+          return undefined;
+        }
+        return undefined;
+      },
+    });
+    await openExtensionTab();
+    await screen.findByText("pkg-a");
+    await click(toggleOf("pkg-a"));
+    await waitFor(() => expect(toggleOf("pkg-a")).toHaveAttribute("aria-checked", "false"));
+    // 修前：关完什么都不说——用户不知道正在跑的会话什么时候停用。
+    const notice = await screen.findByText(/下一句生效/);
+    expect(
+      (notice.closest("[class*='rounded']") as HTMLElement).textContent
+    ).toContain("pkg-a");
   });
 
   it("EF-10 git 源的卡没有开关（启停只支持 npm 包，别给一个点了没反应的开关）", async () => {
