@@ -147,9 +147,15 @@ export const leadReportCases = [
       await showChat(ctx);
       await expect(leadConversation(ctx)).toBeVisible({ timeout: 20000 });
       await expect(ccPage(ctx).locator("[data-stop-floating-bar], [data-task-stopped-bar]")).toHaveCount(0);
-      const texts = await messageTexts(ctx);
-      const explained = texts.some((t) => /停|卡|等/.test(t) && t.length > 15 && !t.includes("<JISHU-"));
-      if (!explained) throw new Error("主会话没有用自己的话说明停下的情况");
+      // 转告到了之后主会话还要跑一回合说明情况：轮询等它的回话落进对话流，不立刻下结论。
+      let texts = [];
+      let explained = false;
+      for (let i = 0; i < 60 && !explained; i += 1) {
+        texts = await messageTexts(ctx);
+        explained = texts.some((t) => /停|卡|等/.test(t) && t.length > 15 && !t.includes("<JISHU-"));
+        if (!explained) await ctx.app.sleep(3000);
+      }
+      if (!explained) throw new Error("转告到了 3 分钟，主会话还没有用自己的话说明停下的情况");
       await ctx.shot("LR2-停住转告-主会话说明");
       return { 任务: task.id.slice(0, 8), 转告: relay.length };
     },
