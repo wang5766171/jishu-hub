@@ -18,6 +18,7 @@
  * 理由写判断的依据，不写日期和出处。
  */
 export const FILE_SIZE_REGISTRY = [
+  {"file": "src-tauri/src/agent/registry_list.rs", "lines": 1193, "kind": "产品", "duty": "自有清单源（jishu-registry）：三级回落取清单、磁盘/快照缓存、两级检索、npm 镜像直查判定、单测（替身 fetcher）", "verdict": "不拆", "reason": "行数含大段 mod tests（替身 fetcher 与回落/判定/缓存用例，约 430 行），产品部分约 760 行未超线；取清单是一条链（回落决策→写盘→检索/直查消费同一份缓存），拆开反而把契约与流程切碎", "plan": ""},
   {"file": "src-tauri/src/pi_rpc_runtime/tests.rs", "lines": 5903, "kind": "测试", "duty": "pi_rpc_runtime 模块单测总集：rpiv-ask 哨兵判定、hub_invoke 分发、事件归一化与用量归因等", "verdict": "不拆", "reason": "测试文件默认不拆；同模块测试集中一处便于对照主线。若继续增长可按 tests/ 子目录分子域", "plan": ""},
   {"file": "src-tauri/src/command_center/tests/talk.rs", "lines": 5068, "kind": "测试", "duty": "分派者对话场景测试：引擎轮次带标记并隐藏、说明块注入、动作块执行、事件门过滤", "verdict": "不拆", "reason": "测试文件默认不拆；场景化长流程测试按场景整体保留", "plan": ""},
   {"file": "src-tauri/src/pi_rpc_runtime.rs", "lines": 3074, "kind": "产品", "duty": "Pi RPC 连接循环：LoopState 状态机、三看门狗调度、合批 flush、进程登记", "verdict": "不拆", "reason": "文件头有处置说明：原 3900+ 行已按预案六段纯移动拆出（normalize/protocol/hub_invoke/prompts/approval/watchdog）；剩余主体是连接循环状态机——§14.3 明确「连接循环与状态机整体保留，不按行数切开」，边界问不过", "plan": ""},
@@ -82,7 +83,6 @@ export const FILE_SIZE_REGISTRY = [
   {"file": "src-tauri/src/acp_runtime/tests.rs", "lines": 1073, "kind": "测试", "duty": "ACP 运行时单测（事件归一化等）", "verdict": "不拆", "reason": "测试文件默认不拆", "plan": ""},
   {"file": "src-tauri/src/llm/anthropic.rs", "lines": 1072, "kind": "产品", "duty": "Anthropic provider：消息/工具构建、SSE 解析、工具累积", "verdict": "不拆", "reason": "单 provider 模块；行数约三成半是文件内测试段（690 行起）；职责问不过", "plan": ""},
   {"file": "src-tauri/src/command_center/approval.rs", "lines": 1066, "kind": "产品", "duty": "执行者请求的审批路由与状态机（本目录 impl 分片组织的一片）", "verdict": "不拆", "reason": "本目录既定组织（同一 Service 类型的 impl 块按职责分文件）；approval 已是其中一片，超线幅度小", "plan": ""},
-  {"file": "src-tauri/src/agent/piindex.rs", "lines": 1068, "kind": "产品", "duty": "piindex 在线目录：抓取、HTML 卡片解析、内存/磁盘缓存、更新检查", "verdict": "不拆", "reason": "单一数据源一条链（抓取-解析-缓存-查询）；解析正则群只服务这一源；职责问不过", "plan": ""},
   {"file": "src-tauri/src/command_center/model.rs", "lines": 1291, "kind": "产品", "duty": "指挥台数据类型与纯函数（Tier/Task/Step/Event/状态推进）", "verdict": "不拆", "reason": "文件头自述「只有类型与纯函数，不做 IO」——纯数据/映射表默认不拆", "plan": ""},
   {"file": "src-tauri/src/agent/equip_catalog.rs", "lines": 1106, "kind": "产品", "duty": "可装目录注入块：本地货架扫描、预检索决策、块渲染组合", "verdict": "不拆", "reason": "单一注入块生成域（与 equip_search / equip_match 分工清楚）；职责问不过", "plan": ""},
   {"file": "src-tauri/src/project.rs", "lines": 1042, "kind": "产品", "duty": "项目清单：两个来源的扫描与合并（智能体会话目录 + 手动清单）、编码名与路径互解、默认工作空间", "verdict": "不拆", "reason": "单一域（项目清单怎么来、名字怎么编解码、默认空间怎么认）；产品代码约 630 行，其余是同文件单测；职责问不过", "plan": ""},
