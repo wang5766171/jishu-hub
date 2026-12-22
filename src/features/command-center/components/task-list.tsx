@@ -23,7 +23,7 @@
  */
 import { useTranslation } from "react-i18next";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ListChecks, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Ban, ListChecks, Trash2 } from "lucide-react";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -241,10 +241,14 @@ function TaskRow({
                 void cancelTask();
               }}
             >
+              {/* 需求16：每一项都带图标——中止（仓库里工具状态「已中止」的同一枚，图标规矩见需求16 批次01 的 02） */}
+              <Ban className="h-3.5 w-3.5 mr-2" />
               {t("commandCenter.detail.cancelTask")}
               {ended && <ContextMenuHelp text={t("commandCenter.list.cancelEndedHint")} />}
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => void deleteTask()}>
+              {/* 需求16：删除是危险动作，沿两个多选菜单删除项的同一写法（图标规矩见需求16 批次01 的 02） */}
+              <Trash2 className="h-3.5 w-3.5 mr-2 text-(--state-err-ink)" />
               {t("commandCenter.detail.deleteTask")}
             </ContextMenuItem>
             <ContextMenuSeparator />
