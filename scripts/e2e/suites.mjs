@@ -27,6 +27,9 @@
  *   command-live 真实路径——CM-1~CM-12 + 需模型的 CR-1~CR-8、CR-12、CR-13、CR-15、CR-16、CR-21（分派中取消/删除不复活）+ 任务批次 BM-1~BM-2：每块经界面建真实任务（方案确认门：建完停在
  *                「待确认方案」，用例点「开始执行」）、让模型真的执行（占模型用量，每块 1~10 分钟）；
  *                目标是一次性项目（真实命令登记，要已构建的 jishu-cli）；CM-3~CM-5 会切换访问权限档位（用例内调回）
+ *   task-float  任务列表右键「悬浮窗口」——TF-1 ~ TF-5 都不需要模型：开任务主会话的悬浮窗（再点不新开）、
+ *                悬浮窗「恢复」回指挥台这个任务的「会话」页、主会话没建出来时灰掉写着原因、归档了的任务照样能悬浮
+ *                （用例内归档、收尾取消归档）、英文界面同样；只用档案里现成的任务，合用的没有时如实跳过
  *   command-feedback  任务指挥台任务全流程——FB-1（不需要模型：点「新建任务」后点得回原任务）；
  *                FB-2 / FB-4（要模型：回合在后台跑时切档位不打断、切页回来用户消息还在、不切页再发一条）；
  *                FB-3（要模型 + 已构建的 jishu-cli：经界面建真实任务，步骤在跑时切档位，任务正常完成）。
@@ -113,6 +116,8 @@ import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
 // 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
+// 任务列表右键「悬浮窗口」（开任务主会话的悬浮窗、恢复回指挥台、灰态；只用档案里现成的任务）
+import { taskFloatCases } from "./blocks/task-float.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -170,6 +175,11 @@ export const SUITES = {
     name: "任务指挥台·真实路径",
     desc: "真实路径：CM-1~CM-12 每块经界面建真实任务、让模型真的执行（占模型用量，每块 10~25 分钟）；目标是一次性项目，用真实命令 jishu-cli chat send 登记（要已构建的 jishu-cli，临时目录在 <home>/.jishu-hub-e2e-projects）；CM-3~CM-5 会切换访问权限档位（用例内调回）；CM-6 会把「疑似卡住」阈值调到 1 分钟（用例内调回）。任务批次 BM-1~BM-2：做完一批再安排一批 / 取消之后接着做（各要两轮分派与执行，占模型用量）。CC-16：步骤一开始执行，看板上的「进入会话」随即出现（flash；建一个只跑一条约 3 分钟命令的任务，量完经界面取消）；同一条里顺带核对步骤会话面板上的看板图标钮点了落在看板",
     cases: [...commandCenterModelCases, ...commandCenterReviewModelCases, ...commandCenterBatchModelCases, ...commandCenterCleanupCases],
+  },
+  "task-float": {
+    name: "任务列表右键悬浮窗口",
+    desc: "任务列表右键「悬浮窗口」（TF-1 ~ TF-5，都不需要模型）：右键有主会话的任务开出主会话的悬浮窗（再点不新开）、悬浮窗「恢复」回指挥台这个任务的「会话」页、主会话没建出来时这一项灰掉写着原因、归档了的任务照样能悬浮（用例内归档、收尾取消归档）、英文界面同样。只用档案里现成的任务，合用的没有时如实跳过（造数办法写在跳过原因里：跑 command-live 建真实任务）",
+    cases: taskFloatCases,
   },
   "command-feedback": {
     name: "任务指挥台·任务全流程",
