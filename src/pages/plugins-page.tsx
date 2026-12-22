@@ -22,7 +22,7 @@ import { PluginCreateEntry } from "./plugin-create-entry";
 import { PluginMarketPanel } from "./plugin-market";
 import { useMarketUpdates, type ExtensionUpdateStatus, type SkillUpdateStatus } from "./plugin-market-updates";
 import { isMarketUpdated, subscribeMarketUpdate } from "@/lib/market-update-signal";
-import { onPluginCenterOpen, takePendingPluginCenterTarget, type PluginCenterTarget } from "@/lib/plugin-center-nav";
+import { onPluginCenterOpen, onPluginCenterExtensionOpen, takePendingPluginCenterTarget, takePendingPluginCenterExtension, type PluginCenterTarget } from "@/lib/plugin-center-nav";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { composedVersion, subscribeComposed } from "@/features/session-kernel/capabilities/composition/loader";
 import { FileCode2 } from "lucide-react";
@@ -162,6 +162,9 @@ export function PluginsPage({
         : [...(prev ?? []), status],
     );
   const [extDetailMeta, setExtDetailMeta] = useState<ExtDetailMeta | null>(null);
+  // v0.10.3 需求9（确认40）：刚拨过开关的那张卡提示「下一句生效」——关 / 开只改
+  // 磁盘上的登记与预热池，正在跑的会话不打断，下一句发送按启动签名漂移回收重拉。
+  const [extToggleNotice, setExtToggleNotice] = useState<string | null>(null);
 
 
   // 需求25：混合插件加载失败自动回滚 → plugins-changed 广播 → 插件中心
@@ -239,13 +242,36 @@ export function PluginsPage({
       setSpotlightId(id);
       window.setTimeout(() => {
         document
-          .querySelector(`[data-plugin-card="${id}"]`)
+          .querySelector(`[data-plugin-card="${id}"], [data-ext-card="${id}"]`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 120);
       window.setTimeout(() => setSpotlightId(null), 2200);
     };
     window.addEventListener("jishu:plugin-spotlight", onSpotlight);
     return () => window.removeEventListener("jishu:plugin-spotlight", onSpotlight);
+  }, []);
+  // v0.10.3 需求9 (D1-b)：市场「去插件中心打开」直达——切「已安装」视图 + 「扩展包」
+  // 页签、清掉搜索与筛选（别让过滤条件把要找的那张卡藏住），再聚光到那张扩展包卡。
+  // 请求先留存，到了再办（与上面的插件卡直达同一套规矩）。
+  useEffect(() => {
+    const open = (pkg: string) => {
+      if (!pkg) return;
+      setView("installed");
+      setSearch("");
+      setImplFilter("all");
+      setSourceFilter("all");
+      setFormFilter("all");
+      setActiveTab("extension");
+      window.setTimeout(() => {
+        document
+          .querySelector(`[data-ext-card="${pkg}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 160);
+    };
+    const off = onPluginCenterExtensionOpen(open);
+    const late = takePendingPluginCenterExtension();
+    if (late) open(late);
+    return off;
   }, []);
   // v0.10.0 一页纸批注第 5 条：从别处直达某张卡（任务指挥台的设置按钮 →「任务指挥台」卡）。
   // 切到它所在的分类、聚光；要开设置的直接打开详情弹窗的「设置」页。清单还没到时请求先留着，
@@ -351,6 +377,7 @@ export function PluginsPage({
       extGui, extPins, extUpdates, extVersions, piindexMeta, checkingUpdates, updateBusy,
       mergeExtUpdate, refresh, refreshExtGui,
       setExtDetailMeta, setExtInstalled, setExtInstalledUnreadable, setExtUpdates, setExtVersions, setUpdateBusy,
+      extToggleNotice, setExtToggleNotice,
     });
 
   return (

@@ -49,3 +49,38 @@ export function onPluginCenterOpen(handler: (target: PluginCenterTarget) => void
   window.addEventListener(OPEN_EVENT, listener);
   return () => window.removeEventListener(OPEN_EVENT, listener);
 }
+
+// ── v0.10.3 需求9 (D1-b)：跳到插件中心「已安装 → 扩展包」并定位某张扩展包卡 ──
+// 市场里关着的扩展包只给这个入口（不给「安装」）。扩展包不是插件描述符（不在
+// plugin_list 里），定位走独立事件：切「已安装」视图 + 「扩展包」页签 + 聚光到
+// 卡（`data-ext-card`）。留存/一次性消费的规矩同上。
+
+const OPEN_EXT_EVENT = "jishu:plugin-center-open-ext";
+
+let pendingExt: string | null = null;
+
+/** 跳到插件中心「已安装 → 扩展包」并定位某张扩展包卡（包目录名，如 pi-lens）。 */
+export function openPluginCenterExtension(pkg: string): void {
+  pendingExt = pkg;
+  openManagePage("plugins");
+  window.dispatchEvent(new CustomEvent<string>(OPEN_EXT_EVENT, { detail: pkg }));
+}
+
+/** PluginsPage 挂载时取走还没办的扩展包定位请求（无则 null；一次性消费）。 */
+export function takePendingPluginCenterExtension(): string | null {
+  const pkg = pendingExt;
+  pendingExt = null;
+  return pkg;
+}
+
+/** 订阅扩展包定位请求（PluginsPage 已挂载时走这条）。返回退订函数。 */
+export function onPluginCenterExtensionOpen(handler: (pkg: string) => void): () => void {
+  const listener = (e: Event) => {
+    const pkg = (e as CustomEvent<string>).detail;
+    if (!pkg) return;
+    pendingExt = null;
+    handler(pkg);
+  };
+  window.addEventListener(OPEN_EXT_EVENT, listener);
+  return () => window.removeEventListener(OPEN_EXT_EVENT, listener);
+}

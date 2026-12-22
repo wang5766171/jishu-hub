@@ -1188,7 +1188,7 @@ mod tests {
         let idle = serde_json::json!({"cacheWarming": "idle"});
         let unset = serde_json::json!({});
         let odd = serde_json::json!({"cacheWarming": "sometimes"});
-        let tag = |cfg: &serde_json::Value| config_tag_text(Some(cfg), "ext");
+        let tag = |cfg: &serde_json::Value| config_tag_text(Some(cfg), "ext", "");
         assert!(tag(&off).ends_with(";cacheWarming=off"), "{}", tag(&off));
         assert_ne!(tag(&off), tag(&idle), "改了模式，签名就变");
         assert!(
@@ -1199,11 +1199,59 @@ mod tests {
             tag(&odd).ends_with(";cacheWarming=streaming"),
             "不认识的值：按 hub 默认"
         );
-        assert!(config_tag_text(None, "ext").ends_with(";cacheWarming=streaming"));
+        assert!(config_tag_text(None, "ext", "").ends_with(";cacheWarming=streaming"));
         assert!(
             tag(&off).contains("toolApproval=smart;bundledExt=ext;"),
             "旧的那几段照旧"
         );
+    }
+
+    /// v0.10.3 需求9（确认39）：已装扩展包的启用集要进进程启动签名——从插件市场装的
+    /// 扩展包（pi-lens 这类）开没开不在签名里，关了以后已开的会话和预热池里的进程
+    /// 下一句照旧带着它。撤掉签名里的这一段，这条会红。
+    #[test]
+    fn installed_packages_enabled_set_is_part_of_the_process_signature() {
+        let tag = |packages: &[&str]| {
+            config_tag_text(
+                None,
+                "ext",
+                &packages_enabled_tag(&packages.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+            )
+        };
+        // 关 / 开改变启用集 → 签名变（关 = 从注册表摘掉，开 = 加回）。
+        let with_lens = tag(&["npm:pi-lens@4.3.0"]);
+        let without_lens = tag(&[]);
+        assert_ne!(
+            with_lens, without_lens,
+            "关掉 pi-lens 后签名必须变：{} vs {}",
+            with_lens, without_lens
+        );
+        // 签名里能看出是哪几个包（回收重拉的判别证据）。
+        assert!(
+            with_lens.contains("piPkgs=npm:pi-lens@4.3.0"),
+            "{}",
+            with_lens
+        );
+        assert!(without_lens.contains("piPkgs="), "{}", without_lens);
+        // 注册顺序不影响签名（同一启用集算同一条，不因顺序抖动而回收）。
+        assert_eq!(
+            tag(&["npm:a@1", "npm:b@2"]),
+            tag(&["npm:b@2", "npm:a@1"]),
+            "启用集按集合算，顺序无关"
+        );
+        // 原来的三段照旧（审批档、随包扩展、保温模式），新段夹在随包扩展与保温模式之间。
+        let full = config_tag_text(
+            Some(&serde_json::json!({"cacheWarming": "off"})),
+            "x,y",
+            "npm:p@1",
+        );
+        assert!(
+            full.contains("toolApproval=smart;bundledExt=x,y;"),
+            "{}",
+            full
+        );
+        assert!(full.contains(";piPkgs=npm:p@1;"), "{}", full);
+        assert!(full.ends_with(";cacheWarming=off"), "{}", full);
     }
 
     /// v0.9.8 评审修复轮 R2：预检用的 npm 安装源——版本号/版本范围原样保留，
@@ -1322,6 +1370,9 @@ impl ConfigAdapter for JishuSelfAgent {
         Some(config_tag_text(
             cfg.as_ref(),
             &crate::extension_deploy::bundled_extension_state_tag(),
+            // v0.10.3 需求9：已装扩展包的启用集（pi settings.json 的 packages）——
+            // 关 / 开市场装的扩展包后旧进程按漂移回收重拉（确认39）。
+            &packages_enabled_tag(&pi_registry::registered_packages()),
         ))
     }
 
@@ -1489,20 +1540,43 @@ impl crate::agent::config_roles::ModelStore for JishuSelfAgent {
 }
 
 /// 进程启动签名里「不在命令行上、Pi 启动时读进去就不重读」的那一段配置（纯函数，`process_config_tag` 的芯）：
-/// 审批档、随包扩展的启用集、保温模式。
+/// 审批档、随包扩展的启用集、**已装扩展包的启用集**、保温模式。
 /// - 随包扩展（v0.10.0 收口批评审 P0）：关 / 开之后旧进程（含预热池里的）要在下次发送时按漂移回收重拉。
+/// - 已装扩展包启用集（v0.10.3 需求9 确认39）：从插件市场装的扩展包（pi-lens 这类）开没开原先不在
+///   签名里，关了以后已开的会话和预热池里的进程下一句照旧带着它——与随包扩展同一套，不另起机制。
 /// - 保温模式（v0.10.1 需求1 C-4）：Pi 启动时从设置里读进 cache warmer、之后不重读；不进签名的话，
 ///   改完模式下已经起着的会话和预热进程还按旧模式保温。
+/// - 需求22 会在这一段里继续加技能指纹：新段都加在这里一处拼，别在调用点另拼。
 static NO_CONFIG: serde_json::Value = serde_json::Value::Null;
 
-pub(super) fn config_tag_text(cfg: Option<&serde_json::Value>, bundled_ext: &str) -> String {
+pub(super) fn config_tag_text(
+    cfg: Option<&serde_json::Value>,
+    bundled_ext: &str,
+    pi_pkgs: &str,
+) -> String {
     let cfg = cfg.unwrap_or(&NO_CONFIG);
     let approval = cfg
         .get("toolApproval")
         .and_then(|v| v.as_str())
         .unwrap_or("smart");
     let warming = config::effective_cache_warming_in(cfg);
-    format!("toolApproval={approval};bundledExt={bundled_ext};cacheWarming={warming}")
+    format!(
+        "toolApproval={approval};bundledExt={bundled_ext};piPkgs={pi_pkgs};cacheWarming={warming}"
+    )
+}
+
+/// 进程启动签名里的「已装扩展包启用集」段（v0.10.3 需求9 确认39）：pi settings.json
+/// 的 packages 注册表排序去重后逗号连。引擎启动时把它读进内存、之后不重读——关 / 开
+/// 市场装的扩展包 = 改了一份「启动时固定」的配置，旧进程（含预热池）在下次发送时
+/// 按漂移回收重拉。按磁盘上的 settings.json 算、不按登记簿算（与随包扩展同一条
+/// 原则：文件真动了签名才变，窗口期起的进程事后一定判漂移）；读不到 → 空串
+///（如实反映「一个都装载不了」，与引擎重启后看到的一致）；同一启用集无论注册
+/// 顺序都算同一条，不因顺序抖动而回收。
+pub(super) fn packages_enabled_tag(packages: &[String]) -> String {
+    let mut sorted: Vec<&str> = packages.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    sorted.join(",")
 }
 
 impl crate::agent::config_roles::McpIntegration for JishuSelfAgent {

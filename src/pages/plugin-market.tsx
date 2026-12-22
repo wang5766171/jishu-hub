@@ -59,6 +59,8 @@ import {
 import { askConflictDialog, extensionDisplayName, installRef, type PiConflictView } from "@/features/equipment/install";
 import { InstallProgressLine } from "@/features/equipment/install-progress-line";
 import { setMarketOpen } from "@/lib/market-update-signal";
+// v0.10.3 需求9 (D1-b)：关着的扩展包不再给「安装」，只给「去插件中心打开」。
+import { openPluginCenterExtension } from "@/lib/plugin-center-nav";
 import { stopKindOf } from "./plugin-market-updates";
 
 interface MarketEntry {
@@ -1737,9 +1739,22 @@ export function PluginMarketPanel({
                             )}
                           </>
                         )}
+                        {/* v0.10.3 需求9 (D1-b)：登记簿里关着的包不再给「安装」——安装入口
+                            不绕过启停开关（修前点了会被后端悄悄注册回去：市场说已装、插件
+                            中心说关着）。只给「去插件中心打开」，跳到插件中心「已安装 →
+                            扩展包」那张卡。其它安装入口（会话推荐卡等）由后端停用闸拒绝。 */}
+                        {overrideEntry && (
+                          <Button
+                            size="sm"
+                            className="h-6 px-2 text-2xs"
+                            onClick={() => openPluginCenterExtension(pkgDirOf(overrideEntry.source))}
+                          >
+                            <span className="ml-0.5">{t("market.openInPluginCenter", "去插件中心打开")}</span>
+                          </Button>
+                        )}
                         {state === "unknown" ? (
                           <InstalledUnknownTag label={t("market.installedUnknown", "状态未知")} />
-                        ) : state === "missing" && (
+                        ) : state === "missing" && !overrideEntry && (
                           <Button
                             size="sm"
                             className="h-6 px-2 text-2xs"

@@ -46,7 +46,9 @@
       ]
     },
     "file-size": {
-      "sigs": []
+      "sigs": [
+        "src-tauri/src/commands/packages.rs::"
+      ]
     },
     "localstorage-usage": {
       "sigs": [
@@ -591,6 +593,9 @@
         "src-tauri/src/commands/packages.rs::\"「{source}」停用冲突项后自检仍未通过（{}），已全部回滚。\",",
         "src-tauri/src/commands/packages.rs::\"「{source}」安装后自检失败（{}），已回滚。可反馈给插件作者。\",",
         "src-tauri/src/commands/packages.rs::\"「{source}」安装后自检未通过（{}），已回滚。可换版本重试或反馈给插件作者。\",",
+        "src-tauri/src/commands/packages.rs::\"「{}」已在插件中心关掉——安装不绕过开关；要启用请到插件中心「已安装 → 扩展包」打开它\",",
+        "src-tauri/src/commands/packages.rs::\"「{}」已被替代而停用——如需启用，请先卸载替代者（卸载时自动恢复）\",",
+        "src-tauri/src/commands/packages.rs::\"「{}」装载失败已自动停用——请先在插件中心「已安装 → 扩展包」处理（更新或修复后可打开）再安装\",",
         "src-tauri/src/commands/packages.rs::Err(_) => \"自动卸载未成功，请到插件市场手动卸载\".to_string(),",
         "src-tauri/src/commands/packages.rs::log::warn!(\"[pi-registry] 恢复 {} 后自检未通过，已回退停用\", dir);",
         "src-tauri/src/commands/packages.rs::return Err(\"系统内置/必装扩展不可卸载\".to_string());",
