@@ -110,6 +110,8 @@ import { req10Cases } from "./blocks/req10-live.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 // 模型与渠道设置（输入框里选的即默认、应用一条龙；先写不跑）
 import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
+// 扩展包开关联动（关掉真生效、关闭是一种状态、市场不给安装；先写不跑）
+import { extensionToggleLiveCases } from "./blocks/extension-toggle-live.mjs";
 // 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
@@ -195,6 +197,11 @@ export const SUITES = {
     name: "扩展包开关与更新状态",
     desc: "开发实例或直启的正式构建上跑：R6-EG1a 扩展包页签每张卡有开关、开关与登记簿一致（只读）；R6-EG1b 真的关一个扩展包（有启停闸门的优先）→ 卡还在、开关是关、带「已禁用」→ 离开再进仍是关 → 打开恢复；R13-UG1 联网：内置扩展包「卸载更新」后卡上立刻是「可更新」→ 点「更新」后立刻是「最新」。后两条改真实环境（引擎设置里的扩展注册、登记簿、启停闸门，UG1 还有实装目录），做完核对「结束 = 开始」，中途失败 / 超时 / 中断由还原动作恢复并再核对一次；UG1 只做能原路走回来的那种（实装版本 ≠ 内置版本且实装的就是最新版），「卸载更新」弹出「能力重叠」确认卡时取消并如实跳过",
     cases: extensionPackageCases,
+  },
+  "extension-toggle-live": {
+    name: "扩展包开关联动·真实路径（先写未跑）",
+    desc: "关 / 开一个扩展包会真的改引擎注册与登记簿（做完核对「结束 = 开始」，restore 兜底开回）：ET-1 要模型（flash 一类）——新会话让模型调 pi-lens 的诊断工具（前提成立才算）→ 经插件中心关掉 → 原会话下一句不再有它的工具调用、应用日志里有「回收重拉」与预热池当场回收各一条 → 新会话也没有 → 重开后原会话下一句又有了；ET-2 不需要模型——关着的卡上名字、版本、「已禁用」、开关关，卡上出现「下一句生效」提示，开回后收起；ET-3 要联网（piindex 目录可达）——市场对关着的包不给「安装」只给「去插件中心打开」，点了落到插件中心「已安装 → 扩展包」那张卡",
+    cases: extensionToggleLiveCases,
   },
   closeout: {
     name: "首次右键菜单复现·界面",
