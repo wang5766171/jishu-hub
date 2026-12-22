@@ -110,7 +110,7 @@ Projects are automatically discovered and organized. Instantly locate past conve
 <p align="center">
   <img src="./screenshots/配置管理.png" alt="Configuration" width="100%" />
 </p>
-Ditch manual JSON edits. The settings page comes in five groups (Projects & Plugins / Models & Channels / Instructions & Memory / Appearance & Typography / Advanced), all visual forms: pick one of three system color schemes or build your own with the theme wizard; three density levels and a dedicated typography page; model channels, access permissions, and behavior templates live here too — with built-in channels for popular providers (Zhipu AI, Alibaba Bailian, Kimi, DeepSeek, …), custom channels, and automatic backup & restore.
+Ditch manual JSON edits. The settings page comes in five groups (Projects & Plugins / Models & Channels / Instructions & Memory / Appearance & Typography / Advanced), all visual forms: pick one of three system color schemes or build your own with the theme wizard; three density levels and a dedicated typography page; model channels, access permissions, and behavior templates live here too — with built-in channels for popular providers (Zhipu AI, Alibaba Bailian, Kimi, DeepSeek, …), custom channels, and automatic backup & restore. Setting up a provider takes three steps — pick the provider, paste the key, click Apply; the model you pick in the input box is used for this conversation and becomes the default for new ones.
 
 ## Features
 
@@ -124,14 +124,14 @@ Ditch manual JSON edits. The settings page comes in five groups (Projects & Plug
 ### Task Command Center (v0.10.0)
 - A top-level area alongside projects and sessions, entered from the session sidebar; the steps of one task can land in different projects
 - Start a task with one sentence in the “Chat” tab — the dispatcher derives the acceptance criteria and proposes a plan right away (it only asks when it cannot tell what the goal is, and asks once) — or fill in the form in the “Board” tab; execution can start as soon as the plan is ready
-- The plan stays in the conversation as a card: click “Adjust plan” to say what to change; the latest plan can be started directly, and steps on the card open their sessions
+- The plan stays in the conversation (since v0.10.2 as a floating capsule with one card per step — see “Refinements & Task Mode Rework” below); the steps on it open their sessions
 - Executors work in ordinary sessions, the same path as a hand-typed conversation (streaming, stop, memory injection); a “Task” panel in each step session and in the dispatcher's conversation lists the task's steps, jumps to any of them, and opens the task's board from the icon in its top-right corner
 - Three approval tiers, chosen per task and changeable at any time: fully delegated (no questions — ordinary actions are allowed straight away, high-risk ones still come to you), auto review (executors may ask; the dispatcher decides), manual review (the dispatcher brings it to you)
-- Watching over steps: a step with no progress for a while is marked “Possibly stuck” and reported. A troubled step is first judged by the dispatcher — wait, add a word, interrupt and continue, or adjust the plan (up to a set number of times) — and only comes to you when it cannot decide. You can also interrupt, advance, retry, or skip a step at any time, or have the dispatcher re-dispatch. Crashed steps are retried automatically, and after an app restart interrupted steps resume on their own
+- Watching over steps: a step with no progress for a while is marked “Possibly stuck” and reported. A troubled step is first judged by the dispatcher — wait, add a word, interrupt and continue, or adjust the plan (up to a set number of times) — and only comes to you when it cannot decide. You can also interrupt, advance, retry, or skip a step at any time, or have the dispatcher re-dispatch. Crashed steps are retried automatically; after an app restart, steps that were executing are marked “Interrupted” and wait for you to advance or retry them
 - “Needs your attention”: executors' questions and blocked or stuck steps gather in a right-hand sidebar that collapses into a capsule
 - Task batches: once a batch has run, plan the next batch on top of what already happened — dispatcher and executors both carry the earlier results; a cancelled task can be continued this way too
 - Artifacts: the files a task wrote, grouped by batch, previewed on the right
-- Command-center settings live on the task bar (right after the Board / Chat switch; the “Command Center” card in the plugin center's “Core” tab works too): how long without progress counts as stuck, automatic handling, retry after restart, and defaults for new tasks
+- Command-center settings live on the task bar (right after the Board / Chat switch; the “Command Center” card in the plugin center's “Core” tab works too): how long without progress counts as stuck, automatic handling, and defaults for new tasks
 
 ### Workspace Update (v0.10.1)
 - The whole UI redrawn on one design system as a compact workbench; the title bar merged into the window frame, and the top-left corner rearranged — “Jishu Hub” plus two buttons (collapse sidebar / Settings), with the project folder name moved to the top of the session list
@@ -144,6 +144,15 @@ Ditch manual JSON edits. The settings page comes in five groups (Projects & Plug
 - Plugin recommendations rebuilt: off by default; when on, matched to a project profile and shown with download counts
 - Built-in agent engine upgraded to pi 1.8.0; the engine process renamed `jishu-engine.exe`, so “kill all node” no longer takes it down
 
+### Refinements & Task Mode Rework (v0.10.2)
+- Task command center reworked around the dispatcher as the controller: the plan folds into a floating capsule that expands above it; every step is a card showing its executor and model, and small changes (add / edit / reorder / delete a step, swap a step's agent or model) are made right on the card — no re-clicking “execute” afterwards; plan revisions are kept as versions with continuous step numbering; tell the dispatcher to continue, hold, skip or redo a step; when a task finishes, the dispatcher session receives a briefing; plans are no longer capped at six steps, independent steps run in parallel, and task sessions no longer offer the read-only access tier
+- On startup the command center no longer runs anything on its own: steps that were executing at shutdown are marked “Interrupted” with a red dot and wait for you to advance or retry them; the “retry after restart” setting is gone
+- Model selection simplified: the model picked in the input box is used for this conversation and becomes the default for new ones — the “default model” setting is gone; provider setup is pick a provider → paste the key → Apply; thinking levels follow each model's own capabilities
+- Worktree rebuilt as a mode: turning it on no longer creates and locks one tree — the agent creates, switches and removes working trees itself, and in tasks the dispatcher assigns a tree to each step
+- Plugin installs visible and self-healing: an “Installing” line with elapsed time and the current stage; installs of the same package are serialized; the bundled extensions are checked at every startup, and a corrupted one is reinstalled
+- Session page: a copy button on code blocks; file-change rows carry Review / Open plus a dropdown (open, reveal in Explorer, copy absolute / relative path); export the raw session files or reveal them in Explorer; a tab-bar right-click menu; long user messages open their full text from anywhere on the bubble
+- Lists and memory: the session list updates in place; project memory can be added straight from “Memory & Evolution” with a searchable project picker; input drafts survive project switches
+
 ### Memory & Instructions (v0.10.0)
 - Two layers of Markdown memory: a global layer (`~/.jishu-hub/memory/`) and a project layer that travels with the project (`<project>/.jishu-hub/memory/`); each layer has an overview as its table of contents, one file per topic for details
 - Brought in automatically: the first message of every session carries the table of contents, for every agent; the built-in agent also gets it again once the context crosses a threshold and after compaction — timing and threshold are configurable
@@ -155,9 +164,9 @@ Ditch manual JSON edits. The settings page comes in five groups (Projects & Plug
 
 ### Session Page, Switches & Window (v0.10.0)
 - Command-card folding: long command cards show three lines by default; expand for the full command, and the choice is remembered
-- Git branch badge: appears only in git projects — switch, create, or pull; the popover can also give a new conversation its own Worktree (an isolated working tree, the main directory untouched); held back while a turn is running in that project
+- Git branch badge: appears only in git projects — switch, create, or pull; the popover also has the Worktree mode switch for a new conversation (the agent decides which working trees to work in; the main directory untouched); held back while a turn is running in that project
 - Tab-bar “+”: switch to an existing project or open a new folder
-- Thinking level is per session: changing one session leaves the others alone, and new sessions take the model config's default
+- Thinking level is per session: changing one session leaves the others alone; each model offers the thinking levels it supports, and a new session starts from that model's own default
 - Extensions can be switched off — bundled ones included; a switched-off extension is no longer loaded (only the agent core cannot be switched off)
 - Close to tray: the first close asks and can remember the answer (change it later in settings); before quitting, whatever is still running is listed (quit protection)
 

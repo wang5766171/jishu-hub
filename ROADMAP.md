@@ -2,7 +2,19 @@
 
 > 仓库内摘录版（中英双语）——完整版见产品文档《产品路线图》，发版时人工同步。
 
-## Now · v0.10.1 UI Standards & Workspace Shape
+## Now · v0.10.2 Refinements & Task Mode Rework
+
+- A polish release: no new headline features — existing features completed and daily friction removed
+- Task command center reworked around the dispatcher as the controller: the plan folds into a floating capsule that expands above it; every step is a card showing its executor and model, and small changes (add / edit / reorder / delete a step, swap a step's agent or model) are made right on the card — no re-clicking “execute” afterwards; plan revisions are kept as versions with continuous step numbering; tell the dispatcher to continue, hold, skip or redo a step; when a task finishes, the dispatcher session receives a briefing; plans are no longer capped at six steps, independent steps run in parallel, and task sessions no longer offer the read-only access tier
+- On startup the command center no longer runs anything on its own: steps that were executing at shutdown are marked “Interrupted” with a red dot and wait for you to advance or retry them; the “retry after restart” setting is gone
+- Model selection simplified: the model picked in the input box is used for this conversation and becomes the default for new ones — the “default model” setting is gone; provider setup is pick a provider → paste the key → Apply; thinking levels follow each model's own capabilities
+- Worktree rebuilt as a mode: turning it on no longer creates and locks one tree — the agent creates, switches and removes working trees itself, and in tasks the dispatcher assigns a tree to each step
+- Plugin installs visible and self-healing: an “Installing” line with elapsed time and the current stage; installs of the same package are serialized; the bundled extensions are checked at every startup, and a corrupted one is reinstalled
+- Session page: a copy button on code blocks; file-change rows carry Review / Open plus a dropdown (open, reveal in Explorer, copy absolute / relative path); export the raw session files or reveal them in Explorer; a tab-bar right-click menu; long user messages open their full text from anywhere on the bubble
+- Lists and memory: the session list updates in place; project memory can be added straight from “Memory & Evolution” with a searchable project picker; input drafts survive project switches
+- Fix batch: launching a task no longer flashes a second “on its way” state and the first message no longer disappears; launch-form settings survive tab switches; the project-scope search ranks name matches first; two floating panels no longer show at once; deleting a task that just finished no longer errors
+
+### Released · v0.10.1 UI Standards & Workspace Shape
 
 - One design system across the app: tokens for color, type, spacing, radius and shadow; every high-frequency surface refreshed on a compact-workbench scale — sidebar, input area, message bubbles, tool cards, tab bar, command center, memory pages, capability center, market and plugin center; the title bar merged into the window frame, and the top-left corner rearranged (Manage renamed Settings; Appearance folded into the settings page, now five grouped sections)
 - Session & task lists: archive (mark-only; archived items tucked into a collapsed “Archived” group) and multi-select with one-click archive / unarchive / delete; unfinished tasks can be deleted directly (cancelled first); the outer “Regular sessions” heading removed; sessions can be pinned
@@ -37,23 +49,19 @@
 - Fix batch from hands-on testing (final state of retried commands, concurrent installs, first-run detection state, …)
 - Post-release fix batch: an extension that fails to load is disabled automatically instead of taking every conversation down
 
-## Next · v0.10.2 Command Center Persistence & Guardrails
+## Next · v0.11.x Connection Layer (Onboarding Capability)
 
-- Task progress system notifications: done / needs your attention / possibly stuck / failed — system notifications with the window hidden or in the foreground; click through to the task; per-task do-not-disturb
-- Restart recovery & resume: restore the last-viewed task and tabs after a restart; interrupted steps resume with one click, carrying prior context (no full-auto resume by default)
-- Honest “stops when the machine stops”: warn before quitting with tasks running; after wake-from-sleep a self-check marks interrupted steps
-- Budget circuit breaker: per-task token / cost / time limits; on breach, auto-pause and report for resume-or-stop; the cost basis includes cache-warming spend
-- Lightweight task templates: goal + project scope + approval tier saved as “common tasks” and brought into new tasks in one click
-- Unattended approval policy: default tier and safety fallback when nobody is at the keyboard (high-risk operations denied by default)
-- Watchdog proactive notices: approval timeouts, budget near threshold, possibly-stuck steps
-- Tech foundation batch 2 (desktop shell)
+- v0.11.0 — stability foundation: the first of the connection-layer series; the goal of this one is that connections stop dropping, messages aren't lost and nothing executes twice — a spawned agent's identity is recorded and “dead” is only ever declared from hard evidence, a proper stop ladder, bounded framing with real backpressure, a unified handshake timeout, a persisted receipt for the first message, idle sessions hibernate instead of being silently recycled, errors are classified into types, and a send result of “unknown” never auto-resends; exit criteria: the four agents behave identically across line drops, killed processes, long idle and hub restarts
+- v0.11.1 — declarative onboarding & first presets (onboard an agent with one declaration; the first three presets)
+- v0.11.2 — full onboarding (adapter-code plugins, agent-written adapters, registry one-click)
+- v0.11.3 — persistence & convergence (sessions survive hub restarts; the four agents converge on one abstraction)
 
 ## Later
 
-- v0.11.0 — automation and memory consolidation: scheduled tasks, folder watchers, triggers
-- v0.11.1 — isolation and review: one worktree per task, diff review before merge
+- Command-center persistence & guardrails as its own version right after the v0.11.x series: task-progress system notifications, resume-after-restart UX, budget circuit breaker, unattended approval policy
+- v0.12.0 — automation and memory consolidation: scheduled tasks, folder watchers, triggers
+- v0.12.1 — isolation, review and customization: one worktree per task, diff review before merge, declarative panels, deeper GUI adaptation
 - Scene bundle catalogue expansion pending review (office / education / data / content); provider configuration packs and domestic-API templates
-- Declarative panels and agent-generated adaptation templates (deeper GUI adaptation)
 - macOS support (Windows first)
 - Growing the plugin ecosystem together (SkillHub and the extension ecosystem communities)
 
@@ -61,7 +69,19 @@
 
 # 路线图（中文）
 
-## 进行中 · v0.10.1 UI 规范与工作台形态
+## 进行中 · v0.10.2 体验打磨与任务模式重做
+
+- 小版本，不加新的大功能：把已有的功能完善好、把日常用着硌手的地方理顺
+- 任务指挥台按「分派者是总控」重做：方案收成一颗悬浮胶囊，点开在胶囊上方展开；每一步是一张卡，写着这一步的执行智能体和模型，加一步、删一步、挪顺序、换智能体或模型直接在卡上改，改完不用再点「执行」；方案按一版一版留记录，步骤编号连续；可以吩咐分派者让某一步接着做、先放一放、跳过、重跑；任务做完，分派者的会话里收到一份简报；拆方案不再限六步，没有先后关系的步骤同时执行；任务的会话不再提供「只读」这一档
+- 应用启动后指挥台不再自动执行任何事：停机时还在执行的步骤标「已打断」、带红点，等你推进或重试；「重启后自动重试」这个设置去掉了
+- 模型选择简化：输入框里选的就是这一次用的，也是以后新会话的默认——不再有「默认模型」设置项；配渠道是 选供应商 → 贴密钥 → 应用；思考等级跟着模型自己的能力走
+- Worktree 改成「工作树模式」：打开不再建一棵树锁死，建几棵树、在哪棵里干活由智能体自己定；任务里分派者给每一步分好树
+- 插件安装看得见、会自愈：安装中显示已用时和走到哪一步；同一个包同时只装一个；内置的扩展包每次启动都核对，装坏了自动装回
+- 会话页：代码框有「复制」按钮；文件改动清单每一行带「审查」「打开」和下拉菜单（打开、在资源管理器中定位、复制绝对路径、复制相对路径）；能导出会话原始文件、定位原始目录；项目标签有右键菜单；超长消息整条可点开、按原文显示
+- 清单与记忆：会话列表就地刷新；「记忆与进化」里直接给项目添加记忆，选项目能搜索；切项目草稿不丢
+- 一批修复：发起任务不再先闪一种「发起中」的样子、那句话不再消失；发起页的设置切页签不丢；项目范围搜索名字对得上的排最前；右上角不再同时挂两个小功能；删恰好刚结束的任务不再报错
+
+### 已发布 · v0.10.1 UI 规范与工作台形态
 
 - 一套设计规范贯穿全应用：色板 / 字号 / 间距 / 圆角 / 阴影的令牌层；高频面按「紧凑工作台」重刷——侧栏、输入区、消息气泡、工具卡、标签栏、指挥台、记忆两页、能力中心、市场与插件中心；标题栏与窗口融合，左上角重排（「管理」改名「设置」、「外观」并入设置页，设置归五组）
 - 会话列表与任务清单：归档（只打标记，收进清单底部默认收起的「已归档」）与批量选择（一键归档 / 取消归档 / 删除）；没结束的任务可直接删除（先自动取消）；去掉「常规会话」外层标题；会话可置顶
@@ -96,22 +116,18 @@
 - 体验实测修复批（命令重试的最终呈现、并发安装、首启检测状态等）
 - 发版后修复批：装载失败的扩展自动停用，不再让所有对话「连接中断」
 
-## 近期 · v0.10.2 指挥台持久化与护栏
+## 近期 · v0.11.x 底层接入系列
 
-- 任务进度系统通知：完成 / 需要你处理 / 疑似卡住 / 失败——窗口隐藏与前台都发；点击深链到该任务；按任务「不再打扰」
-- 重启恢复与续跑：重启后恢复上次看的任务与页签；中断的步骤一键「续跑」（带着前情）；默认不做全自动续跑
-- 「关机即停」如实提示与唤醒自检：退出 / 关机前有任务在跑先提示本地运行、关机即停；休眠唤醒后状态自检，断掉的步骤标出来
-- 预算熔断：任务级 token / 成本 / 时长预算，超限自动暂停并呈报「续跑 / 终止」；成本口径含缓存保温花费
-- 轻量任务模板：「常用任务」保存 目标 + 项目范围 + 审批档，新建任务一键带入
-- 无人值守审批策略：人不在场时的默认档与安全兜底（高危操作无人在场默认拒），与三档审批的关系写成矩阵
-- 看护主动通知：待审批超时 / 预算接近阈值 / 疑似卡住——主动通知加指挥台角标
-- 技术底座升级第二批（桌面外壳）
+- v0.11.0 —— 底座与稳定性：底层接入系列的第一版，目标是连接不再断、不丢消息、不重复执行——拉起的智能体身份落盘、「已死」只认硬证据、像样的停止阶梯、有界分帧与真背压、握手超时统一口径、首条消息有落盘回执、空闲会话改休眠而不是被悄悄回收、错误按类型分、发送结果「未知」绝不自动重发；出口：四家智能体在断线 / 进程被杀 / 长时间空闲 / 应用重启四类场景下行为一致
+- v0.11.1 —— 声明化与首批预置（一份声明接一个智能体；首批三家预置）
+- v0.11.2 —— 全量接入（代码适配器插件、智能体对话产出适配器、注册表一键接入）
+- v0.11.3 —— 持久与收敛（应用重启后会话可恢复；四家收敛到统一抽象）
 
 ## 远期
 
-- v0.11.0 —— 自动化与记忆沉淀：定时任务、文件夹监听、触发器
-- v0.11.1 —— 隔离与审阅：一个任务一个 worktree、合并前先审 diff
+- 指挥台持久化与护栏（紧跟 v0.11.x 系列之后单独一版）：任务进度系统通知、重启后的续跑体验、预算熔断、无人值守审批策略
+- v0.12.0 —— 自动化与记忆沉淀：定时任务、文件夹监听、触发器
+- v0.12.1 —— 隔离、审阅与定制深化：一个任务一个 worktree、合并前先审 diff、声明式面板、GUI 适配深化
 - 场景套装清单扩列待审定（办公 / 教育 / 数据 / 内容）；供应商配置包与国产 API 模板
-- 声明式面板与 agent 自动生成适配模板（GUI 适配深化版）
 - macOS 支持（Windows 先行）
 - 插件生态共建（SkillHub / 扩展生态双源社区）
