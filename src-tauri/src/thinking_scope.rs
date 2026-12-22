@@ -3,15 +3,20 @@
 //! 用户原话：「jishu agent 思考等级只影响会话内，新会话默认取模型配置（缺陷）」。
 //!
 //! 思考等级的权威在 Pi 的会话记录：每个会话自己记 `thinking_level_change`，续聊时自己恢复。
-//! Hub 此前另存了一份「智能体级」档位（state.json），每次起会话都盖上去——上一个会话
-//! 选的档位就这样被带进了新会话。现在 Hub 不再存、不再盖；这里只记「会话还没起来时
-//! 用户先选了档位」这一种一次性意图，起会话时取走即失效：
+//! Hub 此前另存了一份「智能体级」档位（state.json），每次起会话都盖上去——连**续聊**也被盖
+//! （盖掉会话自己记录里的档位）。这一层不再存、不再盖；这里只记「会话还没起来时用户先选了
+//! 档位」这一种一次性意图，起会话时取走即失效：
 //! - 按会话：用户在看一个没在跑的旧会话时选了档位 → 这个会话下次起来时带上；
 //! - 按智能体：用户在还没发首条消息的新对话页选了档位 → 这个智能体的下一个新会话带上；
 //! - 按发起（评审遗留第 1 条）：发起流程取走上面的选择后，按这一次发起的临时键转交，
 //!   两个发起并发互不覆盖，起会话时按键取走、发起失败只清自己的键。
 //!
 //! 不落盘：重启后不存在「还没发出去的选择」。
+//!
+//! v0.10.3 需求23：**新会话**的档位改成继承「最近一次选择」（存 state.json，见
+//! `crate::hub`，与 v0.10.2 需求8 给模型定的「输入框里选的即下次新会话的默认」同语义）；
+//! **续聊不继承**——仍由 Pi 按会话自己的记录恢复（需求6-A 的成果保留在会话内这一侧）。
+//! 组合入口是 [`take_with_inheritance`]。
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -100,6 +105,25 @@ pub(crate) fn take_for_session_start(
         take_for_spawn_key(pending_session_id)
             .or_else(|| take_for_spawn(pending_session_id, agent_id, false))
     }
+}
+
+/// v0.10.3 需求23：起会话该带的档位（一次性意图 → 继承）：一次性意图（发起键 / 智能体
+/// 槽位）取不到、且是**新会话**时，带上这家智能体「最近一次选择」的档位（`last_selected`，
+/// 调用方从 state.json 读）；**续聊永不继承**——档位由 Pi 按这个会话自己的记录恢复。
+/// 纯函数（不做 IO、不动登记表），调用方是 [`crate::pi_rpc_runtime`] 的 spawn 装配。
+pub(crate) fn take_with_inheritance(
+    pending_session_id: &str,
+    agent_id: &str,
+    resuming: bool,
+    last_selected: Option<String>,
+) -> Option<String> {
+    take_for_session_start(pending_session_id, agent_id, resuming).or_else(|| {
+        if resuming {
+            None
+        } else {
+            last_selected
+        }
+    })
 }
 
 /// 界面上的「选中会话」是不是一个真会话：新对话页在页面上记成占位的 "new"（或空），
@@ -282,6 +306,42 @@ mod tests {
         assert_eq!(
             take_for_session_start("sess-a", "jishu", true).as_deref(),
             Some("max")
+        );
+    }
+
+    /// v0.10.3 需求23：新会话继承「最近一次选择」——一次性意图优先于继承；新会话没有
+    /// 一次性意图时带上继承值；**续聊永不继承**（Pi 按会话自己的记录恢复）；没选过 → None。
+    /// 不清场（登记表全局共享）：键与智能体号都用自己的，别的用例不碰。
+    #[test]
+    fn a_new_session_inherits_the_last_selection_when_no_intent_is_registered() {
+        let _serial = serial();
+        // 没选过、也没登记过意图：None（新会话用模型自己的缺省档）。
+        assert_eq!(
+            take_with_inheritance("pending-x", "jishu-x", false, None),
+            None
+        );
+        // 没有一次性意图 → 带上继承值。
+        assert_eq!(
+            take_with_inheritance("pending-y", "jishu-x", false, Some("max".into())).as_deref(),
+            Some("max")
+        );
+        // 一次性意图优先于继承值（这一发起 / 这一新会话显式选的算数）。
+        set_for_spawn_key("pending-z", "low");
+        assert_eq!(
+            take_with_inheritance("pending-z", "jishu-x", false, Some("max".into())).as_deref(),
+            Some("low")
+        );
+        // 续聊永不继承：哪怕没有会话自己的意图，也不带继承值。
+        set_for_session("sess-x1", "high");
+        assert_eq!(
+            take_with_inheritance("sess-x1", "jishu-x", true, Some("max".into())).as_deref(),
+            Some("high"),
+            "续聊只认会话自己的意图"
+        );
+        assert_eq!(
+            take_with_inheritance("sess-x2", "jishu-x", true, Some("max".into())),
+            None,
+            "续聊没有自己的意图时也不继承（Pi 按会话记录恢复）"
         );
     }
 }

@@ -99,6 +99,12 @@ pub struct AppState {
     // v0.10.0 需求6-A：这里原有「智能体级」的 agent_thinking_level（agent_id -> 档位），
     // 每次起会话都盖到新会话上——已删。思考等级的权威在 Pi 的会话记录里；旧 state.json
     // 里残留的那个键读入时被忽略、下次写入时自然消失。
+    /// v0.10.3 需求23：每家智能体「最近一次选择」的思考档位（agent_id -> 档位）。和上面
+    /// 被删的那个不是一回事：这个只在**选档位时**更新、只给**新会话**继承（显示与起会话），
+    /// 续聊仍由 Pi 按会话自己的记录恢复——与 v0.10.2 需求8 给模型定的「输入框里选的即
+    /// 下次新会话的默认」同语义。发起页选的不写这里（那一屏的模型也是只属于这一次发起）。
+    #[serde(default)]
+    pub agent_last_thinking_level: HashMap<String, String>,
     /// agent 自动压缩开关（v0.7.4 需求1 A3）：agent_id -> bool。未配置 =
     /// 跟随 agent 自身默认；PiRpc spawn 完成 get_state 后应用。
     #[serde(default)]
@@ -297,6 +303,27 @@ pub fn save_agent_auto_compaction(agent_id: &str, enabled: bool) -> Result<(), S
         state
             .agent_auto_compaction
             .insert(agent_id.to_string(), enabled);
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// 读取某 agent 最近一次选择的思考档位（v0.10.3 需求23：新会话的显示与起会话从这里
+/// 继承；None = 这家智能体没选过，新会话照旧用模型自己的缺省档）。
+pub fn load_agent_last_thinking_level(agent_id: &str) -> Option<String> {
+    load_state()
+        .ok()?
+        .agent_last_thinking_level
+        .get(agent_id)
+        .cloned()
+}
+
+/// 记录某 agent 最近一次选择的思考档位（输入框里选的即下次新会话的默认——与模型同
+/// 语义；发起页选的不走这里）。
+pub fn save_agent_last_thinking_level(agent_id: &str, level: &str) -> Result<(), String> {
+    update_state(|state| {
+        state
+            .agent_last_thinking_level
+            .insert(agent_id.to_string(), level.to_string());
     })
     .map_err(|e| e.to_string())
 }

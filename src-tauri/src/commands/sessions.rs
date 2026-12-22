@@ -420,7 +420,8 @@ pub(crate) async fn archive_set_sessions(
 /// 先看还没生效的选择（用户在这个没在跑的会话里刚选的），再问这家智能体的适配器——档位记在哪
 /// 是各家自己的事（收口批评审 R-D P1-1：这个命令此前在 chat 模块里写死去内置智能体的会话目录
 /// 找，不管问的是哪家）；都没有 → None（界面显示「默认」）。
-/// `session_id` 为空 = 新对话页：只看「下一个新会话」的选择。
+/// `session_id` 为空 = 新对话页：一次性选择 → 没有就继承这家智能体「最近一次选择」的档位
+/// （v0.10.3 需求23，与模型同语义）；从没选过 → None（「默认」= 模型自己的缺省档）。
 #[tauri::command]
 pub(crate) async fn session_thinking_level(
     state: tauri::State<'_, Mutex<AppState>>,
@@ -432,7 +433,7 @@ pub(crate) async fn session_thinking_level(
         return Ok(Some(pending));
     }
     let Some(sid) = sid.map(str::to_string) else {
-        return Ok(None);
+        return Ok(crate::hub::load_agent_last_thinking_level(&agent_id));
     };
     let registry = {
         let s = state

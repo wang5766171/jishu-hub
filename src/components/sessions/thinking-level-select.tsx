@@ -1,7 +1,9 @@
 // v0.7.4 需求1 A7：thinking 档位选择器（模型选择器/水位圆环同一控制区）。
 // 选项来自 adapter 声明（AgentStatus.thinking_levels）。显示值由 v0.10.0 需求6-A 起
 // 按会话记（use-session-thinking-level）：会话内事件回传的生效值 → 后端读回的
-// （没生效的选择 / 会话记录里最后一次变更）→ 「默认」。切换只作用于当前会话。
+// （没生效的选择 / 会话记录里最后一次变更）→ 「默认」。切换作用于当前会话；
+// v0.10.3 需求23 起新对话页的「默认」换成了继承的最近一次选择（后端给），
+// 「默认」只在从没选过档位时出现（= 模型自己的缺省档）。
 
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

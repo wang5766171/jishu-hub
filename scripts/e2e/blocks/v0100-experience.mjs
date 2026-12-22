@@ -642,27 +642,44 @@ async function removeQuietly(ctx, proj) {
 export const requirement6Cases = [
   {
     id: "R6-CG1",
-    name: "新对话页的思考档位是「默认」（不带上一个会话的）",
-    feature: "思考等级按会话记",
-    steps: "切到一个非 git 仓库的项目 → 点新对话 → 看档位选择器",
-    expect: "显示「默认」；后端没有给下一个新会话记任何档位",
+    name: "新对话页的思考档位继承「最近一次选择」；选过的记成一次性意图",
+    feature: "思考等级按会话记 + 新会话继承最近选择",
+    steps: "切到一个非 git 仓库的项目 → 点新对话 → 看档位选择器 → 选「高」→ 读后端 → 再点新对话",
+    expect: "没有一次性选择时显示的是后端继承值（最近一次选择；从没选过才是「默认」）；选「高」后后端给下一个新会话记了 high；再点新对话回落到后端继承值",
     needs: "none",
     run: async (ctx) => {
       await enterProject(ctx, { git: false });
       await ctx.app.newConversation();
       await sleep(600);
+      const agentId = await ctx.app.chatAgentId();
+      // 页面显示 = 后端继承值（一次性选择 → 继承最近一次选择；这里刚进新对话页，没有一次性选择）
+      const inherited = await ctx.app.invoke("session_thinking_level", { agentId, sessionId: null });
       const label = await thinkingLabel(ctx.page);
-      if (label !== "默认") throw new Error(`新对话页的档位显示「${label}」，应为「默认」`);
-      const pending = await ctx.app.invoke("session_thinking_level", { agentId: await ctx.app.chatAgentId(), sessionId: null });
-      if (pending !== null) throw new Error(`后端给下一个新会话记了档位「${pending}」`);
+      const names = { off: "关闭", minimal: "极简", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最大" };
+      const want = inherited ? names[inherited] ?? inherited : "默认";
+      if (label !== want) throw new Error(`新对话页的档位显示「${label}」，后端继承值是「${want}」`);
+      // 选「高」：记成「下一个新会话」的一次性意图
+      const selector = ctx.page.locator('button[aria-label="思考深度"], button[aria-label="Thinking depth"]').first();
+      await selector.click();
+      await ctx.page.locator("div[class*='z-50']").getByRole("button", { name: "高", exact: true }).first().click();
+      await expect(selector).toHaveText("高", { timeout: 5000 });
+      const pending = await ctx.app.invoke("session_thinking_level", { agentId, sessionId: null });
+      if (pending !== "high") throw new Error(`选了「高」后，后端给下一个新会话记的是「${pending}」`);
+      // 再点新对话：撤掉一次性选择，显示回落到后端继承值
+      await ctx.app.newConversation();
+      await sleep(600);
+      const after = await ctx.app.invoke("session_thinking_level", { agentId, sessionId: null });
+      const backLabel = await thinkingLabel(ctx.page);
+      const backWant = after ? names[after] ?? after : "默认";
+      if (backLabel !== backWant) throw new Error(`再点新对话后显示「${backLabel}」，后端值是「${backWant}」`);
     },
   },
   {
     id: "R6-CG2",
-    name: "已有会话各显示自己记录里的档位；回到新对话又是「默认」",
-    feature: "思考等级按会话记",
+    name: "已有会话各显示自己记录里的档位；回到新对话显示的是后端继承值",
+    feature: "思考等级按会话记 + 新会话继承最近选择",
     steps: "在非 git 仓库的那个项目里依次打开前几个会话 → 每个都对比「后端读回的档位」和界面文字 → 点新对话",
-    expect: "每个会话的界面文字 = 它自己的档位（有档位的显示中文档名，没有的显示「默认」）；新对话是「默认」",
+    expect: "每个会话的界面文字 = 它自己的档位（有档位的显示中文档名，没有的显示「默认」）；新对话显示后端继承值（最近一次选择；从没选过才是「默认」）",
     needs: "none",
     run: async (ctx) => {
       const plain = await enterProject(ctx, { git: false });
@@ -688,8 +705,12 @@ export const requirement6Cases = [
       }
       await ctx.app.newConversation();
       await sleep(600);
+      // 新对话显示的是后端继承值（一次性选择 → 最近一次选择），不是某个已打开会话的档位
+      const agentId = await ctx.app.chatAgentId();
+      const inherited = await ctx.app.invoke("session_thinking_level", { agentId, sessionId: null });
       const back = await thinkingLabel(ctx.page);
-      if (back !== "默认") throw new Error(`回到新对话显示「${back}」，应为「默认」`);
+      const backWant = inherited ? names[inherited] ?? inherited : "默认";
+      if (back !== backWant) throw new Error(`回到新对话显示「${back}」，后端继承值是「${backWant}」`);
       if (distinct.size < 2) ctx.warn?.(`这 5 个会话的档位都一样（${[...distinct].join(" / ")}）——「各是各的」没被区分开，换几个会话再跑`);
     },
   },
@@ -775,10 +796,10 @@ export const requirement6Cases = [
   },
   {
     id: "R6-CM1",
-    name: "A 会话选高档位跑一轮 → 新开 B 跑一轮 → B 是模型默认、A 仍是高（要模型）",
-    feature: "思考等级按会话记",
-    steps: "新对话 A：档位选「高」→ 发一句短的 → 等回合结束 → 读 A 的档位 → 新对话 B：显示「默认」→ 发一句短的 → 等结束 → 读 B 的档位",
-    expect: "A 的档位 = 高；B 的档位 ≠ 高（模型默认）；B 开出来时选择器是「默认」",
+    name: "A 会话选高档位跑一轮 → 新开 B 继承「高」跑一轮；B 改选「低」后再开的 C 继承「低」（要模型）",
+    feature: "新会话继承最近选择的思考等级（v0.10.3 需求23）",
+    steps: "新对话 A：档位选「高」→ 发一句短的 → 等回合结束 → 读 A 的档位 → 新对话 B：显示「高」→ 发一句短的 → 等结束 → 读 B 的档位 → B 里改选「低」发一句 → 新对话 C：显示「低」",
+    expect: "A 的档位 = 高；B 开出来时选择器就是「高」、跑完也是 high（继承最近选择，不再落模型默认「中」）；B 改「低」后 C 显示「低」",
     needs: "model",
     timeoutMs: 600000,
     run: async (ctx) => {
@@ -792,28 +813,40 @@ export const requirement6Cases = [
         for (let i = 0; i < 20 && !(await readLevel(ctx, fullId)); i++) await sleep(500);
         return readLevel(ctx, fullId);
       };
-      // A
+      const pickLevel = async (name) => {
+        const selector = page.locator('button[aria-label="思考深度"], button[aria-label="Thinking depth"]').first();
+        await selector.click();
+        await page.locator("div[class*='z-50']").getByRole("button", { name, exact: true }).first().click();
+        await expect(selector).toHaveText(name, { timeout: 5000 });
+      };
+      // A：选「高」跑一轮
       await ctx.app.newConversation();
-      const selector = page.locator('button[aria-label="思考深度"], button[aria-label="Thinking depth"]').first();
-      await selector.click();
-      await page.locator("div[class*='z-50']").getByRole("button", { name: "高", exact: true }).first().click();
-      await expect(selector).toHaveText("高", { timeout: 5000 });
+      await pickLevel("高");
       await ctx.app.send(`只回复两个字：收到。${Date.now().toString().slice(-6)}`);
       if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
       await ctx.app.waitTurn({ budgetMs: 180000 });
       const levelA = await levelOf();
       if (levelA !== "high") throw new Error(`A 跑完后的档位是「${levelA}」，应为 high`);
-      // B
+      // B：新开的会话继承「高」（显示 + 实际跑的都是 high）
       await ctx.app.newConversation();
       await sleep(600);
       const labelB = await thinkingLabel(page);
-      if (labelB !== "默认") throw new Error(`新开的 B 显示「${labelB}」，应为「默认」——A 的档位跟过来了`);
+      if (labelB !== "高") throw new Error(`新开的 B 显示「${labelB}」，应为「高」——没继承最近选择`);
       await ctx.app.send(`只回复两个字：收到。${Date.now().toString().slice(-6)}`);
       if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
       await ctx.app.waitTurn({ budgetMs: 180000 });
       const levelB = await levelOf();
-      if (levelB === "high") throw new Error("B 的档位是 high——新会话被 A 带偏了");
+      if (levelB !== "high") throw new Error(`B 的档位是「${levelB}」，应为 high——继承没生效，落到了模型默认档`);
       await ctx.shot("R6-CM1-B的档位");
+      // B 里改选「低」→ 再开的 C 继承「低」
+      await pickLevel("低");
+      await ctx.app.send(`只回复两个字：收到。${Date.now().toString().slice(-6)}`);
+      if (!(await ctx.app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
+      await ctx.app.waitTurn({ budgetMs: 180000 });
+      await ctx.app.newConversation();
+      await sleep(600);
+      const labelC = await thinkingLabel(page);
+      if (labelC !== "低") throw new Error(`B 改选「低」后，新开的 C 显示「${labelC}」，应为「低」——最近选择没跟着更新`);
     },
   },
 ];

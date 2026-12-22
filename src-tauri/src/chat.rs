@@ -1225,13 +1225,18 @@ pub async fn steer_chat(app: AppHandle, session_id: String, message: String) -> 
 /// - 会话正在跑：直接下发给它的进程（Pi 把它记进这个会话的记录，下次续聊自己恢复）；
 /// - 会话没在跑：记成「这个会话下次起来时带上」的一次性意图（thinking_scope）；
 ///   `session_id` 为空 = 还没发首条消息的新对话页 → 记到这个智能体的下一个新会话上。
-/// `level` 为空：撤掉还没生效的选择。Hub 不再保存任何「智能体级」档位。
+/// `level` 为空：撤掉还没生效的选择。
+/// v0.10.3 需求23：`persist_last`（缺省 true）——选档时同时记一份这家智能体「最近一次
+/// 选择」（state.json），新会话的显示与起会话从它继承（与 v0.10.2 需求8 给模型定的
+/// 「输入框里选的即默认」同语义）；发起页传 false（那一屏的模型也只属于这一次发起）。
+/// 记失败只 warn，不阻断本会话的切换。撤除（`level` 为空）不动这份记录。
 #[tauri::command]
 pub async fn set_agent_thinking_level(
     app: AppHandle,
     session_id: Option<String>,
     agent_id: String,
     level: Option<String>,
+    persist_last: Option<bool>,
 ) -> Result<(), String> {
     let Some(level) = level else {
         match crate::thinking_scope::real_session_id(session_id.as_deref()) {
@@ -1255,6 +1260,13 @@ pub async fn set_agent_thinking_level(
         return Err(format!(
             "Thinking level '{level}' is not supported by this agent"
         ));
+    }
+    // v0.10.3 需求23：落一份「最近一次选择」给新会话继承。记失败不阻断（和模型侧
+    // 「写默认失败不阻断会话」同口径）。
+    if persist_last.unwrap_or(true) {
+        if let Err(err) = crate::hub::save_agent_last_thinking_level(&agent_id, &level) {
+            log::warn!("failed to persist last thinking level for {agent_id}: {err}");
+        }
     }
 
     // 会话正在跑 → 即时下发；没在跑 → 记成一次性意图，起会话时带上

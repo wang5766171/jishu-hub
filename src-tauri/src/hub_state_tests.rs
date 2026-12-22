@@ -185,6 +185,7 @@ fn a_state_file_that_cannot_be_read_is_never_overwritten_with_defaults() {
     assert!(save_density("compact").is_err());
     assert!(set_equip_recommend_config(None, Some(false), None, None, None, None).is_err());
     assert!(save_agent_auto_compaction("jishu-self", true).is_err());
+    assert!(save_agent_last_thinking_level("jishu-self", "high").is_err());
     assert_eq!(
         std::fs::read(&path).unwrap(),
         broken,
@@ -224,6 +225,46 @@ fn removing_a_tool_mode_takes_the_agent_back_to_never_set() {
     assert!(
         remove_agent_tool_mode("jishu-self").is_ok(),
         "本来就没设过也无害"
+    );
+}
+
+/// v0.10.3 需求23：每智能体「最近一次选择」的思考档位——没选过是 None（新会话照旧用
+/// 模型自己的缺省档）；选了读得回；再选覆盖（只记最近一次）；每家智能体各是各的；
+/// 老的 state.json（没有这个字段）读入为空。
+#[test]
+fn last_thinking_level_round_trips_and_latest_selection_wins() {
+    let (dir, _guard) = isolated();
+    assert_eq!(
+        load_agent_last_thinking_level("jishu-self"),
+        None,
+        "从没设置过：None"
+    );
+    save_agent_last_thinking_level("jishu-self", "max").unwrap();
+    assert_eq!(
+        load_agent_last_thinking_level("jishu-self").as_deref(),
+        Some("max")
+    );
+    // 再选覆盖：只记最近一次
+    save_agent_last_thinking_level("jishu-self", "low").unwrap();
+    assert_eq!(
+        load_agent_last_thinking_level("jishu-self").as_deref(),
+        Some("low")
+    );
+    // 每家智能体各是各的
+    assert_eq!(load_agent_last_thinking_level("another"), None);
+    save_agent_last_thinking_level("another", "high").unwrap();
+    assert_eq!(
+        load_agent_last_thinking_level("jishu-self").as_deref(),
+        Some("low"),
+        "另一家的选择不影响这一家"
+    );
+
+    // 老 state.json（v0.10.3 之前写的，没有这个字段）：读入为空，不报错
+    std::fs::write(dir.path().join("state.json"), b"{ \"language\": \"zh\" }\n").unwrap();
+    assert_eq!(
+        load_agent_last_thinking_level("jishu-self"),
+        None,
+        "老文件没有这个字段：读作没选过"
     );
 }
 

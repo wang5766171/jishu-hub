@@ -432,6 +432,8 @@ export function ChatPage({
   const lastRealSessionIdRef = useRef<string | null>(null);
   // v0.10.0 需求6-A：思考档位按会话记（实现在 features/chat-core/use-thinking-level）。
   // 显示值：会话内事件回传 / 用户刚选的 → 后端读回的（没生效的选择 / 会话记录里最后一次变更）→ 默认。
+  // v0.10.3 需求23：新对话页显示继承的「最近一次选择」（后端给）；发起页（startAdapter）
+  // 选的不落这份默认——那一屏的模型也只属于这一次发起。
   // 切换会话或智能体时重置；不再读智能体状态里的 thinking_level（档位不属于智能体）。
   const {
     value: thinkingLevelValue,
@@ -443,6 +445,7 @@ export function ChatPage({
     selectedSession,
     getSelectedSession: () => selectedSessionRef.current,
     scopeKey: currentProject?.path ?? null,
+    persistLastSelected: !startAdapter,
   });
   const visitedSessions = visitedSessionsStore;
   const scrollMemory = scrollMemoryStore;

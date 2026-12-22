@@ -169,13 +169,16 @@ pub fn spawn_pi_rpc_session(
     //（tauri_event_emitter 接收 app 所有权）。
     let devlog = dev_log_emitter(&app);
     let emit = tauri_event_emitter(app, agent_id.clone());
-    // v0.10.0 需求6-A：不再有「智能体级」档位（那会把上一个会话的选择带进新会话）。
+    // v0.10.0 需求6-A：不再有「智能体级」档位每次起会话都盖（连续聊也盖）。
     // 只在用户先选过档位时带上，取走即失效；续聊的会话由 Pi 按自己的会话记录恢复档位。
-    // 取走入口在 thinking_scope（评审遗留第 1 条：新会话先按这一次发起的临时键取）。
-    let thinking_pref = crate::thinking_scope::take_for_session_start(
+    // v0.10.3 需求23：新会话没有一次性意图时，继承这家智能体「最近一次选择」的档位
+    //（state.json，与模型的「输入框里选的即下次新会话的默认」同语义）；续聊不继承。
+    // 组合入口在 thinking_scope（评审遗留第 1 条：新会话先按这一次发起的临时键取）。
+    let thinking_pref = crate::thinking_scope::take_with_inheritance(
         &pending_session_id,
         &agent_id,
         requested_session_id.is_some(),
+        crate::hub::load_agent_last_thinking_level(&agent_id),
     );
     // 需求1 A3：Hub 侧自动压缩偏好，spawn 时应用。
     let auto_compaction_pref = crate::hub::load_agent_auto_compaction(&agent_id);
