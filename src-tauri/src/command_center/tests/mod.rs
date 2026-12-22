@@ -65,3 +65,5 @@ mod task_session;
 mod steer_queue;
 // v0.10.2 需求16：Worktree 模式——方案字段、备树、共用组、重试复用、清树、一个步骤一个执行者。
 mod worktree;
+// v0.10.3 需求19：任务分组——分组表与任务上的分组列、上限、删除不删任务、档案库升到 v12。
+mod task_groups;

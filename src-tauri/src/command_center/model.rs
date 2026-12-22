@@ -1096,6 +1096,11 @@ pub struct TaskListItem {
     /// （`archive.rs`），整行覆盖不照着手里的旧任务写它。
     #[serde(default)]
     pub archived: bool,
+    /// 这个任务在哪个自己建的分组里（v0.10.3 需求19）；`None` = 没进分组。和归档标记同一套
+    /// 存法：不在 [`Task`] 里，由定向写点改（`task_groups.rs`），整行覆盖不碰它——清空的
+    /// 时机只有一个（它所在的分组被删了，`Store::delete_task_group`）。
+    #[serde(default)]
+    pub group_id: Option<String>,
 }
 
 impl TaskListItem {
@@ -1111,6 +1116,7 @@ impl TaskListItem {
             project_paths,
             batch_count,
             archived: false,
+            group_id: None,
         }
     }
 
@@ -1119,6 +1125,22 @@ impl TaskListItem {
         self.archived = archived;
         self
     }
+
+    /// 清单上这一行的分组号（读清单时从任务行的 `group_id` 列补上，见 `admin.rs`）。
+    pub fn in_group(mut self, group_id: Option<String>) -> TaskListItem {
+        self.group_id = group_id;
+        self
+    }
+}
+
+/// 一个自己建的任务分组（v0.10.3 需求19）：名字与建的先后。存档案库的 `task_groups` 表里，
+/// 跟着档案备份、导出、恢复都在；读写见 `task_groups.rs`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskGroupInfo {
+    pub id: String,
+    pub name: String,
+    /// 建的时间（毫秒）：分组的先后按它排，同毫秒按落库先后（见 [`Store::list_task_groups`]）。
+    pub created_at: i64,
 }
 
 /// 分派者对话里的一轮（只读时间线）。
