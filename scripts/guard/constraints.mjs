@@ -488,4 +488,14 @@ export const CONSTRAINTS = [
     生效日期: "2026-12-19",
     备注: "tsc 不扫 src-tauri、别的用例也不引用其中大多数文件，而应用启动时它们会被部署进智能体目录、由每个引擎进程加载——解析不了就是所有引擎起不来。同一条检查在 vitest 里也有一份（bundled-extensions.parse.test.ts），打包时 scripts/build.mjs 最先跑 scripts/check-bundled-extensions.mjs，命中即中止",
   },
+  {
+    id: "C-47",
+    规则: "区块标题行用共用件：主操作紧跟标题，不再手写「标题 + 两端对齐 + 操作」的行（v0.10.3 需求17，确认74）",
+    出处: "scripts/guard/checks/section-row-alignment.mjs  文件头（需求方案在 develop/v0.10.3 需求17 批次01 的 02）",
+    判据: "src 下的 .tsx（测试不算）里，justify-between 容器向下 6 行内出现 SectionTitle 或 h3（区块标题）即违规；途中先出现 data-setting-row（设置行共用件的标记——「说明在左控件在右」是设置行的结构本身）不报；页级标题行（h2 + 页级操作，v0.8.0 需求9 定的）不在判据里，不误伤",
+    guard: { kind: "scan", target: "section-row-alignment" },
+    状态: "已守卫",
+    生效日期: "2026-12-23",
+    备注: "共用件 SectionHeaderRow（src/components/ui/section-header-row.tsx）；卡片内部的小节行用 Label 不用 SectionTitle/h3，不在判据里（初筛归「卡片内部的头部」，不在需求17 范围）；存量违规在基线里，逐处换到共用件后该清零",
+  },
 ];
