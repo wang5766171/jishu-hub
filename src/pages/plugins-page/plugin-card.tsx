@@ -50,6 +50,8 @@ export interface PluginCardDeps {
   spotlightId: string | null;
   pendingIds: Set<string>;
   skillLedger: Record<string, string>;
+  /** 需求22 确认90：「启用前就在」的技能副本分布（卡上「副本是你自己放的」提示）。 */
+  skillPreexisting?: Array<{ dir_name: string; agents: string[] }>;
   mcpHealth: Record<string, { status: string; error: string | null }>;
   pluginDeps: Map<string, ExtGuiDep[]>;
   batchUpdates: ReturnType<typeof useMarketUpdates>;
@@ -88,7 +90,7 @@ export interface UsageHintEntry {
 
 export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps) {
   const {
-    t, tr, agents, busyIds, installingIds, spotlightId, pendingIds, skillLedger, mcpHealth, pluginDeps,
+    t, tr, agents, busyIds, installingIds, spotlightId, pendingIds, skillLedger, skillPreexisting, mcpHealth, pluginDeps,
     batchUpdates, skillUpdates, checkingUpdates, updateBusy, implOfCard,
     handleToggle, handleRemove, handleInstall, withBusy, mergeSkillUpdate, refresh,
     alertDialog, confirmDialog, setActiveTab, setSearch, setCreateOpen, setEditPluginId,
@@ -298,6 +300,24 @@ export function renderPluginCard(plugin: PluginDescriptor, deps: PluginCardDeps)
                   .join(" · ")}
               >
                 {description}
+              </div>
+            );
+          })()}
+          {/* 需求22 确认90：启用前就在的副本——「副本是你自己放的，禁用后还在」
+           * （分布明细悬停可见；只在有记录的卡上露）。 */}
+          {(() => {
+            const mine = (skillPreexisting ?? []).filter(
+              (c) => c.dir_name === plugin.id || c.dir_name.startsWith(`${plugin.id}__`),
+            );
+            const agentCount = new Set(mine.flatMap((c) => c.agents)).size;
+            if (agentCount === 0) return null;
+            return (
+              <div
+                className="text-2xs leading-snug text-muted-foreground/80"
+                title={t("plugins.skillPreexistingCopiesTitle", "副本位置：{{agents}}", { agents: [...new Set(mine.flatMap((c) => c.agents))].join("、") })}
+                data-skill-preexisting={plugin.id}
+              >
+                {t("plugins.skillPreexistingCopies", "这个技能在 {{n}} 处的副本是你自己放的，禁用插件后还在", { n: agentCount })}
               </div>
             );
           })()}

@@ -629,6 +629,8 @@
     "skillFileConflictDesc": "{{skills}} 的 SKILL.md 在表单打开以后被别处改过。按表单保存会盖掉那边的改动（只换描述和正文）。",
     "skillFileConflictConfirm": "仍按表单保存",
     "skillFileConflictCancelled": "已取消保存——技能文件保持别处改过的样子",
+    "skillPreexistingCopies": "这个技能在 {{n}} 处的副本是你自己放的，禁用插件后还在",
+    "skillPreexistingCopiesTitle": "副本位置：{{agents}}",
     "mcpBadge": "MCP 工具",
     "mcpConnected": "已连接",
     "mcpConnecting": "启动中·稍后自动恢复",

@@ -644,6 +644,9 @@ fn sync_with(
     for (agent_id, root) in targets {
         for decl in &decls {
             let dir = root.join(&decl.dir_name);
+            // 需求22 确认90：这个目录是不是「启用插件前就在」的——同步
+            // 写盘之前先看（机枢建过它的话登记表里早有记录，不在这里）。
+            let dir_preexisting = dir.exists();
             // v0.9.5 需求9：目录形式源 → 整目录双向同步（新者胜：目标侧
             // 较新回写母本并传播；目标独有文件收编；内容全一致才 Skipped）。
             let action = match &decl.source_dir {
@@ -691,39 +694,71 @@ fn sync_with(
                     }
                 }
             }
-            // 归属登记落 v2 的过渡态：已有记录保留；没有就记 hub（「只认
-            // 机枢真写的」判定在下一笔改——本笔只是升版 + 迁移，行为不变）。
+            // 需求22 确认90：归属登记只认机枢自己写的——记录里没有时，
+            // 目录不存在且这次真写了（Deployed*，目录不存在则必写）才记
+            // hub；目录已在（首见即同内容的手工副本 / 启用前就在的副本）
+            // 按「启用前就在」登记，禁用 / 卸载不删。已有记录（hub 或
+            // preexisting）不随每次同步翻转。
             let key = own_key(agent_id, &decl.dir_name);
             let already_owned = owned.contains_key(&key);
-            owned.entry(key).or_insert(DeployWho::Hub);
-            if action != "Skipped" || already_owned {
-                report.push(agent_id, &decl.dir_name, action);
+            let report_action = match owned.get(&key) {
+                Some(_) => action.to_string(),
+                None => {
+                    let who = if dir_preexisting {
+                        DeployWho::Preexisting
+                    } else {
+                        DeployWho::Hub
+                    };
+                    owned.insert(key, who);
+                    if who == DeployWho::Preexisting {
+                        "Preexisting".to_string()
+                    } else {
+                        action.to_string()
+                    }
+                }
+            };
+            // 上报口径与老代码一致：非 Skipped 必报；已登记的 Skipped 也报
+            //（幂等回归证据）；新登记 preexisting 报 Preexisting（非 Skipped 必报）。
+            if report_action != "Skipped" || already_owned {
+                report.push(agent_id, &decl.dir_name, &report_action);
             }
         }
     }
 
-    // 2. 回收：归属记录内已不在启用清单的项（skill 目录名粒度；本笔照旧
-    // 全删——「preexisting 不删」的判定在下一笔改）。
+    // 2. 回收：归属记录内已不在启用清单的项（skill 目录名粒度）。需求22
+    // 确认90：preexisting（启用前就在 / 文件夹做成的技能插件的老登记）不删
+    // 目录、记录保留（技能卡「副本是你自己放的」的数据源；目录被用户自己
+    // 删掉了才清记录）；只有 hub（机枢真写了的）照旧整目录删。
     let to_remove: Vec<(String, Option<DeployWho>)> = owned
         .iter()
         .filter(|(k, _)| match k.split_once(':') {
-            Some((agent_id, skill_dir)) => !targets
-                .iter()
-                .any(|(a, _)| a.as_str() == agent_id && decl_ids.contains(skill_dir)),
-            None => true,
+            Some((agent_id, skill_dir)) => {
+                // 保留目标 agent 仍在表中且 skill 仍启用的项。
+                !targets
+                    .iter()
+                    .any(|(a, _)| a.as_str() == agent_id && decl_ids.contains(skill_dir))
+            }
+            None => true, // 非法记录：清除
         })
         .map(|(k, who)| (k.clone(), Some(*who)))
         .collect();
-    for (key, _who) in to_remove {
+    for (key, who) in to_remove {
         let Some((agent_id, skill_dir)) = key.split_once(':') else {
-            owned.remove(&key);
+            owned.remove(&key); // 非法记录：仅清
             continue;
         };
         let Some((_, root)) = targets.iter().find(|(a, _)| a.as_str() == agent_id) else {
-            owned.remove(&key);
+            owned.remove(&key); // 目标 agent 已不在表中：仅清记录
             continue;
         };
         let dir = root.join(skill_dir);
+        if who == Some(DeployWho::Preexisting) {
+            if !dir.exists() {
+                // 用户自己删了副本：记录失联，自洁清掉。
+                owned.remove(&key);
+            }
+            continue; // 启用前就在的：不删目录、记录保留
+        }
         if dir.exists() {
             match std::fs::remove_dir_all(&dir) {
                 Ok(()) => report.push(agent_id, skill_dir, "Removed"),
@@ -746,6 +781,34 @@ fn sync_with(
 /// 回收全部自家（CLI `skill remove` / resolver 关闭路径复用）。
 pub fn remove_all_deployed() -> SkillSyncReport {
     sync_with(Vec::new(), &skill_targets(), false)
+}
+
+/// 「启用前就在」的副本分布（需求22 确认90 技能卡提示的数据源）：
+/// `(skill 目录名, [agent id])`，agent 排序去重。前端按
+/// `<pid>` / `<pid>__<name>` 前缀对号到插件卡。
+pub(crate) fn preexisting_copies() -> Vec<(String, Vec<String>)> {
+    let mut grouped: HashMap<String, Vec<String>> = HashMap::new();
+    for (key, who) in load_deploy_registry() {
+        if who != DeployWho::Preexisting {
+            continue;
+        }
+        if let Some((agent_id, skill_dir)) = key.split_once(':') {
+            grouped
+                .entry(skill_dir.to_string())
+                .or_default()
+                .push(agent_id.to_string());
+        }
+    }
+    let mut out: Vec<(String, Vec<String>)> = grouped
+        .into_iter()
+        .map(|(dir, mut agents)| {
+            agents.sort();
+            agents.dedup();
+            (dir, agents)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 #[cfg(test)]
@@ -1419,6 +1482,103 @@ body",
             owned,
             "二次读取走 v2 路径，不再重跑迁移（幂等）"
         );
+
+        std::env::remove_var("JISHU_HUB_HOME");
+    }
+
+    /// 需求22 确认90（验收 4）：启用插件前就在的副本——首见即同内容登记
+    /// preexisting（不报成机枢写的）、禁用（清单清空）不删、重新启用内容
+    /// 照旧同步且归属不变；技能卡数据（preexisting_copies）读得到分布。
+    /// 顺带覆盖：机枢真写的（首部署时目录不存在）禁用照旧删（验收 5）。
+    #[test]
+    fn preexisting_copies_survive_recycle_and_stay_registered() {
+        let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        let root = tempfile::tempdir().unwrap();
+        let targets = vec![("test-agent".to_string(), root.path().join("skills"))];
+        let decl = |dir: &str, content: &str| SkillDeclEntry {
+            dir_name: dir.to_string(),
+            description: String::new(),
+            content: content.to_string(),
+            source_dir: None,
+            extra_files: Vec::new(),
+        };
+
+        // 启用插件前就在的副本（用户手工预置，内容与首版声明一致）。
+        let mine = root.path().join("skills/mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("SKILL.md"), "mine-v1").unwrap();
+
+        let report = sync_with(vec![decl("mine", "mine-v1")], &targets, true);
+        assert!(
+            report
+                .actions
+                .iter()
+                .any(|a| a.contains("test-agent/mine: Preexisting")),
+            "首见即同内容：按「启用前就在」登记，不报成机枢写的：{:?}",
+            report.actions
+        );
+        assert_eq!(
+            load_deploy_registry().get("test-agent:mine"),
+            Some(&DeployWho::Preexisting)
+        );
+        assert_eq!(
+            preexisting_copies(),
+            vec![("mine".to_string(), vec!["test-agent".to_string()])],
+            "技能卡的数据源读得到分布"
+        );
+
+        // 禁用（清单清空）→ preexisting 不删；机枢真写的 s1 照旧删。
+        let hub_written = sync_with(
+            vec![decl("mine", "mine-v1"), decl("s1", "hub-v1")],
+            &targets,
+            true,
+        );
+        assert!(hub_written
+            .actions
+            .iter()
+            .any(|a| a.contains("test-agent/s1: Deployed")));
+        let report = sync_with(Vec::new(), &targets, true);
+        assert!(report
+            .actions
+            .iter()
+            .any(|a| a.contains("test-agent/s1: Removed")));
+        assert!(mine.exists(), "启用前就在的副本禁用后还在");
+        assert_eq!(
+            std::fs::read_to_string(mine.join("SKILL.md")).unwrap(),
+            "mine-v1",
+            "内容停在禁用那一刻"
+        );
+        assert_eq!(
+            load_deploy_registry().get("test-agent:mine"),
+            Some(&DeployWho::Preexisting),
+            "记录保留（技能卡提示还在）"
+        );
+        assert!(!load_deploy_registry().contains_key("test-agent:s1"));
+
+        // 重新启用 → 内容照旧同步（这里源侧改了，目标被更新），归属仍是 preexisting。
+        let report = sync_with(vec![decl("mine", "mine-v2")], &targets, true);
+        assert!(report
+            .actions
+            .iter()
+            .any(|a| a.contains("test-agent/mine: Deployed")));
+        assert_eq!(
+            std::fs::read_to_string(mine.join("SKILL.md")).unwrap(),
+            "mine-v2",
+            "取消禁用后又跟着同步"
+        );
+        assert_eq!(
+            load_deploy_registry().get("test-agent:mine"),
+            Some(&DeployWho::Preexisting),
+            "同步过内容但不翻转归属"
+        );
+
+        // 用户自己删了副本 → 回收时记录失联自洁（不再报「副本是你自己放的」）。
+        std::fs::remove_dir_all(&mine).unwrap();
+        sync_with(Vec::new(), &targets, true);
+        assert!(!load_deploy_registry().contains_key("test-agent:mine"));
+        assert!(preexisting_copies().is_empty());
 
         std::env::remove_var("JISHU_HUB_HOME");
     }

@@ -623,6 +623,23 @@ pub(crate) fn plugin_update(
     })
 }
 
+/// 需求22 确认90：归属登记 v2 里「启用前就在」的技能副本分布（技能目录名 →
+/// agent 列表）——技能卡「这个技能在某几处的副本是你自己放的，禁用插件后
+/// 还在」提示的数据源。只读登记表，失败不阻断（前端空表即不露提示）。
+#[derive(serde::Serialize)]
+pub(crate) struct SkillPreexistingCopy {
+    pub dir_name: String,
+    pub agents: Vec<String>,
+}
+
+#[tauri::command]
+pub(crate) fn skill_preexisting_copies() -> Vec<SkillPreexistingCopy> {
+    agent::skill_deploy::preexisting_copies()
+        .into_iter()
+        .map(|(dir_name, agents)| SkillPreexistingCopy { dir_name, agents })
+        .collect()
+}
+
 /// v0.9.4 需求3：文件夹形式创建 skill 插件——manifest（含表单 skill 条目，
 /// 校验后剥离 [skill] 段）落 `plugins/<id>/plugin.toml`；skill_dir 整目录
 /// 复制到 `plugins/<id>/skills/<skill_name>/`，SKILL.md 以首条 skill 条目

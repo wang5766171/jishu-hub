@@ -635,6 +635,8 @@
     "skillFileConflictDesc": "The SKILL.md of {{skills}} was changed elsewhere while the form was open. Saving will overwrite it with the form's content (description and body only).",
     "skillFileConflictConfirm": "Save from form anyway",
     "skillFileConflictCancelled": "Save cancelled — the skill file keeps the external changes",
+    "skillPreexistingCopies": "Copies of this skill in {{n}} place(s) were put there by you — they stay when the plugin is disabled",
+    "skillPreexistingCopiesTitle": "Copy locations: {{agents}}",
     "mcpBadge": "MCP tools",
     "mcpConnected": "Connected",
     "mcpConnecting": "Starting · auto-recovers later",

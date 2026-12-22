@@ -663,6 +663,8 @@ pub fn run() {
             commands::plugins::plugin_write_theme_css,
             commands::plugins::plugin_save_theme_asset,
             commands::plugins::plugin_update,
+            // 需求22 确认90：技能卡「副本是你自己放的」的数据源。
+            commands::plugins::skill_preexisting_copies,
             commands::plugins::plugin_config_get_all,
             commands::plugins::plugin_config_set,
             commands::plugins::plugin_preconnect_focus,
