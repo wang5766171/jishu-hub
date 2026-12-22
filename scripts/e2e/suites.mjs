@@ -110,6 +110,7 @@ import { req10Cases } from "./blocks/req10-live.mjs";
 import { sessionRecordCases } from "./blocks/session-record-live.mjs";
 // 模型与渠道设置（输入框里选的即默认、应用一条龙；先写不跑）
 import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
+import { settingsSidebarR14Cases } from "./blocks/settings-sidebar-r14.mjs";
 // 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
@@ -422,5 +423,10 @@ export const SUITES = {
     name: "方案面板在胶囊上方展开·真实路径",
     desc: "两条都要模型（任务走分派模型默认挑 flash），各登记一个一次性项目、经表单建一个不开始执行的任务。PC-1 点胶囊，面板在胶囊正上方展开：竖中线对准胶囊、下沿离胶囊 8px、左右不伸出会话区域、宽度按方案给（三步三列），面板里是方案卡；视口拉窄到 880 以后被会话区域截住、还原后回去；Esc 收起后面板从页面上拿掉，再点开、点面板外也收起。PC-2 二十四步的方案：视口按量到的内容高调矮到「装不下」以后，面板到最大高度就停、里面能滚到底（步骤少到量不出滚动时如实跳过）",
     cases: planCapsuleCases,
+  },
+  "settings-sidebar-r14": {
+    name: "设置页左栏放不放得下与文案对齐按钮（v0.10.3 需求14）",
+    desc: "三块都不要模型与网络，只读不动（不改渠道、不填密钥、不切激活；视口仿真由 restore 清掉）。R14-1 视口 1440×900 进设置：左栏 5 组 16 项不用滚动全看得见（scrollHeight ≤ clientHeight、16 个页签矩形逐个落在导航可视区）、最后一项「快捷键」，顺带记下布局量数，截图留档；R14-2 视口压矮到 1440×700：导航标出要滚、底部渐隐看得见，滚到底渐隐收、最后一项够得着；R14-3 模型设置页渲染出的引导文案含「应用」不再写「保存」、英文含 Apply（渠道全配好了密钥读不到时如实跳过——文案键本身由前端单测钉住）",
+    cases: settingsSidebarR14Cases,
   },
 };
