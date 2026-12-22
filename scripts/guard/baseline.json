@@ -63,7 +63,7 @@
         "src/components/observability/tool-call-card/command-expand-state.ts::const raw = localStorage.getItem(KEY);",
         "src/components/observability/tool-call-card/command-expand-state.ts::localStorage.removeItem(KEY);",
         "src/components/observability/tool-call-card/command-expand-state.ts::localStorage.setItem(KEY, JSON.stringify([...state]));",
-        "src/components/sessions/floating-session.tsx::const theme = localStorage.getItem(\"jishu-hub-theme\") || \"dark\";",
+        "src/hooks/use-theme.tsx::localStorage.setItem(BASE_THEME_STORAGE_KEY, theme);",
         "src/components/sidebar/session-list-prefs.ts::const raw = window.localStorage.getItem(storageKey);",
         "src/components/sidebar/session-list-prefs.ts::window.localStorage.setItem(storageKey, JSON.stringify(items));",
         "src/components/titlebar/use-project-tabs.ts::const raw = localStorage.getItem(key);",

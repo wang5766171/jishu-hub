@@ -23,7 +23,7 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { DEFAULT_THEME, isBuiltinTheme, useTheme, type BuiltinTheme, type Theme, type ThemeFallbackReason, type ThemeResolution } from "@/hooks/use-theme";
+import { DEFAULT_THEME, isBuiltinTheme, useTheme, writeBaseThemeSnapshot, type BuiltinTheme, type Theme, type ThemeFallbackReason, type ThemeResolution } from "@/hooks/use-theme";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
@@ -156,6 +156,10 @@ export function usePluginTheme(): void {
         document.head.appendChild(style);
         document.documentElement.setAttribute("data-jishu-theme", preference);
         document.documentElement.setAttribute("data-theme", decl.base);
+        // 基座档快照跟着基座属性走（悬浮窗 index.html 内联脚本读它打底，不闪浅色）。
+        // 快照只认内置三档（decl.base 是声明原文，认不出按默认档——与回落同口径）。
+        // 回落时不用另写：resolved 变成回落档（内置），use-theme.applyTheme 会写。
+        writeBaseThemeSnapshot(fallbackThemeOf(decl.base));
         noteContract(preference, css, decl.contract);
         devLog("capability", `theme activated: ${preference} (base=${decl.base}, css=${css.length}B)`, { themeId: preference, base: decl.base });
         report({ state: "ready" });

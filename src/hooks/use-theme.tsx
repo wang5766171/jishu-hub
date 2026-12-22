@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { emit as emitTauri } from "@tauri-apps/api/event";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";
 import { userFacingError } from "@/lib/user-facing-error";
@@ -32,6 +33,13 @@ export type Theme = BuiltinTheme | (string & {});
 export const DEFAULT_THEME: BuiltinTheme = "colorful";
 
 const STORAGE_KEY = "jishu-hub-theme";
+
+/** 基座档快照的键：实际生效的**基座档**（light/colorful/dark）——主窗口每次把基座属性落到根元素时
+ *  同步写一份，给悬浮窗（独立 Tauri 窗口）的 index.html 内联脚本用：窗口开出来的第一帧、bundle
+ *  还没加载时就得是主题底色，不先闪一下浅色（v0.10.3 需求21）。主题插件（自己存的配色）的样式
+ *  表要到装载器跑完才注入，但它的**基座**（decl.base）在这里已知——快照记基座档，悬浮窗按基座
+ *  打底，bundle 里装载器接管后再精确到插件色。存储守卫：显示层缓存（见 scripts/guard 基线）。 */
+const BASE_THEME_STORAGE_KEY = "jishu-hub-theme-base";
 
 const BUILTIN_THEMES: BuiltinTheme[] = ["light", "colorful", "dark"];
 
@@ -75,6 +83,16 @@ function applyTheme(theme: Theme) {
   // plugin-theme 装载器管理（css 依赖插件目录文件，须异步装载）。
   if (isBuiltinTheme(theme)) {
     document.documentElement.setAttribute("data-theme", theme);
+    writeBaseThemeSnapshot(theme);
+  }
+}
+
+/** 基座档快照（悬浮窗 index.html 内联脚本读的那份）。失败静默：存储被禁用时悬浮窗退回样式表默认。 */
+export function writeBaseThemeSnapshot(theme: BuiltinTheme): void {
+  try {
+    localStorage.setItem(BASE_THEME_STORAGE_KEY, theme);
+  } catch {
+    // 存不进去：悬浮窗退回样式表默认（浅色），主窗口自身不受影响
   }
 }
 
@@ -147,6 +165,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         // 没存上：退回原样，原因留给外观页显示。不退的话重启以后又是另一个主题，人不知道为什么。
         if (preferenceRef.current === next) adopt(previous);
         setSaveError(userFacingError(e));
+      });
+      // v0.10.3 需求21：切主题告诉开着的悬浮窗（独立 Tauri 窗口，localStorage 的 storage 事件
+      // 跨 webview 进程不可靠）——它收到后走同一条 setTheme 链路：装载器、基座属性全自动跟上。
+      // 全窗广播，主窗口自己也会收到，但主窗口不监听这个事件（它就是源头，已经 adopt 过了）。
+      emitTauri("theme-changed", { theme: next }).catch(() => {
+        // 非 Tauri 环境（vitest/jsdom）没有桥：通知发不出去就算了，不影响本窗口
       });
     },
     [adopt],

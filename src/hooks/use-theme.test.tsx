@@ -14,7 +14,12 @@ import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockInvoke = vi.fn();
+const mockEmit = vi.fn();
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand: (...args: unknown[]) => mockInvoke(...args) }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: (...args: unknown[]) => mockEmit(...args),
+}));
 vi.mock("@/hooks/use-font-size", () => ({ useFontSizePreference: () => undefined }));
 vi.mock("@/hooks/use-density", () => ({ useDensityPreference: () => undefined }));
 
@@ -48,6 +53,7 @@ const backendDefault = () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockEmit.mockResolvedValue(undefined);
   localStorage.clear();
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("data-jishu-theme");
@@ -182,6 +188,15 @@ describe("选主题：先按新的画，没存上退回去", () => {
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("save_theme", { theme: "light" }));
     expect(localStorage.getItem(STORAGE_KEY)).toBe("light");
     expect(seen.current?.saveError).toBeNull();
+  });
+
+  it("v0.10.3 需求21：切主题广播 theme-changed（开着的悬浮窗跟变），载荷带新主题", async () => {
+    mockEmit.mockResolvedValue(undefined);
+    const { seen } = setup("dark");
+    await act(async () => {
+      (seen.current as ReturnType<typeof useTheme>).setTheme("light");
+    });
+    await waitFor(() => expect(mockEmit).toHaveBeenCalledWith("theme-changed", { theme: "light" }));
   });
 
   it("没存上：退回原来那一个，原因留给页面显示", async () => {

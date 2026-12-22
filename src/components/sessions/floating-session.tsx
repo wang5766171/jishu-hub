@@ -1,16 +1,59 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { emit } from "@tauri-apps/api/event";
+import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
+import { listen, emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Loader2, Bot, X, Maximize2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { devLog } from "@/lib/dev-log";
+import { ThemeProvider, useTheme } from "@/hooks/use-theme";
+import { usePluginTheme } from "@/features/theme/plugin-theme";
 import type { AgentEventPayload } from "@/types";
 
-// Apply theme from localStorage for floating window
-function applyStoredTheme() {
-  const theme = localStorage.getItem("jishu-hub-theme") || "dark";
-  document.documentElement.setAttribute("data-theme", theme);
+/**
+ * 悬浮窗应用的根（v0.10.3 需求21）：主入口 main.tsx 的 ?floating 分支渲染它。
+ *
+ * 挂上和主窗口同一套主题：ThemeProvider（基座属性、字号、密度；内部 AppearancePreferences
+ * 用布局效果在第一帧前落到根元素）+ usePluginTheme（主题插件的样式表装载、data-jishu-theme
+ * 与基座属性、回落判定）——以前悬浮窗只在挂载时把 localStorage 快照原样写进 data-theme 一次，
+ * 插件 id 没有规则命中就落回浅色，切主题也不跟。打开前不闪浅色由两层保证：index.html 内联
+ * 脚本按基座档快照设 data-theme（bundle 加载前），这里的布局效果接上（bundle 首帧）。
+ */
+export function FloatingSessionApp() {
+  return (
+    <ThemeProvider>
+      <FloatingThemeBridge>
+        <FloatingSessionView />
+      </FloatingThemeBridge>
+    </ThemeProvider>
+  );
+}
+
+/** 悬浮窗里的主题桥：装载主题插件的样式表；监听主窗口的切主题广播（theme-changed），
+ *  收到后走同一条 setTheme 链路——装载器、基座属性、快照全自动跟上。改自己存的配色 / 换背景图
+ *  不走这条：后端广播 plugins-changed，装载器订阅它实现热更（与主窗口同一套）。 */
+function FloatingThemeBridge({ children }: { children: ReactNode }) {
+  usePluginTheme();
+  const { setTheme } = useTheme();
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlistenFn: (() => void) | null = null;
+    listen<{ theme?: unknown }>("theme-changed", (event) => {
+      const next = event.payload?.theme;
+      if (typeof next !== "string" || !next.trim()) return;
+      devLog("capability", `[floating] 主题变更通知已收，跟主窗口切到 ${next}`);
+      setTheme(next);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenFn = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlistenFn?.();
+    };
+  }, [setTheme]);
+
+  return <>{children}</>;
 }
 
 /**
@@ -41,9 +84,6 @@ export function FloatingSessionView() {
     await emit("floating-restore", { sessionId: restoreSessionId, agentId, projectEncoded, taskId: taskId || undefined });
     getCurrentWindow().destroy();
   }, [restoreSessionId, agentId, projectEncoded, taskId]);
-
-  // Apply theme on mount
-  useEffect(() => { applyStoredTheme(); }, []);
 
   useEffect(() => {
     acceptedSessionIdsRef.current = new Set(sessionId ? [sessionId] : []);
