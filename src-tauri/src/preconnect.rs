@@ -693,6 +693,70 @@ mod tests {
         clear_pool(None);
     }
 
+    /// 需求22 确认91：技能指纹变了 → 同项目、旧签名的空闲预热进程在下一轮
+    /// 取用时清掉（指纹在 config_tag 里、随签名比对，与需求9 的 piPkgs 段同
+    /// 一机制；跑着的会话走 chat.rs 既有的漂移回收，不在这里）。
+    #[test]
+    fn fingerprint_change_drops_drifted_entries_on_take() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let registry = std::sync::Arc::new(AgentRegistry::new());
+        clear_pool(Some("D:/p"));
+        let enabled = Settings {
+            enabled: true,
+            max_pool: 3,
+        };
+        // 池里是按旧技能指纹起的进程（config_tag 带旧 skillsFp）。
+        let turn_old = PreparedAcpTurn {
+            config_tag: Some(
+                "toolApproval=smart;bundledExt=e;piPkgs=;skillsFp=old;cacheWarming=streaming"
+                    .into(),
+            ),
+            ..pi_rpc_turn("jishu-self")
+        };
+        let sig_old =
+            agent_runtime::acp_command_signature(&turn_old.command, turn_old.config_tag.as_deref())
+                .unwrap();
+        let child = spawn_test_child();
+        assert!(insert_spawned(&enabled, "D:/p", sig_old, child));
+        assert_eq!(pool().lock().unwrap().entries.len(), 1);
+
+        // 技能改了 → 新回合的 config_tag 带新指纹 → 签名漂移 → 取不到接管，
+        // 旧条目当场清掉。
+        let turn_new = PreparedAcpTurn {
+            config_tag: Some(
+                "toolApproval=smart;bundledExt=e;piPkgs=;skillsFp=new;cacheWarming=streaming"
+                    .into(),
+            ),
+            ..pi_rpc_turn("jishu-self")
+        };
+        assert!(
+            take_for_turn(&registry, &turn_new).is_none(),
+            "指纹变了旧进程不接管"
+        );
+        assert_eq!(
+            pool().lock().unwrap().entries.len(),
+            0,
+            "同项目、旧签名的空闲条目在取用时清掉"
+        );
+
+        // 对照：指纹没变照旧接管（同机制回归）。
+        let child2 = spawn_test_child();
+        assert!(insert_spawned(
+            &enabled,
+            "D:/p",
+            agent_runtime::acp_command_signature(&turn_new.command, turn_new.config_tag.as_deref())
+                .unwrap(),
+            child2,
+        ));
+        assert!(
+            take_for_turn(&registry, &turn_new).is_some(),
+            "指纹一致照旧接管"
+        );
+        clear_pool(None);
+    }
+
     /// 闸门标志是进程级的：用例拨动后由守卫在 drop 时复位（中途 panic 也不
     /// 会把别的用例卡在等闸上）。
     struct StartupFlagReset;
