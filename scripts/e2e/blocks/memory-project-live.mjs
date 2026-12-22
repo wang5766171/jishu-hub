@@ -247,8 +247,11 @@ export const memoryProjectCases = [
       await expect(page.locator("[data-memory-project-add]")).toBeVisible({ timeout: 8000 });
       await page.locator("[data-memory-project-add]").click();
       await expect(page.getByText("选一个项目，给它添加项目记忆。")).toBeVisible({ timeout: 8000 });
-      await expect(page.locator(`[data-memory-project-pick="${cssEscape(fresh.dir)}"]`), { message: "命令行刚登记的项目不在选项目视图里" }).toBeVisible({ timeout: 15000 });
-      const backend = await app.invoke("scan_projects").catch(() => null);
+      const freshRow = page.locator(`[data-memory-project-pick="${cssEscape(fresh.dir)}"]`);
+      await expect(freshRow, { message: "命令行刚登记的项目不在选项目视图里" }).toBeVisible({ timeout: 15000 });
+      // 清单刚换过会重问一次各项目的条数（那一下清单短暂换成「加载中」）：等行数和后端对上再逐条比
+      const backend = await waitPickListSettled(ctx);
+      await expect(freshRow).toBeVisible({ timeout: 8000 });
       if (!Array.isArray(backend) || !backend.length) ctx.skip("后端项目清单读不到或为空，选项目视图没得对");
       const uiPaths = await page.evaluate(() =>
         [...document.querySelectorAll("[data-memory-project-pick]")].map((el) => el.getAttribute("data-memory-project-pick")),
