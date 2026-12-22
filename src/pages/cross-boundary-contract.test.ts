@@ -241,6 +241,13 @@ describe("跨端契约：任务指挥台返回值（Rust struct ↔ TS interface
     );
   });
 
+  // v0.10.3 需求19：自己建的任务分组（号 / 名字 / 建的时间，模型在 model.rs）。
+  it.each([["TaskGroupInfo", "TaskGroupInfo"]])("Rust %s ↔ TS %s 字段集合一致（任务分组）", (rustStruct, tsInterface) => {
+    expect(sortedFields(tsInterfaceFieldsExt(commandCenterTypesTs, tsInterface))).toEqual(
+      sortedFields(rustStructFieldsIn(commandCenterModelRs, rustStruct, "model.rs")),
+    );
+  });
+
   // v0.10.2 需求15 六个跨端结构（评审修复 D25：字段一律 snake_case，上线时曾用 camelCase）。
   // 镜像类型逐字段对锚；ExecutionSettingsView 前端没有镜像接口（api.ts 内联返回形状），另锚。
   const commandCenterPlanRevisionsRs = readFileSync(
