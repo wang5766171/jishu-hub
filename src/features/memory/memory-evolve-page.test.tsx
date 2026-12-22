@@ -13,6 +13,12 @@ import { MemoryBackend, makeInjectLog } from "./__fixtures__/memory-backend";
 import { peekMemoryScope, requestMemoryScope, resetMemoryScopeForTests } from "./memory-scope-request";
 import type { Project } from "@/types";
 
+const openStepSessionMock = vi.fn();
+vi.mock("@/lib/command-center-nav", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/command-center-nav")>();
+  return { ...actual, openStepSession: (...args: unknown[]) => openStepSessionMock(...args) };
+});
+
 const invokeMock = vi.fn();
 vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: (...args: unknown[]) => invokeMock(...args),
@@ -387,6 +393,53 @@ describe("MemoryEvolvePage", () => {
       expect(log).toHaveTextContent("水位 62%");
       expect(log).toHaveTextContent("全局 · 用户画像.md · Java 后端开发者");
       expect(log).toHaveTextContent("钉住 2 条");
+    });
+
+    it("v0.10.3 需求12：每行补「哪个会话」——标题从会话索引解析，点一下经 openStepSession 进那个会话", async () => {
+      backend.state.settingsView.inject_log = [
+        makeInjectLog({ session_id: "sess-1", project_path: "D:/proj-a" }),
+      ];
+      backend.seedSessionsIndex([
+        { id: "sess-1", title: "修登录页", agent_id: "jishu-self", project_path: "D:/proj-a" },
+      ]);
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "注入记录" }));
+      const log = await screen.findByTestId("memory-inject-log");
+      const row = log.querySelector("[data-memory-inject-row]");
+      expect(row).not.toBeNull();
+      expect(row).toHaveTextContent("会话 修登录页");
+
+      fireEvent.click(within(row as HTMLElement).getByTestId("memory-inject-session"));
+      expect(openStepSessionMock).toHaveBeenCalledWith({
+        projectPath: "D:/proj-a",
+        sessionId: "sess-1",
+        agentId: "jishu-self",
+      });
+    });
+
+    it("v0.10.3 需求12：老记录查不到会话索引但带着项目路径——短号兜底仍可点；索引与记录都没有项目路径的不可点", async () => {
+      backend.state.settingsView.inject_log = [
+        makeInjectLog({ session_id: "old-one-not-in-index", project_path: "D:/proj-b" }),
+        makeInjectLog({ session_id: "ancient", project_path: null, at: 1_700_000_000_000 - 5000 }),
+      ];
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "注入记录" }));
+      const log = await screen.findByTestId("memory-inject-log");
+      const rows = log.querySelectorAll("[data-memory-inject-row]");
+      expect(rows).toHaveLength(2);
+      // 索引里没有，但记录带项目路径：短号兜底、可点（用记录里的 project_path）
+      const clickable = within(rows[0] as HTMLElement).queryByTestId("memory-inject-session");
+      expect(rows[0]).toHaveTextContent("old-one-");
+      expect(clickable).not.toBeNull();
+      fireEvent.click(clickable!);
+      expect(openStepSessionMock).toHaveBeenCalledWith({
+        projectPath: "D:/proj-b",
+        sessionId: "old-one-not-in-index",
+        agentId: "jishu",
+      });
+      // 项目路径与索引都没有：只显示未知会话，不可点
+      expect(within(rows[1] as HTMLElement).queryByTestId("memory-inject-session")).toBeNull();
+      expect(rows[1]).toHaveTextContent("未知会话");
     });
   });
 

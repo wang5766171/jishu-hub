@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
+import { invokeCommand } from "@/hooks/use-invoke";
+import { openStepSession } from "@/lib/command-center-nav";
 import { errorText, memorySettingsGet, memorySettingsSet } from "./api";
 import { formatDateTime, timingLabelKey } from "./format";
 import { InlineNotice } from "./notice";
@@ -23,6 +25,14 @@ import type { InjectLogEntry, MemorySettings, MemorySettingsView } from "./types
 export const AUTO_COMPACTION_PERCENT = 90;
 /** 阈值滑杆提交前的停顿（拖动过程中不逐格写盘）。 */
 export const THRESHOLD_COMMIT_DEBOUNCE_MS = 300;
+
+/** hub_plugin_sessions 返回行（snake_case）：解析「注入记录」每行的会话标题与跳转用。 */
+interface HubSessionRow {
+  id: string;
+  title: string;
+  agent_id: string | null;
+  project_path: string | null;
+}
 
 interface MechanismSettingsProps {
   /** 外层要求重新读取（导入之后加一）。 */
@@ -38,6 +48,8 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  // 会话索引（hub_plugin_sessions）：展开「注入记录」时拉一次，把每行补上「哪个会话」。
+  const [sessionIndex, setSessionIndex] = useState<Map<string, HubSessionRow> | null>(null);
   // 滑杆的即时值（拖动时先跟着手走，停稳后再提交）。
   const [threshold, setThreshold] = useState(50);
   const [budgetDraft, setBudgetDraft] = useState("4000");
@@ -67,6 +79,20 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** 会话索引：跨项目扫一遍 pi 会话（失败降级为空表——行退到短号 / 不可点）。 */
+  const loadSessionIndex = useCallback(async () => {
+    try {
+      const rows = await invokeCommand<HubSessionRow[]>("hub_plugin_sessions");
+      const list = Array.isArray(rows) ? rows : [];
+      setSessionIndex(new Map(list.map((row) => [row.id, row])));
+      // 关键数据：会话索引几条（不记正文）。
+      devLog("ipc", "memory inject log: session index loaded", { count: list.length });
+    } catch (err) {
+      devLog("ipc", "memory inject log: session index failed", { error: errorText(err).slice(0, 200) });
+      setSessionIndex(new Map());
+    }
+  }, []);
 
   const lastRefreshKeyRef = useRef(refreshKey);
   useEffect(() => {
@@ -250,7 +276,11 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
           open={logOpen}
           onOpenChange={(next) => {
             setLogOpen(next);
-            if (next) void load();
+            if (next) {
+              void load();
+              // v0.10.3 需求12：每行补「哪个会话」——展开时拉会话索引。
+              void loadSessionIndex();
+            }
           }}
         >
           <CollapsibleTrigger asChild>
@@ -266,7 +296,11 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
               ) : (
                 <ul className="space-y-1.5">
                   {log.map((record) => (
-                    <InjectLogRow key={`${record.at}:${record.session_id}`} record={record} />
+                    <InjectLogRow
+                      key={`${record.at}:${record.session_id}`}
+                      record={record}
+                      session={sessionIndex?.get(record.session_id) ?? null}
+                    />
                   ))}
                 </ul>
               )}
@@ -300,14 +334,37 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
   );
 }
 
-/** 一条注入记录：时间 · 时机 · 水位 · 块体积 · 钉住条数，下面是块内的记忆条目。 */
-function InjectLogRow({ record }: { record: InjectLogEntry }) {
+/** 一条注入记录：时间 · 会话 · 时机 · 水位 · 块体积 · 钉住条数，下面是块内的记忆条目。
+ *  会话（v0.10.3 需求12）：标题从会话索引解析，点一下经 openStepSession 进那个会话；
+ *  索引查不到但记录带着项目路径的退到短号、照样可点；都查不到的显示「未知会话」、不可点。 */
+function InjectLogRow({ record, session }: { record: InjectLogEntry; session: HubSessionRow | null }) {
   const { t } = useTranslation();
   const water = record.water_percent !== null && record.water_percent !== undefined && record.water_source !== "unavailable";
+  const projectPath = session?.project_path ?? record.project_path ?? null;
+  const canOpen = Boolean(projectPath);
+  const title = session?.title || (canOpen ? record.session_id.slice(0, 8) : null);
+  const openSession = () => {
+    if (!projectPath) return;
+    openStepSession({ projectPath, sessionId: record.session_id, agentId: session?.agent_id ?? record.agent_id ?? null });
+  };
   return (
     <li className="rounded-md border border-l2 px-3 py-2 text-xs" data-memory-inject-row="">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>{formatDateTime(record.at)}</span>
+        <span aria-hidden="true" className="text-muted-foreground">·</span>
+        {canOpen ? (
+          <button
+            type="button"
+            className="min-w-0 max-w-full truncate rounded bg-fill px-1.5 py-0.5 text-left transition-fast hover:bg-active"
+            onClick={openSession}
+            title={t("memory.injectLogSessionGoto")}
+            data-testid="memory-inject-session"
+          >
+            {t("memory.injectLogSession", { title })}
+          </button>
+        ) : (
+          <span className="text-muted-foreground">{t("memory.injectLogSessionUnknown")}</span>
+        )}
         <span aria-hidden="true" className="text-muted-foreground">·</span>
         <span>{t(timingLabelKey(record.timing))}</span>
         <span aria-hidden="true" className="text-muted-foreground">·</span>
