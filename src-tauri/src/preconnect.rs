@@ -368,6 +368,17 @@ pub fn on_settings_changed(registry: &std::sync::Arc<AgentRegistry>) {
     }
 }
 
+/// v0.10.3 需求9：扩展包关 / 开联动（`pi_package_set_enabled` 尾部调用）——关 / 开
+/// 改的是引擎启动配置（pi settings.json 的 packages），池里现存的空闲进程都是按旧
+/// 配置起的，**当场回收**（池条目本来就没有会话挂着，立即回收没有代价）；焦点记忆
+/// 保留，随后按记忆的焦点按新配置补池（复用 `on_settings_changed` 的重建路）。
+/// 正在跑的会话不经池、不受影响——它们的进程在下一句发送时按启动签名漂移回收重拉
+///（启用集已进签名，见 jishu_self 的 `packages_enabled_tag`），卡上写「下一句生效」。
+pub fn on_packages_changed(registry: &std::sync::Arc<AgentRegistry>, reason: &str) {
+    drain(reason);
+    on_settings_changed(registry);
+}
+
 /// 新会话首连接管判定 + 取用（`start_gui_acp_turn` 调用）：
 /// 匹配（agent 声明 PRECONNECTABLE × PiRpc × 无 native_session_id × 同项目
 /// × 同签名 × 进程活着）弹出条目返回 child；任何不匹配返回 None（调用方
@@ -633,7 +644,54 @@ mod tests {
         clear_pool(None);
     }
 
-    // ── 装包后反馈（CF-6 / CF-7）──
+    /// v0.10.3 需求9：扩展包关 / 开——池里按旧配置起的空闲进程**当场回收**，
+    /// 焦点记忆保留（补池走 `on_settings_changed` 的既有重建路）。无
+    /// PRECONNECTABLE agent 时不补池（构建 spec 要真实引擎，单测环境不 spawn
+    /// 真实引擎进程），池清空即本条的断言点。撤掉 `on_packages_changed`
+    /// 里的 drain 调用，这条会红。
+    #[test]
+    fn on_packages_changed_recycles_idle_entries_keeps_focus() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", home.path());
+        let registry = std::sync::Arc::new(AgentRegistry::new());
+        clear_pool(Some("D:/p"));
+        let enabled = Settings {
+            enabled: true,
+            max_pool: 3,
+        };
+        let child_a = spawn_test_child();
+        assert!(insert_spawned(
+            &enabled,
+            "D:/p",
+            "sig-old-a".into(),
+            child_a
+        ));
+        let child_b = spawn_test_child();
+        assert!(insert_spawned(
+            &enabled,
+            "D:/p",
+            "sig-old-b".into(),
+            child_b
+        ));
+        assert_eq!(pool().lock().unwrap().entries.len(), 2);
+
+        on_packages_changed(&registry, "extension package toggled (test)");
+
+        assert_eq!(
+            pool().lock().unwrap().entries.len(),
+            0,
+            "空闲预热进程当场回收"
+        );
+        assert_eq!(
+            focus(),
+            Some("D:/p".to_string()),
+            "焦点记忆保留——补池按它重建"
+        );
+        clear_pool(None);
+    }
 
     /// 闸门标志是进程级的：用例拨动后由守卫在 drop 时复位（中途 panic 也不
     /// 会把别的用例卡在等闸上）。
