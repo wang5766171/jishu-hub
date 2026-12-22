@@ -47,7 +47,8 @@
       "target/release/jishu-cli"
     ],
     "resources": [
-      "../third_party/pi-runtime.zip"
+      "../third_party/pi-runtime.zip",
+      "../third_party/registry/popular.json"
     ],
     "icon": [
       "icons/32x32.png",

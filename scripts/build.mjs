@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { writeFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { writeFileSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
@@ -60,6 +60,18 @@ for (const [command, args] of steps) {
   if (guard.status !== 0) {
     console.error(`[build] check-not-bundled.mjs failed (exit ${guard.status}) — aborting.`);
     process.exit(guard.status ?? 1);
+  }
+}
+
+// v0.10.3 需求15：安装包带常用清单快照（前 300，首装没联网时市场兜底）——
+// 打包时取当时的一份（Gitee → GitHub，两级都取不到 / 结构不对则终止打包：
+// 宁可不打包也不出一份首开空市场的包；确认68）。
+{
+  console.log("Fetching registry list snapshot...");
+  const snapshot = spawnSync("node", ["./scripts/fetch-registry-snapshot.mjs"], { cwd: root, stdio: "inherit", shell: false });
+  if (snapshot.status !== 0) {
+    console.error(`[build] fetch-registry-snapshot.mjs failed (exit ${snapshot.status}) — aborting.`);
+    process.exit(snapshot.status ?? 1);
   }
 }
 
