@@ -55,8 +55,14 @@ vi.mock("@/features/theme/use-theme-previews", () => ({
   usePluginThemeCss: () => state.cssMap,
   useThemeContrast: (id: string) => state.introduced.filter((f) => f.for === id),
 }));
-// 主题编辑器是独立的弹层，这里不看
-vi.mock("./plugin-theme-wizard", () => ({ PluginThemeWizard: () => null }));
+/** 主题编辑器是独立的弹层：替身只记 props，测试断言「怎么打开它」不渲染它内部。 */
+const wizardLast = vi.hoisted(() => ({ last: null as Record<string, unknown> | null }));
+vi.mock("./plugin-theme-wizard", () => ({
+  PluginThemeWizard: (props: Record<string, unknown>) => {
+    wizardLast.last = props;
+    return null;
+  },
+}));
 
 const classOf = (node: Element) => node.className;
 /** 属性值里带点，选择器要加引号。 */
@@ -525,3 +531,35 @@ describe("外观页 · 主题卡不把作者追加的规则带进页面", () => 
     }
   });
 });
+/** 外观页 · 卡片上的操作钮（v0.10.3 需求11）：编辑（复制一份笔三落地）。 */
+describe("外观页 · 卡片操作钮（需求11）", () => {
+  beforeEach(() => {
+    wizardLast.last = null;
+    state.theme = { preference: "dark", status: { state: "ready" }, setTheme: vi.fn(), saveError: null };
+    state.plugins = [];
+    state.enabled = new Set();
+    state.cssMap = {};
+    state.introduced = [];
+    state.composedReady = true;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_list") return { plugins: state.plugins.map((p) => ({ id: p.id, enabled: state.enabled.has(p.id) })) };
+      return cmd === "load_density" ? null : cmd === "get_ambient_light" ? false : "ask";
+    });
+  });
+  afterEach(cleanup);
+
+  it("自己建的主题卡上有「编辑」「删除」；点「编辑」把带 id / 名字 / 基座的目标交给编辑器", async () => {
+    state.plugins = [{ id: "session.theme-ocean", displayNameFallback: "海洋蓝", theme: { base: "dark" } }];
+    render(<AppearancePage />);
+    await waitFor(() => expect(cardNamed("海洋蓝")).toBeTruthy());
+    const card = cardNamed("海洋蓝");
+    expect(card.querySelector("button[title='编辑这套配色']")).not.toBeNull();
+    expect(card.querySelector("button[title='删除此配色']")).not.toBeNull();
+    await act(async () => {
+      (card.querySelector("button[title='编辑这套配色']") as HTMLElement).click();
+    });
+    expect(wizardLast.last?.editTarget).toEqual({ id: "session.theme-ocean", name: "海洋蓝", base: "dark" });
+  });
+
+});
+

@@ -18,13 +18,14 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { subscribeComposed, composedReady, composedVersion } from "@/features/session-kernel/capabilities/composition/loader";
 import { cn } from "@/lib/utils";
-import { Check, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { SectionTitle } from "@/components/ui/section-title";
 import { SectionHeaderRow } from "@/components/ui/section-header-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { userFacingError } from "@/lib/user-facing-error";
 import { useTranslation } from "react-i18next";
 import { PluginThemeWizard } from "./plugin-theme-wizard";
+import type { ThemeEditTarget } from "@/features/theme/theme-edit";
 import { AmbientLightSetting } from "@/features/ambient-light/ambient-light-setting";
 import { ThemePreview, type ThemePreviewSpec } from "@/features/theme/theme-preview";
 import { usePluginThemeCss, useThemeContrast } from "@/features/theme/use-theme-previews";
@@ -66,7 +67,7 @@ function ThemeCard({ name, selected, onSelect, preview, footer, contrastTitle, t
       )}
     >
       <button type="button" onClick={onSelect} aria-pressed={selected} disabled={muted} className="block w-full text-left disabled:cursor-default">
-        <div className="mb-2 flex items-center justify-between gap-2 pr-5">
+        <div className="mb-2 flex items-center justify-between gap-2 pr-14">
           <span className="truncate text-sm font-medium">{name}</span>
           <span className="flex shrink-0 items-center gap-1.5">
             {contrastTitle && (
@@ -110,7 +111,7 @@ function fallbackReasonText(
 }
 
 /** 已安装的主题插件那张卡：预览读它的样式表，量它自己带来的对比度问题。 */
-function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelect, onEnable, onDelete }: {
+function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelect, onEnable, onEdit, onDelete }: {
   plugin: { id: string; displayNameFallback: string; theme: { base: string } };
   css: string | null;
   selected: boolean;
@@ -120,6 +121,8 @@ function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelec
   busy: boolean;
   onSelect: () => void;
   onEnable: () => void;
+  /** 编辑这套配色（v0.10.3 需求11）；不给（随包示范主题）就不传。 */
+  onEdit?: () => void;
   onDelete: () => void;
 }) {
   const { t } = useTranslation();
@@ -172,15 +175,31 @@ function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelec
       onSelect={onSelect}
       footer={footer}
       trailing={
-        plugin.id === UNDELETABLE_THEME ? undefined : (
-          <button
-            type="button"
-            onClick={onDelete}
-            title={t("theme.deleteColor")}
-            className="absolute right-1.5 top-1.5 rounded p-1 text-muted-foreground/0 transition-colors hover:bg-destructive/10 hover:text-(--state-err-ink) group-hover:text-muted-foreground/50"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
+        plugin.id === UNDELETABLE_THEME && !onEdit ? undefined : (
+          // 右上角的操作钮组（v0.10.3 需求11）：编辑给「我的配色」里自己建的主题；随包的示范主题不给
+          <div className="absolute right-1.5 top-1.5 flex gap-0.5">
+            {onEdit && plugin.id !== UNDELETABLE_THEME && (
+              <button
+                type="button"
+                onClick={onEdit}
+                title={t("theme.cardEdit")}
+                aria-label={t("theme.cardEdit")}
+                className="rounded p-1 text-muted-foreground/0 transition-colors hover:bg-hover hover:text-muted-foreground group-hover:text-muted-foreground/50"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+            )}
+            {plugin.id !== UNDELETABLE_THEME && (
+              <button
+                type="button"
+                onClick={onDelete}
+                title={t("theme.deleteColor")}
+                className="rounded p-1 text-muted-foreground/0 transition-colors hover:bg-destructive/10 hover:text-(--state-err-ink) group-hover:text-muted-foreground/50"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         )
       }
     />
@@ -240,7 +259,8 @@ export function AppearancePage() {
   const { preference, status, setTheme, saveError } = useTheme();
   const { t } = useTranslation();
   useSyncExternalStore(subscribeComposed, composedVersion, () => 0);
-  const [wizardOpen, setWizardOpen] = useState(false);
+  /** 向导的三种打开方式（v0.10.3 需求11）：新建；带着现值编辑某一套。 */
+  const [wizard, setWizard] = useState<null | { kind: "create" } | { kind: "edit"; target: ThemeEditTarget }>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [enabling, setEnabling] = useState<string | null>(null);
@@ -283,6 +303,12 @@ export function AppearancePage() {
     } catch (e) {
       setError(userFacingError(e));
     }
+  };
+
+  /** 编辑这套配色：带着 id / 显示名 / 基座打开弹层，现值由弹层自己读样式表回填（需求11）。 */
+  const openEdit = (plugin: { id: string; displayNameFallback: string; theme?: { base: string } }) => {
+    setError(null);
+    setWizard({ kind: "edit", target: { id: plugin.id, name: plugin.displayNameFallback, base: plugin.theme?.base === "light" ? "light" : "dark" } });
   };
 
   /** 一键启用：启用以后它就是用户选的那个主题——本来就是的话装载器自己会接上，不是的话顺带选上。 */
@@ -339,7 +365,7 @@ export function AppearancePage() {
         <SectionHeaderRow
           heading={<SectionTitle className="mb-0">{t("theme.myColors")}</SectionTitle>}
           actions={
-            <button type="button" onClick={() => setWizardOpen(true)}
+            <button type="button" onClick={() => setWizard({ kind: "create" })}
               className="flex items-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1 text-xs text-primary-ink hover:bg-primary/10">
               <Plus className="h-3.5 w-3.5" />
               {t("theme.addColor")}
@@ -379,6 +405,7 @@ export function AppearancePage() {
                     busy={enabling !== null}
                     onSelect={() => setTheme(plugin.id)}
                     onEnable={() => void enableTheme(plugin.id)}
+                    onEdit={() => openEdit(plugin)}
                     onDelete={() => void deleteTheme(plugin.id)}
                   />
                 </div>
@@ -388,7 +415,7 @@ export function AppearancePage() {
         ) : (
           <div className="rounded-lg border border-dashed border-l1 p-6 text-center">
             <p className="text-xs text-muted-foreground">{t("theme.noCustomColors")}</p>
-            <button type="button" onClick={() => setWizardOpen(true)}
+            <button type="button" onClick={() => setWizard({ kind: "create" })}
               className="mx-auto mt-2 flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground">
               <Plus className="h-3.5 w-3.5" />
               {t("theme.createFirstColor")}
@@ -406,11 +433,12 @@ export function AppearancePage() {
       {/* 「关闭窗口时」原来在这一页底部（v0.10.0 需求7）；v0.10.1 E-1 提成了和外观平级的「窗口」页
           （pages/window-page.tsx），这一页不再重复画。 */}
 
-      {/* 主题编辑器 */}
+      {/* 主题编辑器（新建 / 编辑同一企弹层；编辑带着现值打开、保存覆盖原主题——需求11） */}
       <PluginThemeWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
+        open={wizard !== null}
+        onOpenChange={(o) => { if (!o) setWizard(null); }}
         onCreated={() => setRefreshKey((k) => k + 1)}
+        editTarget={wizard?.kind === "edit" ? wizard.target : null}
       />
     </div>
   );

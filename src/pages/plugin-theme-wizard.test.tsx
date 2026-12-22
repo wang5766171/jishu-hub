@@ -46,6 +46,12 @@ const clickSave = async () => {
     fireEvent.click(screen.getByRole("button", { name: /保存并安装/ }));
   });
 };
+/** 编辑模式的保存钮说的是「保存修改」。 */
+const clickSaveEdits = async () => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /保存修改/ }));
+  });
+};
 
 describe("主题向导", () => {
   beforeEach(() => {
@@ -335,3 +341,158 @@ describe("主题向导 · 判不了就是判不了（v0.10.1 评审 P1）", () =
     expect(tokenInput("--color-background")?.value).toBe("#ff0044");
   });
 });
+/**
+ * v0.10.3 需求11：主题支持编辑。编辑 = 带着现值打开现在那个弹层、保存覆盖原主题（还是同一个主题）；
+ * 改名只改显示名；「复制一份」以现有主题为模板新建、名字带「副本」；新建撞名保存前提示，不悄悄盖掉。
+ */
+const EDIT_CSS = [
+  '[data-jishu-theme="session.theme-ocean"] {',
+  ...Object.entries(DEFAULT_DRAFT).map(([k, v]) => `  ${k}: ${v};`),
+  "  --color-layer-2: #112233;",
+  "  --message-user-bg: transparent;",
+  "  --color-background: transparent;",
+  "  background-image: linear-gradient(rgba(0,0,0,0.7), rgba(0,0,0,0.7)), url(@file:bg.jpg);",
+  "  background-size: repeat;",
+  "  background-position: center;",
+  "}",
+  "",
+  "/* 自定义 CSS */",
+  ".chat-sidebar { background: red; }",
+].join("\n");
+
+const EDIT_TARGET = { id: "session.theme-ocean", name: "海洋蓝", base: "dark" as const };
+
+function openEditor(overrides?: Partial<Parameters<typeof PluginThemeWizard>[0]>) {
+  return render(
+    <PluginThemeWizard
+      open
+      onOpenChange={() => undefined}
+      onCreated={() => undefined}
+      editTarget={EDIT_TARGET}
+      {...overrides}
+    />,
+  );
+}
+
+/** 背景页签。 */
+const bgTab = () => screen.getByRole("tab", { name: "背景图" });
+/** 当前按下的铺法钮。 */
+const pressedFit = (name: string) => screen.queryByRole("button", { name, pressed: true });
+
+describe("主题编辑 · 带着现值打开（R11-01）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_read_file") return { path: "C:\\plugins\\session.theme-ocean\\theme.css", content: EDIT_CSS };
+      return null;
+    });
+  });
+  afterEach(cleanup);
+
+  it("名称、明暗带着现值；手改的格子原样标着手改，跟派生一致的格子不标", async () => {
+    openEditor();
+    await waitFor(() => expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝"));
+    expect(screen.getByRole("button", { name: "暗色", pressed: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "高级" }));
+    expect(tokenInput("--color-layer-2")?.value).toBe("#112233");
+    expect(tokenRow("--color-layer-2")?.getAttribute("data-overridden")).toBe("");
+    expect(tokenInput("--message-user-bg")?.value).toBe("transparent");
+    expect(tokenInput("--color-primary")?.value).toBe(DEFAULT_DRAFT["--color-primary"]);
+    expect(tokenRow("--color-primary")?.getAttribute("data-overridden")).toBeNull();
+  });
+
+  it("背景图页签：文件名、铺法（平铺）、不透明度（30%）都回得来", async () => {
+    openEditor();
+    await waitFor(() => expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝"));
+    fireEvent.click(bgTab());
+    expect(screen.getByText("bg.jpg")).toBeInTheDocument();
+    expect(pressedFit("平铺")).not.toBeNull();
+    expect(pressedFit("铺满")).toBeNull();
+    expect(screen.getByText(/背景图不透明度：30%/)).toBeInTheDocument();
+  });
+
+  it("自定义 CSS 页签：追加的那段原样回来", async () => {
+    openEditor();
+    await waitFor(() => expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝"));
+    fireEvent.click(screen.getByRole("tab", { name: "自定义 CSS" }));
+    expect((document.querySelector("textarea") as HTMLTextAreaElement).value).toBe(".chat-sidebar { background: red; }");
+  });
+
+  it("配色页签上有派生提示：反推得出的强调色 / 染色再动，没单独改过的颜色会跟着重新派生（01 核查 1）", async () => {
+    openEditor();
+    await waitFor(() => expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝"));
+    expect(document.querySelector("[data-theme-seed-derive-hint]")?.textContent).toContain("重新派生");
+    cleanup();
+    openWizard();
+    expect(document.querySelector("[data-theme-seed-derive-hint]")).toBeNull();
+  });
+});
+
+describe("主题编辑 · 覆盖保存（R11-02 / R11-03 / R11-05）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_read_file") return { path: "C:\\plugins\\session.theme-ocean\\theme.css", content: EDIT_CSS };
+      return null;
+    });
+  });
+  afterEach(cleanup);
+
+  it("只改强调色保存：还是同一个主题（id 不变）；手改的格子、背景图、自定义 CSS 都原样在；派生层跟着新强调色重算", async () => {
+    const onCreated = vi.fn();
+    openEditor({ onCreated });
+    await waitFor(() => expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝"));
+    fireEvent.change(document.querySelector('input[aria-label="强调色"]') as HTMLElement, { target: { value: "#22c55e" } });
+    await clickSaveEdits();
+    await waitFor(() => expect(screen.getByText(/已保存/)).toBeInTheDocument());
+    const [save] = savedCall("composed_plugin_save");
+    expect(save.id).toBe("session.theme-ocean");
+    expect(save.toml).toContain('base = "dark"');
+    expect(save.toml).toContain("contract = 2");
+    const [write] = savedCall("plugin_write_theme_css");
+    expect(write.pluginId).toBe("session.theme-ocean");
+    const recalc = deriveTheme({ mode: "dark", accent: "#22c55e", tint: 0.5 }) as Record<string, string>;
+    expect(write.css).toContain(`--color-primary: ${recalc["--color-primary"]};`);
+    expect(write.css).toContain("--color-layer-2: #112233;");
+    expect(write.css).toContain("--message-user-bg: transparent;");
+    expect(write.css).toContain("url(@file:bg.jpg)");
+    expect(write.css).toContain("background-size: repeat;");
+    expect(write.css).toContain(".chat-sidebar { background: red; }");
+    // 没换图：不重传资产（图还在插件目录里）
+    expect(savedCall("plugin_save_theme_asset")).toEqual([]);
+    // 保存完成通知外观页刷新（正在用的主题由此当场换新样子）
+    expect(onCreated).toHaveBeenCalled();
+  });
+
+  it("只换背景图保存：别的都不动（颜色表原样、自定义 CSS 原样），新图走存资产命令", async () => {
+    openEditor();
+    await waitFor(() => expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝"));
+    fireEvent.click(bgTab());
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["png-bytes"], "new-bg.png", { type: "image/png" });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    await waitFor(() => expect(screen.getByText("new-bg.png")).toBeInTheDocument());
+    await clickSaveEdits();
+    await waitFor(() => expect(screen.getByText(/已保存/)).toBeInTheDocument());
+    const [asset] = savedCall("plugin_save_theme_asset");
+    expect(asset.pluginId).toBe("session.theme-ocean");
+    expect(asset.fileName).toBe("new-bg.png");
+    const [write] = savedCall("plugin_write_theme_css");
+    expect(write.css).toContain("url(@file:new-bg.png)");
+    expect(write.css).toContain("--color-layer-2: #112233;");
+    expect(write.css).toContain(".chat-sidebar { background: red; }");
+    expect(write.css).not.toContain("bg.jpg");
+  });
+
+  it("保存按钮与完成文案说的是「保存修改 / 已保存」，不是新建的「保存并安装 / 已创建」", async () => {
+    openEditor();
+    await waitFor(() => expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝"));
+    expect(screen.getByRole("button", { name: /保存修改/ })).toBeInTheDocument();
+    await clickSaveEdits();
+    await waitFor(() => expect(screen.getByText(/已保存/)).toBeInTheDocument());
+    expect(screen.queryByText(/已创建/)).toBeNull();
+  });
+});
+
