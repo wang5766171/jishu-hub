@@ -2251,7 +2251,13 @@
     "recommendByProjectTags": "Fits this project: {{tags}}",
     "recommendByScene": "By scene: {{scene}}",
     "bundleComplete": "Fully installed",
-    "skillFallbackName": "this skill"
+    "skillFallbackName": "this skill",
+    "updateList": "Update list",
+    "listMaybeStale": "This list may be outdated",
+    "listStaleDays": "List hasn't been updated for {{days}} days",
+    "searchedFromNpm": "Searched on npm by keyword",
+    "lookupFromMirror": "Looked up on the npm mirror by name",
+    "notPiExtension": "Not a pi extension"
   },
   "onboarding": {
     "initTitle": "Preparing your agent",

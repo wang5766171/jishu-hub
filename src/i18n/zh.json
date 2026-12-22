@@ -2240,7 +2240,13 @@
     "recommendByProjectTags": "适合这个项目：{{tags}}",
     "recommendByScene": "按场景：{{scene}}",
     "bundleComplete": "已装齐",
-    "skillFallbackName": "该技能"
+    "skillFallbackName": "该技能",
+    "updateList": "更新清单",
+    "listMaybeStale": "清单可能不是最新",
+    "listStaleDays": "清单 {{days}} 天没更新了",
+    "searchedFromNpm": "按关键词从 npm 搜的",
+    "lookupFromMirror": "按包名从 npm 镜像查的",
+    "notPiExtension": "这不是 pi 扩展"
   },
   "onboarding": {
     "initTitle": "正在准备你的智能体",
