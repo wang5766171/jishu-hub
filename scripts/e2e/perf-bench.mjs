@@ -42,7 +42,7 @@ fs.mkdirSync(outDir, { recursive: true });
 const app = await open({ viewport: DEFAULT_VIEWPORT });
 const { page, cdp, close, sleep } = app;
 
-const onManage = () => page.locator("nav.space-y-5").first().isVisible().catch(() => false);
+const onManage = () => page.locator("nav[data-settings-nav]").first().isVisible().catch(() => false);
 const toWorkspace = async () => {
   if (await onManage()) await page.locator("[data-manage-back]").click();
   await page.locator("textarea").first().waitFor({ state: "visible", timeout: 20000 });
@@ -51,12 +51,12 @@ const toWorkspace = async () => {
 const enterManage = async () => {
   await toWorkspace();
   await page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ }).click();
-  await page.locator("nav.space-y-5").first().waitFor({ state: "visible", timeout: 20000 });
+  await page.locator("nav[data-settings-nav]").first().waitFor({ state: "visible", timeout: 20000 });
   await sleep(900);
 };
 const manageTab = async (name) => {
   if (!(await onManage())) await enterManage();
-  await page.locator("nav.space-y-5 button").filter({ hasText: name }).first().click();
+  await page.locator("nav[data-settings-nav] button").filter({ hasText: name }).first().click();
   await sleep(1500);
 };
 const themeNow = () => page.evaluate(() => document.documentElement.getAttribute("data-theme") + " / " + (document.documentElement.getAttribute("data-jishu-theme") || "-"));
