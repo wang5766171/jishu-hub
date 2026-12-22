@@ -12,6 +12,7 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SettingRow } from "@/components/ui/setting-row";
 import { Switch } from "@/components/ui/switch";
 import {
   Check,
@@ -672,35 +673,36 @@ export function ConfigBehaviorZone({ config, onChange }: ConfigZoneProps) {
         </div>
       </div>
 
-      <div className="flex items-center justify-between rounded-md border px-3 py-3">
-        <div className="space-y-0.5">
-          <Label>{t("config.sandbox")}</Label>
-          <p className="text-xs text-muted-foreground">
-            {config.sandbox?.enabled ? t("config.enabled") : t("config.disabled")}
-          </p>
-        </div>
-        <Switch
-          checked={config.sandbox?.enabled === true}
-          onCheckedChange={(checked) =>
-            onChange({
-              sandbox: { ...(config.sandbox || {}), enabled: checked } as ClaudeConfig["sandbox"],
-            })
-          }
-        />
-      </div>
+      {/* v0.10.3 需求17：设置行共用件（说明在左开关在右，整行加边界） */}
+      <SettingRow
+        label={<Label id="config-sandbox-label">{t("config.sandbox")}</Label>}
+        description={config.sandbox?.enabled ? t("config.enabled") : t("config.disabled")}
+        control={
+          <Switch
+            aria-labelledby="config-sandbox-label"
+            checked={config.sandbox?.enabled === true}
+            onCheckedChange={(checked) =>
+              onChange({
+                sandbox: { ...(config.sandbox || {}), enabled: checked } as ClaudeConfig["sandbox"],
+              })
+            }
+          />
+        }
+      />
 
-      <div className="flex items-center justify-between rounded-md border px-3 py-3">
-        <div className="space-y-0.5">
-          <Label>{t("config.skipDangerous")}</Label>
-          <p className="text-xs text-muted-foreground">{t("config.skipDangerousDesc")}</p>
-        </div>
-        <Switch
-          checked={config.skipDangerousModePermissionPrompt === true}
-          onCheckedChange={(checked) =>
-            onChange({ skipDangerousModePermissionPrompt: checked || null })
-          }
-        />
-      </div>
+      <SettingRow
+        label={<Label id="config-skip-dangerous-label">{t("config.skipDangerous")}</Label>}
+        description={t("config.skipDangerousDesc")}
+        control={
+          <Switch
+            aria-labelledby="config-skip-dangerous-label"
+            checked={config.skipDangerousModePermissionPrompt === true}
+            onCheckedChange={(checked) =>
+              onChange({ skipDangerousModePermissionPrompt: checked || null })
+            }
+          />
+        }
+      />
     </div>
   );
 }
@@ -828,33 +830,37 @@ export function ConfigAdvancedZone({
       <AdvancedBlock title={t("config.enabledPlugins")} help={t("config.fieldMapPlugins")}>
         <div className="space-y-2 pt-1">
           {Object.entries(config.enabledPlugins || {}).map(([plugin, enabled]) => (
-            <div key={plugin} className="flex items-center justify-between rounded-md border px-3 py-2">
-              <code id={`enabled-plugin-${plugin}`} className="text-xs font-mono">{plugin}</code>
-              <div className="flex items-center gap-2">
-                <Switch
-                  aria-labelledby={`enabled-plugin-${plugin}`}
-                  checked={enabled}
-                  onCheckedChange={(checked) => {
-                    const plugins = { ...(config.enabledPlugins || {}) };
-                    plugins[plugin] = checked;
-                    onChange({ enabledPlugins: plugins });
-                  }}
-                />
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  title={t("common.delete")}
-                  aria-label={t("common.delete")}
-                  onClick={() => {
-                    const plugins = { ...(config.enabledPlugins || {}) };
-                    delete plugins[plugin];
-                    onChange({ enabledPlugins: plugins });
-                  }}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </Button>
-              </div>
-            </div>
+            <SettingRow
+              key={plugin}
+              className="py-2"
+              label={<code id={`enabled-plugin-${plugin}`} className="text-xs font-mono">{plugin}</code>}
+              control={
+                <div className="flex items-center gap-2">
+                  <Switch
+                    aria-labelledby={`enabled-plugin-${plugin}`}
+                    checked={enabled}
+                    onCheckedChange={(checked) => {
+                      const plugins = { ...(config.enabledPlugins || {}) };
+                      plugins[plugin] = checked;
+                      onChange({ enabledPlugins: plugins });
+                    }}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    title={t("common.delete")}
+                    aria-label={t("common.delete")}
+                    onClick={() => {
+                      const plugins = { ...(config.enabledPlugins || {}) };
+                      delete plugins[plugin];
+                      onChange({ enabledPlugins: plugins });
+                    }}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
+                </div>
+              }
+            />
           ))}
           {(!config.enabledPlugins || Object.keys(config.enabledPlugins).length === 0) && (
             <p className="text-sm text-muted-foreground">{t("config.noPlugins")}</p>
@@ -939,13 +945,16 @@ export function ConfigAdvancedZone({
 
       <AdvancedBlock title={t("config.advanced")} help={t("config.fieldMapAdvanced")}>
         <div className="space-y-4 pt-1">
-          <div className="flex items-center justify-between rounded-md border px-3 py-3">
-            <Label>{t("config.verbose")}</Label>
-            <Switch
-              checked={config.verbose === true}
-              onCheckedChange={(checked) => onChange({ verbose: checked || null })}
-            />
-          </div>
+          <SettingRow
+            label={<Label id="config-verbose-label">{t("config.verbose")}</Label>}
+            control={
+              <Switch
+                aria-labelledby="config-verbose-label"
+                checked={config.verbose === true}
+                onCheckedChange={(checked) => onChange({ verbose: checked || null })}
+              />
+            }
+          />
           <div className="space-y-2">
             <Label htmlFor="maxTurns">{t("config.maxTurns")}</Label>
             <Input

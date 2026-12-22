@@ -43,7 +43,7 @@ export function ConfigPageShell({
   children: ReactNode;
 }) {
   return (
-    <div className="flex h-full flex-col p-6">
+    <div className="flex h-full max-w-(--settings-content-max-w) flex-col p-6">
       <div className="flex items-center justify-between gap-3 pb-2">
         <div className="flex items-center gap-3">
           {switcherSlot}

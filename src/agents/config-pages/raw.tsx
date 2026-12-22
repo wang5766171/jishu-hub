@@ -26,17 +26,16 @@ export function RawConfigPage({ activeAgent, agentRefreshKey }: AdapterConfigPag
   }
 
   return (
-    <div className="flex flex-col h-full p-6">
-      <div className="mb-4 flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold">{t("config.title")}</h2>
-          {activeAgent && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              {activeAgent.display_name}
-            </p>
-          )}
-        </div>
-        <p className="text-sm text-muted-foreground">
+    <div className="flex max-w-(--settings-content-max-w) flex-col h-full p-6">
+      {/* v0.10.3 需求17：页头说明紧跟标题下方（原来两端对齐在行尾，窗口宽时和高阶设置的标题隔得远） */}
+      <div className="mb-4">
+        <h2 className="text-xl font-semibold">{t("config.title")}</h2>
+        {activeAgent && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {activeAgent.display_name}
+          </p>
+        )}
+        <p className="mt-1 text-sm text-muted-foreground">
           {t("config.nativeFormatHint")}
         </p>
       </div>
