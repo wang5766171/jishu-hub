@@ -153,6 +153,20 @@ export interface TaskListItem extends CommandCenterTask {
   batch_count: number;
   /** 归档了没有（v0.10.1 需求11）；旧数据没有这一项 = 没归档。只是清单上的一个标记，不影响任务自己。 */
   archived?: boolean;
+  /**
+   * 这个任务在哪个自己建的分组里（v0.10.3 需求19）；旧数据没有这一项 / null = 没进分组。
+   * 和归档标记同一套存法：档案库任务行上的定向写点，整行覆盖不碰它；归档优先是显示层的事
+   * （归档了的只出现在「已归档」里，取消归档回分组）。
+   */
+  group_id?: string | null;
+}
+
+/** 一个自己建的任务分组（v0.10.3 需求19）：名字与建的先后（列表最上面的分组节按它排）。 */
+export interface TaskGroupInfo {
+  id: string;
+  name: string;
+  /** 建的时间（毫秒）：分组按它从上到下排，同毫秒按落库先后。 */
+  created_at: number;
 }
 
 /** 步骤最近的一条进展（只在步骤这一轮还在跑的时候给，最多 3 条，旧的在前；不落库，重启后为空）。 */

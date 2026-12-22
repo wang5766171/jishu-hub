@@ -208,6 +208,44 @@ describe("useCommandCenterState", () => {
     expect(result.current.detail?.task.title).toBe("登录页验证码");
   });
 
+  it("任务分组（需求19）：清单同一路重查带上分组；建 / 改名 / 删除 / 任务进出分组后重查，替身里的分组跟着变", async () => {
+    const group = { id: "g1", name: "常看", created_at: 1000 };
+    installBackend(invokeMock, {
+      tasks: [makeTask({ id: "task-1", group_id: null })],
+      groups: [group],
+    });
+    const { result } = renderHook(() => useCommandCenterState());
+    await waitFor(() => expect(result.current.listLoading).toBe(false));
+    expect(result.current.groups).toEqual([group]);
+
+    const listBefore = argsOf(invokeMock, "command_center_list_tasks").length;
+    // 建分组：入参原样；重查后清单里多了它。
+    await act(async () => {
+      await result.current.createTaskGroup("下一个");
+    });
+    expect(argsOf(invokeMock, "command_center_create_group")).toEqual([{ name: "下一个" }]);
+    expect(result.current.groups).toHaveLength(2);
+    // 任务放进分组：入参原样；重查后清单行带上了分组号。
+    await act(async () => {
+      await result.current.setTaskGroup("task-1", "g1");
+    });
+    expect(argsOf(invokeMock, "command_center_set_task_group")).toEqual([{ taskId: "task-1", groupId: "g1" }]);
+    expect(result.current.tasks.find((task) => task.id === "task-1")?.group_id).toBe("g1");
+    // 改名：重查后分组节的名字跟着变。
+    await act(async () => {
+      await result.current.renameTaskGroup("g1", "要紧的");
+    });
+    expect(result.current.groups.find((item) => item.id === "g1")?.name).toBe("要紧的");
+    // 删除分组：任务回到普通列表（group_id 清空）。
+    await act(async () => {
+      await result.current.deleteTaskGroup("g1");
+    });
+    expect(result.current.groups).toHaveLength(1);
+    expect(result.current.tasks.find((task) => task.id === "task-1")?.group_id).toBeNull();
+    // 每个分组动作后都紧跟一次重查（4 个动作）。
+    expect(argsOf(invokeMock, "command_center_list_tasks").length).toBe(listBefore + 4);
+  });
+
   it("动作失败时原样抛出，由调用方决定在哪里提示", async () => {
     installBackend(invokeMock, { fail: { command_center_interrupt_step: "只有执行中的步骤可以打断" } });
     const { result } = renderHook(() => useCommandCenterState());
@@ -773,7 +811,7 @@ describe("useCommandCenterState：开始执行与删除任务（v0.10.0 评审 R
     expect(argsOf(invokeMock, "command_center_get_task").slice(readsBefore)).toEqual([]);
   });
 
-  it("pickNeighborTask：按分组顺序取后面最近的那一个，没有就取前面的", () => {
+  it("pickNeighborTask：按分组顺序取后面最近的那一个，没有就取前面的（分组节在最前面）", () => {
     const list = [
       makeTask({ id: "att", status: "attention", created_at: 1 }),
       makeTask({ id: "run", status: "active", created_at: 2 }),
@@ -781,12 +819,19 @@ describe("useCommandCenterState：开始执行与删除任务（v0.10.0 评审 R
       makeTask({ id: "gone", status: "cancelled", created_at: 4 }),
     ];
     // 分组顺序：需要你处理（att）→ 进行中（run）→ 已结束（新的在前：gone、done）。
-    expect(pickNeighborTask(list, "run")?.id).toBe("gone");
-    expect(pickNeighborTask(list, "att")?.id).toBe("run");
-    expect(pickNeighborTask(list, "gone")?.id).toBe("done");
-    expect(pickNeighborTask(list, "done")?.id).toBe("gone");
-    expect(pickNeighborTask([list[0]], "att")).toBeNull();
-    expect(pickNeighborTask([], "att")).toBeNull();
+    expect(pickNeighborTask(list, [], "run")?.id).toBe("gone");
+    expect(pickNeighborTask(list, [], "att")?.id).toBe("run");
+    expect(pickNeighborTask(list, [], "gone")?.id).toBe("done");
+    expect(pickNeighborTask(list, [], "done")?.id).toBe("gone");
+    expect(pickNeighborTask([list[0]], [], "att")).toBeNull();
+    expect(pickNeighborTask([], [], "att")).toBeNull();
+    // 有分组的任务排在最前面的分组节里（v0.10.3 需求19）：删它时相邻位也按这份顺序算。
+    const groups = [{ id: "g1", name: "常看", created_at: 1 }];
+    const withGroup = [
+      makeTask({ id: "in-group", status: "active", created_at: 9, group_id: "g1" }),
+      ...list,
+    ];
+    expect(pickNeighborTask(withGroup, groups, "in-group")?.id).toBe("att");
   });
 
   it("projectLabel：按路径取候选清单里的显示名；对不上退回路径最后一段", async () => {

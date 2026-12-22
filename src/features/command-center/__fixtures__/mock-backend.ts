@@ -20,6 +20,7 @@ import type {
   StepToolCalls,
   TaskDetail,
   TaskListItem,
+  TaskGroupInfo,
   Tier,
   LeadSessionInfo,
   LeadWorkspace,
@@ -81,6 +82,10 @@ export interface BackendData {
   planRevisions?: Record<string, PlanRevisionSummary[] | (() => PlanRevisionSummary[])>;
   /** 某一版的完整方案（只读）；默认空清单。 */
   planRevisionPlan?: (taskId: string, revision: number) => PlanStep[];
+  /** 自己建的任务分组（v0.10.3 需求19）；默认空清单。替身里建 / 改 / 删同步改这份。 */
+  groups?: TaskGroupInfo[];
+  /** 分组自增序号：替身里建分组用它编号。 */
+  nextGroupId?: number;
 }
 
 export type InvokeArgs = Record<string, unknown> | undefined;
@@ -214,6 +219,38 @@ export function installBackend(invokeMock: Mock, data: BackendData = {}): void {
       }
       case "command_center_plan_revision_plan":
         return data.planRevisionPlan?.(String(args.taskId), Number(args.revision)) ?? [];
+      // ── 任务分组（v0.10.3 需求19）：建 / 改 / 删同步改替身里的 groups；任务进出分组同步改
+      // 清单行上的 group_id，用例重查后看得到。 ──
+      case "command_center_list_groups":
+        return data.groups ?? [];
+      case "command_center_create_group": {
+        // 入参是未知形状（InvokeArgs）：窄化成字符串再处理，不 String() 硬转。
+        const name = typeof args.name === "string" ? args.name.trim() : "";
+        if (!name) throw new Error("分组名字不能是空的，写点什么再保存");
+        if ((data.groups ?? []).length >= 5) throw new Error("GROUP_LIMIT:最多 5 个分组，先删掉一个再建");
+        const group = { id: `group-${(data.nextGroupId ?? 1)}`, name, created_at: 1000 + (data.nextGroupId ?? 1) };
+        data.nextGroupId = (data.nextGroupId ?? 1) + 1;
+        (data.groups ??= []).push(group);
+        return group;
+      }
+      case "command_center_rename_group": {
+        const group = (data.groups ?? []).find((item) => item.id === args.groupId);
+        if (!group) throw new Error("分组已经不在了");
+        group.name = typeof args.name === "string" ? args.name.trim() : group.name;
+        return group;
+      }
+      case "command_center_delete_group": {
+        const groupId = args.groupId;
+        if (data.groups) data.groups = data.groups.filter((item) => item.id !== groupId);
+        if (data.tasks) data.tasks = data.tasks.map((item) => (item.group_id === groupId ? { ...item, group_id: null } : item));
+        return null;
+      }
+      case "command_center_set_task_group": {
+        const taskId = args.taskId;
+        const groupId = typeof args.groupId === "string" ? args.groupId : null;
+        if (data.tasks) data.tasks = data.tasks.map((item) => (item.id === taskId ? { ...item, group_id: groupId } : item));
+        return null;
+      }
       case "command_center_create_task":
         return data.createTask
           ? data.createTask(args as unknown as CreateTaskInput)
