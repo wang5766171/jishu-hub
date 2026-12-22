@@ -19,6 +19,14 @@
 //! 触发点：lib.rs 启动 + rebuild_registry（启停/卸载/编辑保存，与 mcp sync
 //! 同钩子）。
 //!
+//! v0.10.3 需求22（确认90，归属登记只认机枢自己写的）：登记表升一版
+//!（v2）每条带「谁写的」——`hub` = 分发时真写了的目录（首部署时目录还不
+//! 存在、机枢建起来的），禁用 / 卸载照旧删；`preexisting` = 启用插件前
+//! 就在的目录（含首见即同内容的手工副本），照旧同步内容、不回收不删
+//!（宁可留旧副本，不删用户文件）。v1（纯 key 数组）读到即迁移：能对上
+//! 「当前已装插件里目录形式源」的条目按 `preexisting` 处理（文件夹做成的
+//! 技能插件，其副本多半是用户 / 同步脚本放的），其余保留 `hub`。
+//!
 //! v0.9.5 需求9（新者胜，废除母本单向镜像）：目录形式源的分发不再是
 //! 「母本覆盖目标」——目标侧（agent/用户改了分发副本）较新时**回写母本**
 //! 并传播到其余目标；目标侧独有文件按**方向判定**处置（追加裁决）：目标
@@ -27,7 +35,7 @@
 //! 内容，要么新者胜、要么交用户裁决（GUI 冲突选择为后续演进，见
 //! v0.9.5 需求9）。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// 分发目标（agent_id, skill 根目录）。四家全量（v0.9.0 需求20 第四轮：
@@ -105,30 +113,123 @@ fn deploy_registry_path() -> PathBuf {
     super::manifest::hub_home().join("skill-deploy.json")
 }
 
-fn load_deploy_registry() -> HashSet<String> {
-    let Ok(content) = std::fs::read_to_string(deploy_registry_path()) else {
-        return HashSet::new();
-    };
-    serde_json::from_str::<Vec<String>>(&content)
-        .map(|v| v.into_iter().collect())
-        .unwrap_or_else(|e| {
-            log::warn!("[skill-deploy] invalid skill-deploy.json ({e}), ignoring");
-            HashSet::new()
-        })
+/// 这条归属记录是谁写的（v0.10.3 需求22 确认90）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DeployWho {
+    /// 机枢分发时真写了的目录（首部署时目录不存在、机枢建起来的）：回收可删。
+    Hub,
+    /// 启用插件前就在的目录（含首见即同内容的手工副本）：照旧同步内容，
+    /// 禁用 / 卸载不删（宁可留旧副本，不删用户文件）。
+    Preexisting,
 }
 
-fn save_deploy_registry(set: &HashSet<String>) {
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct DeployRegistryEntry {
+    key: String,
+    who: DeployWho,
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct DeployRegistryFile {
+    version: u32,
+    entries: Vec<DeployRegistryEntry>,
+}
+
+/// 读归属登记表（key → 谁写的）。v1（纯 key 数组，v0.9.0~v0.10.2 形态）
+/// 读到即迁移：能对上当前已装插件里目录形式源的条目按 `preexisting` 处理
+///（文件夹做成的技能插件），其余保留 `hub`；迁移后立即回写 v2 文件。
+/// 迁移是升版、不可逆（老程序打不开 v2）——动手前按版本惯例提醒备份。
+fn load_deploy_registry() -> HashMap<String, DeployWho> {
+    let Ok(content) = std::fs::read_to_string(deploy_registry_path()) else {
+        return HashMap::new();
+    };
+    if let Ok(file) = serde_json::from_str::<DeployRegistryFile>(&content) {
+        return file
+            .entries
+            .into_iter()
+            .filter(|e| !e.key.is_empty())
+            .map(|e| (e.key, e.who))
+            .collect();
+    }
+    let Ok(keys) = serde_json::from_str::<Vec<String>>(&content) else {
+        log::warn!("[skill-deploy] invalid skill-deploy.json, ignoring");
+        return HashMap::new();
+    };
+    let folder_form = folder_form_skill_dir_names();
+    let mut migrated: HashMap<String, DeployWho> = HashMap::new();
+    let mut preexisting = 0usize;
+    for key in keys {
+        if key.is_empty() || migrated.contains_key(&key) {
+            continue;
+        }
+        let skill_dir = key.split_once(':').map(|(_, d)| d).unwrap_or("");
+        let who = if folder_form.contains(skill_dir) {
+            preexisting += 1;
+            DeployWho::Preexisting
+        } else {
+            DeployWho::Hub
+        };
+        migrated.insert(key, who);
+    }
+    log::info!(
+        "[skill-deploy] 归属登记表升版 v1→v2：{} 条（目录形式源按「启用前就在」{} 条，不回收；其余记 hub）",
+        migrated.len(),
+        preexisting
+    );
+    save_deploy_registry(&migrated);
+    migrated
+}
+
+fn save_deploy_registry(set: &HashMap<String, DeployWho>) {
     let path = deploy_registry_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let mut v: Vec<String> = set.iter().cloned().collect();
-    v.sort();
-    if let Ok(content) = serde_json::to_string_pretty(&v) {
+    let mut entries: Vec<DeployRegistryEntry> = set
+        .iter()
+        .map(|(key, who)| DeployRegistryEntry {
+            key: key.clone(),
+            who: *who,
+        })
+        .collect();
+    entries.sort_by(|a, b| a.key.cmp(&b.key));
+    let file = DeployRegistryFile {
+        version: 2,
+        entries,
+    };
+    if let Ok(content) = serde_json::to_string_pretty(&file) {
         if let Err(e) = crate::util::atomic_write(&path, content.as_bytes()) {
             log::warn!("[skill-deploy] cannot save skill-deploy.json: {e}");
         }
     }
+}
+
+/// 当前已装插件（含停用的）里目录形式源的 skill 部署目录名集合——v1→v2
+/// 迁移时认定「文件夹做成的技能插件」的边界（开工核查定稿，见批次 02）：
+/// 能对上目录形式源 = 文件夹做成的（副本多半是用户 / 同步脚本放的，按
+/// 「启用前就在」处理）；对不上的（toml 内联源、内置源）保留 hub——那些
+/// 内容确实是机枢渲染写出的；插件已卸载的残留条目保持 hub，其目录早已
+/// 被当时的回收清掉，失联自洁路径会清记录。
+pub(crate) fn folder_form_skill_dir_names() -> HashSet<String> {
+    let disabled: HashSet<String> = crate::agent::plugin::load_plugin_config()
+        .disabled
+        .into_iter()
+        .collect();
+    let mut out = HashSet::new();
+    for plugin in crate::agent::tool_plugin::load_tool_plugins(&disabled) {
+        let pid = plugin.id().to_string();
+        if let Some(root) = plugin
+            .source_path
+            .parent()
+            .filter(|p| p.file_name().is_some_and(|n| n == pid.as_str()))
+        {
+            for entry in dir_source_skills(root, &pid) {
+                out.insert(entry.dir_name);
+            }
+        }
+    }
+    out
 }
 
 /// 启用插件的 skill 声明展开（v0.9.1 需求9 多形态）：`dir_name` = 部署
@@ -536,7 +637,7 @@ fn sync_with(
     _resolver_on: bool,
 ) -> SkillSyncReport {
     let mut report = SkillSyncReport::default();
-    let mut owned = load_deploy_registry();
+    let mut owned: HashMap<String, DeployWho> = load_deploy_registry();
     let decl_ids: HashSet<&str> = decls.iter().map(|d| d.dir_name.as_str()).collect();
 
     // 1. 分发/更新启用清单。
@@ -590,37 +691,36 @@ fn sync_with(
                     }
                 }
             }
-            if action != "Skipped" || owned.contains(&own_key(agent_id, &decl.dir_name)) {
+            // 归属登记落 v2 的过渡态：已有记录保留；没有就记 hub（「只认
+            // 机枢真写的」判定在下一笔改——本笔只是升版 + 迁移，行为不变）。
+            let key = own_key(agent_id, &decl.dir_name);
+            let already_owned = owned.contains_key(&key);
+            owned.entry(key).or_insert(DeployWho::Hub);
+            if action != "Skipped" || already_owned {
                 report.push(agent_id, &decl.dir_name, action);
-            } else {
-                // 内容一致但归属记录缺失（首见即已同内容，如手工预置）——
-                // 纳入归属以便后续回收管理。
-                report.push(agent_id, &decl.dir_name, "Adopted");
             }
-            owned.insert(own_key(agent_id, &decl.dir_name));
         }
     }
 
-    // 2. 回收：归属记录内已不在启用清单的项（skill 目录名粒度）。
-    let to_remove: Vec<String> = owned
+    // 2. 回收：归属记录内已不在启用清单的项（skill 目录名粒度；本笔照旧
+    // 全删——「preexisting 不删」的判定在下一笔改）。
+    let to_remove: Vec<(String, Option<DeployWho>)> = owned
         .iter()
-        .filter(|k| match k.split_once(':') {
-            Some((agent_id, skill_dir)) => {
-                // 保留目标 agent 仍在表中且 skill 仍启用的项。
-                !targets
-                    .iter()
-                    .any(|(a, _)| a.as_str() == agent_id && decl_ids.contains(skill_dir))
-            }
-            None => true, // 非法记录：清除
+        .filter(|(k, _)| match k.split_once(':') {
+            Some((agent_id, skill_dir)) => !targets
+                .iter()
+                .any(|(a, _)| a.as_str() == agent_id && decl_ids.contains(skill_dir)),
+            None => true,
         })
-        .cloned()
+        .map(|(k, who)| (k.clone(), Some(*who)))
         .collect();
-    for key in &to_remove {
+    for (key, _who) in to_remove {
         let Some((agent_id, skill_dir)) = key.split_once(':') else {
+            owned.remove(&key);
             continue;
         };
         let Some((_, root)) = targets.iter().find(|(a, _)| a.as_str() == agent_id) else {
-            owned.remove(key); // 目标 agent 已不在表中：仅清记录
+            owned.remove(&key);
             continue;
         };
         let dir = root.join(skill_dir);
@@ -633,7 +733,7 @@ fn sync_with(
                 }
             }
         }
-        owned.remove(key);
+        owned.remove(&key);
     }
 
     save_deploy_registry(&owned);
@@ -949,25 +1049,23 @@ body",
 
         let root = tempfile::tempdir().unwrap();
         let targets = vec![("test-agent".to_string(), root.path().join("skills"))];
-        // 预置旧重复名目录 + 归属记录（存量用户环境形态）。
+        // 预置旧重复名目录 + 归属记录（存量用户环境形态；直接写 v1 纯 key
+        // 数组——老程序落盘的就是这个形态）。
         let legacy = root.path().join("skills/vm__vm");
         std::fs::create_dir_all(&legacy).unwrap();
         std::fs::write(legacy.join("SKILL.md"), "old").unwrap();
-        save_deploy_registry(
-            &[
-                "test-agent:vm__vm".to_string(),
-                "test-agent:other".to_string(),
-            ]
-            .into_iter()
-            .collect(),
-        );
+        std::fs::write(
+            deploy_registry_path(),
+            "[\"test-agent:vm__vm\",\"test-agent:other\"]",
+        )
+        .unwrap();
 
         sync_with(vec![decl], &targets, true);
         assert!(root.path().join("skills/vm/SKILL.md").is_file(), "新名分发");
         assert!(!legacy.exists(), "旧重复名目录失联回收（自动迁移）");
         let owned = load_deploy_registry();
-        assert!(owned.contains("test-agent:vm"));
-        assert!(!owned.contains("test-agent:vm__vm"));
+        assert_eq!(owned.get("test-agent:vm"), Some(&DeployWho::Hub));
+        assert!(!owned.contains_key("test-agent:vm__vm"));
 
         std::env::remove_var("JISHU_HUB_HOME");
     }
@@ -1067,7 +1165,11 @@ body",
             .any(|a| a.contains("test-agent/s1: Deployed")));
         let md = std::fs::read_to_string(root.path().join("skills/s1/SKILL.md")).unwrap();
         assert_eq!(md, "content-v1");
-        assert!(load_deploy_registry().contains("test-agent:s1"));
+        assert_eq!(
+            load_deploy_registry().get("test-agent:s1"),
+            Some(&DeployWho::Hub),
+            "首部署目录不存在、机枢真写了：记 hub"
+        );
 
         // 2) 内容一致 → Skipped。
         let report = sync_with(vec![decl("s1", "content-v1")], &targets, true);
@@ -1253,6 +1355,71 @@ body",
         std::env::set_var("JISHU_HUB_HOME", tmp.path());
         std::fs::write(deploy_registry_path(), "{not json").unwrap();
         assert!(load_deploy_registry().is_empty());
+        std::env::remove_var("JISHU_HUB_HOME");
+    }
+
+    /// 在临时 hub_home 下装一个目录形式源插件（plugins/<id>/plugin.toml +
+    /// skills/<name>/SKILL.md），供迁移边界测试认「文件夹做成的技能插件」。
+    fn install_dir_form_plugin(hub_home: &Path, pid: &str, skill_name: &str) {
+        let root = hub_home.join("plugins").join(pid);
+        let skill = root.join("skills").join(skill_name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {skill_name}\ndescription: d\n---\nb"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("plugin.toml"),
+            format!(
+                "schema = 1\nkind = \"tool\"\n\n[info]\nid = \"{pid}\"\ndisplay_name = \"{pid}\"\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// 需求22 确认90（登记表升版迁移）：v1 纯 key 数组读到即迁移——能对上
+    /// 当前已装插件目录形式源的条目按「启用前就在」处理（不回收、不删目录），
+    /// 其余保留 hub；迁移后 v2 文件立即落盘（带 version 与 who）。
+    #[test]
+    fn v1_registry_migration_marks_folder_form_plugins_as_preexisting() {
+        let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        install_dir_form_plugin(tmp.path(), "p9", "demo");
+
+        std::fs::write(
+            deploy_registry_path(),
+            "[\"test-agent:p9__demo\",\"test-agent:toml_skill\",\"test-agent:gone\"]",
+        )
+        .unwrap();
+
+        let owned = load_deploy_registry();
+        assert_eq!(
+            owned.get("test-agent:p9__demo"),
+            Some(&DeployWho::Preexisting),
+            "文件夹做成的技能插件：老登记按「启用前就在」处理"
+        );
+        assert_eq!(
+            owned.get("test-agent:toml_skill"),
+            Some(&DeployWho::Hub),
+            "toml 内联源的内容是机枢渲染写出的：保留 hub"
+        );
+        assert_eq!(
+            owned.get("test-agent:gone"),
+            Some(&DeployWho::Hub),
+            "认不出目录形式源的（已卸载）保留 hub，靠失联自洁清记录"
+        );
+        // v2 文件已落盘：版本字段与 who 字段在。
+        let raw = std::fs::read_to_string(deploy_registry_path()).unwrap();
+        assert!(raw.contains("\"version\": 2"), "{raw}");
+        assert!(raw.contains("preexisting"), "{raw}");
+        assert_eq!(
+            load_deploy_registry(),
+            owned,
+            "二次读取走 v2 路径，不再重跑迁移（幂等）"
+        );
+
         std::env::remove_var("JISHU_HUB_HOME");
     }
 }
