@@ -132,7 +132,7 @@ const guarded = (c) => ({
 // ── 界面定位：管理页两个子页 ──
 /** 属性选择器里的值加引号后只需转义反斜杠与引号（Node 里没有浏览器的 CSS.escape）。 */
 const cssEscape = (value) => String(value).split(String.fromCharCode(92)).join(String.fromCharCode(92) + String.fromCharCode(92)).split(String.fromCharCode(34)).join(String.fromCharCode(92) + String.fromCharCode(34));
-const menu = (ctx) => ctx.page.locator("nav.space-y-5");
+const menu = (ctx) => ctx.page.locator("nav[data-settings-nav]");
 /** 子页的落点用元素核对（页面上没有一段稳定的文字能唯一认出它）。 */
 async function openTab(ctx, label, pageLocator) {
   await openManage(ctx);

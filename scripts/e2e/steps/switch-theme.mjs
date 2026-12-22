@@ -19,7 +19,7 @@ export const settingsEntry = (app) =>
 
 /** 设置页左栏的「外观」那一项（中英文都认）；要先在设置页里（openManage）才点得到。
  *  外观并进了设置页，标题栏原来那枚「外观」钮没有了——进外观页 = 点「设置」再点左栏「外观」。 */
-export const appearanceEntry = (app) => app.page.locator("nav.space-y-5").getByRole("button", { name: /^(外观|Appearance)$/ });
+export const appearanceEntry = (app) => app.page.locator("nav[data-settings-nav]").getByRole("button", { name: /^(外观|Appearance)$/ });
 
 /** 内置的三档配色：id → 外观页上卡的名字。 */
 export const BUILTIN_NAMES = { light: "浅色", colorful: "彩色", dark: "暗色" };

@@ -831,7 +831,7 @@ async function ensureSomethingToInject(ctx, projectDir) {
   if (counts.global + counts.project > 0 || String(instruction?.content ?? "").trim()) return { 预置记忆: false };
   const file = `e2e-指挥台记忆-${nonce()}.md`;
   await openManage(ctx);
-  await ctx.page.locator("nav.space-y-5").getByRole("button", { name: "记忆与进化", exact: true }).click();
+  await ctx.page.locator("nav[data-settings-nav]").getByRole("button", { name: "记忆与进化", exact: true }).click();
   await expect(ctx.page.locator('[data-memory-manager="global"]')).toBeVisible({ timeout: 10000 });
   const m = ctx.page.locator('[data-memory-manager="global"]');
   await m.getByRole("button", { name: "添加", exact: true }).click();
@@ -851,7 +851,7 @@ async function forgetPresetMemory(ctx) {
   const memDir = path.join(HOME, "memory");
   if (!fs.existsSync(path.join(memDir, file))) return "已不在";
   await openManage(ctx);
-  await ctx.page.locator("nav.space-y-5").getByRole("button", { name: "记忆与进化", exact: true }).click();
+  await ctx.page.locator("nav[data-settings-nav]").getByRole("button", { name: "记忆与进化", exact: true }).click();
   const m = ctx.page.locator('[data-memory-manager="global"]');
   await expect(m.locator('[data-slot="skeleton"]')).toHaveCount(0, { timeout: 15000 });
   await m.locator(`[data-memory-row="${file}"]`).click();

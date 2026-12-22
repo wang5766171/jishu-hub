@@ -195,7 +195,7 @@ export async function openManage(ctx) {
   await settleWorkspace(ctx);
   await ctx.app.navClick(manageButton(ctx.page), { sig: "返回工作区" });
 }
-export const manageMenu = (page) => page.locator("nav.space-y-5");
+export const manageMenu = (page) => page.locator("nav[data-settings-nav]");
 
 /**
  * 让某一条后端请求晚到 ms 毫秒，期间跑 action（给「还没读到」类用例造迟到的后端）。**只拖、不改应答**——后端照常回答，
