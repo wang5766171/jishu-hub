@@ -301,7 +301,10 @@ export const todoBoardPlugin: SessionPluginDescriptor = {
       titleKey: "sessionPlugins.todoBoard.title",
       titleFallback: "待办",
       Component: TodoBoardPanel,
-      defaultSlot: "float",  /* 需求13：悬浮窗类插件默认悬浮形态 */
+      // v0.10.3 需求13（确认58）：默认停在右边侧边栏（停靠右缘），不再默认
+      // 悬浮右上角；想拖出去悬浮照旧（标题栏拖拽到 float 落点）。旧用户的
+      // 悬浮位置记忆由布局存储升版（v4→v5）清除后生效。
+      defaultSlot: "right",
       CapsuleComponent: TodoCapsule,
       // 需求12 四轮（通用底座声明式）：todo 工具 create 动作触发自动打开
       //（update/list 不打扰）——底座统一监测，本插件零检测代码。

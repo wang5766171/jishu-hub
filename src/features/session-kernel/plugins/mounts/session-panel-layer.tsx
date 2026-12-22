@@ -328,20 +328,29 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       if (layerRef.current?.contains(target)) return;
       setLayout((prev) => {
         // 需求13 五轮（用户裁决）：非最大化点击外部 = 缩小——float 悬浮窗
-        // 缩为胶囊（hidden+collapsed，与手动缩小同形态）；停靠槽维持原
-        // 裸隐藏（无胶囊语义）。最大化不在此路径（isWindowMaximized 早退）。
+        // 缩为胶囊（hidden+collapsed，与手动缩小同形态）。
+        // v0.10.3 需求13（02 §1.1 / 01 核查6）：停靠槽豁免——侧边栏是「停住
+        // 的」，点外面不缩成胶囊也不收起；只有 float 悬浮窗照旧缩小。
         const hasVisible = Object.values(prev.panels).some((p) => !p.hidden);
         if (!hasVisible) return prev;
         const next = { ...prev, panels: { ...prev.panels } };
         const shrunk: string[] = [];
+        const dockedKept: string[] = [];
         for (const [id, panel] of Object.entries(next.panels)) {
           if (panel.hidden) continue;
-          // 需求13 六轮：统一缩小为胶囊（用户口径——非最大化点外部与手动
-          // 缩小同形态，不分槽位）。
+          if (panel.slot !== "float") {
+            dockedKept.push(id);
+            continue;
+          }
           next.panels[id] = { ...panel, hidden: true, collapsed: true };
           shrunk.push(id);
         }
-        devLog("panel", "点击外部：面板缩小/隐藏", { shrunk });
+        if (shrunk.length === 0) return prev;
+        devLog("panel", "点击外部：悬浮面板缩小为胶囊（停靠面板不受影响）", {
+          shrunk,
+          停靠保留: dockedKept,
+          action: "outside-collapse",
+        });
         return next;
       });
     };
