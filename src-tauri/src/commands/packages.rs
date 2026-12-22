@@ -281,6 +281,11 @@ pub(crate) fn pi_package_installed_sources() -> Result<Vec<String>, String> {
 /// 关 = 登记簿记停用（没有替代者）+ 级联停用依赖它的界面插件与启停闸门 + 从引擎
 /// 配置注销（文件保留）；开 = 被替代而停用的拒绝，其余注册回来 + 级联精确反启。
 /// 收尾与插件开关走同一条通道（注册对齐、登记簿对账、广播、预连接池联动）。
+/// v0.10.3 需求9：① 已装扩展包启用集已进启动签名（jishu_self 的
+/// `packages_enabled_tag`）——旧进程含预热池在下次发送时按漂移回收重拉；
+/// ② 预热池里的空闲进程**当场回收**（`on_packages_changed`），正在跑的会话
+/// 不打断、下一句生效；⑤(c) 对齐结果照「插件」开关同口径：没对齐清单非空
+/// → 报错带原因，不再悄悄当成成功。
 #[tauri::command]
 pub(crate) fn pi_package_set_enabled(
     app: tauri::AppHandle,
@@ -289,15 +294,29 @@ pub(crate) fn pi_package_set_enabled(
     enabled: bool,
 ) -> Result<(), String> {
     agent::jishu_self::pi_registry::set_user_enabled(&package, enabled)?;
-    let _ = super::plugins::rebuild_registry(&app, &state);
+    let unsynced = super::plugins::rebuild_registry(&app, &state);
     let _ = with_app_state(&state, |s| {
-        crate::preconnect::on_settings_changed(&s.registry)
+        crate::preconnect::on_packages_changed(&s.registry, "extension package toggled")
     });
     log::info!(
-        "[pi-registry] extension package {package} {} by user",
+        "[pi-registry] extension package {package} {} by user; prewarmed idle processes recycled, running sessions pick up on next message",
         if enabled { "enabled" } else { "disabled" }
     );
-    Ok(())
+    set_enabled_finish(unsynced, &package)
+}
+
+/// 开关收尾的对齐结果（v0.10.3 需求9 (c)，`pi_package_set_enabled` 专测的芯）——
+/// 与「插件」开关同口径（`plugin_set_enabled`）：随包扩展没对齐的清单非空 → 每条打
+/// warn、命令报错带原因；空 → 成功。账已记、注册表已重建，报错只是把后端的原因
+/// 原样给界面。
+fn set_enabled_finish(unsynced: Vec<String>, package: &str) -> Result<(), String> {
+    if unsynced.is_empty() {
+        return Ok(());
+    }
+    for reason in &unsynced {
+        log::warn!("[pi-registry] extension package {package} 启停后随包扩展没对齐：{reason}");
+    }
+    Err(unsynced.join("；"))
 }
 
 /// settings.json 的读取结果 → 已注册的在线包源。读失败、不是合法 JSON →
@@ -475,6 +494,10 @@ pub(crate) async fn pi_package_install_online(
     if !(source.starts_with("npm:") || source.starts_with("git:")) {
         return Err("仅支持 npm:/git: 前缀源（如 npm:pi-fireworks@0.1.2）".to_string());
     }
+    // v0.10.3 需求9 (D1-b)：登记簿里「已登记但关着」的扩展包拒绝安装——安装入口
+    // 不绕过启停开关（修前只写引擎注册不写登记簿，关掉的包被悄悄装载回去：
+    // 市场说已装、插件中心说关着，三处说法矛盾）。
+    install_disabled_guard(&source)?;
     let progress = InstallProgress::new(app, &source);
     // 需求15 方案 A v2（用户裁决：「装的时候判断工具是否已存在，而不是
     // 判断报错」）——npm 源走**注册前预检**：npm 装文件到池（settings
@@ -593,6 +616,41 @@ pub(crate) async fn pi_package_install_online(
             ))
         }
     }
+}
+
+/// 安装入口的停用闸（v0.10.3 需求9 D1-b，`pi_package_install_online` 的芯）：
+/// 登记簿里「已登记但关着」的包拒绝安装并报清楚原因——安装不绕过启停开关。
+/// 按停用原因给不同的话（用户关的 / 装载失败自动停用的 / 被替代而停用的），
+/// 与插件中心打开入口的拒绝口径一致。git 源解不出包关系键 → 不在登记簿
+/// 停用体系里，放行（与前端开关只给 npm 包同口径）。
+fn install_disabled_guard(source: &str) -> Result<(), String> {
+    let Some(pkg_key) = agent::extensions_db::pkg_key_of(source) else {
+        return Ok(());
+    };
+    let Some(entry) = agent::extensions_db::disabled_entry_by_pkg(&pkg_key)? else {
+        return Ok(());
+    };
+    log::info!(
+        "[pi-registry] install of {source} rejected: ledger has it disabled (replaced_by={})",
+        entry.replaced_by
+    );
+    let replacer = entry.replaced_by.trim();
+    Err(if replacer.starts_with("runtime:") {
+        format!(
+            "「{}」装载失败已自动停用——请先在插件中心「已安装 → 扩展包」处理（更新或修复后可打开）再安装",
+            entry.display
+        )
+    } else if replacer.is_empty() {
+        format!(
+            "「{}」已在插件中心关掉——安装不绕过开关；要启用请到插件中心「已安装 → 扩展包」打开它",
+            entry.display
+        )
+    } else {
+        format!(
+            "「{}」已被替代而停用——如需启用，请先卸载替代者（卸载时自动恢复）",
+            entry.display
+        )
+    })
 }
 
 /// 需求5（合并版）：pi 扩展安装成功收尾挂 equipment.db（来源台账+标签
@@ -983,5 +1041,55 @@ mod tests {
         assert!(guard_uninstall_target(Some("pi-fireworks")).is_ok());
         assert!(guard_uninstall_target(Some("npm:any-pkg@2.0")).is_ok());
         assert!(guard_uninstall_target(None).is_ok());
+    }
+
+    /// v0.10.3 需求9 (c)：拨「扩展包」开关与「插件」开关同口径——随包扩展没对齐
+    /// 时命令报错带原因，不再悄悄当成成功（修前 `let _ = rebuild_registry(...)`
+    /// 丢了返回值）。抽掉 `set_enabled_finish` 的报错分支，这条会红。
+    #[test]
+    fn set_enabled_reports_unsynced_bundled_extensions() {
+        let err = set_enabled_finish(
+            vec![
+                "「写后诊断」已记录关闭，但部署到智能体扩展目录的文件没删掉".to_string(),
+                "第二条原因".to_string(),
+            ],
+            "pi-lens",
+        )
+        .expect_err("没对齐清单非空必须报错");
+        assert!(
+            err.contains("没删掉") && err.contains('；'),
+            "原因清单原样拼给界面：{err}"
+        );
+        set_enabled_finish(Vec::new(), "pi-lens").expect("对齐齐了就是成功");
+    }
+
+    /// v0.10.3 需求9 (D1-b)：安装入口对「已登记但关着」的扩展包拒绝并报清楚原因；
+    /// 登记簿没记的照常放行；git 源不在停用体系里放行。撤掉 `install_disabled_guard`
+    /// 的拒绝分支，这条会红。
+    #[test]
+    fn install_rejects_packages_disabled_in_the_ledger() {
+        let _lock = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_EXTENSIONS_DB", tmp.path().join("extensions.db"));
+        std::env::set_var("JISHU_HUB_HOME", tmp.path().join("hub"));
+        // 登记簿里记着「用户关掉」的 pi-lens → 拒装，报错写明去插件中心打开。
+        agent::extensions_db::ensure_schema().unwrap();
+        agent::extensions_db::set_extension_disabled("npm:pi-lens@4.3.0", "写后诊断", "").unwrap();
+        let err = install_disabled_guard("npm:pi-lens@4.3.0").unwrap_err();
+        assert!(err.contains("关掉"), "{err}");
+        assert!(err.contains("插件中心"), "{err}");
+        // 登记簿没记 → 放行（正常安装不受闸影响）。
+        install_disabled_guard("npm:pi-fireworks@0.1.2").expect("没登记停用的照常装");
+        // 装载失败自动停用的：报错写明这条原因。
+        agent::extensions_db::set_extension_disabled("npm:bad-ext@1.0.0", "坏件", "runtime:probe")
+            .unwrap();
+        let err = install_disabled_guard("npm:bad-ext@1.0.0").unwrap_err();
+        assert!(err.contains("装载失败"), "{err}");
+        // git 源解不出包关系键：不在停用体系里，放行。
+        install_disabled_guard("git:github.com/owner/repo").expect("git 源不在闸内");
+        std::env::remove_var("JISHU_EXTENSIONS_DB");
+        std::env::remove_var("JISHU_HUB_HOME");
     }
 }
