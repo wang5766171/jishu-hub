@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, RotateCcw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SettingRow } from "@/components/ui/setting-row";
 import { cn } from "@/lib/utils";
 import {
   fetchEquipConfig,
@@ -129,7 +130,7 @@ export function RecommendPage({ projects }: { projects?: Project[] } = {}) {
   }
 
   return (
-    <div className="space-y-6 p-6" data-recommend-page="">
+    <div className="max-w-(--settings-content-max-w) space-y-6 p-6" data-recommend-page="">
       <div className="flex items-center gap-2">
         <Sparkles className="h-4 w-4 text-[var(--icon-theme)]" />
         <h3 className="text-base font-semibold">{t("equip.cfgTitle", "插件推荐")}</h3>
@@ -143,75 +144,88 @@ export function RecommendPage({ projects }: { projects?: Project[] } = {}) {
           const value = config[row.key];
           const disabled = saving || (row.key !== "enabled" && !config.enabled);
           return (
-            <div
+            // 开关的名字就是左边这一行的标题（读屏读得出它管的是哪一项）
+            <SettingRow
               key={row.key}
-              className="flex items-center justify-between gap-3 rounded-lg border border-l2 px-3 py-2.5"
-            >
-              <div className="min-w-0">
-                <div id={`equip-toggle-${row.key}`} className="text-xs font-medium text-foreground">{t(row.labelKey, row.labelFallback)}</div>
-                <div className="mt-0.5 text-2xs leading-snug text-muted-foreground">
-                  {t(row.descKey, row.descFallback)}
+              className="gap-3"
+              label={
+                <div>
+                  <div id={`equip-toggle-${row.key}`} className="text-xs font-medium text-foreground">{t(row.labelKey, row.labelFallback)}</div>
+                  <div className="mt-0.5 text-2xs leading-snug text-muted-foreground">
+                    {t(row.descKey, row.descFallback)}
+                  </div>
                 </div>
-              </div>
-              {/* 开关的名字就是左边这一行的标题（读屏读得出它管的是哪一项） */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={value}
-                aria-labelledby={`equip-toggle-${row.key}`}
-                disabled={disabled}
-                onClick={() => void toggle(row.key)}
-                className={cn(
-                  "relative h-5 w-9 shrink-0 rounded-full transition-colors",
-                  value ? "bg-primary" : "bg-muted-foreground/30",
-                  disabled && "opacity-50",
-                )}
-              >
-                <span
+              }
+              control={
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={value}
+                  aria-labelledby={`equip-toggle-${row.key}`}
+                  disabled={disabled}
+                  onClick={() => void toggle(row.key)}
                   className={cn(
-                    "absolute top-0.5 h-4 w-4 rounded-full bg-background shadow transition-all",
-                    value ? "left-[18px]" : "left-0.5",
+                    "relative h-5 w-9 rounded-full transition-colors",
+                    value ? "bg-primary" : "bg-muted-foreground/30",
+                    disabled && "opacity-50",
                   )}
-                />
-              </button>
-            </div>
+                >
+                  <span
+                    className={cn(
+                      "absolute top-0.5 h-4 w-4 rounded-full bg-background shadow transition-all",
+                      value ? "left-[18px]" : "left-0.5",
+                    )}
+                  />
+                </button>
+              }
+            />
           );
         })}
 
         {/* 每会话推荐上限（1~5）。 */}
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-l2 px-3 py-2.5">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-foreground">{t("equip.cfgLimit", "每个会话的推荐次数")}</div>
-            <div className="mt-0.5 text-2xs leading-snug text-muted-foreground">
-              {t("equip.cfgLimitDesc", "同一会话内最多出现几次推荐")}
+        <SettingRow
+          className="gap-3"
+          label={
+            <div>
+              <div className="text-xs font-medium text-foreground">{t("equip.cfgLimit", "每个会话的推荐次数")}</div>
+              <div className="mt-0.5 text-2xs leading-snug text-muted-foreground">
+                {t("equip.cfgLimitDesc", "同一会话内最多出现几次推荐")}
+              </div>
             </div>
-          </div>
-          <select
-            value={limit}
-            disabled={saving || !config.enabled || !config.session_card}
-            onChange={(e) => void saveLimit(Number(e.target.value))}
-            className="h-7 shrink-0 rounded-md border border-l2 bg-background px-1.5 text-xs outline-none focus:border-primary/50 disabled:opacity-50"
-          >
-            {[1, 2, 3, 4, 5].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </div>
+          }
+          control={
+            <select
+              value={limit}
+              disabled={saving || !config.enabled || !config.session_card}
+              onChange={(e) => void saveLimit(Number(e.target.value))}
+              className="h-7 rounded-md border border-l2 bg-background px-1.5 text-xs outline-none focus:border-primary/50 disabled:opacity-50"
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          }
+        />
       </div>
 
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-l1 px-3 py-2.5">
-        <div className="min-w-0 text-2xs text-muted-foreground">
-          {resetDone
-            ? t("equip.cfgResetDone", "已重置")
-            : t("equip.cfgResetDesc", "清除「推荐过未安装」的记录，并恢复被关闭的输入框建议")}
-        </div>
-        <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-2xs" onClick={() => void resetMemory()}>
-          <RotateCcw className="h-3 w-3" />
-          {t("equip.cfgReset", "重置推荐记忆")}
-        </Button>
-      </div>
+      <SettingRow
+        className="gap-3"
+        label={
+          <div className="text-2xs text-muted-foreground">
+            {resetDone
+              ? t("equip.cfgResetDone", "已重置")
+              : t("equip.cfgResetDesc", "清除「推荐过未安装」的记录，并恢复被关闭的输入框建议")}
+          </div>
+        }
+        control={
+          <Button variant="outline" size="sm" className="h-7 px-2 text-2xs" onClick={() => void resetMemory()}>
+            <RotateCcw className="h-3 w-3" />
+            {t("equip.cfgReset", "重置推荐记忆")}
+          </Button>
+        }
+      />
 
       {/* v0.10.1 需求5：项目画像（新对话的推荐按它的标签匹配；可看可改）、
           我的场景（只服务市场与安装引导）、最近安装来源（只读）。 */}
