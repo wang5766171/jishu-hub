@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterScopeProjects, scopeDisplayName, type ScopeProject } from "./scope-filter";
+import { filterScopeProjects, realScopeProjects, scopeDisplayName, type ScopeProject } from "./scope-filter";
 
 // 一台机器上的样子：机枢自己的目录下放着默认空间和一批一次性项目，路径里都带「.jishu-hub」；
 // 用户自己的项目在别处。
@@ -49,5 +49,20 @@ describe("项目范围清单的搜索", () => {
   it("显示名字取带上级目录的那一个", () => {
     expect(scopeDisplayName(同名的)).toBe("test（work）");
     expect(scopeDisplayName({ path: "D:\\x", name: "x" })).toBe("x");
+  });
+});
+
+describe("测试留下的项目不进范围搜索的候选（v0.10.3 需求4）", () => {
+  it("后端标了 test_leftover 的滤掉，真项目照列、次序不变；不搜的时候也滤（滤的是候选不是搜索）", () => {
+    const 残留: ScopeProject & { test_leftover: boolean } = { ...测试项目, test_leftover: true };
+    const all = [机枢, 残留, 默认空间];
+    expect(realScopeProjects(all)).toEqual([机枢, 默认空间]);
+    expect(filterScopeProjects(realScopeProjects(all), "")).toEqual([机枢, 默认空间]);
+    expect(filterScopeProjects(realScopeProjects(all), "e2e")).toEqual([]);
+  });
+
+  it("没带标记的照旧全列（旧后端没有这个字段）", () => {
+    const all: ScopeProject[] = [机枢, 默认空间, 测试项目];
+    expect(realScopeProjects(all)).toEqual(all);
   });
 });

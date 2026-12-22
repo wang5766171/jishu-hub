@@ -220,6 +220,30 @@ pub fn projects_in_scope<'a>(
 /// 没限定范围时考卷里最多再列几个「最近用过的」项目（v0.10.2 需求15，02 第 7 节）。
 pub const EXAM_PROJECTS_CAP: usize = 30;
 
+/// 出方案材料的可用项目候选池（v0.10.3 需求4）：把任务快照里**测试留下的**项目滤掉（认法在
+/// [`crate::project::is_test_leftover_project`]，与发起页范围搜索同一把尺）。只滤材料，不滤校验——
+/// 校验照旧对快照全量做（`run_dispatch` / `land_handed_plan` 里的 `projects`），限定了范围的
+/// 任务（包括建在一次性项目里的）照旧过得了校验，登记逻辑不动。发起页范围搜索用候选上的
+/// `test_leftover` 标记滤，两边同一把尺。滤掉过至少一个时打一条日志（滤了多少、剩多少）。
+pub fn exam_project_pool(projects: &[KnownProject]) -> Vec<KnownProject> {
+    let mut kept = Vec::with_capacity(projects.len());
+    let mut filtered = 0usize;
+    for project in projects {
+        if crate::project::is_test_leftover_project(&project.name, &project.path) {
+            filtered += 1;
+        } else {
+            kept.push(project.clone());
+        }
+    }
+    if filtered > 0 {
+        log::info!(
+            "[command-center] 滤 {filtered} 个测试残留，剩 {} 个",
+            kept.len()
+        );
+    }
+    kept
+}
+
 /// 没限定范围时考卷里列哪些项目（02 第 7 节）：这个任务**已经用到的**优先，加上 `known` 里
 /// 排前面的最多 [`EXAM_PROJECTS_CAP`] 个——`known` 建任务那一刻就按最近活跃排（登记簿扫描
 /// 的顺序），「排前面」就是「最近用过的」。其余不列。返回（要列的， 没列出来的个数）。

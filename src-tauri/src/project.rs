@@ -529,6 +529,50 @@ pub fn is_default_workspace(path: &Path) -> bool {
     }
 }
 
+/// 一次性测试项目根的目录名（场景包的一次性项目都建在它下面，环境变量换位置时也带着这个名字）。
+const TEST_PROJECTS_DIR_SEGMENT: &str = ".jishu-hub-e2e-projects";
+
+/// 测试项目目录名的前缀（worktree 类 `e2e-wt-…`、标签类 `e2e-tabclose-…` 都用它）。
+const TEST_PROJECT_NAME_PREFIX: &str = "e2e-";
+
+/// 这个项目是不是「测试留下的」（v0.10.3 需求4，认法见需求 01/02）：自动化测试与场景包的一次性
+/// 项目，位置或名字对得上就算——①路径里有一段目录名是 [`TEST_PROJECTS_DIR_SEGMENT`]；
+/// ②目录名以 [`TEST_PROJECT_NAME_PREFIX`] 开头；③项目在系统临时目录之下（登记簿里实测
+/// 也有 `…\AppData\Local\Temp\jishu-sf5-*` 这类场景包临时目录残留）。比较不分大小写、
+/// 不分斜杠（Windows 同一个目录两种写法，与 [`is_default_workspace`] 同一口径）。
+///
+/// 只用来滤「给人看 / 给分派者看的材料」（出方案材料的可用项目、发起页的范围搜索——后端在
+/// 候选上标 `test_leftover`，两边同一把尺）：不从登记簿删东西、不影响方案校验——校验照旧对
+/// 快照全量做，限定了范围的任务（包括建在一次性项目里的）照旧过得了校验。
+pub(crate) fn is_test_leftover_project(name: &str, path: &str) -> bool {
+    let in_test_projects_dir = path
+        .split(['\\', '/'])
+        .any(|segment| segment.eq_ignore_ascii_case(TEST_PROJECTS_DIR_SEGMENT));
+    if in_test_projects_dir || starts_with_ignore_ascii_case(name, TEST_PROJECT_NAME_PREFIX) {
+        return true;
+    }
+    path_is_under_temp_dir(path)
+}
+
+/// 前缀认 ASCII 开头（目录名可能是任意文字，不能按字符切片）。
+fn starts_with_ignore_ascii_case(text: &str, prefix: &str) -> bool {
+    text.len() >= prefix.len()
+        && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+/// 路径是不是落在系统临时目录之下（相等也算）。
+fn path_is_under_temp_dir(path: &str) -> bool {
+    // Windows 的 `std::env::temp_dir()` 返回带尾反斜杠的形式（GetTempPath 的样子），先归一掊。
+    fn as_compared(path: &str) -> String {
+        path.replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    }
+    let temp = as_compared(&std::env::temp_dir().to_string_lossy());
+    let path = as_compared(path);
+    !temp.is_empty() && (path == temp || path.starts_with(&format!("{temp}\\")))
+}
+
 /// 默认空间预置的名字（评审遗留第 13 条）。前端 `src/lib/project-display-name.ts` 的同名
 /// 常量靠它判断「名字还是产品预置的那一个、跟着界面语言走」——两边逐字一致由前端
 /// `project-display-name.test.ts` 读这里的源码对锚；要改名，两边一起改。
@@ -1002,6 +1046,44 @@ mod tests {
         assert_eq!(last_active_among(&[]), None);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// v0.10.3 需求4：认法三条的正反例——路径段、名字前缀、系统临时目录；真项目不误伤。
+    /// 判别线：认法恒 false（stub）→ 每个正例断言红；把真认法接上 → 绿。
+    #[test]
+    fn test_leftover_projects_are_recognized_by_location_or_name() {
+        // ① 路径里有一段是一次性测试项目根：两种斜杠、大小写都认。
+        assert!(is_test_leftover_project(
+            "e2e-wt-1--367510",
+            r"C:\Users\u\.jishu-hub-e2e-projects\e2e-wt-1--367510"
+        ));
+        assert!(is_test_leftover_project(
+            "some-name",
+            "C:/Users/u/.JISHU-HUB-E2E-PROJECTS/some-name"
+        ));
+        // ② 目录名以 e2e- 开头（项目被挪到别处时靠这条兜住）；只认名字开头，不认中间。
+        assert!(is_test_leftover_project(
+            "e2e-tabclose-a-118973",
+            r"D:\elsewhere\e2e-tabclose-a-118973"
+        ));
+        assert!(!is_test_leftover_project("re2e-x", r"D:\elsewhere\re2e-x"));
+        // ③ 系统临时目录之下。
+        let temp = std::env::temp_dir().join("jishu-sf5-491481-W5p0TF");
+        assert!(is_test_leftover_project(
+            "jishu-sf5-491481-W5p0TF",
+            &temp.to_string_lossy()
+        ));
+        // 不误伤：真项目、默认空间（路径写死——default_workspace_root() 现读 JISHU_HUB_HOME，
+        // 并行测试改过它之后会残留，那会把这条反例带进临时目录）、名字带 e2e 但不在开头不在测试根下的。
+        assert!(!is_test_leftover_project(
+            "jishu-hub",
+            r"D:\MyCodes\jishu-hub"
+        ));
+        assert!(!is_test_leftover_project(
+            DEFAULT_WORKSPACE_PRESET_NAME,
+            r"C:\Users\u\.jishu-hub\JishuProjects"
+        ));
+        assert!(!is_test_leftover_project("guide", r"D:\docs\e2e-guide"));
     }
 
     /// v0.10.0 需求2 装包后反馈：Claude Code 这边的项目扫描——打了标的主智能体会话不算数；目录里有会话文件
