@@ -98,10 +98,13 @@ export function deriveTodoState(
         }
         for (const t of live) lastById.set(t.id, t);
         const freshIds = live.filter((t) => !currentIds.has(t.id));
-        if (freshIds.length > 0 && currentIds.size > 0) {
-          const allDone = [...currentIds].every((id) => lastById.get(id)?.status === "completed");
-          if (allDone) sealBatch(); // 上一批全部完成 → 新建即切批（v0.10.3 需求13，不等说话）
-        }
+        // 上一批全部完成 → 新建即切批（v0.10.3 需求13 放宽，不等说话）；
+        // 没做完的新建仍并入当前批（同轮连建不切批，验收#2 依赖）。
+        const sealDue =
+          freshIds.length > 0 &&
+          currentIds.size > 0 &&
+          [...currentIds].every((id) => lastById.get(id)?.status === "completed");
+        if (sealDue) sealBatch();
         // 只纳入新任务（封批后的旧任务不得回流新批；未封批时等价全量幂等加）。
         for (const t of freshIds) currentIds.add(t.id);
       }

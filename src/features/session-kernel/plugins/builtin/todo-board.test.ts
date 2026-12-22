@@ -119,6 +119,33 @@ describe("deriveTodoState", () => {
     expect(state?.batches[0].map((t) => t.subject)).toEqual(["正在做", "没开始", "已完成"]);
   });
 
+  it("切批放宽（需求13，确认60）：上一批全部完成后新建即切批——不等真实用户消息", () => {
+    const state = deriveTodoState([
+      todoResult("c1", [{ id: 1, subject: "批一", status: "pending" }]),
+      todoResult("c2", [{ id: 1, subject: "批一", status: "completed" }]),
+      // 中间没有真实用户消息（同一轮里继续建）——旧规则会并进批一，新规则切批
+      todoResult("c3", [
+        { id: 1, subject: "批一", status: "completed" },
+        { id: 2, subject: "批二", status: "pending" },
+      ]),
+    ]);
+    expect(state?.batches).toHaveLength(2);
+    expect(state?.batches[0].map((t) => t.subject)).toEqual(["批一"]);
+    expect(state?.batches[1].map((t) => t.subject)).toEqual(["批二"]);
+  });
+
+  it("上一批没做完时新建仍并入当前批（同轮连建不切批；全切会让验收#2 的三条分家）", () => {
+    const state = deriveTodoState([
+      todoResult("c1", [{ id: 1, subject: "甲", status: "in_progress" }]),
+      todoResult("c2", [
+        { id: 1, subject: "甲", status: "in_progress" },
+        { id: 2, subject: "乙", status: "pending" },
+      ]),
+    ]);
+    expect(state?.batches).toHaveLength(1);
+    expect(state?.batches[0].map((t) => t.subject)).toEqual(["甲", "乙"]);
+  });
+
   it("删掉的待办不显示（deleted 从批次里滤掉）", () => {
     const state = deriveTodoState([
       todoResult("c1", [
