@@ -20,6 +20,7 @@ import { subscribeComposed, composedReady, composedVersion } from "@/features/se
 import { cn } from "@/lib/utils";
 import { Check, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { SectionTitle } from "@/components/ui/section-title";
+import { SectionHeaderRow } from "@/components/ui/section-header-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { userFacingError } from "@/lib/user-facing-error";
 import { useTranslation } from "react-i18next";
@@ -300,7 +301,7 @@ export function AppearancePage() {
   };
 
   return (
-    <div className="space-y-10 p-6">
+    <div className="max-w-(--settings-content-max-w) space-y-10 p-6">
       <div>
         {/* 页面标题比二级标题再大一档（18 对 16 像素） */}
         <h2 className="text-lg font-semibold">{t("manage.menuAppearance")}</h2>
@@ -334,14 +335,17 @@ export function AppearancePage() {
 
       {/* 我的配色 */}
       <div>
-        <div className="mb-3 flex items-center justify-between">
-          <SectionTitle className="mb-0">{t("theme.myColors")}</SectionTitle>
-          <button type="button" onClick={() => setWizardOpen(true)}
-            className="flex items-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1 text-xs text-primary-ink hover:bg-primary/10">
-            <Plus className="h-3.5 w-3.5" />
-            {t("theme.addColor")}
-          </button>
-        </div>
+        {/* v0.10.3 需求17：区块标题行共用件——主操作（新增配色）紧跟标题，不再两端对齐 */}
+        <SectionHeaderRow
+          heading={<SectionTitle className="mb-0">{t("theme.myColors")}</SectionTitle>}
+          actions={
+            <button type="button" onClick={() => setWizardOpen(true)}
+              className="flex items-center gap-1 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1 text-xs text-primary-ink hover:bg-primary/10">
+              <Plus className="h-3.5 w-3.5" />
+              {t("theme.addColor")}
+            </button>
+          }
+        />
         {(error || saveError) && (
           <p className="mb-2 text-xs text-(--state-err-ink)" role="alert" data-appearance-error="">
             {error ?? saveError}

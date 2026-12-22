@@ -111,9 +111,11 @@ describe("外观设置页的版式", () => {
     expect(classOf(root)).toMatch(/\bspace-y-10\b/);
     expect(classOf(root)).not.toMatch(/\bspace-y-6\b/);
     const myTitle = screen.getByRole("heading", { level: 3, name: "我的配色" });
-    const row = myTitle.parentElement as HTMLElement;
+    // v0.10.3 需求17：区块标题行共用件——行容器里操作紧跟标题（不再两端对齐、行尾不放东西）
+    const row = myTitle.closest("[data-section-header-row]") as HTMLElement;
     expect(within(row).getByRole("button", { name: /新增配色/ })).toBeInTheDocument();
     expect(classOf(row)).toMatch(/\bitems-center\b/);
+    expect(classOf(row)).not.toMatch(/justify-between/);
   });
 
   it("英文界面下这一页没有汉字；三张系统卡的名字和标题栏的主题菜单用同一个词（v0.10.1 需求1 A2-3）", async () => {
