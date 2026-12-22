@@ -543,6 +543,7 @@ describe("外观页 · 卡片操作钮（需求11）", () => {
     state.composedReady = true;
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "plugin_list") return { plugins: state.plugins.map((p) => ({ id: p.id, enabled: state.enabled.has(p.id) })) };
+      if (cmd === "plugin_read_file") return { path: "C:\\plugins\\x\\theme.css", content: '[data-jishu-theme="x"] { --color-primary: #123456; }' };
       return cmd === "load_density" ? null : cmd === "get_ambient_light" ? false : "ask";
     });
   });
@@ -560,6 +561,51 @@ describe("外观页 · 卡片操作钮（需求11）", () => {
     });
     expect(wizardLast.last?.editTarget).toEqual({ id: "session.theme-ocean", name: "海洋蓝", base: "dark" });
   });
+  it("随包的「午夜蓝」和系统配色三张卡：没有「编辑」、没有「删除」，有「复制一份」（R11-08）", async () => {
+    state.plugins = [{ id: "session.theme-midnight", displayNameFallback: "午夜蓝", theme: { base: "dark" } }];
+    render(<AppearancePage />);
+    await waitFor(() => expect(cardNamed("午夜蓝")).toBeTruthy());
+    const midnight = cardNamed("午夜蓝");
+    expect(midnight.querySelector("button[title='编辑这套配色']")).toBeNull();
+    expect(midnight.querySelector("button[title='删除此配色']")).toBeNull();
+    expect(midnight.querySelector("button[title='复制一份']")).not.toBeNull();
+    for (const name of ["浅色", "彩色", "暗色"]) {
+      const card = cardNamed(name);
+      expect(card.querySelector("button[title='编辑这套配色']")).toBeNull();
+      expect(card.querySelector("button[title='删除此配色']")).toBeNull();
+      expect(card.querySelector("button[title='复制一份']")).not.toBeNull();
+    }
+  });
+
+  it("点「复制一份」（用户主题）：读它的样式表、以现值为模板交给编辑器，名字带「副本」", async () => {
+    state.plugins = [{ id: "session.theme-ocean", displayNameFallback: "海洋蓝", theme: { base: "dark" } }];
+    render(<AppearancePage />);
+    await waitFor(() => expect(cardNamed("海洋蓝")).toBeTruthy());
+    await act(async () => {
+      (cardNamed("海洋蓝").querySelector("button[title='复制一份']") as HTMLElement).click();
+    });
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("plugin_read_file", { pluginId: "session.theme-ocean", file: "theme.css" }));
+    await waitFor(() => {
+      const source = wizardLast.last?.duplicateSource as { name: string; base: string; vars: Record<string, string> } | undefined;
+      expect(source?.name).toBe("海洋蓝 副本");
+      expect(source?.base).toBe("dark");
+      expect(source?.vars["--color-primary"]).toBe("#123456");
+    });
+  });
+
+  it("点「复制一份」（系统配色）：不用读文件，基座变量探针读出来交编辑器（复制内置 = 拿那档当模板）", async () => {
+    render(<AppearancePage />);
+    await act(async () => {
+      (cardNamed("浅色").querySelector("button[title='复制一份']") as HTMLElement).click();
+    });
+    await waitFor(() => {
+      const source = wizardLast.last?.duplicateSource as { name: string; base: string; vars: Record<string, string> } | undefined;
+      expect(source?.name).toBe("浅色 副本");
+      expect(source?.base).toBe("light");
+      expect(typeof source?.vars).toBe("object");
+    });
+  });
+
 
 });
 

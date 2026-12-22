@@ -14,7 +14,7 @@ vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
 }));
 
-import { ALL_THEME_TOKENS } from "@/features/theme/contract";
+import { ALL_THEME_TOKENS, parseThemeVars } from "@/features/theme/contract";
 import { deriveTheme } from "@/features/theme/derive";
 import { contrastRatio, parseColor } from "@/features/theme/contrast";
 import { PluginThemeWizard } from "./plugin-theme-wizard";
@@ -519,6 +519,46 @@ describe("主题编辑 · 改名只改显示名（R11-04，确认56）", () => {
     const [write] = savedCall("plugin_write_theme_css");
     expect(write.css).toContain('[data-jishu-theme="session.theme-ocean"] {');
     expect(write.css).not.toContain("[data-jishu-theme=\"session.theme-shenhai");
+  });
+});
+
+describe("复制一份 · 以现有主题为模板新建（R11-06）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(null);
+  });
+  afterEach(cleanup);
+
+  it("带着原主题的现值打开：名字带「副本」，手改与自定义 CSS 都在；保存走新建（id 是新的）", async () => {
+    render(
+      <PluginThemeWizard
+        open
+        onOpenChange={() => undefined}
+        onCreated={() => undefined}
+        duplicateSource={{ name: "海洋蓝 副本", base: "dark", vars: parseThemeVars(EDIT_CSS), customCss: ".chat-sidebar { background: red; }" }}
+      />,
+    );
+    expect((document.getElementById("theme-wizard-name") as HTMLInputElement).value).toBe("海洋蓝 副本");
+    fireEvent.click(screen.getByRole("tab", { name: "高级" }));
+    expect(tokenInput("--color-layer-2")?.value).toBe("#112233");
+    expect(tokenRow("--color-layer-2")?.getAttribute("data-overridden")).toBe("");
+    fireEvent.click(screen.getByRole("tab", { name: "自定义 CSS" }));
+    expect((document.querySelector("textarea") as HTMLTextAreaElement).value).toBe(".chat-sidebar { background: red; }");
+    // 复制不带背景图（代定 E(需求11)-1）：背景图页签是空态
+    fireEvent.click(bgTab());
+    expect(screen.queryByText("bg.jpg")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /保存并安装/ }));
+    });
+    await waitFor(() => expect(screen.getByText(/已创建/)).toBeInTheDocument());
+    const [save] = savedCall("composed_plugin_save");
+    expect(save.id).not.toBe("session.theme-ocean");
+    expect(save.id).toMatch(/^session\.theme-/);
+    expect(save.toml).toContain('"海洋蓝 副本"');
+    const [write] = savedCall("plugin_write_theme_css");
+    expect(write.css).toContain(`[data-jishu-theme="${save.id}"] {`);
+    expect(write.css).toContain("--color-layer-2: #112233;");
+    expect(write.css).toContain(".chat-sidebar { background: red; }");
   });
 });
 

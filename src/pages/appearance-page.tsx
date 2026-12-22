@@ -18,14 +18,15 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
 import { subscribeComposed, composedReady, composedVersion } from "@/features/session-kernel/capabilities/composition/loader";
 import { cn } from "@/lib/utils";
-import { Check, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Copy, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { SectionTitle } from "@/components/ui/section-title";
 import { SectionHeaderRow } from "@/components/ui/section-header-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { userFacingError } from "@/lib/user-facing-error";
 import { useTranslation } from "react-i18next";
 import { PluginThemeWizard } from "./plugin-theme-wizard";
-import type { ThemeEditTarget } from "@/features/theme/theme-edit";
+import { parseThemeFile, type ThemeDuplicateSource, type ThemeEditTarget } from "@/features/theme/theme-edit";
+import { builtinBaseVars } from "@/features/theme/builtin-bases";
 import { AmbientLightSetting } from "@/features/ambient-light/ambient-light-setting";
 import { ThemePreview, type ThemePreviewSpec } from "@/features/theme/theme-preview";
 import { usePluginThemeCss, useThemeContrast } from "@/features/theme/use-theme-previews";
@@ -111,7 +112,7 @@ function fallbackReasonText(
 }
 
 /** 已安装的主题插件那张卡：预览读它的样式表，量它自己带来的对比度问题。 */
-function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelect, onEnable, onEdit, onDelete }: {
+function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelect, onEnable, onEdit, onDuplicate, onDelete }: {
   plugin: { id: string; displayNameFallback: string; theme: { base: string } };
   css: string | null;
   selected: boolean;
@@ -123,6 +124,8 @@ function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelec
   onEnable: () => void;
   /** 编辑这套配色（v0.10.3 需求11）；不给（随包示范主题）就不传。 */
   onEdit?: () => void;
+  /** 复制一份（v0.10.3 需求11）：所有主题卡都给（内置档也在内）。 */
+  onDuplicate: () => void;
   onDelete: () => void;
 }) {
   const { t } = useTranslation();
@@ -189,6 +192,15 @@ function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelec
                 <Pencil className="h-3 w-3" />
               </button>
             )}
+            <button
+              type="button"
+              onClick={onDuplicate}
+              title={t("theme.cardDuplicate")}
+              aria-label={t("theme.cardDuplicate")}
+              className="rounded p-1 text-muted-foreground/0 transition-colors hover:bg-hover hover:text-muted-foreground group-hover:text-muted-foreground/50"
+            >
+              <Copy className="h-3 w-3" />
+            </button>
             {plugin.id !== UNDELETABLE_THEME && (
               <button
                 type="button"
@@ -260,7 +272,9 @@ export function AppearancePage() {
   const { t } = useTranslation();
   useSyncExternalStore(subscribeComposed, composedVersion, () => 0);
   /** 向导的三种打开方式（v0.10.3 需求11）：新建；带着现值编辑某一套。 */
-  const [wizard, setWizard] = useState<null | { kind: "create" } | { kind: "edit"; target: ThemeEditTarget }>(null);
+  const [wizard, setWizard] = useState<
+    null | { kind: "create" } | { kind: "edit"; target: ThemeEditTarget } | { kind: "duplicate"; source: ThemeDuplicateSource }
+  >(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [enabling, setEnabling] = useState<string | null>(null);
@@ -311,6 +325,39 @@ export function AppearancePage() {
     setWizard({ kind: "edit", target: { id: plugin.id, name: plugin.displayNameFallback, base: plugin.theme?.base === "light" ? "light" : "dark" } });
   };
 
+  /** 复制一份（需求11）：读它的样式表、以现值为模板交给弹层，名字带「副本」；背景图不带（代定 E(需求11)-1）。 */
+  const duplicateTheme = async (plugin: { id: string; displayNameFallback: string; theme?: { base: string } }) => {
+    setError(null);
+    try {
+      const file = await invokeCommand<{ content: string }>("plugin_read_file", { pluginId: plugin.id, file: "theme.css" });
+      const parsed = parseThemeFile(file.content);
+      setWizard({
+        kind: "duplicate",
+        source: {
+          name: t("theme.duplicateName", { name: plugin.displayNameFallback }),
+          base: plugin.theme?.base === "light" ? "light" : "dark",
+          vars: { ...parsed.vars, ...parsed.extraVars },
+          customCss: parsed.customCss,
+        },
+      });
+    } catch (e) {
+      setError(t("theme.editFailed", { reason: userFacingError(e) }));
+    }
+  };
+
+  /** 复制内置档（需求11）：基座变量经探针从样式表现读（index.css 是唯一事实源），不手抄第二份常量表。 */
+  const duplicateBuiltin = (key: typeof SYSTEM_THEMES[number]) => {
+    setError(null);
+    setWizard({
+      kind: "duplicate",
+      source: {
+        name: t("theme.duplicateName", { name: t(`theme.${key}`) }),
+        base: key === "dark" ? "dark" : "light",
+        vars: builtinBaseVars(key) as Record<string, string>,
+      },
+    });
+  };
+
   /** 一键启用：启用以后它就是用户选的那个主题——本来就是的话装载器自己会接上，不是的话顺带选上。 */
   const enableTheme = async (id: string) => {
     setError(null);
@@ -348,13 +395,29 @@ export function AppearancePage() {
         <SectionTitle>{t("theme.systemColors")}</SectionTitle>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(160px,1fr))]">
           {SYSTEM_THEMES.map((key) => (
-            <ThemeCard
-              key={key}
-              name={t(`theme.${key}`)}
-              selected={preference === key}
-              onSelect={() => setTheme(key)}
-              preview={{ kind: "builtin", theme: key }}
-            />
+            <div key={key} className="group">
+              <ThemeCard
+                key={key}
+                name={t(`theme.${key}`)}
+                selected={preference === key}
+                onSelect={() => setTheme(key)}
+                preview={{ kind: "builtin", theme: key }}
+                trailing={
+                  // 需求11：内置档没有「编辑」，只有「复制一份」——想在其基础上改就复制一份再改（确认55）
+                  <div className="absolute right-1.5 top-1.5 flex gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => duplicateBuiltin(key)}
+                      title={t("theme.cardDuplicate")}
+                      aria-label={t("theme.cardDuplicate")}
+                      className="rounded p-1 text-muted-foreground/0 transition-colors hover:bg-hover hover:text-muted-foreground group-hover:text-muted-foreground/50"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  </div>
+                }
+              />
+            </div>
           ))}
         </div>
       </div>
@@ -406,6 +469,7 @@ export function AppearancePage() {
                     onSelect={() => setTheme(plugin.id)}
                     onEnable={() => void enableTheme(plugin.id)}
                     onEdit={() => openEdit(plugin)}
+                    onDuplicate={() => void duplicateTheme(plugin)}
                     onDelete={() => void deleteTheme(plugin.id)}
                   />
                 </div>
@@ -433,12 +497,13 @@ export function AppearancePage() {
       {/* 「关闭窗口时」原来在这一页底部（v0.10.0 需求7）；v0.10.1 E-1 提成了和外观平级的「窗口」页
           （pages/window-page.tsx），这一页不再重复画。 */}
 
-      {/* 主题编辑器（新建 / 编辑同一企弹层；编辑带着现值打开、保存覆盖原主题——需求11） */}
+      {/* 主题编辑器（新建 / 编辑 / 复制同一企弹层；编辑带着现值打开、保存覆盖原主题——需求11） */}
       <PluginThemeWizard
         open={wizard !== null}
         onOpenChange={(o) => { if (!o) setWizard(null); }}
         onCreated={() => setRefreshKey((k) => k + 1)}
         editTarget={wizard?.kind === "edit" ? wizard.target : null}
+        duplicateSource={wizard?.kind === "duplicate" ? wizard.source : null}
       />
     </div>
   );

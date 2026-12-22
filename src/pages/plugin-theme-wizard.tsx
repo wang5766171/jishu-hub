@@ -24,7 +24,7 @@ import { ThemePreview } from "@/features/theme/theme-preview";
 import { ContrastNotice } from "@/features/theme/contrast-list";
 import { AdvancedEditor, type ThemeOverrides } from "@/features/theme/advanced-editor";
 import { DEFAULT_SEED, PRESETS, backgroundLines, type BgFit } from "@/features/theme/wizard-presets";
-import { parseThemeFile, draftFromVars, type ThemeEditTarget } from "@/features/theme/theme-edit";
+import { parseThemeFile, draftFromVars, type ThemeEditTarget, type ThemeDuplicateSource } from "@/features/theme/theme-edit";
 import { devLog } from "@/lib/dev-log";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
@@ -96,11 +96,14 @@ const TABS: ReadonlyArray<{ key: Tab; icon: typeof Palette; labelKey: string }> 
   { key: "css", icon: Code2, labelKey: "theme.wiz.tabCss" },
 ];
 
-export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget }: {
+export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget, duplicateSource }: {
   open: boolean; onOpenChange: (o: boolean) => void; onCreated: () => void;
   /** 编辑模式（v0.10.3 需求11）：带着这套主题的现值打开、保存覆盖原主题（还是同一个主题）。
    *  给了它，名称、明暗、颜色、背景图、自定义 CSS 都回现值；改名只改显示名（id 固定）。 */
   editTarget?: ThemeEditTarget | null;
+  /** 复制一份（v0.10.3 需求11）：以现有主题为模板新建——外观页把现值读好后交进来，
+   *  名称已带上「副本」；id 走新建逻辑（存出来是新的主题，原主题不动）。 */
+  duplicateSource?: ThemeDuplicateSource | null;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<Draft>(initialDraft);
@@ -149,6 +152,32 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget }:
       }
     })();
   }, [open, editTarget]);
+
+  // 复制一份：模板的现值外观页已读好（用户主题读样式表、内置档探针读基座），同步预填（需求11）。
+  useEffect(() => {
+    if (!open || !duplicateSource || editTarget) return;
+    const key = `dup:${duplicateSource.name}`;
+    if (loadedFor.current === key) return;
+    loadedFor.current = key;
+    const { accent, tint, overrides } = draftFromVars(duplicateSource.vars, duplicateSource.base);
+    setDraft({
+      name: duplicateSource.name,
+      mode: duplicateSource.base,
+      accent,
+      tint,
+      overrides,
+      // 背景图不带（代定 E(需求11)-1）：图在原插件目录里，副本是新目录、没有那个文件
+      bgImage: null,
+      bgFit: "cover",
+      bgOpacity: 0.3,
+      customCss: duplicateSource.customCss ?? "",
+      extraVars: {},
+    });
+    devLog("capability", `[theme-edit] 复制模板预填: ${duplicateSource.name}`, {
+      overridden: Object.keys(overrides).length,
+      base: duplicateSource.base,
+    });
+  }, [open, duplicateSource, editTarget]);
 
   const id = useMemo(() => {
     // 编辑模式：主题自己的标识不动（改名只改显示名，确认56；覆盖保存的就是原主题）。
