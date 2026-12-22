@@ -504,6 +504,7 @@ export function AppearancePage() {
         onCreated={() => setRefreshKey((k) => k + 1)}
         editTarget={wizard?.kind === "edit" ? wizard.target : null}
         duplicateSource={wizard?.kind === "duplicate" ? wizard.source : null}
+        existingIds={pluginThemes.map((p) => p.id)}
       />
     </div>
   );

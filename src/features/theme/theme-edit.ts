@@ -127,8 +127,8 @@ export function draftFromVars(
 }
 
 /** 撞名检查：id 已在已装清单里就算撞（含「新建主题要盖掉午夜蓝」的那条路——它也在清单里）。 */
-export function conflictsWith(existing: ReadonlyArray<{ id: string }>, id: string): boolean {
-  return existing.some((plugin) => plugin.id === id);
+export function conflictsWith(existing: ReadonlyArray<string | { id: string }>, id: string): boolean {
+  return existing.some((entry) => (typeof entry === "string" ? entry : entry.id) === id);
 }
 
 /** 编辑目标（外观页交给向导）：主题插件 id、显示名、基座。 */

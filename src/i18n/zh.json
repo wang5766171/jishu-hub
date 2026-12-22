@@ -1677,6 +1677,10 @@
       "saved": "主题「{{name}}」已保存",
       "savedHint": "修改已经写回这套配色；正在用的话已经换成新样子。",
       "seedDeriveHint": "这套配色的值是按强调色 / 染色派生的：再动它们，没单独改过的颜色会跟着重新派生；单独改过的格子原样保留。",
+      "nameConflictTitle": "已有同名的配色",
+      "nameConflict": "已经有一套同名的配色（{{id}}）。换一个名字，还是覆盖它？",
+      "conflictRename": "换一个名字",
+      "conflictOverwrite": "覆盖它",
       "gotIt": "知道了",
       "preset": {
         "forest": "森林绿",

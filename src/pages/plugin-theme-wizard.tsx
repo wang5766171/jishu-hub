@@ -24,7 +24,7 @@ import { ThemePreview } from "@/features/theme/theme-preview";
 import { ContrastNotice } from "@/features/theme/contrast-list";
 import { AdvancedEditor, type ThemeOverrides } from "@/features/theme/advanced-editor";
 import { DEFAULT_SEED, PRESETS, backgroundLines, type BgFit } from "@/features/theme/wizard-presets";
-import { parseThemeFile, draftFromVars, type ThemeEditTarget, type ThemeDuplicateSource } from "@/features/theme/theme-edit";
+import { parseThemeFile, draftFromVars, conflictsWith, type ThemeEditTarget, type ThemeDuplicateSource } from "@/features/theme/theme-edit";
 import { devLog } from "@/lib/dev-log";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
@@ -96,7 +96,7 @@ const TABS: ReadonlyArray<{ key: Tab; icon: typeof Palette; labelKey: string }> 
   { key: "css", icon: Code2, labelKey: "theme.wiz.tabCss" },
 ];
 
-export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget, duplicateSource }: {
+export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget, duplicateSource, existingIds = [] }: {
   open: boolean; onOpenChange: (o: boolean) => void; onCreated: () => void;
   /** 编辑模式（v0.10.3 需求11）：带着这套主题的现值打开、保存覆盖原主题（还是同一个主题）。
    *  给了它，名称、明暗、颜色、背景图、自定义 CSS 都回现值；改名只改显示名（id 固定）。 */
@@ -104,6 +104,8 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget, d
   /** 复制一份（v0.10.3 需求11）：以现有主题为模板新建——外观页把现值读好后交进来，
    *  名称已带上「副本」；id 走新建逻辑（存出来是新的主题，原主题不动）。 */
   duplicateSource?: ThemeDuplicateSource | null;
+  /** 已装主题的 id 清单（新建撞名检查用，验收 9）：新 id 撞上任何一个都先提示，不悄悄盖掉（含盖掉午夜蓝的那条路）。 */
+  existingIds?: ReadonlyArray<string>;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<Draft>(initialDraft);
@@ -112,6 +114,8 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget, d
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  /** 新建撞名提示：目标 id 已在清单里，等人选「换名」还是「覆盖」（验收 9；null = 没撞）。 */
+  const [conflict, setConflict] = useState<string | null>(null);
   /** 编辑模式读回填时插件目录（背景图展示地址从这推导）；非编辑模式是 null。 */
   const [editDir, setEditDir] = useState<string | null>(null);
   /** 已为哪个主题回填过（弹层重开换目标时重读）。 */
@@ -248,9 +252,18 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget, d
       return { ...prev, overrides: next };
     });
 
-  const save = async () => {
+  const save = async (opts?: { force?: boolean }) => {
     if (!draft.name.trim()) { setError(t("theme.wiz.nameRequired")); return; }
     if (invalidCount > 0) { setError(t("theme.wiz.invalidValues", { count: invalidCount })); return; }
+    // 新建撞名闸（验收 9）：目标 id 已在清单里——先提示「换名还是覆盖」，不悄悄盖掉；
+    // 编辑模式不改 id，没有撞名一说；「覆盖它」确认后才真的盖（含盖掉随包的「午夜蓝」）。
+    if (!editTarget && !opts?.force && conflictsWith(existingIds, id)) {
+      setConflict(id);
+      devLog("capability", `[theme-edit] 新建撞名拦截: ${id}`, { id, name: draft.name.trim() });
+      return;
+    }
+    if (conflict) devLog("capability", `[theme-edit] 撞名后选择覆盖: ${id}`);
+    setConflict(null);
     setSaving(true); setError(null);
     try {
       // 保存顺序：TOML（建目录）→ 图片 → CSS（最后写，触发 loader 重载时图片已在位）。
@@ -504,6 +517,31 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget, d
               </div>
             </div>
 
+            {conflict && (
+              // 撞名确认条（弹层内嵌，不再叠一层弹窗）：换名两套都在，覆盖才真的盖
+              <div
+                role="alertdialog"
+                aria-label={t("theme.wiz.nameConflictTitle")}
+                data-theme-name-conflict=""
+                className="rounded-md border border-(--state-warn-ink)/40 bg-(--state-warn-ink)/5 px-3 py-2 text-xs text-foreground"
+              >
+                <p>{t("theme.wiz.nameConflict", { id: conflict })}</p>
+                <div className="mt-2 flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setConflict(null);
+                      devLog("capability", `[theme-edit] 撞名后选择换名: ${conflict}`);
+                      (document.getElementById("theme-wizard-name") as HTMLInputElement | null)?.focus();
+                    }}
+                  >
+                    {t("theme.wiz.conflictRename")}
+                  </Button>
+                  <Button size="sm" onClick={() => void save({ force: true })}>{t("theme.wiz.conflictOverwrite")}</Button>
+                </div>
+              </div>
+            )}
             {error && (
               <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-(--state-err-ink)">
                 {error}

@@ -562,3 +562,56 @@ describe("复制一份 · 以现有主题为模板新建（R11-06）", () => {
   });
 });
 
+describe("新建撞名先提示（R11-09）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(null);
+  });
+  afterEach(cleanup);
+
+  it("名字和已有主题撞上（含盖掉午夜蓝的那条路）：保存前出提示，不悄悄存", async () => {
+    openWizardWith({ existingIds: ["session.theme-midnight"] }, "midnight");
+    await clickSave();
+    expect(document.querySelector("[data-theme-name-conflict]")).not.toBeNull();
+    expect(document.querySelector("[data-theme-name-conflict]")?.textContent).toContain("session.theme-midnight");
+    expect(savedCall("composed_plugin_save")).toEqual([]);
+    expect(savedCall("plugin_write_theme_css")).toEqual([]);
+  });
+
+  it("选「覆盖它」：这才真的存（覆盖那份同名的）", async () => {
+    openWizardWith({ existingIds: ["session.theme-midnight"] }, "midnight");
+    await clickSave();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "覆盖它" }));
+    });
+    await waitFor(() => expect(screen.getByText(/已创建/)).toBeInTheDocument());
+    expect(savedCall("composed_plugin_save")[0].id).toBe("session.theme-midnight");
+    expect(savedCall("plugin_write_theme_css")[0].pluginId).toBe("session.theme-midnight");
+  });
+
+  it("选「换一个名字」：提示收掉，改完名保存直接过（两套都在）", async () => {
+    openWizardWith({ existingIds: ["session.theme-midnight"] }, "midnight");
+    await clickSave();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "换一个名字" }));
+    });
+    expect(document.querySelector("[data-theme-name-conflict]")).toBeNull();
+    fireEvent.change(document.getElementById("theme-wizard-name") as HTMLElement, { target: { value: "midnight-2" } });
+    await clickSave();
+    await waitFor(() => expect(screen.getByText(/已创建/)).toBeInTheDocument());
+    expect(savedCall("composed_plugin_save")[0].id).toBe("session.theme-midnight-2");
+  });
+
+  it("不撞名的名字：保存直接过，不出提示", async () => {
+    openWizardWith({ existingIds: ["session.theme-midnight"] }, "森林绿");
+    await clickSave();
+    await waitFor(() => expect(screen.getByText(/已创建/)).toBeInTheDocument());
+    expect(document.querySelector("[data-theme-name-conflict]")).toBeNull();
+  });
+});
+
+/** 打开一个新建向导并填好名字（撞名用例用）。 */
+function openWizardWith(props: Partial<Parameters<typeof PluginThemeWizard>[0]>, name: string) {
+  render(<PluginThemeWizard open onOpenChange={() => undefined} onCreated={() => undefined} {...props} />);
+  fireEvent.change(document.getElementById("theme-wizard-name") as HTMLElement, { target: { value: name } });
+}

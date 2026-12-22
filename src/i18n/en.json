@@ -1688,6 +1688,10 @@
       "saved": "Theme \"{{name}}\" saved",
       "savedHint": "Changes are written back to this color scheme; if it is in use, the new look is already applied.",
       "seedDeriveHint": "These values were derived from the accent color and tint: changing them re-derives every color you have not overridden; overridden cells stay as they are.",
+      "nameConflictTitle": "Name already in use",
+      "nameConflict": "A color scheme with the same name already exists ({{id}}). Pick another name, or overwrite it?",
+      "conflictRename": "Pick another name",
+      "conflictOverwrite": "Overwrite it",
       "gotIt": "Got it",
       "preset": {
         "forest": "Forest",
