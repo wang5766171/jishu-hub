@@ -29,10 +29,28 @@ pub(crate) async fn extension_update(
     agent::piindex::extension_update(packages).await
 }
 
-/// Pi Index 强制刷新（「重新加载」按钮——清两级缓存重拉写盘）。
+/// Pi Index 强制刷新（「更新清单」按钮——清两级缓存重拉写盘）。
 #[tauri::command]
 pub(crate) async fn piindex_refresh() -> Result<Vec<agent::piindex::PiindexEntry>, String> {
     agent::piindex::piindex_refresh().await
+}
+
+/// v0.10.3 需求15：清单状态（给前端「顶上写提示」）——来源、是不是本次
+/// 靠本机兜底拿到的、清单数据多少天没变。
+#[tauri::command]
+pub(crate) async fn registry_list_status(
+) -> Result<agent::registry_list::RegistryListStatus, String> {
+    Ok(agent::registry_list::list_status_snapshot())
+}
+
+/// v0.10.3 需求15：完整包名直查 npm 国内镜像（确认67）——清单里
+/// 没有的包名，是 pi 扩展就返回市场卡条目（可装），不是就 Err（「这不是
+/// pi 扩展」的提示文案由后端给，前端直接展示）。
+#[tauri::command]
+pub(crate) async fn pi_package_lookup(
+    package: String,
+) -> Result<agent::piindex::PiindexEntry, String> {
+    agent::registry_list::lookup_package(&package).await
 }
 
 /// 单包/单技能检测更新（已安装页卡片独立检查）。
@@ -106,17 +124,21 @@ pub(crate) struct PiOnlinePackage {
     pub date: String,
 }
 
-/// npm registry 检索 pi-package 关键字包（keyword 为空 = 全量按相关度）。
+/// npm 检索 pi 扩展包（keyword 为空 = 按 pi-package 词全量查相关度）。
+/// v0.10.3 需求15：现搜改走 **npm 国内镜像**（清单三级回落全空
+/// 时才退到这里，每条由前端标明「按关键词从 npm 搜的」；此前连国外官方
+/// 源）。镜像不认 `keywords:` 筛选语法，纯文本搜完后仍按包自己的 keywords
+/// 双保险筛一遍（只留 pi 扩展相关的）。
 #[tauri::command]
 pub(crate) async fn pi_package_search(
     keyword: Option<String>,
 ) -> Result<Vec<PiOnlinePackage>, String> {
     let text = match keyword.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-        Some(kw) => format!("keywords:pi-package {kw}"),
-        None => "keywords:pi-package".to_string(),
+        Some(kw) => format!("pi-package {kw}"),
+        None => "pi-package".to_string(),
     };
     let url = format!(
-        "https://registry.npmjs.org/-/v1/search?text={}&size=30",
+        "https://registry.npmmirror.com/-/v1/search?text={}&size=30",
         urlencode(&text)
     );
     let response = reqwest::Client::builder()
