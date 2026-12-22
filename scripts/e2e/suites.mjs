@@ -113,6 +113,8 @@ import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
 // 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
+// 新目录的标签（添加即写登记簿 + 清单给登记簿里的空目录列条目；先写不跑）
+import { newDirectoryTabCases } from "./blocks/new-directory-tab.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -235,6 +237,11 @@ export const SUITES = {
     name: "发起参数进建任务入参·真实路径",
     desc: "需要模型的一条（flash；测试建的任务、一次性项目留着，带 --keep 跑；要已构建的 jishu-cli）：EF-4 发起页上选的分派模型 / 审批方式 / 项目范围（一次性项目；有别的已安装智能体时还有分派者）都进了建任务入参；「+」挂一个技能（有「扩展」分组再挂一个扩展）发起，落在新任务的会话页签上，主智能体会话的第一句里带着它、任务标题和目标里不带、第一条用户气泡里画着它（建完就读、随即取消任务）。会把「自动执行」默认临时改成不勾；发起页上换的分派模型 / 智能体建完任务会被产品记成「上次选的」，收尾写回运行前的值",
     cases: eighthFeedbackCases.filter((c) => c.needs === "model"),
+  },
+  "r7-new-directory": {
+    name: "新目录的标签",
+    desc: "「人主动添加的目录，一添加就算项目」：R7-01 新目录发一句话、不刷新不切智能体直接切走 → 标签还在（要模型——发一句话用当时的默认模型，不切 flash；回合完没完不作判据）；R7-02 同样操作、切走前点一次侧栏刷新 → 标签在（要模型）；R7-03 进设置页手动刷新项目列表 → 标签在（#3 的手动刷新那半段，对照用；重启那半段走测试计划的重起点）；R7-04 没发消息点刷新 / 切一次智能体 → 还停在新目录、不弹回默认空间（切智能体那一半要有第二家已安装的智能体，没有就如实跳过）；R7-05 没发消息就切走 → 回来还能回到这个目录；R7-06 人点的关闭照旧（关闭钮 / 关闭其他 / 关闭右侧照常、落点按既有规则）。系统的「选择文件夹」窗口只有开发实例的进程能代答——直启的包上这些条如实跳过；一次性目录（空目录，登记在手动添加清单里）留着不删，这一趟开的标签收尾关掉、切回原来的项目",
+    cases: newDirectoryTabCases,
   },
   "model-defaults-live": {
     name: "模型与渠道设置简化·真实路径（需求8）",

@@ -317,6 +317,93 @@ describe("v0.9.6 需求4（含补充②）：ProjectTabs", () => {
 });
 
 /**
+ * 需求7：新目录的标签。修的是「什么算一个项目」（后端：添加即写登记簿 + 合并扫描给登记簿里的目录列条目），
+ * 标签条本身不动——这一组锁住它对「清单里有 / 没有这个目录」的渲染契约：
+ * - 清单里有了（修后的合并扫描会把登记簿里还没有会话的新目录列出来）：打开的新目录是当前标签；切走后固定标签画出来、点得回去；
+ * - 清单里没有（修前清单漏了新目录的样子）：照旧不画——总则：「标签还在」不能靠「全部都画」；
+ * - 顺带锁 R7-06（验收 6）：人点的关闭照旧——新目录是当前标签时关得掉、右键菜单照常。
+ */
+describe("需求7：新目录的标签（清单里有它 → 切走还在、点得回；没有它 → 仍不画）", () => {
+  afterEach(() => cleanup());
+
+  /** 刚用「+」打开的新目录：在清单里（合并扫描把登记簿里的它列出来了），但还没固定过。 */
+  const NEW_DIR = proj("fresh-dir", "enc-new");
+  const menuItem = (probe: string) =>
+    document.querySelector(`[data-tab-menu-${probe}]`) as HTMLDivElement | null;
+  const openMenuOn = (label: string) => {
+    fireEvent.contextMenu(screen.getByText(label), { button: 2, clientX: 10, clientY: 10 });
+  };
+
+  it("打开的新目录是当前标签：清单里有它就画（未固定，排末尾的当前标签形态）", () => {
+    render(
+      <ProjectTabs projectMetas={null} currentProject={NEW_DIR} projects={[PROJECT_A, NEW_DIR]}
+        tabs={makeTabs({ pins: ["enc-a"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    expect(screen.getByText("fresh-dir")).toBeTruthy();
+    // 未固定：当前标签不可拖拽（固定标签才有 draggable）
+    expect(screen.getByText("fresh-dir").closest("[data-project-tab]")?.hasAttribute("draggable")).toBe(false);
+  });
+
+  it("切走（自动固定后）：清单里有它 → 固定标签画出来，点击切回去（还没发过话：不带最近会话）", () => {
+    const onSwitch = vi.fn();
+    const view = render(
+      <ProjectTabs projectMetas={null} currentProject={NEW_DIR} projects={[PROJECT_A, NEW_DIR]}
+        tabs={makeTabs({ pins: [] })} onSwitchToProject={onSwitch} onCloseCurrentProject={vi.fn()} />,
+    );
+    // 切到别的项目：离开的项目被自动固定（app 层 noteLeave；组件层看到的就是 pins 里有了它、当前项目换了）
+    view.rerender(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, NEW_DIR]}
+        tabs={makeTabs({ pins: ["enc-new"] })} onSwitchToProject={onSwitch} onCloseCurrentProject={vi.fn()} />,
+    );
+    expect(screen.getByText("fresh-dir")).toBeTruthy();
+    fireEvent.click(screen.getByText("fresh-dir"));
+    expect(onSwitch).toHaveBeenCalledTimes(1);
+    expect(onSwitch.mock.calls[0][0].encoded_name).toBe("enc-new");
+    expect(onSwitch.mock.calls[0][1]).toBeNull();
+    expect(onSwitch.mock.calls[0][2]).toBeNull();
+  });
+
+  it("清单里没有它（修前清单漏了新目录的样子）：固定名单里的它仍不画——不能靠「全部都画」", () => {
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A]}
+        tabs={makeTabs({ pins: ["enc-new"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={vi.fn()} />,
+    );
+    expect(screen.queryByText("fresh-dir")).toBeNull();
+  });
+
+  it("R7-06 人点的关闭照旧：新目录是当前标签时关得掉（有邻居就画关闭钮、点击触发关闭），右键菜单照常", () => {
+    const onClose = vi.fn();
+    render(
+      <ProjectTabs projectMetas={null} currentProject={NEW_DIR} projects={[PROJECT_A, NEW_DIR]}
+        tabs={makeTabs({ pins: ["enc-a"] })} onSwitchToProject={vi.fn()} onCloseCurrentProject={onClose}
+        onCloseOthers={vi.fn()} onCloseRight={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByTitle("关闭当前项目"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // 没有任何自动清理：不点就一直在（上一条断言点到关闭钮本身已经是人点的路径；这里再核右键菜单照常）
+    openMenuOn("fresh-dir");
+    expect(menuItem("close")?.getAttribute("data-disabled")).toBeNull();
+    expect(menuItem("close-others")?.getAttribute("data-disabled")).toBeNull();
+    expect(menuItem("close")!.textContent).toContain("关闭标签");
+  });
+
+  it("R7-06 右键固定的新目录标签：关闭标签走 onCloseTab（不切项目）", () => {
+    const onCloseTab = vi.fn();
+    const onSwitch = vi.fn();
+    render(
+      <ProjectTabs projectMetas={null} currentProject={PROJECT_A} projects={[PROJECT_A, NEW_DIR]}
+        tabs={makeTabs({ pins: ["enc-new"], tabOrder: ["enc-new"] })} onSwitchToProject={onSwitch}
+        onCloseCurrentProject={vi.fn()} onCloseTab={onCloseTab} />,
+    );
+    openMenuOn("fresh-dir");
+    expect(menuItem("close")?.getAttribute("data-disabled")).toBeNull();
+    fireEvent.click(menuItem("close")!);
+    expect(onCloseTab).toHaveBeenCalledWith(NEW_DIR);
+    expect(onSwitch).not.toHaveBeenCalled();
+  });
+});
+
+/**
  * v0.10.1 需求1 B2-5（走查 UI-P2-7：标签多时只剩「jish…」「默…」）。
  * 标签有了最小可读宽度，放不下时标签条横向滚：滚轮在标签条上横着滚、当前标签换了自己滚进视野、
  * 两头渐隐提示后面还有、被挤出视野的标签亮着灯时那一头点一个点。jsdom 没有布局，位置一律由用例摆。

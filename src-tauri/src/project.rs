@@ -147,6 +147,37 @@ pub fn scan_projects() -> Vec<Project> {
     projects
 }
 
+/// v0.10.3 需求7：扫项目清单时，「人手动添加的项目」登记簿里目录还在、没被移除的，即使还没有会话也列出来
+///（人主动添加的目录，一添加就算项目）。这份登记簿原先只有 claude 那一路的扫描会读，而且各家的扫描都只认
+/// 「有会话的目录」——刚打开的新目录谁都不列，要等第一句话落盘（标签切走就没了的根因）。合并扫描
+///（界面上的项目清单）在收录完各智能体的清单后，在这里补上登记簿这个来源：哪一家装没装都不影响。
+/// 目录已经不在的条目这里就落不下（[`build_project_from_path`] 对着真实目录建）；「已移除」（hidden）与
+/// 合并掉的由 [`merge_projects`] 统一挡。已在清单里的（比如 claude 那一路已经列出它）不重复。
+pub(crate) fn append_manual_registry_projects(projects: &mut Vec<Project>) {
+    let Ok(manual_paths) = crate::hub::load_manual_projects() else {
+        return;
+    };
+    if manual_paths.is_empty() {
+        return;
+    }
+    let seen: HashSet<String> = projects.iter().map(|p| p.encoded_name.clone()).collect();
+    let lead = marked_lead_sessions();
+    let mut added = 0usize;
+    for path in &manual_paths {
+        let encoded = encode_project_path(path);
+        if seen.contains(encoded.as_str()) {
+            continue;
+        }
+        if let Some(project) = build_project_from_path(path, &lead) {
+            projects.push(project);
+            added += 1;
+        }
+    }
+    if added > 0 {
+        log::info!("[projects] scan: 登记簿补列 {added} 个目录");
+    }
+}
+
 pub fn merge_projects(projects: Vec<Project>) -> Vec<Project> {
     let secondaries = crate::hub::get_all_secondaries().unwrap_or_default();
     let mut merged: Vec<Project> = Vec::new();
@@ -1037,5 +1068,103 @@ mod tests {
         assert_eq!(empty.last_active, None);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+// --- v0.10.3 需求7：清单把登记簿里的目录列出来（还没有会话也算项目） ---
+
+#[cfg(test)]
+mod manual_registry_scan_tests {
+    use super::*;
+
+    /// 登记簿（manual_projects.json）和「已移除」清单（hidden_projects.json）换到临时目录：这几个用例会往里
+    /// 登记、隐藏，不能碰开发机真实的 `~/.jishu-hub`。持共享测试锁——同一进程里动这些文件的测试串行。
+    fn registry_lock_with_temp_state() -> (tempfile::TempDir, std::sync::MutexGuard<'static, ()>) {
+        let guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        crate::hub::set_state_dir_for_test(Some(dir.path().to_path_buf()));
+        (dir, guard)
+    }
+
+    /// 需求7 做法第 2 条：扫项目清单时，登记簿里目录还在的，即使还没有会话也列出来。内置智能体的扫描只认
+    /// 有会话文件的目录，别的家没扫过它——空目录原先谁都不列（切走标签就没了）。合并扫描补上登记簿这个来源
+    /// 之后，清单里就有它。判别线（这条单测直调函数，接线那一行由全量盖）：补列这一步没生效（函数早退）→
+    /// 第一个断言红；补列不认「已在清单里」的去重 → 最后一个断言红（claude 那一路列出过的会重复两份）。
+    #[test]
+    fn scan_lists_a_registry_directory_even_without_any_session() {
+        let (_state, _lock) = registry_lock_with_temp_state();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().to_string();
+        crate::hub::add_manual_project(&path).unwrap();
+
+        // 各智能体都扫不出它：空目录、没有会话，内置智能体的扫描不认（清单从空开始）
+        let mut listed: Vec<Project> = Vec::new();
+        append_manual_registry_projects(&mut listed);
+        assert_eq!(listed.len(), 1, "登记簿里的空目录要在清单里");
+        assert_eq!(listed[0].session_count, 0, "还没有会话：会话数 0");
+        assert_eq!(listed[0].last_active, None);
+        assert_eq!(listed[0].encoded_name, encode_project_path(&path));
+        assert_eq!(
+            listed[0].name,
+            dir.path().file_name().unwrap().to_string_lossy(),
+            "项目名就是目录名"
+        );
+
+        // 合并（真实扫描的下一步）：还是一份，排序不打没活跃时间的项目挤掉
+        let merged = merge_projects(listed.clone());
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].encoded_name, listed[0].encoded_name);
+
+        // 已经在清单里的不重复（比如 claude 那一路已经把它列出来了）
+        append_manual_registry_projects(&mut listed);
+        assert_eq!(listed.len(), 1, "登记簿补列不重复记已经在清单里的");
+
+        crate::hub::set_state_dir_for_test(None);
+    }
+
+    /// 需求7 验收 7：登记簿里目录已经不存在了的条目，不出现在项目清单里；「已移除」（hidden）的也不列——
+    /// 登记簿还留着它（移除不清登记簿），但清单不给它列条目。判别线：补列不认「目录在不在」（删目录那一条
+    /// 混进来）→ 第一组断言红；「已移除」那一条靠的是 merge_projects 既有过滤，挡的改动在合并不再查 hidden
+    /// 时红。
+    #[test]
+    fn removed_or_deleted_registry_entries_do_not_show_up() {
+        let (_state, _lock) = registry_lock_with_temp_state();
+        let parent = tempfile::tempdir().unwrap();
+        let gone_dir = parent.path().join("r7-gone");
+        let removed_dir = parent.path().join("r7-removed");
+        let kept_dir = parent.path().join("r7-kept");
+        for dir in [&gone_dir, &removed_dir, &kept_dir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let as_str = |p: &Path| p.to_string_lossy().to_string();
+        for dir in [&gone_dir, &removed_dir, &kept_dir] {
+            crate::hub::add_manual_project(&as_str(dir)).unwrap();
+        }
+        // 「已移除」按编码名记（移除项目走的就是这一条，登记簿不动）
+        crate::hub::hide_project(&encode_project_path(&as_str(&removed_dir))).unwrap();
+        // 目录已经删掉的条目
+        std::fs::remove_dir_all(&gone_dir).unwrap();
+
+        let mut listed: Vec<Project> = Vec::new();
+        append_manual_registry_projects(&mut listed);
+        let merged = merge_projects(listed);
+        let names: Vec<String> = merged.iter().map(|p| p.encoded_name.clone()).collect();
+        assert!(
+            !names.contains(&encode_project_path(&as_str(&gone_dir))),
+            "目录已经不存在的条目不进清单（实际：{names:?}）"
+        );
+        assert!(
+            !names.contains(&encode_project_path(&as_str(&removed_dir))),
+            "「已移除」的条目不进清单（实际：{names:?}）"
+        );
+        assert_eq!(
+            names,
+            vec![encode_project_path(&as_str(&kept_dir))],
+            "还在的照旧列"
+        );
+
+        crate::hub::set_state_dir_for_test(None);
     }
 }
