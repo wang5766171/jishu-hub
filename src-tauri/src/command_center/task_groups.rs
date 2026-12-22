@@ -33,7 +33,7 @@ pub const ERR_GROUP_LIMIT: &str = "GROUP_LIMIT:";
 fn sanitize_group_name(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("分组名字不能是空的，写点什么再保存".to_string());
+        return Err("分组名字不能是空的".to_string());
     }
     Ok(super::model::truncate_chars(trimmed, 40))
 }
@@ -78,7 +78,7 @@ impl Store {
             .query_row("SELECT COUNT(*) FROM task_groups", [], |r| r.get(0))
             .map_err(db_err)?;
         if count >= TASK_GROUP_LIMIT as i64 {
-            return Err(format!("{ERR_GROUP_LIMIT}最多 5 个分组，先删掉一个再建"));
+            return Err(format!("{ERR_GROUP_LIMIT}最多 5 个分组"));
         }
         let id = new_group_id();
         tx.execute(
@@ -109,7 +109,7 @@ impl Store {
             )
             .map_err(db_err)?;
         if written == 0 {
-            return Err(format!("分组已经不在了（重命名分组 {group_id} 没找到）"));
+            return Err(format!("分组已经不在了：{group_id}"));
         }
         let created_at: i64 = conn
             .query_row(
@@ -134,7 +134,7 @@ impl Store {
             .execute("DELETE FROM task_groups WHERE id = ?1", params![group_id])
             .map_err(db_err)?;
         if deleted == 0 {
-            return Err(format!("分组已经不在了（删除分组 {group_id} 没找到）"));
+            return Err(format!("分组已经不在了：{group_id}"));
         }
         let released = tx
             .execute(
@@ -161,9 +161,7 @@ impl Store {
                 )
                 .map_err(db_err)?;
             if found == 0 {
-                return Err(format!(
-                    "分组已经不在了（把任务放进分组 {group_id} 没找到）"
-                ));
+                return Err(format!("分组已经不在了：{group_id}"));
             }
         }
         let written = tx
@@ -173,7 +171,7 @@ impl Store {
             )
             .map_err(db_err)?;
         if written == 0 {
-            return Err(format!("任务不在了（给任务 {task_id} 设分组没找到）"));
+            return Err(format!("任务不在了：{task_id}"));
         }
         tx.commit().map_err(db_err)?;
         Ok(())
@@ -231,7 +229,7 @@ impl CommandCenterService {
                     .list_task_groups()?
                     .into_iter()
                     .find(|g| g.id == wanted)
-                    .ok_or_else(|| format!("分组已经不在了（重命名分组 {wanted} 没找到）"))?;
+                    .ok_or_else(|| format!("分组已经不在了：{wanted}"))?;
                 let group = s.rename_task_group(&wanted, &name)?;
                 Ok((old.name, group))
             })
@@ -253,10 +251,7 @@ impl CommandCenterService {
     ) -> Result<(), String> {
         let wanted = group_id.to_string();
         let released = self.db(move |s| s.delete_task_group(&wanted)).await?;
-        log::info!(
-            "[command-center] 删除分组 {group_id}：{} 个任务回到普通列表",
-            released
-        );
+        log::info!("[command-center] 删除分组 {group_id}：释放 {released} 个任务",);
         Ok(())
     }
 
