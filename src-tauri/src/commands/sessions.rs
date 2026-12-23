@@ -257,13 +257,26 @@ pub(crate) async fn get_session_messages(
     if crate::session_handoff::is_segment_key(&agent_id, &session_id) {
         return Ok(Vec::new());
     }
-    let s = state
-        .lock()
-        .map_err(|_| "App state lock poisoned".to_string())?;
-    let mut messages = s
-        .registry
-        .require_agent(&agent_id)?
-        .get_session_messages(&session_id, &encoded_name)?;
+    // v0.10.3 需求5 ④：读正文是文件 IO，不再攥着 AppState 的全局锁做（仓库架构要求：
+    // 持全局状态锁期间不做文件读写）——锁里只拿注册表的克隆，适配器读取放阻塞线程池。
+    let registry = {
+        let s = state
+            .lock()
+            .map_err(|_| "App state lock poisoned".to_string())?;
+        s.registry.clone()
+    };
+    let mut messages = {
+        // 闭包要拿走所有权，后面的收尾（主智能体回合投影 / 指纹 / 日志）还要用这两个号：入池前各克隆一份。
+        let agent_id = agent_id.clone();
+        let session_id = session_id.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            registry
+                .require_agent(&agent_id)?
+                .get_session_messages(&session_id, &encoded_name)
+        })
+        .await
+        .map_err(|e| format!("读取正文的任务异常结束：{e}"))??
+    };
     // v0.10.0 公司实测反馈轮装包后第二轮：分派者（主智能体）的会话用常规会话页看——引擎问它的
     // 那些轮次（出方案 / 复核 / 处置，带 <JISHU-LEAD-TURN> 标记）整轮不给人看，只留人和它的对话。
     // 要在剥注入块之前做：剥完标记就认不出来了。
@@ -828,6 +841,37 @@ mod tests {
         let body = head.split("\n}\n").next().expect("找到命令体");
         let call = ["acp_runtime::pending_", "prompts::forget"].concat();
         assert!(body.contains(&call), "删会话要清提问登记簿：{body}");
+    }
+
+    /// v0.10.3 需求5：读正文是文件 IO，不再攥着 AppState 的全局锁做——锁里只拿
+    /// 注册表的克隆，适配器读取放阻塞线程池（持全局状态锁期间不做文件读写是仓库
+    /// 架构的一贯要求；方案见需求级 02）。读源码钉住（照上面 usage_overview 那条的写法）。
+    #[test]
+    fn get_session_messages_reads_off_the_state_lock() {
+        let src = include_str!("sessions.rs");
+        let signature = ["pub(crate) async fn get_", "session_messages("].concat();
+        let head = src
+            .split(&signature)
+            .nth(1)
+            .expect("get_session_messages 必须能找到");
+        let body = head.split("\n}\n").next().expect("找到命令体");
+        let before_pool = body
+            .split("spawn_blocking")
+            .next()
+            .expect("找到 spawn_blocking 之前的段")
+            .to_string();
+        assert!(
+            body.contains("spawn_blocking"),
+            "读正文要放阻塞线程池，不占异步工作线程：{body}"
+        );
+        assert!(
+            body.contains("registry.clone()"),
+            "锁里只拿注册表的克隆，不攥着锁做文件读写：{body}"
+        );
+        assert!(
+            !before_pool.contains(".get_session_messages("),
+            "适配器读取要发生在阻塞线程池里，不能在池外（振锁）先读：{before_pool}"
+        );
     }
 
     fn user_msg(text: &str) -> session::Message {

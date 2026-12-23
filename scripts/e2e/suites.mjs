@@ -138,6 +138,8 @@ import { settingsSidebarR14Cases } from "./blocks/settings-sidebar-r14.mjs";
 import { skillDeployLiveCases } from "./blocks/skill-deploy-live.mjs";
 // 插件市场接自有清单源（列表排序 / 直查镜像 / 更新清单；先写不跑）
 import { registryListCases } from "./blocks/registry-list.mjs";
+// 切换项目标签先列表后正文与量数（列表到了就换、只读一遍、不卡主线程、落点；先写不跑）
+import { tabSwitchListFirstCases } from "./blocks/tab-switch-list-first.mjs";
 // 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
@@ -534,5 +536,10 @@ export const SUITES = {
     name: "记忆追踪（v0.10.3 需求12）",
     desc: "真实路径，要模型（一律 flash；MT6 另要 Claude Code）：R12-MT1 新对话首轮一笔落进面板「记忆追踪」、点开条目与记忆库对得上、落盘真实号+项目路径、设置页行显示会话标题点一下进得去；MT2 长消息过线后多一笔「过线补发」（水位没过线如实跳过）；MT3 钉住变动多一笔、钉住条数对得上；MT4 两个会话互不串；MT5 接着 MT4 重启开发实例后追踪还在、落盘无临时号键（状态对不上时如实跳过）；MT6 Claude Code 会话第一笔带「这家智能体只有第一条消息带」标注（没装时跳过）。数据源是 memory-inject-trace.json（每会话最多 200 笔）；测试记忆与测试会话用完经界面删除。跑的时候别改仓库里的文件",
     cases: memoryTraceCases,
+  },
+  "v0103-tab-switch": {
+    name: "切换项目标签先列表后正文与读取提速（v0.10.3 需求5；先写未跑）",
+    desc: "六条都不要模型，只读本地会话文件、不改任何设置，量完切回原项目。前提：工作区里至少固定了两个项目标签；量数对账要用会话最多的那个项目，它没固定成标签时如实跳过并写明。R5-04 量数（可重复执行的量数脚本本体，改前基线在已装的 2026-12-23-01 包上量、改后再量一轮，两份 result.json 对账）：逐个切到其它已固定标签，量「点标签→列表换 / 正文出」耗时、窗口内前端 list_sessions 次数、应用日志里 [pi-session] 行的读文件数 / 解析数 / 缓存命中数（旧包没有这类日志行，该项基线如实记 null）；R5-01 列表到了就换（换上的行都在目标项目清单里·核心）；R5-02 正文在列表换完之后才出现（旧实现这条会红·核心）；R5-03 一次切换只读一遍（前端恰好 1 次，旧实现读两遍会红·核心）；R5-05 等待窗里主线程不卡死（evaluate 延迟 < 1s）；R5-06 落点不变（切回离开时正看的会话）。跑的时候别改仓库里的文件",
+    cases: tabSwitchListFirstCases,
   },
 };
