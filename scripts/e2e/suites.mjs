@@ -148,6 +148,7 @@ import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
 import { newDirectoryTabCases } from "./blocks/new-directory-tab.mjs";
 // 任务列表右键「悬浮窗口」（开任务主会话的悬浮窗、恢复回指挥台、灰态；只用档案里现成的任务）
 import { taskFloatCases } from "./blocks/task-float.mjs";
+import { planCaretakeCases } from "./blocks/plan-caretake-live.mjs";
 import { taskRenameCases } from "./blocks/task-rename.mjs";
 // 任务列表右键「加入分组」（建分组、上限、进出分组、管理、归档优先、搜索、英文）
 import { taskGroupCases } from "./blocks/task-group.mjs";
@@ -544,6 +545,11 @@ export const SUITES = {
     name: "记忆追踪（v0.10.3 需求12）",
     desc: "真实路径，要模型（一律 flash；MT6 另要 Claude Code）：R12-MT1 新对话首轮一笔落进面板「记忆追踪」、点开条目与记忆库对得上、落盘真实号+项目路径、设置页行显示会话标题点一下进得去；MT2 长消息过线后多一笔「过线补发」（水位没过线如实跳过）；MT3 钉住变动多一笔、钉住条数对得上；MT4 两个会话互不串；MT5 接着 MT4 重启开发实例后追踪还在、落盘无临时号键（状态对不上时如实跳过）；MT6 Claude Code 会话第一笔带「这家智能体只有第一条消息带」标注（没装时跳过）。数据源是 memory-inject-trace.json（每会话最多 200 笔）；测试记忆与测试会话用完经界面删除。跑的时候别改仓库里的文件",
     cases: memoryTraceCases,
+  },
+  "plan-caretake": {
+    name: "任务执行中调整方案与看护（v0.10.3 需求3；先写未跑）",
+    desc: "真实路径，要模型（一律 flash），四条对应 R3 的真机走查面：PC1 执行到一半「重新分派」——在跑且内容没变的步骤不被拆掉重建（id / 会话号不变）、没改的只写 id 也认、新加的一步 depends_on 写序号 3 引擎认得出（不再回「依赖的步骤不存在」），任务做完产物落地（验收 1/3/9·核心）；PC2 暂缓的第 2 步在第 1 步的复核轮被分派者用 release 放出来（验收 5'·核心；考卷已写明写法，分派者不带就是没兑现会红）；PC3 阈值调到 1 分钟后前台跑约 2.5 分钟无输出的长命令——期间不标「疑似卡住」、不请分派者，做完收尾（验收 6/7·核心；「真卡死照报」另一半在 closeout 的 C4；阈值用例内改、收尾调回）；PC4 第 1 步在跑时人点「打断」——状态「停住」、时间线「被打断了」、不记「执行中途出错」，下游不被「上游失败」挡住，推进补一句话接着做完（验收 8·核心）。造数：每条一次性项目 + 界面建真实任务；测试建的任务与项目默认留着（要删写 --cleanup）",
+    cases: planCaretakeCases,
   },
   "step-reuse": {
     name: "步骤沿用会话（v0.10.3 需求10；先写未跑）",
