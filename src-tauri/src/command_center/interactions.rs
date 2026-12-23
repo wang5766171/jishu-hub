@@ -219,10 +219,6 @@ impl NewInteraction {
     }
 }
 
-const INTERACTION_COLS: &str =
-    "id, task_id, step_id, step_no, at, direction, kind, detail, counterpart, \
-     summary, content, result_state, result_note";
-
 fn row_interaction(row: &rusqlite::Row<'_>) -> rusqlite::Result<Interaction> {
     let result_state: Option<String> = row.get(11)?;
     let result_note: Option<String> = row.get(12)?;
@@ -324,20 +320,36 @@ impl Store {
     /// 一个任务的全部往来，按落库先后（`id` 升序）。读会话时合成卡片、看板往来（后半）都读这一份。
     pub fn list_interactions(&self, task_id: &str) -> Result<Vec<Interaction>, String> {
         let conn = self.connect()?;
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT {INTERACTION_COLS} FROM interactions WHERE task_id = ?1 ORDER BY id ASC"
-            ))
-            .map_err(db_err)?;
-        let rows = stmt
-            .query_map(params![task_id], row_interaction)
-            .map_err(db_err)?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(db_err)?);
-        }
-        Ok(out)
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        let rows = interactions_in_tx(&tx, task_id)?;
+        tx.commit().map_err(db_err)?;
+        Ok(rows)
     }
+}
+
+/// [`INTERACTION_COLS`] 的列名（同库内其它读法共用）。
+const INTERACTION_COLS: &str =
+    "id, task_id, step_id, step_no, at, direction, kind, detail, counterpart, summary, content, \
+     result_state, result_note";
+
+/// 在一个读事务里取一个任务的全部往来（任务详情的五份档案同事务读，往来跟着一起）。
+pub(super) fn interactions_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    task_id: &str,
+) -> Result<Vec<Interaction>, String> {
+    let mut stmt = tx
+        .prepare(&format!(
+            "SELECT {INTERACTION_COLS} FROM interactions WHERE task_id = ?1 ORDER BY id ASC"
+        ))
+        .map_err(db_err)?;
+    let rows = stmt
+        .query_map(params![task_id], row_interaction)
+        .map_err(db_err)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(db_err)?);
+    }
+    Ok(out)
 }
 
 impl super::service::CommandCenterService {

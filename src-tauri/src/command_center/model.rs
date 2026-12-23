@@ -795,6 +795,10 @@ pub struct TaskDetail {
     pub open_requests: Vec<RequestRecord>,
     /// 这个任务的批次，按批次号升序（v0.10.0 任务批次（原「需求3」）；类型在 `batches.rs`）。
     pub batches: Vec<super::batches::Batch>,
+    /// 往来卡片（v0.10.3 需求2 后半，看板上的往来）：与会话里同一份数据合成的卡片 JSON，
+    /// 按落库先后。任务动态按时间合并它们；步骤卡取「最近一条往来」也读这里。
+    #[serde(default)]
+    pub interaction_cards: Vec<serde_json::Value>,
 }
 
 /// 步骤的简要状态（侧边任务面板用）。
