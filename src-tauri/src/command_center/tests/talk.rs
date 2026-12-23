@@ -3346,6 +3346,44 @@ fn the_pending_talk_block_carries_the_plan_materials() {
     assert!(block.contains(&plan_brief_block(&materials, &task)));
 }
 
+/// 没限定范围时，`PlanMaterials::of_task` 把快照里测试留下的项目滤掉再设上限（v0.10.3 需求4，
+/// 与考卷、范围搜索同一把尺）；限定范围的是用户划的线——划到一次性项目也照列（场景包建任务
+/// 都走限定范围，考卷里得看得见它）。判别线：认法不滤（stub）→ 两个断言红。
+#[test]
+fn plan_materials_leave_out_test_leftovers_unless_the_user_scoped_them_in() {
+    use crate::command_center::talk::PlanMaterials;
+    let context = TaskContext {
+        known_projects: vec![
+            KnownProject {
+                path: PROJECT_A.into(),
+                name: "alpha".into(),
+            },
+            KnownProject {
+                path: "C:/Users/u/.jishu-hub-e2e-projects/e2e-wt-1--367510".into(),
+                name: "e2e-wt-1--367510".into(),
+            },
+            KnownProject {
+                path: PROJECT_B.into(),
+                name: "beta".into(),
+            },
+        ],
+        known_agents: vec![],
+    };
+    // 没限定范围：测试残留不进材料，真项目照列。
+    let unlocked = sample_task("t-unlocked", TaskStatus::Pending);
+    let materials = PlanMaterials::of_task(&unlocked, &context, &[]);
+    let names: Vec<&str> = materials.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["alpha", "beta"], "{names:?}");
+    assert_eq!(materials.projects_omitted, 0);
+    // 限定范围划到一次性项目：照列——范围是用户划的线。
+    let mut scoped = sample_task("t-scoped-e2e", TaskStatus::Pending);
+    scoped.project_scope = vec!["C:/Users/u/.jishu-hub-e2e-projects/e2e-wt-1--367510".into()];
+    let scoped_materials = PlanMaterials::of_task(&scoped, &context, &[]);
+    assert_eq!(scoped_materials.projects.len(), 1);
+    assert_eq!(scoped_materials.projects[0].name, "e2e-wt-1--367510");
+    assert!(scoped_materials.projects_locked);
+}
+
 #[test]
 fn a_task_with_a_plan_has_no_plan_materials_in_its_talk_block() {
     let task = sample_task("t-active", TaskStatus::Active);

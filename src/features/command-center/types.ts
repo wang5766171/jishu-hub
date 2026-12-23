@@ -83,6 +83,8 @@ export interface CommandCenterProject {
   name: string;
   /** 给人看的名字；几个项目同名时带上上级目录（例如 `test（work）`）。 */
   display_name: string;
+  /** 测试留下的项目（v0.10.3 需求4，认法在后端，同一把尺）：范围搜索的候选把它滤掉。 */
+  test_leftover?: boolean;
 }
 
 /** 智能体不能在指挥台里用的原因：只支持命令行方式 / 尚未安装。 */

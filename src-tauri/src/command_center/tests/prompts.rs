@@ -839,3 +839,60 @@ fn the_projects_seg_names_the_omitted_count_only_when_capped() {
     let locked = prompts::projects_seg(&known, 7, true);
     assert!(!locked.contains("没有列出"), "{locked}");
 }
+
+/// 出方案材料的可用项目候选池滤掉测试留下的项目（v0.10.3 需求4）：一次性项目（测试根下 /
+/// e2e- 名字 / 临时目录）不进材料，真项目照列、次序不变。判别线：认法不滤（stub）→ 断言红。
+#[test]
+fn the_exam_pool_leaves_out_test_leftovers_and_keeps_real_projects_in_order() {
+    let known = vec![
+        KnownProject {
+            path: PROJECT_A.into(),
+            name: "alpha".into(),
+        },
+        KnownProject {
+            path: "C:/Users/u/.jishu-hub-e2e-projects/e2e-wt-1--367510".into(),
+            name: "e2e-wt-1--367510".into(),
+        },
+        KnownProject {
+            path: PROJECT_B.into(),
+            name: "beta".into(),
+        },
+        KnownProject {
+            path: "D:/elsewhere/e2e-p2--405966".into(),
+            name: "e2e-p2--405966".into(),
+        },
+        KnownProject {
+            path: std::env::temp_dir()
+                .join("jishu-sf5-491481-W5p0TF")
+                .to_string_lossy()
+                .into_owned(),
+            name: "jishu-sf5-491481-W5p0TF".into(),
+        },
+    ];
+    let pool = prompts::exam_project_pool(&known);
+    let names: Vec<&str> = pool.iter().map(|project| project.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["alpha", "beta"],
+        "测试残留不进材料，真项目保序：{names:?}"
+    );
+}
+
+/// 材料池滤的是「没限定范围」的分支；校验那份清单不过滤——这里只钉住池本身不改变校验用的
+/// 入参（引用传入，原样不受影响）。
+#[test]
+fn the_exam_pool_does_not_mutate_the_list_the_validation_uses() {
+    let known = vec![
+        KnownProject {
+            path: PROJECT_A.into(),
+            name: "alpha".into(),
+        },
+        KnownProject {
+            path: "C:/Users/u/.jishu-hub-e2e-projects/e2e-wt-1--367510".into(),
+            name: "e2e-wt-1--367510".into(),
+        },
+    ];
+    let snapshot = known.clone();
+    let _pool = prompts::exam_project_pool(&known);
+    assert_eq!(known, snapshot, "校验清单照旧全量，池只出新清单");
+}
