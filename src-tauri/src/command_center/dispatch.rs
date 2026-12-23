@@ -87,14 +87,11 @@ impl CommandCenterService {
         // 没限定范围：考卷里的清单设上限（v0.10.2 需求15，02 第 7 节）——这个任务已经用到的
         // + 最近用过的 30 个（`listed` 建任务那一刻就按最近活跃排）。校验照旧对全量清单做，
         // 只是考卷上不列，末尾说一句「另有 M 个没有列出」。
-        // 考卷里的可用项目先滤掉测试留下的（v0.10.3 需求4，`exam_project_pool`）：真项目不再
-        // 被一次性项目淹没；限定范围的是用户划的线，不滤。
         let (exam_projects, projects_omitted) = if projects_locked {
             (listed.clone(), 0)
         } else {
             let used: Vec<String> = all_steps.iter().map(|s| s.project_path.clone()).collect();
-            let pool = prompts::exam_project_pool(&listed);
-            prompts::capped_projects(&pool, &used, prompts::EXAM_PROJECTS_CAP)
+            prompts::capped_projects(&listed, &used, prompts::EXAM_PROJECTS_CAP)
         };
         let default_executor = task.executor_agent_id.clone().unwrap_or_default();
         // 重新分派只动最新批次：给它看的、要它合并的都是最新批次的步骤；新步骤的 id 却

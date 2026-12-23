@@ -74,19 +74,6 @@ async fn build_create_request(
     if projects.is_empty() {
         return Err("没有可用的项目：请先在项目列表里添加一个项目".to_string());
     }
-    // 关键数据（v0.10.3 需求4）：快照里的候选有多少是测试留下的——材料侧（可用项目、范围搜索）
-    // 会按这个标记滤掉它们；有残留才打，免得刷屏。
-    let leftover_count = projects
-        .iter()
-        .filter(|project| project.test_leftover)
-        .count();
-    if leftover_count > 0 {
-        log::info!(
-            "[command-center] 建任务：{} 个候选、{} 个测试残留",
-            projects.len(),
-            leftover_count
-        );
-    }
     cc.memo.set_projects(
         projects
             .iter()

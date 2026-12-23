@@ -326,9 +326,7 @@ pub(crate) struct PlanMaterials {
 
 impl PlanMaterials {
     /// 按任务（范围）、它的可用项目清单、这个任务已经用到的目录备料。`used` 是任务步骤在用的
-    /// 项目路径：没限定范围时它们必须列在清单最前（02 第 7 节）。没限定范围时先滤掉测试留下的
-    /// 项目（v0.10.3 需求4，[`super::prompts::exam_project_pool`]，与考卷、范围搜索同一把尺）；
-    /// 限定范围的是用户划的线，不滤。
+    /// 项目路径：没限定范围时它们必须列在清单最前（02 第 7 节）。
     pub(crate) fn of_task(task: &Task, context: &TaskContext, used: &[String]) -> PlanMaterials {
         let listed: Vec<KnownProject> =
             super::prompts::projects_in_scope(&context.known_projects, &task.project_scope)
@@ -339,8 +337,7 @@ impl PlanMaterials {
         let (projects, projects_omitted) = if locked {
             (listed, 0)
         } else {
-            let pool = super::prompts::exam_project_pool(&listed);
-            super::prompts::capped_projects(&pool, used, super::prompts::EXAM_PROJECTS_CAP)
+            super::prompts::capped_projects(&listed, used, super::prompts::EXAM_PROJECTS_CAP)
         };
         PlanMaterials {
             projects,

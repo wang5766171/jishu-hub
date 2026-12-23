@@ -20,17 +20,6 @@ export function scopeDisplayName(project: ScopeProject): string {
   return project.display_name || project.name;
 }
 
-/**
- * 带后端「测试留下的」标记的项目（v0.10.3 需求4）：范围搜索与发起页的范围候选把它滤掉。
- * 认法只在后端（`src-tauri/src/project.rs` 的 `is_test_leftover_project`，候选上标
- * `test_leftover`），前端不另认一套——没带标记的（旧后端）照旧全列。
- */
-export function realScopeProjects<T extends ScopeProject & { test_leftover?: boolean }>(
-  projects: T[],
-): T[] {
-  return projects.filter((project) => !project.test_leftover);
-}
-
 /** 路径里有没有哪一段目录名以它开头（盘符那一段也算一段）。 */
 function pathSegmentStartsWith(path: string, needle: string): boolean {
   return path
