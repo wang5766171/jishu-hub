@@ -159,6 +159,7 @@ impl CommandCenterService {
             first_position,
             batch_no,
             now,
+            existing,
         );
         // 落库前把**整个任务**的步骤排成连续的 1 … N（02 第 5 条）：前面的批次本来就连续，
         // 这一过是立规矩；万一存量有跳号，也在这里一并压齐（只动编号那一列，不整行覆盖）。
@@ -203,6 +204,15 @@ impl CommandCenterService {
             )
         };
         let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
+        // 沿用会话的步骤各记一句开头（v0.10.3 需求10）：这一步时间线的第一笔。
+        let inherited: Vec<Step> = steps
+            .iter()
+            .filter(|step| step.session_from.is_some())
+            .cloned()
+            .collect();
+        events.extend(super::plan_build::session_inherit_events(
+            &inherited, existing,
+        ));
         events.extend(super::talk::plan_record_event(&next.id, record, now));
         // 记一版方案修订（v0.10.2 需求15，02 第 7 条）：reason 是人对这一批的要求；快照是整个任务
         // 当时的完整方案（前面的批次 + 这一批，编号重排后）。

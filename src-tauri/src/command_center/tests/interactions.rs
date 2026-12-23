@@ -100,7 +100,9 @@ fn v13_migration_adds_the_interactions_table_and_keeps_older_data() {
     // 退回 v12 的样子（v13 的往来表去掉），再开一次：表回来、存量任务都在。
     {
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("DROP TABLE interactions; PRAGMA user_version = 12;")
+        conn.execute_batch(
+            "ALTER TABLE steps DROP COLUMN session_from; DROP TABLE interactions; PRAGMA user_version = 12;",
+        )
             .unwrap();
     }
     let reopened = Store::open(&path).unwrap();

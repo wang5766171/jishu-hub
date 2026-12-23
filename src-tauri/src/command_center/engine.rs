@@ -545,6 +545,10 @@ fn schedule_task(
         if tree_held_by_sibling(&current, &step) {
             continue;
         }
+        // 指令还没写（克隆出来等写的，v0.10.3 需求10）：等指令写上才派——执行者拿到空指令没处着手。
+        if step.instruction.trim().is_empty() {
+            continue;
+        }
         let lease = new_token();
         let mut next = step.clone();
         next.status = StepStatus::Running;

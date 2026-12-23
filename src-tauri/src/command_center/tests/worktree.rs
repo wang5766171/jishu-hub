@@ -131,6 +131,9 @@ fn plan_worktree_values_are_validated_when_the_mode_is_on() {
         projects,
         known_agents: Box::leak(vec![EXECUTOR.to_string()].into_boxed_slice()),
         projects_locked: false,
+        task_id: "t",
+        steps: Box::leak(Vec::new().into_boxed_slice()),
+        default_executor: Some(EXECUTOR),
     };
     let parse = |worktree: &str| {
         let text = format!(
@@ -218,6 +221,7 @@ fn added_content(repo: &str, title: &str) -> crate::command_center::step_edits::
         agent_id: None,
         provider: None,
         model: None,
+        session_from: None,
     }
 }
 

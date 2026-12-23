@@ -52,7 +52,7 @@ pub(super) const STEP_COLS: &str =
      agent_id, status, attempt, rework_rounds, session_id, result_summary, error, attention, \
      suspected_stuck, stuck_since, lease_token, lease_at, last_progress_at, started_at, \
      finished_at, created_at, updated_at, provider, model, batch_no, \
-     worktree_path, worktree_branch, base_commit, worktree_group, lease_owner";
+     worktree_path, worktree_branch, base_commit, worktree_group, lease_owner, session_from";
 pub(super) const REQUEST_COLS: &str =
     "id, task_id, step_id, session_key, kind, request_key, payload, \
      state, tier, dispatcher_summary, dispatcher_suggestion, final_answer, created_at, \
@@ -68,7 +68,7 @@ const UPDATE_STEP_SQL: &str = "UPDATE steps SET task_id = ?2, position = ?3, tit
      lease_token = ?18, lease_at = ?19, last_progress_at = ?20, started_at = ?21, \
      finished_at = ?22, created_at = ?23, updated_at = ?24, provider = ?25, model = ?26, \
      worktree_path = ?27, worktree_branch = ?28, base_commit = ?29, worktree_group = ?30, \
-     lease_owner = ?31 \
+     lease_owner = ?31, session_from = ?32 \
      WHERE id = ?1";
 
 pub(super) const OPEN_REQUEST_STATES: &str = "('held', 'auto', 'decided', 'escalated', 'answered')";
@@ -1318,11 +1318,12 @@ pub(super) fn write_plan_rows(
 
 pub(super) fn insert_step_row(conn: &Connection, step: &Step) -> Result<(), String> {
     // `batch_no` 只在 INSERT 里写（步骤属于哪个批次一经写入不再变），所以 UPDATE 的 SQL
-    // 不含它，绑定值也比 UPDATE 多一个（再加 v10 起的服务商 / 模型、v11 起的工作树五列）。
+    // 不含它，绑定值也比 UPDATE 多一个（再加 v10 起的服务商 / 模型、v11 起的工作树五列、
+    // v14 起的「沿用谁」）。
     let sql = format!(
         "INSERT INTO steps ({STEP_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
          ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, \
-         ?28, ?29, ?30, ?31, ?32)"
+         ?28, ?29, ?30, ?31, ?32, ?33)"
     );
     let mut owned = step_params(step);
     // `batch_no` 在 `STEP_COLS` 里排在 model 之后（第 27 列），INSERT 的绑定值要补在同一个位置，
@@ -1351,7 +1352,8 @@ pub(super) fn update_step_row(
             )
             .map_err(db_err)?,
         Some(lease) => {
-            let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?32");
+            // `?1` 是 id，SET 用到 ?2..?32，租约比对在它们后面（?33）。
+            let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?33");
             let values: Vec<&dyn rusqlite::ToSql> = bindings(&owned)
                 .chain(std::iter::once(&lease as &dyn rusqlite::ToSql))
                 .collect();
@@ -1412,6 +1414,7 @@ fn step_params(step: &Step) -> Vec<Box<dyn rusqlite::ToSql>> {
         Box::new(step.base_commit.clone()),
         Box::new(step.worktree_group.clone()),
         Box::new(step.lease_owner.clone()),
+        Box::new(step.session_from.clone()),
     ]
 }
 
@@ -1463,6 +1466,8 @@ pub(super) fn row_step(row: &Row<'_>) -> rusqlite::Result<Step> {
         base_commit: row.get(29)?,
         worktree_group: row.get(30)?,
         lease_owner: row.get(31)?,
+        // v14 起的「沿用谁」：被沿用那一步的步骤 id；空 = 自己的新会话。
+        session_from: row.get(32)?,
     })
 }
 

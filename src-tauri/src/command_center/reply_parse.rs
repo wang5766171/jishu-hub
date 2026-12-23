@@ -136,6 +136,26 @@ pub struct PlanStep {
     /// 没写（null / 缺字段）按独占；取值认不出时整份方案退回（[`validate_plan`]）。
     #[serde(default)]
     pub worktree: Option<String>,
+    /// 这一步沿用谁的会话（v0.10.3 需求10，确认43）：数字或数字串 = 沿用第 N 步（跨批全局序号）；
+    /// `"s2"` 这类方案 id = 沿用本方案里的那一步；`"new"` / 空 / 没写 = 新会话。写法认不出（既不是
+    /// 数字也不是本方案里存在的 id）时整份方案退回（[`validate_plan`]）。
+    #[serde(default, deserialize_with = "lenient_session")]
+    pub session: Option<String>,
+}
+
+/// `session` 字段「数字或字符串都收」（模型偶尔把序号写成数字）：收成去空白后的字符串；
+/// null / 缺字段 = 没写。别的类型（布尔 / 数组…）也先收进来，由 [`validate_plan`] 统一退回，
+/// 解析这层不报错——和 `worktree` 的「认不出整份退回」一个口径。
+fn lenient_session<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => {
+            Some(text.trim().to_string()).filter(|text| !text.is_empty())
+        }
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        other => Some(other.to_string()),
+    })
 }
 
 /// 「重做」标记：布尔，也认写成字符串 / 数字的（模型偶尔这么写）；认不出一律按 false。
@@ -331,12 +351,37 @@ pub fn parse_step_marker(text: &str) -> Option<StepMarker> {
 
 // ── 方案校验 ────────────────────────────────────────────────────────────
 
+/// 步骤 id 里方案用的那一段：`<任务 id>-s3` → `s3`，`<任务 id>-s3~1` → `s3`。
+///
+/// 第 2 批起 id 带批次前缀（`<任务 id>-b2-s1`，落地时分配）：按这一步自己所属的批次号摘掉**一个**
+/// 前缀——所以方案 id 本身长得像 `b2-s1` 也不会认错。（v0.10.3 需求10 起从这里出：沿用校验要把
+/// 「本方案里的 id」对回任务里已有的步骤行，落地合方也用同一套，不抄两份。）
+pub(crate) fn plan_id_of<'a>(step: &'a Step, task_id: &str) -> Option<&'a str> {
+    let rest = step.id.strip_prefix(task_id)?;
+    let rest = rest.strip_prefix('-').unwrap_or(rest);
+    let rest = if step.batch_no > 1 {
+        rest.strip_prefix(&format!("b{}-", step.batch_no))
+            .unwrap_or(rest)
+    } else {
+        rest
+    };
+    Some(rest.split('~').next().unwrap_or(rest))
+}
+
 /// 校验方案时对照的清单。
 pub struct PlanContext<'a> {
     pub projects: &'a [KnownProject],
     pub known_agents: &'a [String],
     /// 任务限定了项目范围：清单是封闭的，打回时不能让分派者去填别的目录。
     pub projects_locked: bool,
+    /// 任务 id（v0.10.3 需求10）：把任务里的真实步骤行按「方案 id」对上号（[`plan_id_of`]）要用。
+    pub task_id: &'a str,
+    /// 任务此刻的全部步骤（v0.10.3 需求10）：解析与校验 `session` 沿用用（按序号找到被沿用那一步、
+    /// 查它有没有会话 / 同不同项目 / 同不同执行者 / 在不在跑）。新任务还没有步骤时传空。
+    pub steps: &'a [Step],
+    /// 任务的默认执行智能体（v0.10.3 需求10，确认45）：沿用要求同一个执行者——步骤没指定执行者时
+    /// 按它算「这一步的执行者」。
+    pub default_executor: Option<&'a str>,
 }
 
 /// 校验通过的一个步骤（`id` / `depends_on` 仍是方案里的 id）。
@@ -354,6 +399,22 @@ pub struct PlannedStep {
     pub redo: bool,
     /// 这一步的工作树标注（v0.10.2 需求16）：没开 Worktree 模式的任务一律 [`WorktreeUse::None`]。
     pub worktree: WorktreeUse,
+    /// 这一步对会话的安排（v0.10.3 需求10）：方案里写没写 `session`、写了的话经校验解析出来的结果。
+    pub session: SessionPlan,
+}
+
+/// 方案里 `session` 字段经校验后的结果（v0.10.3 需求10）：没写 = 照旧（新步骤新会话，已有步骤不动）；
+/// 写了 `new` = 明确新会话；写了步骤 = 沿用那一步的会话（`Inherit` 里是解析好的步骤 id，
+/// 校验已经确认它可被沿用）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SessionPlan {
+    /// 方案里没写：新步骤开新会话，已有步骤（调整方案时）保持原样。
+    #[default]
+    NotWritten,
+    /// 方案里明确写了 `new`：新会话（调整方案时也把已有步骤的沿用清掉）。
+    New,
+    /// 沿用某一步的会话：值为那一步的 id（解析好的，校验已确认可沿用）。
+    Inherit(String),
 }
 
 /// 方案里 `worktree` 字段的取值（D7 甲）：`"own"` / `"share:<名字>"` / `""`（不用）。
@@ -469,6 +530,9 @@ pub fn validate_plan(
         } else {
             WorktreeUse::None
         };
+        // 会话安排（v0.10.3 需求10，确认43 / 45）：解析 `session` 写的是谁、条件满不满足。
+        // 不满足整份退回，原因写清是哪一步、差在哪。
+        let session = resolve_session(id, step, &doc.steps, &ids, ctx, &mut Vec::new())?;
         out.push(PlannedStep {
             id: id.clone(),
             title: title.to_string(),
@@ -478,9 +542,198 @@ pub fn validate_plan(
             agent_id,
             redo: step.redo,
             worktree,
+            session,
         });
     }
     Ok(out)
+}
+
+/// 解析一步方案里写的 `session`（v0.10.3 需求10）：没写 = [`SessionPlan::NotWritten`]；写 `new` =
+/// [`SessionPlan::New`]；写步骤 = 沿用那一步的会话，返回 [`SessionPlan::Inherit`]（值为**最终**被沿用
+/// 那一步的 id——沿用链在本方案里套着写时，顺着链走到有会话的那一行为止，条件也对最终源头查）。
+/// 条件（确认45）：被沿用那一步在同一个任务里、已经有会话（至少开跑过一轮）、和这一步同一个项目、
+/// 同一个执行者、不在跑。`resolving` 是正在解析的方案 id（查沿用链里的环）。
+fn resolve_session(
+    id: &str,
+    step: &PlanStep,
+    doc: &[PlanStep],
+    ids: &[String],
+    ctx: &PlanContext<'_>,
+    resolving: &mut Vec<String>,
+) -> Result<SessionPlan, String> {
+    let Some(raw) = step.session.as_deref() else {
+        return Ok(SessionPlan::NotWritten);
+    };
+    if raw.eq_ignore_ascii_case("new") {
+        return Ok(SessionPlan::New);
+    }
+    let target_label = format!("步骤「{id}」");
+    let source_id = resolve_source_ref(raw, &target_label, doc, ids, ctx, resolving)?;
+    // 条件对「最终被沿用那一步」查（沿用链中间跳不管——中间跳自己落地时已经查过自己的）。
+    let source = ctx
+        .steps
+        .iter()
+        .find(|s| s.id == source_id)
+        .ok_or_else(|| format!("{target_label}沿用的步骤不在任务里（内部错误：{source_id}）"))?;
+    let agent = effective_agent(step.agent.as_deref(), ctx.default_executor);
+    validate_session_source(
+        source,
+        &target_label,
+        &step.project,
+        agent.as_deref(),
+        ctx.default_executor,
+    )?;
+    Ok(SessionPlan::Inherit(source_id))
+}
+
+/// `session` 写的引用解析成任务里的真实步骤 id：本方案里的 id 顺着沿用链往下走（链终点必须是有
+/// 会话的真实步骤行）；序号按任务里的显示序号找（跨批沿用的写法）。认不出整份退回。
+fn resolve_source_ref(
+    raw: &str,
+    target_label: &str,
+    doc: &[PlanStep],
+    ids: &[String],
+    ctx: &PlanContext<'_>,
+    resolving: &mut Vec<String>,
+) -> Result<String, String> {
+    // 本方案里的步骤：顺着它的 session 往下找（链）。
+    if let Some(index) = ids.iter().position(|known| known == raw) {
+        if resolving.iter().any(|seen| seen == raw) {
+            return Err(format!(
+                "{target_label}的 session「{raw}」形成了循环（A 沿用 B、B 又沿用 A），改成一个写真正的源头"
+            ));
+        }
+        resolving.push(raw.to_string());
+        let inner = &doc[index];
+        let result = match inner.session.as_deref() {
+            Some(inner_raw) if !inner_raw.eq_ignore_ascii_case("new") => resolve_source_ref(
+                inner_raw,
+                &format!("步骤「{raw}」"),
+                doc,
+                ids,
+                ctx,
+                resolving,
+            ),
+            _ => {
+                // 它自己没写沿用：是不是已有步骤（调整方案时保留的）？行上有会话就能被沿用。
+                let row = ctx
+                    .steps
+                    .iter()
+                    .find(|e| plan_id_of(e, ctx.task_id) == Some(raw));
+                match row {
+                    Some(row) => {
+                        let resumable = row
+                            .session_id
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .filter(|s| !crate::agent::command_config::is_transient_session_id(s));
+                        resumable.map(|_| row.id.clone()).ok_or_else(|| {
+                            format!("{target_label}要沿用的步骤「{raw}」还没有会话（还没开跑过一轮），不能被沿用")
+                        })
+                    }
+                    None => Err(format!(
+                        "{target_label}要沿用的步骤「{raw}」是新步骤，还没有自己的会话，不能被沿用"
+                    )),
+                }
+            }
+        };
+        resolving.pop();
+        return result;
+    }
+    // 任务里的步骤：按序号找（跨批沿用的写法，写全局显示序号）。
+    if let Ok(position) = raw.parse::<u32>() {
+        let row = ctx
+            .steps
+            .iter()
+            .find(|s| s.position == position)
+            .ok_or_else(|| {
+                format!("{target_label}写的 session「{raw}」：任务里没有第 {position} 步")
+            })?;
+        return Ok(row.id.clone());
+    }
+    // 方案 id 也对不上、序号也不是：写法认不出，整份退回。
+    Err(format!(
+        "{target_label}的 session「{raw}」认不出：写那一步的序号（如 3）、本方案里存在的步骤 id（如 \"s2\"）或 \"new\""
+    ))
+}
+
+/// 这一步的执行者（沿用校验用）：方案写了用写的（在不在可用清单都照写——那是「分派者写的意思」，
+/// 执行者的可用性校验另外管），没写按任务的默认。两边都是空 = 默认（`None`）。
+fn effective_agent(written: Option<&str>, default: Option<&str>) -> Option<String> {
+    let clean = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    clean(written).or_else(|| clean(default))
+}
+
+/// 沿用会话的落地校验（v0.10.3 需求10，确认45；方案校验与人直接调整、克隆共用这一份）：
+/// 被沿用那一步要已经有会话（至少开跑过一轮）、和要沿用的一步同一个项目、同一个执行者、
+/// 不在跑（做完 / 失败 / 已打断 / 受阻 / 已跳过都行，排队中 / 就绪 / 已暂缓 / 已取消不行）。
+/// `target_agent` 是要沿用那一步写的执行者（没写 = `None`）；`default_executor` 是任务的默认
+/// 执行者——两边没写的都按它算「实际是谁」，不是同一个才拦。不满足时返回一句点名双方、差在哪的原因。
+pub fn validate_session_source(
+    source: &Step,
+    target_label: &str,
+    target_project: &str,
+    target_agent: Option<&str>,
+    default_executor: Option<&str>,
+) -> Result<(), String> {
+    let source_label = source.label();
+    let resumable = source
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter(|s| !crate::agent::command_config::is_transient_session_id(s));
+    let Some(_) = resumable else {
+        return Err(format!(
+            "{target_label}要沿用的{source_label}还没有会话（还没开跑过一轮），不能沿用"
+        ));
+    };
+    if normalize_path(&source.project_path) != normalize_path(target_project) {
+        return Err(format!(
+            "{target_label}（项目：{}）和要沿用的{source_label}（项目：{}）不是同一个项目，不能沿用它的会话",
+            target_project.trim(),
+            source.project_path
+        ));
+    }
+    fn clean(value: Option<&str>) -> Option<&str> {
+        value.map(str::trim).filter(|value| !value.is_empty())
+    }
+    let source_agent = clean(source.agent_id.as_deref()).or_else(|| clean(default_executor));
+    let target = clean(target_agent).or_else(|| clean(default_executor));
+    if source_agent != target {
+        let name = |agent: Option<&str>| {
+            agent
+                .map(|agent| agent.to_string())
+                .unwrap_or_else(|| "默认执行者".to_string())
+        };
+        return Err(format!(
+            "{target_label}（执行者：{}）和要沿用的{source_label}（执行者：{}）不是同一个执行者，不能沿用它的会话",
+            name(target),
+            name(source_agent)
+        ));
+    }
+    match source.status {
+        StepStatus::Completed
+        | StepStatus::Failed
+        | StepStatus::Interrupted
+        | StepStatus::Blocked
+        | StepStatus::Skipped => Ok(()),
+        StepStatus::Running => Err(format!(
+            "{target_label}要沿用的{source_label}还在跑，等它停下来才能开始"
+        )),
+        StepStatus::Queued | StepStatus::Ready | StepStatus::Paused | StepStatus::Cancelled => {
+            Err(format!(
+                "{target_label}要沿用的{source_label}现在是「{}」，不能沿用它的会话",
+                source.status.label()
+            ))
+        }
+    }
 }
 
 /// 依赖那一套的校验与整理（v0.10.2 需求15 抽出来共用，02 第 3 节：直接调整和整份方案同一套规则）：

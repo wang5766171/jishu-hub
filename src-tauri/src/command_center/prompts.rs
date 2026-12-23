@@ -890,7 +890,7 @@ pub fn executor_turn_prompt(
 pub use super::reply_parse::{
     extract_json_object, parse_decision, parse_escalation, parse_json, parse_plan, parse_relay,
     parse_step_marker, parse_verdict, validate_plan, PlanContext, PlanDoc, PlanStep, PlannedStep,
-    StepMarker, Verdict, VerdictKind,
+    SessionPlan, StepMarker, Verdict, VerdictKind,
 };
 
 /// 方案校验没过时回给分派者的原因：步骤写的项目不在可用项目清单里（话术 `task-reasons`，任务限定 /

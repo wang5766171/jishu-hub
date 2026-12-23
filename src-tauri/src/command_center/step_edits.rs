@@ -17,12 +17,12 @@ use rusqlite::{params, Connection};
 
 use super::confirm;
 use super::model::*;
-use super::plan_build::{plan_worktree_columns, renumber_as_listed};
+use super::plan_build::{apply_inherited_session, plan_worktree_columns, renumber_as_listed};
 use super::plan_revisions::{
     insert_plan_revision, plan_snapshot_json, NewPlanRevision, ACTOR_USER,
 };
 use super::projects::existing_dir;
-use super::reply_parse::checked_deps;
+use super::reply_parse::{checked_deps, validate_session_source};
 use super::service::CommandCenterService;
 use super::store::{
     db_err, from_json, insert_event_row, insert_step_row, insert_stop_row, query_all, query_one,
@@ -37,6 +37,7 @@ pub(crate) const SOURCE_INSERT: &str = "insert";
 pub(crate) const SOURCE_EDIT: &str = "edit";
 pub(crate) const SOURCE_MOVE: &str = "move";
 pub(crate) const SOURCE_REMOVE: &str = "remove";
+pub(crate) const SOURCE_CLONE: &str = "clone";
 
 /// 一步的新内容（追加 / 插入用；02 第 2 / 4 条）。执行智能体可不可用由接入层在命令里校验
 /// （`ensure_task_agent`，和换执行者同一个来源）；这里只管守卫与落库。
@@ -52,10 +53,14 @@ pub struct NewStepContent {
     /// 这一步指定的模型（02 第 8 条）：`provider` / `model` 成对才作数，空 = 照任务规则。
     pub provider: Option<String>,
     pub model: Option<String>,
+    /// 沿用谁的会话（v0.10.3 需求10）：被沿用那一步的步骤 id 或显示序号（字符串）；`None` / 空 =
+    /// 新会话。校验与抩会话在 `append_step` / `insert_step` 里做（确认45 的条件）。
+    pub session_from: Option<String>,
 }
 
 /// 对一步的部分改动（编辑用，contract.md 的约定）：`None` = 这一项不改；
-/// `agent_id` / `provider` / `model` 里的 `Some(None)` = 改回默认执行者 / 清掉。
+/// `agent_id` / `provider` / `model` / `session` 里的 `Some(None)` = 改回默认执行者 / 清掉 / 改回新会话。
+/// `session` 的 `Some(Some(引用))` = 沿用那一步的会话（步骤 id 或显示序号，v0.10.3 需求10）。
 #[derive(Debug, Clone, Default)]
 pub struct StepEditPatch {
     pub title: Option<String>,
@@ -65,6 +70,7 @@ pub struct StepEditPatch {
     pub provider: Option<Option<String>>,
     pub model: Option<Option<String>>,
     pub depends_on: Option<Vec<String>>,
+    pub session: Option<Option<String>>,
 }
 
 /// 挪动的方向（contract.md：`up` / `down` / `to`）。`To` 是挪到某一步的后面（可以跨批次）。
@@ -306,6 +312,22 @@ impl CommandCenterService {
         self.tick().await;
         Ok(landed.step)
     }
+
+    /// 从这一步克隆出一步（v0.10.3 需求10，确认49）：项目、执行者、工作树、会话四样带过来，
+    /// 标题加「（续）」，指令空着等你或主智能体写。人在看板的「…」菜单里点。
+    pub async fn clone_step(self: &Arc<Self>, step_id: &str) -> Result<Step, String> {
+        let now = self.now();
+        let wanted = step_id.to_string();
+        let landed = self
+            .db(move |s| s.clone_step(&wanted, ACTOR_USER, now))
+            .await?;
+        let Some(landed) = landed else {
+            return Err("没有找到这个步骤".to_string());
+        };
+        self.emit_all(&landed.events);
+        self.tick().await;
+        Ok(landed.step)
+    }
 }
 
 impl Store {
@@ -330,9 +352,33 @@ impl Store {
         let batch_no = before.iter().map(|s| s.batch_no).max().unwrap_or(1);
         new.id = fresh_user_step_id(&task.id, &used_ids(&before), batch_no);
         new.batch_no = batch_no;
-        let (branch, group) = own_tree_of(&task, &new.id, new.batch_no);
-        new.worktree_branch = branch;
-        new.worktree_group = group;
+        // 沿用谁的会话（v0.10.3 需求10）：先解析、校验（确认45），再抩会话与树；没写按默认（独占一棵自己的树）。
+        let session_source = match session_ref_of(content) {
+            Some(raw) => {
+                let source = resolve_session_source(raw, &before)?;
+                let agent = new
+                    .agent_id
+                    .clone()
+                    .or_else(|| task.executor_agent_id.clone());
+                validate_session_source(
+                    source,
+                    &format!("新步骤「{}」", new.title),
+                    &new.project_path,
+                    agent.as_deref(),
+                    task.executor_agent_id.as_deref(),
+                )?;
+                Some(source)
+            }
+            None => None,
+        };
+        match session_source {
+            Some(source) => apply_inherited_session(&mut new, source),
+            None => {
+                let (branch, group) = own_tree_of(&task, &new.id, new.batch_no);
+                new.worktree_branch = branch;
+                new.worktree_group = group;
+            }
+        }
         new.depends_on = match after {
             Some(ids) => ids.to_vec(),
             None => leaf_steps(&before),
@@ -390,9 +436,33 @@ impl Store {
         let mut new = fresh_step(&task, &known, content, now)?;
         new.id = fresh_user_step_id(&task.id, &used_ids(&before), anchor_batch);
         new.batch_no = anchor_batch;
-        let (branch, group) = own_tree_of(&task, &new.id, new.batch_no);
-        new.worktree_branch = branch;
-        new.worktree_group = group;
+        // 沿用谁的会话（v0.10.3 需求10）：同 append_step，先校验再抩；没写按默认（独占一棵自己的树）。
+        let session_source = match session_ref_of(content) {
+            Some(raw) => {
+                let source = resolve_session_source(raw, &before)?;
+                let agent = new
+                    .agent_id
+                    .clone()
+                    .or_else(|| task.executor_agent_id.clone());
+                validate_session_source(
+                    source,
+                    &format!("新步骤「{}」", new.title),
+                    &new.project_path,
+                    agent.as_deref(),
+                    task.executor_agent_id.as_deref(),
+                )?;
+                Some(source)
+            }
+            None => None,
+        };
+        match session_source {
+            Some(source) => apply_inherited_session(&mut new, source),
+            None => {
+                let (branch, group) = own_tree_of(&task, &new.id, new.batch_no);
+                new.worktree_branch = branch;
+                new.worktree_group = group;
+            }
+        }
         new.depends_on = vec![anchor_id];
         let at = before
             .iter()
@@ -477,6 +547,35 @@ impl Store {
         }
         if let Some(deps) = &patch.depends_on {
             next.depends_on = deps.clone();
+        }
+        // 会话一栏（v0.10.3 需求10，验收 7）：`Some(None)` = 改回新会话；`Some(Some(引用))` = 沿用那一步。
+        // 树跟着会话走（还没备树——可编辑的步骤都没开跑，路径必为空）。
+        if let Some(session) = &patch.session {
+            match session {
+                Some(raw) => {
+                    let raw = raw.trim();
+                    let source = resolve_session_source(raw, &before)?;
+                    let agent = next
+                        .agent_id
+                        .clone()
+                        .or_else(|| task.executor_agent_id.clone());
+                    validate_session_source(
+                        source,
+                        &next.label(),
+                        &next.project_path,
+                        agent.as_deref(),
+                        task.executor_agent_id.as_deref(),
+                    )?;
+                    apply_inherited_session(&mut next, source);
+                }
+                None => {
+                    next.session_id = None;
+                    next.session_from = None;
+                    let (branch, group) = own_tree_of(&task, &next.id, next.batch_no);
+                    next.worktree_branch = branch;
+                    next.worktree_group = group;
+                }
+            }
         }
         next.updated_at = now;
         let at = before
@@ -758,6 +857,78 @@ impl Store {
             events: vec![event],
         }))
     }
+
+    /// 从这一步克隆出一步（v0.10.3 需求10，确认49 / 验收 10）：项目、执行者、工作树、会话四样带过来，
+    /// 标题加「（续）」，指令空着等你或主智能体写（引擎对指令为空的步骤不开跑，写上才派）。这一步不在了 →
+    /// `Ok(None)`。
+    pub fn clone_step(
+        &self,
+        step_id: &str,
+        actor: &'static str,
+        now: i64,
+    ) -> Result<Option<StepEditLanded>, String> {
+        let conn = self.connect()?;
+        let tx = immediate(&conn)?;
+        let Some((step, task, before)) = read_steps_for_step(&tx, step_id)? else {
+            return Ok(None);
+        };
+        ensure_adjustable(&task)?;
+        // 克隆的意义在带着会话往下做：来源没有会话（没开跑过）就没有可带的，直接说清。
+        // 不在跑的校验与方案落地同一份（确认45）：还在跑的等它停（界面上这一项也只对带会话的步骤出）。
+        validate_session_source(
+            &step,
+            &format!("克隆「{}」出来的一步", step.title),
+            &step.project_path,
+            step.agent_id.as_deref(),
+            task.executor_agent_id.as_deref(),
+        )?;
+        let batch_no = before.iter().map(|s| s.batch_no).max().unwrap_or(1);
+        let mut new = Step::new(
+            String::new(),
+            &task.id,
+            0,
+            format!("{}（续）", step.title),
+            String::new(),
+            step.project_path.clone(),
+            Vec::new(),
+            step.agent_id.clone(),
+            now,
+        );
+        new.batch_no = batch_no;
+        new.id = fresh_user_step_id(&task.id, &used_ids(&before), batch_no);
+        // 四样带过来：项目（上面已带）、执行者（已带）、工作树与会话（同样抩来源的）。
+        apply_inherited_session(&mut new, &step);
+        new.depends_on = leaf_steps(&before);
+        let mut after_steps = before.clone();
+        after_steps.push(new.clone());
+        let at = after_steps.len() - 1;
+        let cleaned = check_and_clean_deps(&after_steps)?;
+        new.depends_on = cleaned[at].clone();
+        after_steps[at] = new.clone();
+        renumber_as_listed(&mut after_steps);
+        new.position = after_steps[at].position;
+        write_step_edit_rows(&tx, &before, &after_steps, &[])?;
+        let summary = format!(
+            "从第 {} 步「{}」克隆出一步「{}」（会话与树带着，指令待写）",
+            step.position, step.title, new.title
+        );
+        let events = land_step_edit(
+            &tx,
+            &task,
+            &after_steps,
+            SOURCE_CLONE,
+            actor,
+            &summary,
+            Some(new.id.clone()),
+            format!(
+                "克隆了步骤 {}「{}」（源：第 {} 步「{}」）",
+                new.position, new.title, step.position, step.title
+            ),
+            now,
+        )?;
+        tx.commit().map_err(db_err)?;
+        Ok(Some(StepEditLanded { step: new, events }))
+    }
 }
 
 // ── 守卫与校验（说人话） ──────────────────────────────────────────────────
@@ -967,6 +1138,43 @@ fn deduped(mut deps: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+/// 新内容里写的「沿用谁的会话」引用：去空白，空串 = 没写（新会话）。
+fn session_ref_of(content: &NewStepContent) -> Option<&str> {
+    content
+        .session_from
+        .as_deref()
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+}
+
+/// 「沿用谁的会话」的引用解析成步骤行：先按步骤 id 找，再按显示序号找（界面与主智能体都可能给序号）。
+/// 都对不上时说人话（把现在的步骤列出来）。
+fn resolve_session_source<'a>(raw: &str, steps: &'a [Step]) -> Result<&'a Step, String> {
+    let listed = || {
+        steps
+            .iter()
+            .map(|s| format!("第 {} 步「{}」", s.position, s.title))
+            .collect::<Vec<_>>()
+            .join("、")
+    };
+    if let Some(step) = steps.iter().find(|s| s.id == raw) {
+        return Ok(step);
+    }
+    if let Ok(position) = raw.parse::<u32>() {
+        if let Some(step) = steps.iter().find(|s| s.position == position) {
+            return Ok(step);
+        }
+        return Err(format!(
+            "任务里没有第 {position} 步，不能沿用它的会话。它现在有：{}",
+            listed()
+        ));
+    }
+    Err(format!(
+        "任务里没有「{raw}」这一步，不能沿用它的会话。它现在有：{}",
+        listed()
+    ))
 }
 
 // ── 事务里的读写小件 ────────────────────────────────────────────────────

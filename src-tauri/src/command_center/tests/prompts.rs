@@ -5,6 +5,7 @@ use serde::Deserialize;
 use super::support::{request, EXECUTOR, PROJECT_A, PROJECT_B};
 use crate::command_center::model::*;
 use crate::command_center::prompts;
+use crate::command_center::prompts::SessionPlan;
 
 #[derive(Debug, Deserialize, PartialEq)]
 struct Point {
@@ -75,6 +76,23 @@ fn ctx() -> prompts::PlanContext<'static> {
             vec![EXECUTOR.to_string(), "other-agent".to_string()].into_boxed_slice(),
         ),
         projects_locked: false,
+        // 沿用会话的校验用（v0.10.3 需求10）：默认没有存量步骤；要用的用例自己换（见 SessionPlan 用例）。
+        task_id: "t",
+        steps: Box::leak(Vec::new().into_boxed_slice()),
+        default_executor: Some(EXECUTOR),
+    }
+}
+
+/// 带存量步骤的校验上下文（沿用会话的用例用，v0.10.3 需求10）：`steps` 泄漏成 'static（与 ctx 同法）。
+fn ctx_with_steps(steps: Vec<Step>) -> prompts::PlanContext<'static> {
+    let base = ctx();
+    prompts::PlanContext {
+        steps: Box::leak(steps.into_boxed_slice()),
+        task_id: base.task_id,
+        projects: base.projects,
+        known_agents: base.known_agents,
+        projects_locked: base.projects_locked,
+        default_executor: base.default_executor,
     }
 }
 
@@ -143,6 +161,9 @@ fn validate_plan_rejects_bad_plans() {
         projects: base.projects,
         known_agents: base.known_agents,
         projects_locked: true,
+        task_id: base.task_id,
+        steps: base.steps,
+        default_executor: base.default_executor,
     };
     let parsed = prompts::parse_plan(&plan_text(&[("s1", "D:/elsewhere", &[])])).unwrap();
     let reason = prompts::validate_plan(&parsed, &locked, false).unwrap_err();
@@ -838,4 +859,207 @@ fn the_projects_seg_names_the_omitted_count_only_when_capped() {
     );
     let locked = prompts::projects_seg(&known, 7, true);
     assert!(!locked.contains("没有列出"), "{locked}");
+}
+
+// ── 沿用会话（v0.10.3 需求10）：`session` 字段的解析与落地校验（确认43 / 45）──────────
+
+/// 一份带 `session` 字段的方案文本（别的字段照 `step_doc` 的形状给全）。
+fn session_doc(id: &str, project: &str, session: &str, deps: &[&str]) -> String {
+    let deps: Vec<String> = deps.iter().map(|d| format!("\"{d}\"")).collect();
+    format!(
+        r#"{{"id": "{id}", "title": "t{id}", "instruction": "做{id}", "project": "{project}", "depends_on": [{deps}], "session": {session}}}"#,
+        deps = deps.join(",")
+    )
+}
+
+/// 被沿用的那一步（第 3 步，已完成，带真实会话号，默认执行者，项目 alpha）。
+fn ran_step() -> Step {
+    let mut step =
+        crate::command_center::tests::support::sample_step("t-s3", "t", StepStatus::Completed);
+    step.position = 3;
+    step.title = "装依赖".into();
+    step.project_path = PROJECT_A.into();
+    step.session_id = Some("native-done-1".into());
+    step
+}
+
+fn check_with(steps: Vec<Step>, text: &str) -> Result<Vec<prompts::PlannedStep>, String> {
+    let context = ctx_with_steps(steps);
+    // 用例给的是步骤数组，包成方案对象再解析。
+    let wrapped = format!(
+        "{{\"steps\": [{}]}}",
+        text.trim_start_matches('[').trim_end_matches(']')
+    );
+    let parsed = prompts::parse_plan(&wrapped).unwrap_or_default();
+    prompts::validate_plan(&parsed, &context, false)
+}
+
+/// 写序号 = 沿用第 N 步；写 "new" / 不写 = 新会话（解析结果落在 `PlannedStep.session` 上）。
+#[test]
+fn session_field_resolves_to_the_ran_step_or_a_fresh_session() {
+    // 数字与数字串都收（模型偶尔把序号写成数字）。
+    for raw in ["3", "\"3\""] {
+        let text = format!("[{}]", session_doc("s1", PROJECT_A, raw, &[]));
+        let plan = check_with(vec![ran_step()], &text).unwrap();
+        assert_eq!(
+            plan[0].session,
+            SessionPlan::Inherit("t-s3".into()),
+            "raw={raw}"
+        );
+    }
+    // "new" 与不写。
+    let plan = check_with(
+        vec![ran_step()],
+        &format!("[{}]", session_doc("s1", PROJECT_A, "\"new\"", &[])),
+    )
+    .unwrap();
+    assert_eq!(plan[0].session, SessionPlan::New);
+    let text = format!("[{}]", step_doc("s1", PROJECT_A, &[]));
+    let plan = check_with(vec![ran_step()], &text).unwrap();
+    assert_eq!(plan[0].session, SessionPlan::NotWritten);
+    // 沿用链：s2 沿用 s1、s1 沿用第 3 步——两边都解析到最终源头行。
+    let text = format!(
+        "[{},{}]",
+        session_doc("s1", PROJECT_A, "3", &[]),
+        session_doc("s2", PROJECT_A, "\"s1\"", &["s1"])
+    );
+    let plan = check_with(vec![ran_step()], &text).unwrap();
+    assert_eq!(plan[0].session, SessionPlan::Inherit("t-s3".into()));
+    assert_eq!(plan[1].session, SessionPlan::Inherit("t-s3".into()));
+}
+
+/// 条件不满足整份退回，原因点名是哪一步、差在哪（确认45）。
+#[test]
+fn session_inheritance_is_rejected_with_a_named_reason() {
+    let check = |steps: Vec<Step>, text: &str| check_with(steps, text).unwrap_err();
+    // 任务里没有第 9 步。
+    let text = format!("[{}]", session_doc("s1", PROJECT_A, "9", &[]));
+    assert!(check(vec![ran_step()], &text).contains("没有第 9 步"));
+    // 写法认不出。
+    let text = format!("[{}]", session_doc("s1", PROJECT_A, "\"tomorrow\"", &[]));
+    assert!(check(vec![ran_step()], &text).contains("认不出"));
+    // 本方案里的新步骤没有会话。
+    let text = format!(
+        "[{},{}]",
+        session_doc("s1", PROJECT_A, "\"new\"", &[]),
+        session_doc("s2", PROJECT_A, "\"s1\"", &["s1"])
+    );
+    assert!(check(vec![], &text).contains("还没有自己的会话"));
+    // 被沿用那一步还没有会话（没开跑过：排队中）。
+    let mut queued = ran_step();
+    queued.status = StepStatus::Queued;
+    queued.session_id = None;
+    let text = format!("[{}]", session_doc("s1", PROJECT_A, "3", &[]));
+    assert!(check(vec![queued], &text).contains("还没有会话"));
+    // 临时号也不算（那是新会话还没拿到真实号时的键）。
+    let mut transient = ran_step();
+    transient.session_id = Some("pending-abc".into());
+    assert!(check(vec![transient], &text).contains("还没有会话"));
+    // 换了项目。
+    let text = format!("[{}]", session_doc("s1", PROJECT_B, "3", &[]));
+    let reason = check(vec![ran_step()], &text);
+    assert!(reason.contains("不是同一个项目"), "{reason:?}");
+    // 换了执行者。
+    let text = format!(
+        r#"[{{"id": "s1", "title": "t1", "instruction": "做", "project": "{PROJECT_A}", "depends_on": [], "agent": "other-agent", "session": 3}}]"#
+    );
+    let reason = check(vec![ran_step()], &text);
+    assert!(reason.contains("不是同一个执行者"), "{reason:?}");
+    // 被沿用那一步还在跑（这一例不换执行者，才轮到状态这条拦）。
+    let mut running = ran_step();
+    running.status = StepStatus::Running;
+    let text = format!("[{}]", session_doc("s1", PROJECT_A, "3", &[]));
+    let reason = check(vec![running], &text);
+    assert!(reason.contains("还在跑"), "{reason:?}");
+    // 已打断 / 失败 / 受阻 / 已跳过都行（能沿用）；排队中、已暂缓、已取消不行。
+    for (status, word) in [
+        (StepStatus::Interrupted, None),
+        (StepStatus::Failed, None),
+        (StepStatus::Blocked, None),
+        (StepStatus::Skipped, None),
+        (StepStatus::Paused, Some("已暂缓")),
+        (StepStatus::Cancelled, Some("已取消")),
+    ] {
+        let mut source = ran_step();
+        source.status = status;
+        let result = check_with(vec![source], &text);
+        match word {
+            Some(word) => assert!(result.unwrap_err().contains(word), "{status:?}"),
+            None => assert!(result.is_ok(), "{status:?}: {result:?}"),
+        }
+    }
+}
+
+/// 同一批里两步沿用同一个会话、又没有先后依赖：整份退回，原因写清是哪两步（验收 4）。
+#[test]
+fn two_steps_on_the_same_session_without_a_dependency_are_rejected() {
+    // 逐条校验过了，再过「同会话须有先后依赖」的那道（整份校验在 `admit_and_validate_plan` 里串着跑）。
+    let both = format!(
+        "[{},{}]",
+        session_doc("s1", PROJECT_A, "3", &[]),
+        session_doc("s2", PROJECT_A, "3", &[])
+    );
+    let steps = vec![ran_step()];
+    let plan = check_with(steps.clone(), &both).unwrap();
+    let reason = crate::command_center::plan_build::check_session_dependencies("t", &plan, &steps)
+        .unwrap_err();
+    assert!(
+        reason.contains("s1") && reason.contains("s2") && reason.contains("没有先后依赖"),
+        "{reason}"
+    );
+    // 加上依赖就过。
+    let chained = format!(
+        "[{},{}]",
+        session_doc("s1", PROJECT_A, "3", &[]),
+        session_doc("s2", PROJECT_A, "3", &["s1"])
+    );
+    let plan = check_with(steps.clone(), &chained).unwrap();
+    assert!(
+        crate::command_center::plan_build::check_session_dependencies("t", &plan, &steps).is_ok()
+    );
+    // 各自新会话（不写 / 写 new）不受限制。
+    let fresh = format!(
+        "[{},{}]",
+        session_doc("s1", PROJECT_A, "\"new\"", &[]),
+        session_doc("s2", PROJECT_A, "\"new\"", &[])
+    );
+    let plan = check_with(steps.clone(), &fresh).unwrap();
+    assert!(
+        crate::command_center::plan_build::check_session_dependencies("t", &plan, &steps).is_ok()
+    );
+    // 调整方案时保留的步骤（简写只写 id，行上有会话）与新写的沿用撞上同样要依赖。
+    let mut kept = ran_step();
+    kept.id = "t-s1".into();
+    kept.position = 1;
+    let text = format!(
+        "[{},{}]",
+        step_doc("s1", PROJECT_A, &[]),
+        session_doc("s2", PROJECT_A, "1", &[])
+    );
+    let with = vec![kept];
+    let parsed = check_with(with.clone(), &text).unwrap();
+    let reason = crate::command_center::plan_build::check_session_dependencies("t", &parsed, &with)
+        .unwrap_err();
+    assert!(reason.contains("没有先后依赖"), "{reason}");
+}
+
+/// 沿用链里的环整份退回；沿用链的条件对最终源头查（中间跳项目不同不拦，终点不同才拦）。
+#[test]
+fn session_chains_check_cycles_and_the_ultimate_source() {
+    // 环：s1 沿用 s2、s2 又沿用 s1。
+    let cycle = format!(
+        "[{},{}]",
+        session_doc("s1", PROJECT_A, "\"s2\"", &[]),
+        session_doc("s2", PROJECT_A, "\"s1\"", &[])
+    );
+    let reason = check_with(vec![ran_step()], &cycle).unwrap_err();
+    assert!(reason.contains("循环"), "{reason}");
+    // 链的条件对终点查：s2 沿用 s1（项目 alpha，沿用第 3 步），s2 自己项目 beta —— 对第 3 步（alpha）不同项目，退回。
+    let cross = format!(
+        "[{},{}]",
+        session_doc("s1", PROJECT_A, "3", &[]),
+        session_doc("s2", PROJECT_B, "\"s1\"", &["s1"])
+    );
+    let reason = check_with(vec![ran_step()], &cross).unwrap_err();
+    assert!(reason.contains("不是同一个项目"), "{reason}");
 }
