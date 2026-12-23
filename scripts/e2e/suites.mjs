@@ -100,6 +100,7 @@ import { noticeCases } from "./blocks/notices.mjs";
 import { trayCases } from "./blocks/tray.mjs";
 import { todoPanelCases } from "./blocks/todo-panel.mjs";
 import { memoryTraceCases } from "./blocks/memory-trace-live.mjs";
+import { stepSessionReuseCases } from "./blocks/step-session-reuse.mjs";
 // 主会话的往来卡片（只写未跑：LI-4 要模型随集中测试）
 import { leadInteractionCases } from "./blocks/lead-interactions.mjs";
 import { sessionWaitingCases } from "./blocks/session-waiting.mjs";
@@ -543,6 +544,11 @@ export const SUITES = {
     name: "记忆追踪（v0.10.3 需求12）",
     desc: "真实路径，要模型（一律 flash；MT6 另要 Claude Code）：R12-MT1 新对话首轮一笔落进面板「记忆追踪」、点开条目与记忆库对得上、落盘真实号+项目路径、设置页行显示会话标题点一下进得去；MT2 长消息过线后多一笔「过线补发」（水位没过线如实跳过）；MT3 钉住变动多一笔、钉住条数对得上；MT4 两个会话互不串；MT5 接着 MT4 重启开发实例后追踪还在、落盘无临时号键（状态对不上时如实跳过）；MT6 Claude Code 会话第一笔带「这家智能体只有第一条消息带」标注（没装时跳过）。数据源是 memory-inject-trace.json（每会话最多 200 笔）；测试记忆与测试会话用完经界面删除。跑的时候别改仓库里的文件",
     cases: memoryTraceCases,
+  },
+  "step-reuse": {
+    name: "步骤沿用会话（v0.10.3 需求10；先写未跑）",
+    desc: "SR-1 / SR-2 要模型（一律 flash，一次性项目随用例登记；R10-01/02/03 与 R10-07 的真实路径）：SR-1 跨批沿用真路径——第 1 批单步做完、安排第 2 批（要求里写明沿用第 1 步的会话），第 2 步在原会话里接着做（档案 session_from / 会话号一致、看板小字、时间线开头一句、会话落盘前面是第 1 步的对话、第 1 步记录不动、第 2 步有自己的产出摘要）；SR-2 看板可改——沿用那一步暂缓后经编辑表单改成新会话再改回来，档案跟着改（改的两个方向都生效，收尾取消暂缓）。SR-3 不要模型：档案里现成的带真实会话号的已完成步骤（合用没有时如实跳过）→「…」→ 从这一步克隆出一步——四样带过来、标题「（续）」、指令空（收尾删掉克隆步还原）。主智能体的对准度（R10-11 的一半）真任务走查，集中测试记。测试建的任务、一次性项目默认留着（要删写 --cleanup）",
+    cases: stepSessionReuseCases,
   },
   "v0103-tab-switch": {
     name: "切换项目标签先列表后正文与读取提速（v0.10.3 需求5；先写未跑）",
