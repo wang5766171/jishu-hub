@@ -16,7 +16,6 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { isPerStep } from "../executor-mode";
 import { useActionState } from "../use-action-state";
 import { useCommandCenter } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
@@ -49,11 +48,10 @@ export function PlanConfirmPanel({
   const action = useActionState();
   const busy = action.pending !== null;
   const title = batchNo > 1 ? t("commandCenter.batch.planTitle", { no: batchNo }) : t("commandCenter.plan.title");
-  // 分步指定的任务（v0.10.1 需求4）：每张步骤卡带执行者选择，每一步都默认选着默认执行者（决策清单 D2 / E30）。
-  // 统一执行者的任务和以前完全一样，不显示执行者（E27）。
-  const perStep = isPerStep(task);
+  // 每张步骤卡带执行者选择（v0.10.1 需求4；v0.10.3 需求1：执行者方式退休，每个任务都这样——
+  // 主智能体配好的执行者在面板里看得到、能改）。
   // 「全部恢复默认」只对改过的步骤发请求（方案待确认时步骤都还没开始，都换得了）。
-  const changedSteps = perStep ? steps.filter((step) => Boolean(step.agent_id?.trim())) : [];
+  const changedSteps = steps.filter((step) => Boolean(step.agent_id?.trim()));
 
   return (
     <section
@@ -73,7 +71,7 @@ export function PlanConfirmPanel({
       {/* 版本行 + 折叠的「调整记录」（v0.10.2 需求15 第 7 条第 3 点，E5）：和会话里那张方案卡同一个件。 */}
       <PlanRevisionsArea taskId={task.id} revision={task.plan_revision} />
 
-      {perStep && steps.length > 0 && (
+      {steps.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 text-xs text-muted-foreground">{t("commandCenter.stepExecutors.planHint")}</p>
           {changedSteps.length > 0 && (
@@ -107,9 +105,7 @@ export function PlanConfirmPanel({
               task={task}
               locked
               executorPicker={
-                perStep ? (
-                  <StepExecutorPicker step={step} task={task} picker="plan-agent" className="w-44" />
-                ) : undefined
+                <StepExecutorPicker step={step} task={task} picker="plan-agent" className="w-44" />
               }
             />
           ))}

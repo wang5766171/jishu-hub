@@ -564,7 +564,7 @@ fn cross_boundary_structs_serialize_snake_case() {
     assert_eq!(value["acceptance"], json!(null));
 
     let value = serde_json::to_value(sample_step("s", "t", StepStatus::Running)).unwrap();
-    let keys: [&str; 36] = [
+    let keys: [&str; 37] = [
         "id",
         "task_id",
         "position",
@@ -605,6 +605,8 @@ fn cross_boundary_structs_serialize_snake_case() {
         "lease_owner",
         // v0.10.3 需求10：沿用了谁的会话（被沿用那步的步骤 id；空 = 自己的新会话）。
         "session_from",
+        // v0.10.3 需求1：这一步担的角色（主智能体在方案里写的；空 = 没写）。
+        "role_tag",
     ];
     assert_eq!(value.as_object().map(|o| o.len()), Some(keys.len()));
     for key in keys {

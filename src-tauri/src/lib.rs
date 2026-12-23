@@ -826,6 +826,10 @@ pub fn run() {
             commands::command_center::command_center_agents,
             commands::command_center::command_center_create_task,
             commands::command_center::command_center_start_task_from_conversation,
+            commands::command_center::command_center_agent_tags,
+            commands::command_center::command_center_agent_tag_add,
+            commands::command_center::command_center_agent_tag_rename,
+            commands::command_center::command_center_agent_tag_delete,
             commands::command_center::command_center_list_tasks,
             commands::command_center::command_center_get_task,
             // v0.10.3 需求20：任务右键「重命名」——只写名字这一列的命令。

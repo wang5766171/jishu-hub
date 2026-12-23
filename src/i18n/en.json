@@ -109,7 +109,22 @@
     "switchLangTitle": "Switch to English",
     "switchLangTitle2": "切换到中文",
     "langName": "English",
-    "langName2": "中文"
+    "langName2": "中文",
+    "agentTags": {
+      "title": "Agent tags",
+      "hint": "Role tags the lead agent adds after following your request; a deleted tag no longer drives recommendations for that role.",
+      "empty": "No tags yet",
+      "unavailable": "Command center unavailable; tags cannot be read",
+      "add": "Add tag",
+      "addPlaceholder": "Tag name, e.g. Code review",
+      "addAria": "New tag name",
+      "rename": "Confirm rename",
+      "renameInput": "Rename to",
+      "renameAria": "Rename tag {{tag}}",
+      "delete": "Delete",
+      "deleteAria": "Delete tag {{tag}}",
+      "cancel": "Cancel"
+    }
   },
   "env": {
     "title": "Environment Check",

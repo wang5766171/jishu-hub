@@ -35,7 +35,7 @@ import { Button } from "@/components/ui/button";
 import { openStepSession } from "@/lib/command-center-nav";
 import { CommandCenterContext } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
-import { canAdjustStep, canSwitchExecutor, isPerStep } from "../executor-mode";
+import { canAdjustStep, canSwitchExecutor } from "../executor-mode";
 import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { useActionState } from "../use-action-state";
 import { AttentionBadge } from "./status-badge";
@@ -316,12 +316,12 @@ const PlanCardStepTile = memo(function PlanCardStepTile({
   const rendersRef = useRef(0);
   rendersRef.current += 1;
   const { t } = useTranslation();
-  const perStep = isPerStep(task);
   // 方案待确认：这一格是选执行者的地界（确认面板同款的下拉），「…」不给；其余状态对可调步骤都给。
+  // v0.10.3 需求1：执行者方式退休，每个任务都画执行者下拉。
   const awaiting = task.status === "confirming";
   // 两栏（批次03 F2）：没开始的步骤（排队中 / 就绪 / 已暂缓）可以直接改——改了就是一次直接调整；
   // 已经开始的只读（禁用态，高度和样子一样）。
-  const pickLocked = !perStep || !canSwitchExecutor(step) || PICK_LOCKED_TASK.has(task.status);
+  const pickLocked = !canSwitchExecutor(step) || PICK_LOCKED_TASK.has(task.status);
   const adjustable = !awaiting && canAdjustStep(step);
   const header = (
     <>
@@ -376,11 +376,9 @@ const PlanCardStepTile = memo(function PlanCardStepTile({
       ) : (
         <div className="min-w-0">{header}</div>
       )}
-      {perStep && (
-        <div className="mt-1" data-plan-card-executor-picker={step.id}>
-          <StepExecutorPicker step={step} task={task} picker="plan-card-agent" locked={pickLocked} className="w-full" />
-        </div>
-      )}
+      <div className="mt-1" data-plan-card-executor-picker={step.id}>
+        <StepExecutorPicker step={step} task={task} picker="plan-card-agent" locked={pickLocked} className="w-full" />
+      </div>
       {/* 「…」在右下角（批次03 F4）：两栏下面那一行的最右，不再和被截断的标题挤在右上角。 */}
       {adjustable && (
         <div className="mt-0.5 flex justify-end">

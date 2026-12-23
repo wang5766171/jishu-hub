@@ -169,14 +169,14 @@ describe("「＋ 追加步骤」与追加表单", () => {
     fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
     const editor = container.querySelector('[data-step-editor="append"]') as HTMLElement;
     expect(editor).not.toBeNull();
-    // 统一执行者的任务不出现执行者那一栏（换执行者只对分步指定开放）。
-    expect(editor.querySelector('[data-picker="step-editor-agent"]')).toBeNull();
+    // 执行者那一栏每个任务都有（v0.10.3 需求1：执行者方式退休）。
+    expect(editor.querySelector('[data-picker="step-editor-agent"]')).not.toBeNull();
     // 空着就保存：标题先提示。
     fireEvent.click(editor.querySelector("[data-step-editor-submit]") as HTMLElement);
     expect(await screen.findByRole("alert")).toHaveTextContent("请写标题");
     fillAppendForm(editor);
     fireEvent.click(editor.querySelector("[data-step-editor-submit]") as HTMLElement);
-    expect(actions.appendStep).toHaveBeenCalledWith("task-1", { title: "补一份说明文档", instruction: "把这次的改动写成文档", project: "D:\\work\\jishu-hub" }, undefined);
+    expect(actions.appendStep).toHaveBeenCalledWith("task-1", { title: "补一份说明文档", instruction: "把这次的改动写成文档", project: "D:\\work\\jishu-hub", agentId: null, provider: null, model: null }, undefined);
   });
 
   it("展开「接在某一步后面」改成只接在那一步：保存带 afterStepIds", () => {
@@ -295,6 +295,10 @@ describe("「…」菜单：编辑 / 上移 / 下移 / 在后面插入 / 删除 
       title: "补一份说明文档",
       instruction: "把这次的改动写成文档",
       project: "D:\\work\\jishu-hub",
+      // 执行者 / 模型现在每个任务都随表单交（v0.10.3 需求1）：空着 = 跟默认 / 跟任务。
+      agentId: null,
+      provider: null,
+      model: null,
     });
   });
 

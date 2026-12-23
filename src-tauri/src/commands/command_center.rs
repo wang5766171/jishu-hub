@@ -14,6 +14,7 @@
 //! | 子文件 | 放什么 |
 //! | --- | --- |
 //! | `candidates` | 候选数据：可用项目与全部智能体（能不能用、为什么不能用） |
+//! | `agent_tags` | 智能体标签（v0.10.3 需求1）：列表、加、改、删——智能体管理页用，改动都进数据集台账 |
 //! | `tasks` | 建任务（表单 / 一句话发起）、列表与详情、重新分派、没拿到方案之后重试、取消、开始执行、删除、需要你处理 |
 //! | `steps` | 换某一步的执行者、打断、推进、重试、跳过、答执行者的请求、任务的产物；人在界面上直接调整方案（v0.10.2 需求15：追加 / 插入 / 编辑 / 挪动 / 删除 / 暂缓 / 取消暂缓） |
 //! | `batches` | 安排下一批 |
@@ -28,6 +29,7 @@ use crate::command_center::{CommandCenterService, Step, Task, TaskEvent};
 use crate::commands::command_center_launcher::{command_center_gate, HubLauncher, Memo};
 use crate::AppState;
 
+mod agent_tags;
 mod batches;
 mod candidates;
 mod lead_talk;
@@ -35,6 +37,7 @@ mod sessions;
 mod settings;
 mod steps;
 mod tasks;
+pub(crate) use agent_tags::*;
 pub(crate) use batches::*;
 pub(crate) use candidates::*;
 pub(crate) use lead_talk::*;

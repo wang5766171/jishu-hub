@@ -95,7 +95,7 @@ WEBVIEW2_USER_DATA_FOLDER=<一个空目录> node scripts/e2e/start.mjs --exe src
 
 ## 3. 打包流水线：单一依赖真相
 
-`third_party/pi/packages/coding-agent/build-bundle.mjs` 输出 `dist/runtime-deps.json`，记录所有需运行时提供（未打进 bundle）的非 `@earendil-works` 依赖（v0.85.0 起 esbuild 打包本体由上游 `scripts/build-coding-agent-bundle.mjs` 承担，本文件只保留清单生成这一 fork 独有步骤）。
+`third_party/pi/packages/coding-agent/build-bundle.mjs` 输出 `dist/runtime-deps.json`，记录所有需运行时提供（未打进 bundle）的非 `@earendil-works` 依赖（v0.85.0 起 esbuild 打包本体由上游 `scripts/build-coding-agent-bundle.mjs` 承担——上游仓库的路径，本仓库已不存在，本文件只保留清单生成这一 fork 独有步骤）。
 
 - 键为依赖名、值为版本；同一依赖在多个子包出现时取最高 semver。
 

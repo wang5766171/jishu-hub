@@ -56,7 +56,7 @@ async function openSelected(task: TaskListItem, detail: TaskDetail, extra: Backe
   installBackend(invokeMock, { ...extra, tasks: [task], details: { [task.id]: detail } });
   const view = render(<CommandCenterPage {...props} />);
   await showBoard();
-  await screen.findByText("执行智能体");
+  await screen.findAllByText("执行智能体");
   return { ...view, onOpenSession, props };
 }
 
@@ -309,7 +309,7 @@ describe("R4 列表分组与删除任务", () => {
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
     await showBoard("task-1");
-    await screen.findByText("执行智能体");
+    await screen.findAllByText("执行智能体");
     const readsBefore = argsOf(invokeMock, "command_center_get_task").length;
 
     fireEvent.click(screen.getByRole("button", { name: "删除任务" }));
@@ -338,7 +338,7 @@ describe("R4 列表分组与删除任务", () => {
     installBackend(invokeMock, { tasks: [done], details: { "task-1": detailOf(done, []) } });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
     await showBoard("task-1");
-    await screen.findByText("执行智能体");
+    await screen.findAllByText("执行智能体");
     fireEvent.click(screen.getByRole("button", { name: "删除任务" }));
     fireEvent.click(screen.getByRole("button", { name: CONFIRM }));
     // 没有任务了：在看板上删的、页签不动，右栏就是新建任务表单；左栏列表写「暂无任务」；被删任务的详情不再显示。
@@ -359,7 +359,7 @@ describe("R4 列表分组与删除任务", () => {
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
     await showBoard("task-1");
-    await screen.findByText("执行智能体");
+    await screen.findAllByText("执行智能体");
     fireEvent.click(screen.getByRole("button", { name: "删除任务" }));
     fireEvent.click(screen.getByRole("button", { name: CONFIRM }));
     const alert = await screen.findByRole("alert");

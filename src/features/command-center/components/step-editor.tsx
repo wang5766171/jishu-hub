@@ -15,7 +15,6 @@ import { Input } from "@/components/ui/input";
 import { useActionState } from "../use-action-state";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
-import { isPerStep } from "../executor-mode";
 import { UNUSABLE_OPTION_KEY } from "../labels";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { AgentLogo } from "@/agents/AgentLogo";
@@ -84,7 +83,6 @@ export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor 
   const [sessionTouched, setSessionTouched] = useState(false);
   const [placementAfter, setPlacementAfter] = useState(initialAfter);
   const [placementTouched, setPlacementTouched] = useState(false);
-  const perStep = isPerStep(task);
   const busy = action.pending !== null;
   // 候选步骤：接在哪一步后面，不能接在它自己后面。
   const placementSteps = useMemo(
@@ -160,7 +158,7 @@ export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor 
         project,
         // 执行者与模型只对分步指定的任务开放；统一执行者的任务照任务规则，不发这两栏。
         // 方案卡上开的那份（omitExecutor）也不发：执行者、模型在卡上的两栏里改，编辑不动它们。
-        ...(perStep && !omitExecutor ? { agentId: executorId || null, ...chosenModel } : {}),
+        ...(!omitExecutor ? { agentId: executorId || null, ...chosenModel } : {}),
         // 会话一栏：选了来源才带（追加 / 插入）；编辑动过才发（null = 改回新会话）。
         ...(mode === "edit" ? {} : sessionFrom !== "" ? { sessionFrom } : {}),
       };
@@ -233,7 +231,7 @@ export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor 
           className="min-h-20 w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
         />
       </label>
-      {perStep && !omitExecutor && (
+      {!omitExecutor && (
         <div className="flex max-w-full flex-wrap items-start gap-2">
           <div className="min-w-44 flex-1">
             <PickerMenu

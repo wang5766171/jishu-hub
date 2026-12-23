@@ -178,17 +178,17 @@ describe("执行者方式的规则（和后端 executor_mode.rs 同口径）", (
 
 // ── S5：步骤卡 ─────────────────────────────────────────────────────────────
 
-describe("步骤卡：统一执行者的任务不多显示，分步指定的任务每一步都写执行者", () => {
-  it("统一执行者：和以前一样，没有「执行：」那一行，也没有「…」", () => {
+describe("步骤卡：每个任务的每一步都写执行者（v0.10.3 需求1：执行者方式退休，E27 跟着退）", () => {
+  it("统一档案的任务也写「执行：」那一行（不再不多显示）", () => {
     const task = makeTask({ status: "active" });
     const { container } = render(
       <CommandCenterContext.Provider value={stateOf()}>
         <StepCard step={step({ status: "running" })} executorAgentId="jishu-self" task={task} />
       </CommandCenterContext.Provider>,
     );
-    expect(container.querySelector("[data-step-executor]")).toBeNull();
-    expect(container.querySelector("[data-step-more]")).toBeNull();
-    expect(container.textContent).toContain("步骤 1 · 写验证码组件");
+    const line = container.querySelector("[data-step-executor]");
+    expect(line).not.toBeNull();
+    expect(line?.textContent).toContain("Jishu Agent");
   });
 
   it("分步指定：每一步都写「执行：X」；「…」在还没开始的步骤上，带会话的步骤也有（克隆用，v0.10.3 需求10）（E26 / E27）", () => {
@@ -390,15 +390,29 @@ describe("方案确认面板：分步指定的任务每张卡带执行者选择�
     await waitFor(() => expect(modelPickers()).toHaveLength(1));
   });
 
-  it("统一执行者的任务：确认面板和以前一样，没有执行者选择，也没有「全部恢复默认」", () => {
+  it("统一档案的任务：确认面板也有执行者选择与「全部恢复默认」（v0.10.3 需求1：不再按方式分支）", () => {
     const { container } = render(
       <CommandCenterContext.Provider value={stateOf()}>
         <PlanConfirmPanel task={makeTask({ status: "confirming" })} steps={[step()]} executorAgentId="jishu-self" />
       </CommandCenterContext.Provider>,
     );
-    expect(container.querySelector('[data-picker="plan-agent"]')).toBeNull();
-    expect(container.querySelector("[data-step-executor]")).toBeNull();
+    expect(container.querySelector('[data-picker="plan-agent"]')).not.toBeNull();
+    expect(container.querySelector("[data-step-executor]")).not.toBeNull();
+    // 这一步没指定执行者：没有改过的步骤，「全部恢复默认」不出。
     expect(container.querySelector("[data-plan-reset-executors]")).toBeNull();
+  });
+
+  it("改过的步骤：「全部恢复默认」在（每个任务都有，v0.10.3 需求1）", () => {
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf()}>
+        <PlanConfirmPanel
+          task={makeTask({ status: "confirming" })}
+          steps={[step({ id: "s-1", position: 1 }), step({ id: "s-2", position: 2, agent_id: "claude_code" })]}
+          executorAgentId="jishu-self"
+        />
+      </CommandCenterContext.Provider>,
+    );
+    expect(container.querySelector("[data-plan-reset-executors]")).not.toBeNull();
   });
 });
 
@@ -460,16 +474,16 @@ describe("会话里的方案卡片：每一步固定「执行智能体」「模�
     expect(pickers[1]).not.toBeDisabled();
   });
 
-  it("统一执行者：卡片上没有这两栏（E27）", () => {
+  it("统一档案的任务：卡片上也有这两栏（v0.10.3 需求1：不再按方式分支）", () => {
     const { container } = mount(makeTask({ status: "confirming" }), [step()], "confirming");
-    expect(container.querySelector("[data-plan-card-executor-picker]")).toBeNull();
-    expect(container.querySelector('[data-picker="plan-card-agent"]')).toBeNull();
+    expect(container.querySelector("[data-plan-card-executor-picker]")).not.toBeNull();
+    expect(container.querySelector('[data-picker="plan-card-agent"]')).not.toBeNull();
   });
 });
 
 // ── S7：右上角「任务」弹窗 ─────────────────────────────────────────────────
 
-describe("右上角「任务」弹窗：分步指定的任务每一步显示执行者，「本步骤」也显示", () => {
+describe("右上角「任务」弹窗：每个任务的每一步都显示执行者，「本步骤」也显示（v0.10.3 需求1）", () => {
   const ctx = (sessionId: string | null) => ({ sessionId, sessionMeta: { projectPath: "D:\\work\\jishu-hub" }, closePanel: vi.fn() }) as never;
 
   it("步骤会话：每一步的名字下面写「执行：X」；本步骤也写", async () => {
@@ -491,7 +505,7 @@ describe("右上角「任务」弹窗：分步指定的任务每一步显示执�
     expect(container.querySelector("[data-panel-step-executor-current]")).toHaveTextContent("执行：Jishu Agent");
   });
 
-  it("主会话：同样每一步写；统一执行者的任务不写", async () => {
+  it("主会话：同样每一步写（统一档案的任务也写，v0.10.3 需求1）", async () => {
     stepInfoById = {};
     invokeMock.mockImplementation(async (cmd: string) =>
       cmd === "command_center_lead_task_for_session" ? makeLeadInfo({ executor_mode: "per_step" }) : null,
@@ -504,7 +518,7 @@ describe("右上角「任务」弹窗：分步指定的任务每一步显示执�
     invokeMock.mockImplementation(async (cmd: string) => (cmd === "command_center_lead_task_for_session" ? makeLeadInfo() : null));
     const unified = render(<CommandCenterStepPanelBody ctx={ctx("sess-lead")} />);
     await waitFor(() => expect(unified.container.querySelector("[data-panel-step-list]")).not.toBeNull());
-    expect(unified.container.querySelector("[data-panel-step-executor]")).toBeNull();
+    expect(unified.container.querySelectorAll("[data-panel-step-executor]").length).toBeGreaterThan(0);
     expect(unified.container.textContent).toContain("全部步骤");
   });
 });

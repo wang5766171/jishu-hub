@@ -3226,6 +3226,8 @@ fn plan_materials_with_projects() -> crate::command_center::talk::PlanMaterials 
             },
         ],
         projects_locked: false,
+        // 【执行者推荐】（v0.10.3 需求1）：测试材料不带推荐段。
+        recommendations: String::new(),
         // 已知的执行智能体：默认那个在头一个，后面两个是可选的。
         known_agents: vec![
             EXECUTOR.to_string(),
@@ -3275,26 +3277,30 @@ fn the_pending_talk_block_carries_the_plan_materials() {
         assert!(block.contains("【每一步怎么写】"), "{block}");
         assert!(block.contains("\"title\": \"任务的简短标题\""), "{block}");
         assert!(
-            block.contains("agent 字段：这个任务是统一执行者，一律留空。"),
+            block.contains("agent 字段：由你自己配（顺序：你点名的 → 你以前说过的 → 按推荐 → 默认；默认是空着不写），原样写这些 id 之一：codex、opencode。"),
             "{block}"
         );
-        // 不整段重复【执行者方式】/【执行智能体】（材料里只有 agent 字段那一句话）。
+        // 不整段重复【执行者】/【执行智能体】（材料里只有 agent 字段那一句话）。
         assert!(
             !block.contains("【执行智能体】"),
             "不重复 agents_block：{block}"
         );
         assert_eq!(block.matches("agent 字段：").count(), 1, "{block}");
     }
-    // 分步指定的任务：`agent` 能填谁得列出来。校验对清单外的 id 不报错、悄悄换回默认执行者，
+    // 任务限定了项目范围：`agent` 能填谁得列出来。校验对清单外的 id 不报错、悄悄换回默认执行者，
     // 主智能体拿不到 id 就只能猜——用户点名换执行者的那一步会悄悄换了人。
-    let mut per_step = sample_task("t-per-step", TaskStatus::Pending);
-    per_step.executor_mode = ExecutorMode::PerStep;
+    let mut scoped_for_agents = sample_task("t-per-step", TaskStatus::Pending);
     for handoff in [LeadHandoff::Tool, LeadHandoff::Text] {
-        let block =
-            talk_context_block_with(&per_step, &[], handoff, &materials, &Default::default());
+        let block = talk_context_block_with(
+            &scoped_for_agents,
+            &[],
+            handoff,
+            &materials,
+            &Default::default(),
+        );
         assert!(
             block.contains("原样写这些 id 之一：codex、opencode。"),
-            "分步指定的任务列出默认之外的执行智能体 id：{block}"
+            "列出默认之外的执行智能体 id：{block}"
         );
     }
     // 除默认的之外没有别的可选：明说一律留空。
@@ -3303,7 +3309,7 @@ fn the_pending_talk_block_carries_the_plan_materials() {
         ..materials.clone()
     };
     let block = talk_context_block_with(
-        &per_step,
+        &scoped_for_agents,
         &[],
         LeadHandoff::Tool,
         &no_others,
@@ -3324,6 +3330,8 @@ fn the_pending_talk_block_carries_the_plan_materials() {
             known_projects: materials.projects.clone(),
             known_agents: vec![],
         },
+        &[],
+        &[],
         &[],
     );
     let block = talk_context_block_with(
@@ -3380,18 +3388,17 @@ fn the_talk_prompts_are_registered_and_each_variant_pair_shares_one_file() {
             "task-talk-how-to-answer",
             5,
         ),
-        (&PROMPT_TASK_TALK_EXECUTORS, "task-talk-executors", 1),
+        (&PROMPT_TASK_TALK_EXECUTORS, "task-talk-executors", 2),
     ] {
         assert_eq!(prompt.version, version, "{id} 的版本号");
         assert_eq!(prompt.id, id);
         assert!(prompt_body(id).is_some(), "{id} 登记在册");
     }
-    // 两种交动作的措辞、统一 / 分步指定的措辞，各自住在同一份话术里（片段标记裁），不再各登记一份。
+    // 两种交动作的措辞各自住在同一份话术里（片段标记裁），不再各登记一份。
     for (id, tool_name, text_name) in [
         ("task-talk-plan-step", "tool", "text"),
         ("task-talk-asked", "tool", "text"),
         ("task-talk-how-to-answer", "tool", "text"),
-        ("task-talk-executors", "unified", "per_step"),
     ] {
         let body = prompt_body(id).unwrap();
         assert!(
@@ -3637,7 +3644,7 @@ fn the_talk_block_tells_the_builtin_lead_to_hand_actions_in_through_the_tool() {
         "{start}"
     );
     assert!(
-        start.contains("agent 字段：这个任务是统一执行者，一律留空。"),
+        start.contains("agent 字段：除默认的之外，目前没有别的可用执行智能体，一律留空。"),
         "{start}"
     );
     // 没变的那些仍然在（只问一次、带「不填」、不再问第二个问题）。
@@ -4813,9 +4820,11 @@ fn talk_block_cases() -> Vec<(
         ],
         projects_omitted: 0,
         projects_locked: false,
+        // 【执行者推荐】（v0.10.3 需求1）：测试材料不带推荐段。
+        recommendations: String::new(),
         known_agents: Vec::new(),
     };
-    // 分步指定的同款材料：默认执行者之外还有两个可选（【出方案的要求】里 agent 字段走「列出 id」那一形）。
+    // 同款材料带上可选的执行智能体（【出方案的要求】里 agent 字段走「列出 id」那一形）。
     let mut per_step_materials = materials.clone();
     per_step_materials.known_agents = vec![
         EXECUTOR.to_string(),
@@ -5021,7 +5030,7 @@ fn the_rendered_exams_and_talk_block_carry_no_step_count_cap() {
         projects_locked: false,
         projects_omitted: 0,
         default_executor: EXECUTOR,
-        mode: ExecutorMode::Unified,
+        recommendations: "",
         known_agents: &[],
         corrective: None,
         since_seen: "",

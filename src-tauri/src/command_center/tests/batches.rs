@@ -150,11 +150,14 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 14, "当前程序支持的是 v14");
+    assert_eq!(SCHEMA_VERSION, 15, "当前程序支持的是 v15");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -946,7 +949,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             projects_locked: false,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: ExecutorMode::PerStep,
+            recommendations: "",
             known_agents: &agents,
             corrective: None,
             since_seen: "",
@@ -996,7 +999,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
             projects_locked: false,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: ExecutorMode::Unified,
+            recommendations: "",
             known_agents: &alone,
             corrective: Some("步骤「s9」的项目不在可用项目清单里"),
             since_seen: "",
@@ -1151,6 +1154,9 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -1221,6 +1227,9 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 4;",
         )
         .unwrap();
@@ -1314,6 +1323,7 @@ async fn a_new_batch_of_a_manual_review_task_goes_back_to_awaiting() {
 /// 批次方案落地时，写了 `session` 的新步骤把被沿用那步的会话号与树抩过来；时间线带一句开头。
 #[test]
 fn batch_landing_copies_session_tree_and_writes_the_inherit_line() {
+    use crate::command_center::agent_dataset::DispatchSource;
     use crate::command_center::model::WorktreeUse;
     use crate::command_center::plan_build::{session_inherit_events, steps_from_plan};
     use crate::command_center::reply_parse::{PlannedStep, SessionPlan};
@@ -1331,6 +1341,8 @@ fn batch_landing_copies_session_tree_and_writes_the_inherit_line() {
         project_path: PROJECT_A.into(),
         depends_on: vec!["s1".into()],
         agent_id: None,
+        role: None,
+        source: DispatchSource::Recommended,
         redo: false,
         worktree: WorktreeUse::Own,
         session: SessionPlan::Inherit("t1-s1".into()),

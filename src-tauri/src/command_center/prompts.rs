@@ -20,7 +20,6 @@
 //! 在 `batch_prompts.rs`；这里的公共段渲染对它开放。
 
 use super::batches::BatchRecord;
-use super::executor_mode::ExecutorMode;
 use super::model::*;
 use super::prompt_render::render;
 use crate::agent::internal_prompts;
@@ -299,37 +298,36 @@ pub(super) fn projects_seg(projects: &[KnownProject], omitted: usize, locked: bo
     )
 }
 
-/// 提示词里「执行智能体」那一节（v0.10.1 需求4 T1 / T5）：**执行者由用户决定，分派者不替人挑**。
-///
-/// - 统一执行者：所有步骤都由默认那一个执行，`agent` 一律留空；
-/// - 分步指定：留空的步骤用默认那一个；用户明确要求把某一步换成别的执行智能体时照做，在那一步写
-///   `agent`（原样写列出的 id）；用户已经指定过执行者的步骤（调整方案时「当前方案」里写着执行者的）
-///   原样写回。可选的执行智能体按 id 列出——方案里写的就是它。
+/// 提示词里「执行智能体」那一节（v0.10.3 需求1）：**执行者由主智能体自己配**，四级顺序
+/// （你点名的 → 你以前说的 → 按推荐 → 默认）。`recommendations` 是【执行者推荐】段
+/// （[`agent_recommendations_seg`] 渲染好的整段，空的整段不带）。
 pub(super) fn agents_seg(
     default_executor: &str,
     known_agents: &[String],
-    mode: ExecutorMode,
+    recommendations: &str,
 ) -> String {
     let others = other_agents(default_executor, known_agents);
     let others = others.join("、");
     render(
         &internal_prompts::PROMPT_TASK_AGENTS,
         &[
-            ("unified", mode == ExecutorMode::Unified),
-            ("per_step", mode == ExecutorMode::PerStep),
-            (
-                "has_others",
-                mode == ExecutorMode::PerStep && !others.is_empty(),
-            ),
-            (
-                "no_others",
-                mode == ExecutorMode::PerStep && others.is_empty(),
-            ),
+            ("has_others", !others.is_empty()),
+            ("no_others", others.is_empty()),
         ],
         &[
             ("default_executor", default_executor),
             ("others", others.as_str()),
         ],
+    ) + recommendations
+}
+
+/// 【执行者推荐】段（v0.10.3 需求1，确认15）：`lines` 是数据行（[`super::agent_dataset::recommendation_lines`]
+/// 拼的），空的整段不带。考卷与对话里出方案的材料共用这一份。
+pub(super) fn agent_recommendations_seg(lines: &str) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_AGENT_RECOMMENDATIONS,
+        &[("has_recommendations", !lines.trim().is_empty())],
+        &[("recommendation_lines", lines)],
     )
 }
 
@@ -386,7 +384,8 @@ pub struct ExamArgs<'a> {
     /// 说一句「另有 M 个项目没有列出」。
     pub projects_omitted: usize,
     pub default_executor: &'a str,
-    pub mode: ExecutorMode,
+    /// 【执行者推荐】段（v0.10.3 需求1）渲染好的整段；空 = 没有可推荐的、整段不带。
+    pub recommendations: &'a str,
     pub known_agents: &'a [String],
     pub corrective: Option<&'a str>,
     /// 【自你上次看过以后】渲染好的整段（v0.10.2 需求15 批次02，02 的 14.1）：调整方案 /
@@ -406,7 +405,11 @@ pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
     let json_only = json_only_seg();
     let goal = goal_seg(args.goal, args.acceptance);
     let projects = projects_seg(args.projects, args.projects_omitted, args.projects_locked);
-    let agents = agents_seg(args.default_executor, args.known_agents, args.mode);
+    let agents = agents_seg(
+        args.default_executor,
+        args.known_agents,
+        args.recommendations,
+    );
     let split_rules = split_rules_seg(args.worktree);
     let plan_format = plan_format_seg(args.worktree);
     let worktree = if args.worktree {
@@ -415,7 +418,7 @@ pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
         String::new()
     };
     let instruction = args.instruction.trim();
-    let current_plan = current_plan_lines(args.current, args.mode, args.default_executor);
+    let current_plan = current_plan_lines(args.current, args.default_executor);
     let history = super::batch_prompts::history_lines(args.history);
     let reason = args.corrective.unwrap_or_default();
     // 裁剪顺序有讲究：输出格式的两个互斥片段先裁，`corrective` 最后——`{{/plain_format}}` 贴着
@@ -462,9 +465,9 @@ pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
 }
 
 /// 「当前方案」的步骤行（replan 考卷的 `{{current_plan}}`）：每步一行 `id「标题」 状态：…`。
-/// 分步指定的任务写出现在的执行者（[`step_executor_note`]，v0.10.1 需求4 T2）：用户叫它换
-/// 执行者时，它看得到、也写得回。
-fn current_plan_lines(current: &[Step], mode: ExecutorMode, default_executor: &str) -> String {
+/// 写出现在的执行者（[`step_executor_note`]，v0.10.1 需求4 T2）：用户叫它换执行者时，它看得到、
+/// 也写得回（v0.10.3 需求1 起每个任务都写——执行者方式没了）。
+fn current_plan_lines(current: &[Step], default_executor: &str) -> String {
     current
         .iter()
         .map(|step| {
@@ -487,17 +490,13 @@ fn current_plan_lines(current: &[Step], mode: ExecutorMode, default_executor: &s
                 }
             };
             format!(
-                "第 {} 步 {}「{}」 状态：{}；项目：{}{turns_note}{}{}\n",
+                "第 {} 步 {}「{}」 状态：{}；项目：{}{turns_note}；{}{}\n",
                 step.position,
                 step.id,
                 step.title,
                 step.status.label(),
                 step.project_path,
-                if mode == ExecutorMode::PerStep {
-                    format!("；{}", step_executor_note(step, default_executor))
-                } else {
-                    String::new()
-                },
+                step_executor_note(step, default_executor),
                 step.result_summary
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())

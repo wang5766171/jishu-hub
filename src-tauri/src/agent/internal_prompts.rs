@@ -280,12 +280,21 @@ pub const PROMPT_TASK_TALK_ASKED: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-talk-asked.md"),
 };
 
-/// v0.10.1 需求4：说明块里的【执行者方式】。裁剪片段 `{{#unified}}`（统一执行者）/ `{{#per_step}}`
-/// （分步指定）；占位符 `{{default}}`（默认执行者）。
+/// v0.10.3 需求1：说明块里的【执行者方式】改成「执行者由你自己配」（四级顺序 + tag 动作的约定）。
+/// v2 起没有统一 / 分步指定的两分支；占位符 `{{default}}`（默认执行者）。
 pub const PROMPT_TASK_TALK_EXECUTORS: VersionedPrompt = VersionedPrompt {
     id: "task-talk-executors",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-talk-executors.md"),
+};
+
+/// v0.10.3 需求1：公共段【执行者推荐】（智能体任务数据集算出来的按角色排序）。占位符
+/// `{{recommendation_lines}}`（代码拼好的数据行）；裁剪片段 `{{#has_recommendations}}`
+/// （没有可推荐的整段不出）。
+pub const PROMPT_TASK_AGENT_RECOMMENDATIONS: VersionedPrompt = VersionedPrompt {
+    id: "task-agent-recommendations",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-agent-recommendations.md"),
 };
 
 // ---- 任务指挥台：引擎请模型做事的轮次话术（`task-*`，D54 第一步「原样搬」）----
@@ -521,11 +530,12 @@ pub const PROMPT_TASK_PROJECTS: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-projects.md"),
 };
 
-/// 公共段：【执行智能体】块。占位符 `{{default_executor}}`、`{{others}}`；裁剪片段
-/// `{{#unified}}` / `{{#per_step}}`、`{{#has_others}}` / `{{#no_others}}`。
+/// 公共段：【执行智能体】块。v2（v0.10.3 需求1）：「统一 / 分步指定」两段合成一段「你自己配」，
+/// 写明四级顺序（你点名的 → 你以前说的 → 按推荐 → 默认）。占位符 `{{default_executor}}`、
+/// `{{others}}`；裁剪片段 `{{#has_others}}` / `{{#no_others}}`。
 pub const PROMPT_TASK_AGENTS: VersionedPrompt = VersionedPrompt {
     id: "task-agents",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-agents.md"),
 };
 
@@ -574,11 +584,13 @@ pub const PROMPT_TASK_REQUEST: VersionedPrompt = VersionedPrompt {
 };
 
 /// 公共段：对话里【出方案的要求】起的整段（填进 task-talk-start 的 `{{plan_brief}}`）。
-/// 占位符 `{{projects}}`、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段
-/// `{{#agent_unified}}` / `{{#agent_no_others}}` / `{{#agent_others}}`（`agent` 字段三变体）。
+/// v3（v0.10.3 需求1）：`agent` 字段那句改成「你自己配」、多了 `{{recommendations}}`
+/// （【执行者推荐】整段，公共段 `task-agent-recommendations` 渲染好了填进来）。占位符
+/// `{{projects}}`、`{{split_rules}}`、`{{plan_format}}`、`{{recommendations}}`、`{{others}}`；
+/// 裁剪片段 `{{#agent_no_others}}` / `{{#agent_others}}`（`agent` 字段两变体）。
 pub const PROMPT_TASK_PLAN_BRIEF: VersionedPrompt = VersionedPrompt {
     id: "task-plan-brief",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-plan-brief.md"),
 };
 
@@ -789,6 +801,7 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_GOAL,
         &PROMPT_TASK_PROJECTS,
         &PROMPT_TASK_AGENTS,
+        &PROMPT_TASK_AGENT_RECOMMENDATIONS,
         &PROMPT_TASK_SPLIT_RULES,
         &PROMPT_TASK_PLAN_FORMAT,
         &PROMPT_TASK_COMPLETION,
@@ -1351,12 +1364,15 @@ mod tests {
             (
                 &PROMPT_TASK_AGENTS,
                 vec![
-                    "{{#unified}}",
-                    "{{#per_step}}",
                     "{{#has_others}}",
                     "{{#no_others}}",
                     "{{default_executor}}",
+                    "{{others}}",
                 ],
+            ),
+            (
+                &PROMPT_TASK_AGENT_RECOMMENDATIONS,
+                vec!["{{#has_recommendations}}", "{{recommendation_lines}}"],
             ),
             (
                 &PROMPT_TASK_COMPLETION,
@@ -1380,7 +1396,8 @@ mod tests {
                     "{{projects}}",
                     "{{split_rules}}",
                     "{{plan_format}}",
-                    "{{#agent_unified}}",
+                    "{{recommendations}}",
+                    "{{#agent_no_others}}",
                     "{{#agent_others}}",
                 ],
             ),
@@ -1440,10 +1457,7 @@ mod tests {
             ),
             (&PROMPT_TASK_TALK_PLAN_STEP, vec!["{{#tool}}", "{{#text}}"]),
             (&PROMPT_TASK_TALK_ASKED, vec!["{{#tool}}", "{{#text}}"]),
-            (
-                &PROMPT_TASK_TALK_EXECUTORS,
-                vec!["{{#unified}}", "{{#per_step}}", "{{default}}"],
-            ),
+            (&PROMPT_TASK_TALK_EXECUTORS, vec!["{{default}}"]),
             (&PROMPT_TASK_RULE_INSTRUCT, vec!["{{#can_hear}}"]),
             (
                 &PROMPT_TASK_EXECUTOR_REPLY,

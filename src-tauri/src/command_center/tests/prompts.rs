@@ -447,7 +447,7 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
             projects_locked: false,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: ExecutorMode::Unified,
+            recommendations: "",
             known_agents: &req.known_agents,
             corrective: Some("步骤「s2」的项目不在清单里"),
             since_seen: "",
@@ -457,12 +457,9 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
     );
     assert!(prompt.contains(&format!("beta — {PROJECT_B}")));
     assert!(!prompt.contains(PROJECT_A), "范围外的项目不带给分派者");
-    // 统一执行者的任务（v0.10.1 需求4 T1）：分派者不替人挑执行者，别的执行智能体不列给它。
-    assert!(
-        !prompt.contains("other-agent"),
-        "统一执行者的任务不列别的执行智能体"
-    );
-    assert!(prompt.contains("不要指定执行者，agent 一律留空"));
+    // v0.10.3 需求1：执行者由主智能体自己配，可写的 id 列给它。
+    assert!(prompt.contains("other-agent"), "能写进 agent 的 id 列给它");
+    assert!(prompt.contains("执行者由你自己配"));
     assert!(prompt.contains("只输出一个 JSON 对象"));
     assert!(prompt.contains("\"depends_on\""));
     assert!(
@@ -779,7 +776,7 @@ fn replan_prompt_shows_the_current_plan() {
             projects_locked: false,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: ExecutorMode::Unified,
+            recommendations: "",
             known_agents: &agents,
             corrective: None,
             since_seen: "",

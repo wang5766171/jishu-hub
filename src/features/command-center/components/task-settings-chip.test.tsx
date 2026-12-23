@@ -73,7 +73,7 @@ describe("「执行设置」胶囊：按钮的字恒定", () => {
 });
 
 describe("「执行设置」胶囊：点开是只读面板", () => {
-  it("六节都在：执行者方式、默认执行者和模型、自动执行、项目范围、分派者和模型、审批方式", async () => {
+  it("五节都在：默认执行者和模型、自动执行、项目范围、分派者和模型、审批方式（执行者方式退休，v0.10.3 需求1）", async () => {
     mount(
       makeTask({
         executor_mode: "per_step",
@@ -89,8 +89,8 @@ describe("「执行设置」胶囊：点开是只读面板", () => {
     fireEvent.click(screen.getByRole("button", { name: "执行设置" }));
     const panel = document.querySelector("[data-task-settings-popover]") as HTMLElement;
     expect(panel).not.toBeNull();
-    expect(panel).not.toBeNull();
-    expect(panel.textContent).toContain("分步指定执行者");
+    // 旧任务行上还存着方式，面板不再列它（v0.10.3 需求1）。
+    expect(panel.textContent).not.toContain("分步指定执行者");
     expect(panel.textContent).toContain("默认执行者");
     // 模型显示名按模型选择器里的那一项（读取是异步的：等它落进来）。
     await screen.findByText(/智谱 · glm-5.3-flash/);
@@ -156,12 +156,12 @@ describe("「执行设置」胶囊：点开是只读面板", () => {
     expect(panel.querySelector("[data-task-settings-started]")).toBeNull();
   });
 
-  it("项目范围不限写「不限」；自动执行开着写「已开启」；统一执行者的任务写「统一执行者」", () => {
+  it("项目范围不限写「不限」；自动执行开着写「已开启」；不再写执行者方式（v0.10.3 需求1）", () => {
     mount(makeTask({ auto_run: true, project_scope: [], tier: "full_auto" }));
     fireEvent.click(screen.getByRole("button", { name: "执行设置" }));
     const panel = document.querySelector("[data-task-settings-popover]") as HTMLElement;
     expect(panel).not.toBeNull();
-    expect(panel.textContent).toContain("统一执行者");
+    expect(panel.textContent).not.toContain("统一执行者");
     expect(panel.textContent).toContain("已开启");
     expect(panel.textContent).toContain("不限");
     expect(panel.textContent).toContain("全托管");

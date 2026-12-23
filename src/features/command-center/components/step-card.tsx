@@ -14,7 +14,7 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
-import { canAdjustStep, isPerStep, switchedExecutor } from "../executor-mode";
+import { canAdjustStep, switchedExecutor } from "../executor-mode";
 import { isSamePath, lastProgressOf, minutesSince } from "../labels";
 import { useActiveModel } from "../use-active-model";
 import { useAgentLabel } from "../use-agent-label";
@@ -112,8 +112,7 @@ export function StepCard({
   const projectLabel = cc.projectLabel(step.project_path);
   // 这一步的执行者：步骤自己指定的，否则是任务的默认执行者；模型是后端算好的「实际用的那个」。
   const executorId = step.agent_id ?? executorAgentId;
-  const perStep = task !== null && isPerStep(task);
-  const switched = task !== null && perStep && switchedExecutor(step, task);
+  const switched = task !== null && switchedExecutor(step, task);
   // 换了执行者、后端也没给出模型的步骤：它用的是那个智能体自己的模型，问一下它当前的激活模型。
   const ownModel = useActiveModel(switched && step.executor_model === null ? executorId : null);
   const modelRef = step.executor_model ?? ownModel;
@@ -135,10 +134,10 @@ export function StepCard({
     modelRef !== null &&
     modelRef.provider === task.executor_provider &&
     modelRef.model === task.executor_model;
-  // 和任务定格的模型不同（或换了执行者）才写模型；分步指定的任务每一步都写执行者（决策清单 E27），
-  // 统一执行者的任务只在和任务定格的那一套不同时才写「执行」行（原有规矩）。
+  // 和任务定格的模型不同（或换了执行者）才写模型；每个任务都写执行者行（v0.10.3 需求1：执行者方式退休，
+  // E27 的「统一任务不多显示」跟着退）。
   const showModel = modelRef !== null && !sameAsTaskExecutor;
-  const showExecutor = perStep || showModel;
+  const showExecutor = true;
   // 直接调整的「…」：排队中 / 就绪 / 已暂缓的步骤才有；方案待确认时卡片只读（执行者由面板给的下拉负责）。
   const adjustable = !locked && task !== null && canAdjustStep(step);
   // 沿用了谁的会话（v0.10.3 需求10）：来源行在这份步骤清单里就能点过去看（找不到的不出这一行）。
@@ -197,7 +196,7 @@ export function StepCard({
             <p
               className="mt-0.5 text-xs text-muted-foreground"
               data-step-model={showModel ? step.id : undefined}
-              data-step-executor={perStep ? step.id : undefined}
+              data-step-executor={step.id}
             >
               {showModel
                 ? t("commandCenter.step.executorModel", {

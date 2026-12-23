@@ -21,7 +21,7 @@
  *
  * 数据层面的区分同分派者会话页（lead-conversation.tsx）：会话跑在 hub 自己的目录下，任务还没建时目录问后端要。
  */
-import { useCallback, useContext, useEffect, useMemo, useState, type ContextType, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, type ContextType } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, Check, FolderOpen, Search, Settings2, ShieldCheck } from "lucide-react";
 import { ChatPage } from "@/pages/chat-page";
@@ -52,7 +52,6 @@ import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
 import { useTaskStartPicks } from "../use-task-start-picks";
 import { beginLaunch, bindLaunchTask, clearLaunch, launchTitleOf, useLaunching } from "../lead-first-message";
-import { ExecutorModeSelector } from "./executor-mode-selector";
 import { InlineNotice } from "./inline-notice";
 import type { PickerOption } from "./picker-menu";
 import { RolePicker } from "./role-picker";
@@ -186,18 +185,7 @@ function ScopePicker({ value, onChange }: { value: string[]; onChange: (paths: s
   );
 }
 
-/** 「执行设置」弹层里的一节：小标题 + 内容。 */
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <p className="text-xs font-medium text-foreground">{title}</p>
-      {children}
-    </div>
-  );
-}
-
-/**
- * 「执行设置」胶囊（审批方式右边，v0.10.1 需求4 批次08）：执行者方式、执行者、「方案出来后直接开始执行」都收在这里。
+/** 「执行设置」胶囊（审批方式右边，v0.10.1 需求4 批次08）：执行者与「方案出来后直接开始执行」收在这里。
  * 按钮恒显示「执行设置」，不带任何后缀或记号（v0.10.2 需求2 第 1 件，用户 2026-12-16 晚定：「执行设置不要有其他字，
  * 恒显示执行设置」；需求1 第 3 条的例外——勾上带记号、关掉不带——跟着一起消失）。想看选了什么，点开弹层。
  * 长相和左边那枚审批方式胶囊是同一组类名；里面的控件沿用看板的新建任务表单。
@@ -207,7 +195,6 @@ export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
   const cc = useCommandCenter();
   const agentLabelOf = useAgentLabel();
   const [open, setOpen] = useState(false);
-  const perStep = picks.executorMode === "per_step";
   const label = t("commandCenter.start.executionSettings");
   const agentName = (id: string) => agentLabelOf(id) ?? t("commandCenter.unknown.agent");
   const agentOptionLabel = (agent: CommandCenterAgent) =>
@@ -229,7 +216,6 @@ export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
           title={`${label}\n${t("commandCenter.start.executionSettingsHint")}`}
           aria-label={label}
           data-execution-settings-chip=""
-          data-executor-mode={picks.executorMode}
           data-auto-run={picks.autoRun ? "true" : "false"}
           className={cn(
             "flex items-center gap-1.5 rounded-md border border-l3 bg-background/80 px-2 text-xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground",
@@ -245,13 +231,10 @@ export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
       </PopoverTrigger>
       <PopoverContent align="start" side="top" className="w-80 p-3" data-execution-settings-popover="">
         <div className="flex flex-col gap-3">
-          <Section title={t("commandCenter.stepExecutors.mode")}>
-            <ExecutorModeSelector value={picks.executorMode} onChange={picks.setExecutorMode} label={t("commandCenter.stepExecutors.mode")} />
-          </Section>
           <RolePicker
             role="executor"
             title={t("commandCenter.create.role.executor")}
-            hint={perStep ? t("commandCenter.stepExecutors.executorAsDefaultHint") : t("commandCenter.create.role.executorHint")}
+            hint={t("commandCenter.create.role.executorHint")}
             agentCaption={t("commandCenter.create.picker.agent")}
             modelCaption={t("commandCenter.create.picker.model")}
             modelDefaultText={t("commandCenter.create.modelDefault")}
@@ -268,16 +251,10 @@ export function ExecutionSettingsChip({ picks }: { picks: Picks }) {
                 type="checkbox"
                 data-start-auto-run={picks.autoRun ? "true" : "false"}
                 checked={picks.autoRun}
-                disabled={perStep}
                 onChange={(event) => picks.setAutoRun(event.target.checked)}
               />
               {t("commandCenter.create.autoRun")}
             </label>
-            {perStep && (
-              <p className="text-xs text-muted-foreground" data-start-auto-run-off="">
-                {t("commandCenter.stepExecutors.autoRunOffForPerStep")}
-              </p>
-            )}
             {/* Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行，互不踩脚。 */}
             <label className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
               <input

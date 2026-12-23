@@ -42,9 +42,8 @@ import { readLastSelection, writeLastSelection } from "../last-selection";
 import { useActionState } from "../use-action-state";
 import { useAgentModels } from "../use-agent-models";
 import { useCommandCenter } from "../use-command-center";
-import type { CreateTaskInput, ExecutorMode, Tier } from "../types";
+import type { CreateTaskInput, Tier } from "../types";
 import type { CommandCenterAgent } from "../types";
-import { ExecutorModeSelector } from "./executor-mode-selector";
 import { InlineNotice } from "./inline-notice";
 import type { PickerOption } from "./picker-menu";
 import { RolePicker } from "./role-picker";
@@ -108,13 +107,9 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
   // Worktree 模式（v0.10.2 需求16）：人没动之前不勾，动过以人为准。
   const [worktreePicked, setWorktreePicked] = useState<boolean | null>(saved?.worktree ?? null);
   const worktreeMode = worktreePicked ?? false;
-  // 执行者方式（v0.10.1 需求4）：人没动之前是「统一执行者」（和以前一样），动过以人为准。
-  const [executorModePicked, setExecutorMode] = useState<ExecutorMode | null>(saved?.executorMode ?? null);
-  const executorMode: ExecutorMode = executorModePicked ?? "unified";
-  const perStep = executorMode === "per_step";
-  // 分步指定的任务要先为每一步选执行者，「方案出来后直接开始执行」对它不成立（决策清单 D2）：
-  // 勾选框禁用、按没勾下发；切回统一执行者时恢复人原来勾的样子。
-  const autoRun = !perStep && (autoRunPicked ?? commandCenterConfig.autoRunDefault === true);
+  // 「方案出来后直接开始执行」：人没动之前跟着设置走（v0.10.3 需求1：执行者方式退休了，
+  // 没有别的东西再拦它；默认值还是设置里那一项，确认29）。
+  const autoRun = autoRunPicked ?? commandCenterConfig.autoRunDefault === true;
   const [submitted, setSubmitted] = useState(false);
   // 上次建任务选的两组（打开表单时读一次；这次运行里建的才算）。
   const [last] = useState(() => readLastSelection());
@@ -154,7 +149,6 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
       executorAgentId: executorAgentPicked ? executorAgentId : null,
       autoRun: autoRunPicked,
       worktree: worktreePicked,
-      executorMode: executorModePicked,
       dispatcherModelValue: dispatcherModels.chosen === null ? "" : dispatcherModelValue,
       executorModelValue: executorModels.chosen === null ? "" : executorModelValue,
     });
@@ -170,7 +164,6 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
     executorAgentId,
     autoRunPicked,
     worktreePicked,
-    executorModePicked,
     dispatcherModels.chosen,
     executorModels.chosen,
     dispatcherModelValue,
@@ -243,7 +236,6 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
       executorProvider: executor.provider,
       executorModel: executor.model,
       autoRun,
-      executorMode,
       worktreeMode,
     };
     // 看板发起在后台和「在会话里发起」走同一条路（v0.10.1「出方案改成一段」，用户 2026-12-11 裁决）：
@@ -304,16 +296,10 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
               type="checkbox"
               data-create-auto-run={autoRun ? "true" : "false"}
               checked={autoRun}
-              disabled={perStep}
               onChange={(e) => setAutoRun(e.target.checked)}
             />
             {t("commandCenter.create.autoRun")}
           </label>
-          {perStep && (
-            <p className="text-xs text-muted-foreground" data-create-auto-run-off="">
-              {t("commandCenter.stepExecutors.autoRunOffForPerStep")}
-            </p>
-          )}
           {/* Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行，互不踩脚。 */}
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <input
@@ -449,18 +435,10 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
         </div>
 
         <div className="order-6 flex flex-col gap-4 @4xl:order-none">
-          <fieldset className="flex flex-col gap-1.5" data-create-executor-mode-field="">
-            <legend className="mb-1.5 text-sm font-medium text-foreground">{t("commandCenter.stepExecutors.mode")}</legend>
-            <ExecutorModeSelector
-              value={executorMode}
-              onChange={setExecutorMode}
-              label={t("commandCenter.stepExecutors.mode")}
-            />
-          </fieldset>
           <RolePicker
             role="executor"
             title={t("commandCenter.create.role.executor")}
-            hint={perStep ? t("commandCenter.stepExecutors.executorAsDefaultHint") : t("commandCenter.create.role.executorHint")}
+            hint={t("commandCenter.create.role.executorHint")}
             agentCaption={t("commandCenter.create.picker.agent")}
             modelCaption={t("commandCenter.create.picker.model")}
             modelDefaultText={t("commandCenter.create.modelDefault")}

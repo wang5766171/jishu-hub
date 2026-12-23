@@ -155,11 +155,10 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
   }
 
   const step = isStepInfo(info) ? info : null;
-  // 分步指定的任务（v0.10.1 需求4 S7）：每一步写「执行：X」，「本步骤」也写；统一执行者的任务不写
-  // （决策清单 E27）。步骤自己没记执行者的用任务的默认执行者。
-  const perStep = info !== null && info.executor_mode === "per_step";
+  // 每一步写「执行：X」，「本步骤」也写（v0.10.1 需求4 S7；v0.10.3 需求1：执行者方式退休，每个任务都写）。
+  // 步骤自己没记执行者的用任务的默认执行者。
   const executorIdOfLine = (ownAgent: string | null): string | null => {
-    if (!perStep || info === null) return null;
+    if (info === null) return null;
     return ownAgent?.trim() || info.executor_agent_id;
   };
   return (
@@ -221,7 +220,7 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
           steps={info.steps}
           activeId={step?.step_id ?? null}
           executorAgentId={info.executor_agent_id}
-          showExecutors={perStep}
+          showExecutors
           executorIdOfLine={executorIdOfLine}
         />
       </section>

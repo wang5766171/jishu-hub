@@ -660,6 +660,8 @@ fn planned(id: &str, agent: Option<&str>, redo: bool) -> PlannedStep {
         project_path: PROJECT_A.to_string(),
         depends_on: Vec::new(),
         agent_id: agent.map(str::to_string),
+        role: None,
+        source: crate::command_center::agent_dataset::DispatchSource::Recommended,
         redo,
         worktree: WorktreeUse::None,
         session: prompts_session(),

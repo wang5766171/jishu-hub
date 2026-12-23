@@ -157,9 +157,9 @@ impl CommandCenterService {
             executor_model: executor_model.map(|m| m.1),
             executor_mode: req.executor_mode,
             plan_summary: None,
-            // 分步指定的任务一律先过确认门（`executor_mode::runs_automatically` 也兜着）：入参里的
-            // 「直接开始执行」对它不认，不存。
-            auto_run: req.auto_run && req.executor_mode == ExecutorMode::Unified,
+            // 「直接开始执行」按人勾的存（v0.10.3 需求1：执行者方式没了，确认门只看这个开关和审批档；
+            // 默认值还是设置里那一项，确认29）。
+            auto_run: req.auto_run,
             // 还没有方案，谈不上确认过；方案一落地就按落地结果写（`store::write_plan_rows`）。
             plan_confirmed: false,
             // 还没有方案，谈不上第几版。
@@ -208,12 +208,15 @@ impl CommandCenterService {
         pending_key: Option<&str>,
     ) {
         let wanted = task_id.to_string();
-        let Ok((task, context, steps)) = self
+        let Ok((task, context, steps, records, tags)) = self
             .db(move |s| {
                 let task = s.get_task(&wanted)?;
                 let context = s.load_task_context(&wanted)?;
                 let steps = s.list_steps(&wanted)?;
-                Ok((task, context, steps))
+                // 【执行者推荐】的取料（v0.10.3 需求1）。
+                let records = s.list_dispatch_records()?;
+                let tags = s.list_agent_tags()?;
+                Ok((task, context, steps, records, tags))
             })
             .await
         else {
@@ -225,7 +228,7 @@ impl CommandCenterService {
         // 回复里——2026-12-11 集中测试里模型照着写了一段话、没带动作块，任务一直停在「定验收标准」。
         // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里带上考卷上的那几样。
         let used: Vec<String> = steps.iter().map(|s| s.project_path.clone()).collect();
-        let plan_materials = talk::PlanMaterials::of_task(&task, &context, &used);
+        let plan_materials = talk::PlanMaterials::of_task(&task, &context, &used, &records, &tags);
         let block = talk::talk_context_block_with(
             &task,
             &[],

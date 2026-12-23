@@ -513,6 +513,9 @@ fn upgrading_from_v8_adds_the_table_and_the_column_without_touching_existing_row
 
                  DROP TABLE IF EXISTS interactions;
                  ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
                  PRAGMA user_version = 8;",
             )
             .unwrap();
@@ -614,6 +617,9 @@ fn a_failed_v9_upgrade_leaves_nothing_behind_and_the_next_open_succeeds() {
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 8;",
         )
         .unwrap();

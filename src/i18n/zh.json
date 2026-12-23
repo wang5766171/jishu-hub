@@ -109,7 +109,22 @@
     "switchLangTitle": "Switch to English",
     "switchLangTitle2": "切换到中文",
     "langName": "English",
-    "langName2": "中文"
+    "langName2": "中文",
+    "agentTags": {
+      "title": "智能体标签",
+      "hint": "主智能体遵从你的要求后给智能体贴的角色标签；删掉的标签，下一次出方案的推荐不再按这个角色推它。",
+      "empty": "还没有标签",
+      "unavailable": "任务指挥台没启动，标签读不到",
+      "add": "加标签",
+      "addPlaceholder": "标签名，如：代码审核",
+      "addAria": "新标签名",
+      "rename": "确认改名",
+      "renameInput": "改成",
+      "renameAria": "给标签 {{tag}} 改名",
+      "delete": "删除",
+      "deleteAria": "删除标签 {{tag}}",
+      "cancel": "取消"
+    }
   },
   "env": {
     "title": "环境检测",
