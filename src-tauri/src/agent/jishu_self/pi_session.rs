@@ -244,6 +244,7 @@ pub(crate) fn session_messages_with_pending(
             unsent: Some(true),
             provider: None,
             model: None,
+            origin: None,
         });
     }
     // v0.10.1 需求1 D11 甲：四类提示的开关只管画不画——判定读文件时已经算完（缓存的也是带提示的），
@@ -746,6 +747,7 @@ fn merge_pi_interaction_sidecar(session_path: &Path, messages: &mut Vec<crate::s
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         });
     }
 }
@@ -933,6 +935,7 @@ fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::
                     unsent: None,
                     provider: None,
                     model: None,
+                    origin: None,
                 });
             }
             // v0.10.1 需求1 D11 甲：保温条目——保温花费挂在它前面最近的一条助手消息后面
@@ -1018,6 +1021,7 @@ fn parse_pi_message(
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         })
         .filter(|message| !message.content.is_empty()),
         "assistant" => {
@@ -1041,6 +1045,7 @@ fn parse_pi_message(
                     unsent: None,
                     provider: None,
                     model: None,
+                    origin: None,
                 });
             }
             Some(crate::session::Message {
@@ -1050,6 +1055,7 @@ fn parse_pi_message(
                 unsent: None,
                 provider: model_field(value, "provider"),
                 model: model_field(value, "model"),
+                origin: None,
             })
         }
         "toolResult" => Some(crate::session::Message {
@@ -1073,6 +1079,7 @@ fn parse_pi_message(
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         }),
         _ => None,
     }

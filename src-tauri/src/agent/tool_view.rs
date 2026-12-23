@@ -432,6 +432,7 @@ mod tests {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         };
         let mut messages = vec![
             tool(
@@ -466,6 +467,7 @@ mod tests {
                 unsent: None,
                 provider: None,
                 model: None,
+                origin: None,
             },
         ];
 

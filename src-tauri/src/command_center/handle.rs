@@ -704,6 +704,11 @@ impl CommandCenterService {
         }
         let now = self.now();
         let round = counted + 1;
+        // 往来卡片里的对方名（执行者显示名）：处置族各分支共用。
+        let agent_name = super::step_agent::agent_name_with(
+            &*self.agent_label_probe(),
+            &super::engine::executor_agent(&now_step, &now_task),
+        );
         let data = serde_json::json!({
             "action": decision.action.as_str(),
             "instruction": truncate_chars(&decision.instruction, 1000),
@@ -729,6 +734,19 @@ impl CommandCenterService {
                     ),
                 ))
                 .await;
+            // 往来记录（v0.10.3 需求2 前半）：处置建议是主智能体的处置决定（其他）。
+            self.log_interaction(super::interactions::NewInteraction::without_result(
+                &now_step.task_id,
+                Some(&now_step.id),
+                Some(i64::from(now_step.position)),
+                super::interactions::InteractionDirection::ToExecutor,
+                super::interactions::InteractionKind::Other,
+                "handle_advice",
+                Some(&agent_name),
+                &format!("处置建议（第 {} 步，人工审核档）", now_step.position),
+                &truncate_chars(&decision.advice(), 2000),
+            ))
+            .await;
             let (kind, text) = trigger_stop_note(&trigger, &now_step);
             self.write_stop(&now_step, kind, text, Some(decision.advice()), StopBy::Lead)
                 .await;
@@ -754,6 +772,19 @@ impl CommandCenterService {
                     ),
                 );
                 let _ = self.write_step_and_event(&next, ev).await;
+                // 往来记录（v0.10.3 需求2 前半）：处置决定（继续等）归「其他」。
+                self.log_interaction(super::interactions::NewInteraction::without_result(
+                    &next.task_id,
+                    Some(&next.id),
+                    Some(i64::from(next.position)),
+                    super::interactions::InteractionDirection::ToExecutor,
+                    super::interactions::InteractionKind::Other,
+                    "handle_wait",
+                    Some(&agent_name),
+                    &format!("第 {} 步：继续等", next.position),
+                    &truncate_chars(&decision.reason, 2000),
+                ))
+                .await;
                 self.reset_patience(&next.id, now);
             }
             HandleAction::Instruct => {
@@ -880,6 +911,24 @@ impl CommandCenterService {
                             ),
                         ))
                         .await;
+                    // 往来记录（v0.10.3 需求2 前半）：调度动作（跳过）归「工具」，结果直接就是成了。
+                    let record = self
+                        .log_interaction(super::interactions::NewInteraction::pending(
+                            &now_step.task_id,
+                            Some(&now_step.id),
+                            Some(i64::from(now_step.position)),
+                            super::interactions::InteractionDirection::ToExecutor,
+                            super::interactions::InteractionKind::Tool,
+                            "scheduling",
+                            Some(&agent_name),
+                            &format!("第 {} 步：跳过", now_step.position),
+                            &truncate_chars(&decision.reason, 2000),
+                        ))
+                        .await;
+                    if let Some(record) = record {
+                        self.finish_interaction(record.id, true, "已跳过这一步")
+                            .await;
+                    }
                 }
                 Err(e) => {
                     let _ = self
@@ -919,6 +968,24 @@ impl CommandCenterService {
                                 ),
                             ))
                             .await;
+                        // 往来记录（v0.10.3 需求2 前半）：调度动作（暂缓）归「工具」。
+                        let record = self
+                            .log_interaction(super::interactions::NewInteraction::pending(
+                                &now_step.task_id,
+                                Some(&now_step.id),
+                                Some(i64::from(now_step.position)),
+                                super::interactions::InteractionDirection::ToExecutor,
+                                super::interactions::InteractionKind::Tool,
+                                "scheduling",
+                                Some(&agent_name),
+                                &format!("第 {} 步：暂缓", now_step.position),
+                                &truncate_chars(&decision.reason, 2000),
+                            ))
+                            .await;
+                        if let Some(record) = record {
+                            self.finish_interaction(record.id, true, "已暂缓这一步")
+                                .await;
+                        }
                     }
                     Ok(None) => {}
                     Err(e) => {
@@ -975,7 +1042,25 @@ impl CommandCenterService {
                 if !matches!(requested, Ok(Some(_))) {
                     return;
                 }
+                // 往来记录（v0.10.3 需求2 前半）：调整方案归「工具」，异步做完补结果。
+                let record = self
+                    .log_interaction(super::interactions::NewInteraction::pending(
+                        &now_step.task_id,
+                        Some(&now_step.id),
+                        Some(i64::from(now_step.position)),
+                        super::interactions::InteractionDirection::None,
+                        super::interactions::InteractionKind::Tool,
+                        "replan",
+                        None,
+                        "调整方案",
+                        &truncate_chars(&instruction, 4000),
+                    ))
+                    .await;
                 if let Err(e) = self.replan_task(&task_id, &instruction).await {
+                    if let Some(record) = &record {
+                        self.finish_interaction(record.id, false, &truncate_chars(e.trim(), 300))
+                            .await;
+                    }
                     let _ = self
                         .push_event(step_event(
                             &now_step,
@@ -989,6 +1074,9 @@ impl CommandCenterService {
                             now,
                         ))
                         .await;
+                } else if let Some(record) = &record {
+                    // 结果行短语（话术守卫口径）：成没成卡片上看得见，具体的新步骤等重出方案的那一轮。
+                    self.finish_interaction(record.id, true, "方案已调整").await;
                 }
             }
             HandleAction::Escalate => {
@@ -1003,6 +1091,19 @@ impl CommandCenterService {
                         ),
                     ))
                     .await;
+                // 往来记录（v0.10.3 需求2 前半）：处置决定（交给你）归「其他」。
+                self.log_interaction(super::interactions::NewInteraction::without_result(
+                    &now_step.task_id,
+                    Some(&now_step.id),
+                    Some(i64::from(now_step.position)),
+                    super::interactions::InteractionDirection::ToExecutor,
+                    super::interactions::InteractionKind::Other,
+                    "handle_escalate",
+                    Some(&agent_name),
+                    &format!("第 {} 步：交给你", now_step.position),
+                    &truncate_chars(&decision.reason, 2000),
+                ))
+                .await;
                 // 上报时写的那句 reason 就是停给用户的说明（02 的 16.2 第 4 点）。
                 self.write_stop(
                     &now_step,

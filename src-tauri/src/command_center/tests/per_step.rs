@@ -2259,6 +2259,8 @@ DROP TABLE plan_revisions;
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
+
+             DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 6;",
         )

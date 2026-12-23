@@ -815,6 +815,18 @@ pub(crate) enum LeadToolReceipt {
         /// 解好的动作。
         action: super::lead_actions::LeadSchedulingAction,
     },
+    /// 安排下一批（v0.10.3 需求2，02 文末「补充」）：**不**记动作、当场先判前置——
+    /// 它只给走完的任务用，受理那一刻就查（[`CommandCenterService::land_handed_add_batch_tool`]）：
+    /// 不过就当场回能换路的原因（不让它拿着成功口吻的回执去宣布一个不会发生的安排），
+    /// 过了才记动作、回合结束照旧执行。
+    HandedAddBatch {
+        /// 动作针对的任务。
+        task_id: String,
+        /// 交动作的会话（受理过了要把动作记回那一轮的收尾清单）。
+        session_id: String,
+        /// 解好的动作。
+        action: TalkAction,
+    },
 }
 
 impl LeadToolReceipt {
@@ -825,8 +837,9 @@ impl LeadToolReceipt {
             LeadToolReceipt::Done(receipt) => receipt,
             LeadToolReceipt::HandedPlan { .. }
             | LeadToolReceipt::HandedInstruct { .. }
-            | LeadToolReceipt::HandedScheduling { .. } => {
-                panic!("带了完整方案的 plan、补的一句话、调度动作不在这里给回执（要看做的结果）")
+            | LeadToolReceipt::HandedScheduling { .. }
+            | LeadToolReceipt::HandedAddBatch { .. } => {
+                panic!("带了完整方案的 plan、补的一句话、调度动作、安排下一批不在这里给回执（要看做的结果）")
             }
         }
     }
@@ -965,16 +978,22 @@ fn tidy_lead_reply(
                         && !no_note.contains(&id) =>
                     {
                         let action = normalize_lead_tool_action(&input);
-                        content.push(ContentBlock::Text {
-                            text: format!(
-                                "```{ACTION_BLOCK_LANGUAGE}\n{}\n```",
-                                serde_json::to_string_pretty(&action).unwrap_or_default()
-                            ),
-                            tool_ids: Vec::new(),
-                        });
+                        // v0.10.3 需求2 前半：「主智能体的决定」那一行被往来卡片整个取代——
+                        // 调度动作、补话、调整方案、安排下一批不再画小条（往来卡片读往来记录合成）；
+                        // 只有验收标准的 plan 小条照旧（它不是往来，方案卡片跟着出来）。
+                        if action.get("type").and_then(|t| t.as_str()) == Some("plan") {
+                            content.push(ContentBlock::Text {
+                                text: format!(
+                                    "```{ACTION_BLOCK_LANGUAGE}\n{}\n```",
+                                    serde_json::to_string_pretty(&action).unwrap_or_default()
+                                ),
+                                tool_ids: Vec::new(),
+                            });
+                        }
+                        // 非 plan：调用块整块不画（结果条在下面统一收走）。
                     }
                     ContentBlock::Text { text, tool_ids } => content.push(ContentBlock::Text {
-                        text: tidy_action_fence(&text),
+                        text: strip_non_plan_actions(&text),
                         tool_ids,
                     }),
                     other => content.push(other),
@@ -1105,6 +1124,7 @@ fn plan_card_message(
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     })
 }
 
@@ -1300,6 +1320,42 @@ fn merge_action_note(out: &mut [Message], message: &mut Message) -> bool {
             _ => None,
         })
         .is_some()
+}
+
+/// 摘掉动作块里的「决定」行（v0.10.3 需求2 前半）：文字交来的调度动作 / 补话 / 调整方案 /
+/// 安排下一批不再画成「主智能体的决定」小条（往来卡片读往来记录合成），动作块整段从显示文字里拿掉，
+/// 前后的文字照留。验收标准的 plan 动作块照旧（围栏理整齐、小条画得出）。先理围栏再摘：理齐后
+/// 非法形状的块已被补上围栏，摘的时候按成对围栏走。
+pub(crate) fn strip_non_plan_actions(text: &str) -> String {
+    let tidied = tidy_action_fence(text);
+    let marker = format!("```{ACTION_BLOCK_LANGUAGE}");
+    let mut out = String::with_capacity(tidied.len());
+    let mut rest = tidied.as_str();
+    while let Some(start) = rest.find(&marker) {
+        // 围栏从行首开始（tidy_action_fence 已理齐）；块前的文字照留。
+        let line_start = rest[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        out.push_str(&rest[..line_start]);
+        let after = &rest[start + marker.len()..];
+        let body_and_rest = after.strip_prefix('\n').unwrap_or(after);
+        let (body, tail) = match body_and_rest.find("```") {
+            Some(end) => (
+                &body_and_rest[..end],
+                Some(&body_and_rest[end + fence_run_len(&body_and_rest[end..])..]),
+            ),
+            None => (body_and_rest, None),
+        };
+        // 只有 plan 留下来（验收标准小条）；其余整段不画。
+        if matches!(parse_action_doc(body), Some(TalkAction::Plan { .. })) {
+            out.push_str(&marker);
+            out.push('\n');
+            out.push_str(body);
+            out.push_str("\n```\n");
+        }
+        rest = tail.unwrap_or("");
+    }
+    out.push_str(rest);
+    // 收尾空白：摘掉块以后留下一串空行不好看，压回一个换行。
+    out.trim_end().to_string()
 }
 
 /// 动作块（```jishu-action）的围栏没另起一行就另起一行；没有收尾就补一个（写到结尾就停了）。其余文字原样。
@@ -1555,6 +1611,7 @@ pub(crate) fn project_lead_engine_turns(
             unsent,
             provider,
             model,
+            origin,
         } = message;
         let mut content: Vec<ContentBlock> = Vec::with_capacity(blocks.len());
         for block in blocks {
@@ -1584,6 +1641,7 @@ pub(crate) fn project_lead_engine_turns(
             unsent,
             provider,
             model,
+            origin,
         });
     }
     out
@@ -1656,6 +1714,79 @@ impl CommandCenterService {
                 ))
             }
         }
+    }
+
+    /// 分派者经 `jishu_action` 工具交来「安排下一批」（v0.10.3 需求2，02 文末「补充」）：**受理时先判前置**——
+    /// 它只给走完的任务用（`begin_batch` 那道 TASK_NOT_SETTLED 闸）。前置不过：当场回一句能换路的
+    /// 原因，时间线与卡片照实记（卡片结果 = 失败及原因），不让它拿着成功口吻的回执去宣布一个不会
+    /// 发生的安排。前置过了：动作记回那一轮的收尾清单（回合结束照旧执行，落地时 `begin_batch` 再
+    /// 判一次），卡片在收尾执行时落（受理中 → 做完补结果），回执照旧说「已交给引擎」。
+    pub(crate) async fn land_handed_add_batch_tool(
+        self: Arc<Self>,
+        session_id: &str,
+        task_id: &str,
+        action: TalkAction,
+    ) -> Result<String, String> {
+        let TalkAction::AddBatch { instruction } = action else {
+            return Err("这个动作不是安排下一批，没有交上".to_string());
+        };
+        let wanted = task_id.to_string();
+        let latest = self
+            .db(move |s| s.get_task_with_steps(&wanted))
+            .await
+            .ok()
+            .flatten();
+        let Some((task, _)) = latest else {
+            return Err("任务不在了，没有交上".to_string());
+        };
+        let settled = matches!(
+            task.status,
+            TaskStatus::Done | TaskStatus::Attention | TaskStatus::Cancelled
+        );
+        if !settled {
+            let reason = format!(
+                "任务还在进行中（{}）——加步骤、改步骤走 replan / edit_step，等任务结束再安排下一批",
+                task.status.label()
+            );
+            log::info!(
+                "[command-center] 任务 {task_id} 的安排下一批没有受理（受理时前置不过）：{reason}"
+            );
+            let _ = self
+                .note_talk_action_failed(task_id, format!("分派者想安排下一批，但{reason}"))
+                .await;
+            let record = self
+                .log_interaction(super::interactions::NewInteraction::pending(
+                    task_id,
+                    None,
+                    None,
+                    super::interactions::InteractionDirection::None,
+                    super::interactions::InteractionKind::Tool,
+                    "add_batch",
+                    None,
+                    "安排下一批",
+                    &truncate_chars(instruction.trim(), 4000),
+                ))
+                .await;
+            if let Some(record) = record {
+                self.finish_interaction(record.id, false, &reason).await;
+            }
+            return Err(format!("没有交上：{reason}"));
+        }
+        // 受理：动作记回那一轮的收尾清单（回合结束由 finish_lead_reply 逐个执行；卡片与结果
+        // 由那边的 apply_lead_action 落，不在这里重复）。
+        {
+            let mut rt = self.lock_rt();
+            if let Some(key) = rt.canonical_key(session_id) {
+                if let Some(tracked) = rt.sessions.get_mut(&key) {
+                    tracked
+                        .tool_actions
+                        .push(TalkAction::AddBatch { instruction });
+                }
+            }
+        }
+        Ok(describe_lead_action(&TalkAction::AddBatch {
+            instruction: String::new(),
+        }))
     }
 
     /// 人在会话页里和分派者说完一句、分派者这一轮结束了：看它有没有要让引擎做的事，有就做。
@@ -1856,11 +1987,33 @@ impl CommandCenterService {
                             now,
                         ))
                         .await;
+                    // 往来卡片（v0.10.3 需求2 前半）：调整方案归「工具」，先落「受理中」，后台做完补结果。
+                    let record = self
+                        .log_interaction(super::interactions::NewInteraction::pending(
+                            &task.id,
+                            None,
+                            None,
+                            super::interactions::InteractionDirection::None,
+                            super::interactions::InteractionKind::Tool,
+                            "replan",
+                            None,
+                            "调整方案",
+                            &truncate_chars(instruction.trim(), 4000),
+                        ))
+                        .await;
                     let me = Arc::clone(&self);
                     let (id, instruction) = (task.id.clone(), instruction.clone());
                     self.spawn_job(async move {
                         if let Err(e) = me.replan_task(&id, &instruction).await {
                             let now = me.now();
+                            if let Some(record) = &record {
+                                me.finish_interaction(
+                                    record.id,
+                                    false,
+                                    &truncate_chars(e.trim(), 300),
+                                )
+                                .await;
+                            }
                             let _ = me
                                 .push_event(NewEvent::new(
                                     &id,
@@ -1874,6 +2027,13 @@ impl CommandCenterService {
                                     now,
                                 ))
                                 .await;
+                        } else if let Some(record) = &record {
+                            me.finish_interaction(
+                                record.id,
+                                true,
+                                "方案已调整（重出方案的那一轮结束后看新步骤）",
+                            )
+                            .await;
                         }
                     });
                 }
@@ -1919,39 +2079,113 @@ impl CommandCenterService {
                 }
             }
             TalkAction::AddBatch { instruction } => {
-                let _ = self
-                    .push_event(NewEvent::new(
+                // 受理时就判（02 文末「补充」）：安排下一批只给走完的任务用（begin_batch 那道
+                // TASK_NOT_SETTLED 闸），任务还在进行中就不受理——当场把能换路的原因记下来，
+                // 不让它拿着成功口吻的回执去宣布一个不会发生的安排（12-23 夜的实测）。
+                let settled = matches!(
+                    task.status,
+                    TaskStatus::Done | TaskStatus::Attention | TaskStatus::Cancelled
+                );
+                if !settled {
+                    let reason = format!(
+                        "任务还在进行中（{}）——加步骤、改步骤走 replan / edit_step，等任务结束再安排下一批",
+                        task.status.label()
+                    );
+                    let _ = self
+                        .push_event(NewEvent::new(
+                            &task.id,
+                            None,
+                            "talk_action_failed",
+                            format!("分派者想安排下一批，但{}", reason),
+                            None,
+                            now,
+                        ))
+                        .await;
+                    self.log_interaction(super::interactions::NewInteraction::pending(
                         &task.id,
                         None,
-                        "talk_batch_requested",
-                        format!(
-                            "分派者按你的意思安排下一批：{}",
-                            truncate_chars(instruction.trim(), 300)
-                        ),
                         None,
-                        now,
+                        super::interactions::InteractionDirection::None,
+                        super::interactions::InteractionKind::Tool,
+                        "add_batch",
+                        None,
+                        "安排下一批",
+                        &truncate_chars(instruction.trim(), 4000),
                     ))
-                    .await;
-                let me = Arc::clone(&self);
-                let (id, instruction) = (task.id.clone(), instruction.clone());
-                self.spawn_job(async move {
-                    if let Err(e) = me.add_batch(&id, &instruction).await {
-                        let now = me.now();
-                        let _ = me
-                            .push_event(NewEvent::new(
-                                &id,
-                                None,
-                                "talk_action_failed",
-                                format!(
-                                    "没能按你的意思安排下一批：{}",
-                                    truncate_chars(e.trim(), 300)
-                                ),
-                                None,
-                                now,
-                            ))
+                    .await
+                    .into_iter()
+                    .for_each(|record| {
+                        let me = Arc::clone(&self);
+                        let reason = reason.clone();
+                        self.spawn_job(async move {
+                            me.finish_interaction(record.id, false, &reason).await;
+                        });
+                    });
+                    notes.push(format!("分派者想安排下一批，但{reason}"));
+                } else {
+                    let _ = self
+                        .push_event(NewEvent::new(
+                            &task.id,
+                            None,
+                            "talk_batch_requested",
+                            format!(
+                                "分派者按你的意思安排下一批：{}",
+                                truncate_chars(instruction.trim(), 300)
+                            ),
+                            None,
+                            now,
+                        ))
+                        .await;
+                    // 往来卡片（v0.10.3 需求2 前半）：安排下一批先落「受理中」，后台做完补结果。
+                    let record = self
+                        .log_interaction(super::interactions::NewInteraction::pending(
+                            &task.id,
+                            None,
+                            None,
+                            super::interactions::InteractionDirection::None,
+                            super::interactions::InteractionKind::Tool,
+                            "add_batch",
+                            None,
+                            "安排下一批",
+                            &truncate_chars(instruction.trim(), 4000),
+                        ))
+                        .await;
+                    let me = Arc::clone(&self);
+                    let (id, instruction) = (task.id.clone(), instruction.clone());
+                    self.spawn_job(async move {
+                        if let Err(e) = me.add_batch(&id, &instruction).await {
+                            let now = me.now();
+                            if let Some(record) = &record {
+                                me.finish_interaction(
+                                    record.id,
+                                    false,
+                                    &truncate_chars(e.trim(), 300),
+                                )
+                                .await;
+                            }
+                            let _ = me
+                                .push_event(NewEvent::new(
+                                    &id,
+                                    None,
+                                    "talk_action_failed",
+                                    format!(
+                                        "没能按你的意思安排下一批：{}",
+                                        truncate_chars(e.trim(), 300)
+                                    ),
+                                    None,
+                                    now,
+                                ))
+                                .await;
+                        } else if let Some(record) = &record {
+                            me.finish_interaction(
+                                record.id,
+                                true,
+                                "已安排（重出方案的那一轮结束后看新一批）",
+                            )
                             .await;
-                    }
-                });
+                        }
+                    });
+                }
             }
         }
         notes
@@ -2135,6 +2369,8 @@ impl CommandCenterService {
 
     /// 文字路径的调度动作起后台任务去做（[`Self::apply_lead_action`] 里那条注释说的成环问题：
     /// 单独放一个同步函数，未来在这里构造、不进调用方的类型，同 `handle.rs` 的 `spawn_handle`）。
+    /// 往来卡片（v0.10.3 需求2 前半）：调度动作先落一条「受理中」，后台做完补结果——成了带结果，
+    /// 没成带原因（`talk_action_failed` 那类）。
     fn spawn_lead_scheduling(
         self: &Arc<Self>,
         task_id: &str,
@@ -2356,6 +2592,7 @@ mod tests {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         };
         let assistant = |text: &str| Message {
             role: "assistant".into(),
@@ -2367,6 +2604,7 @@ mod tests {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         };
         let engine_prompt = format!(
             "{LEAD}kind=review{CLOSE}\n这一步做完了吗",
@@ -2386,6 +2624,7 @@ mod tests {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         };
         let messages = vec![
             user(&engine_prompt),

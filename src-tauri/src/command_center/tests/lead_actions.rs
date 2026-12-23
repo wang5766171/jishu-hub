@@ -633,6 +633,7 @@ async fn look_shows_the_executors_recent_words_tool_calls_and_hanging_requests()
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         },
         crate::session::Message {
             role: "assistant".into(),
@@ -652,6 +653,7 @@ async fn look_shows_the_executors_recent_words_tool_calls_and_hanging_requests()
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         },
     ];
     h.svc
@@ -734,6 +736,7 @@ async fn look_separates_the_current_round_from_the_previous_day() {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         },
         crate::session::Message {
             role: "assistant".into(),
@@ -745,6 +748,7 @@ async fn look_separates_the_current_round_from_the_previous_day() {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         },
     ];
     let yesterday = vec![crate::session::Message {
@@ -757,6 +761,7 @@ async fn look_separates_the_current_round_from_the_previous_day() {
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     }];
     let mut messages = yesterday.clone();
     messages.extend(today_words.iter().cloned());

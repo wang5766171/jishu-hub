@@ -100,6 +100,28 @@ const HAND_IN_KINDS: ReadonlySet<string> = new Set([
   "talk_batch_requested",
   "talk_action_failed",
   "talk_failed",
+  // v0.10.3 需求2 前半：往来卡片读往来记录合成（读会话时插回消息流）——这些事件都是往来发生的
+  // 时刻，多了一笔就重读一次，卡片在事情发生的那一刻就画出来（不用等重新进会话）：
+  // 执行者的结果上报与复核结论（step_completed / step_rework / step_blocked）、处置族（step_auto_*）、
+  // 执行者的请求（request_held / request_decided / request_answered / request_resolved）、补话。
+  "executor_reported",
+  "step_completed",
+  "step_rework",
+  "step_blocked",
+  "step_auto_wait",
+  "step_auto_instruct",
+  "step_auto_continue",
+  "step_auto_skip",
+  "step_auto_hold",
+  "step_auto_interrupt",
+  "step_auto_replan",
+  "step_auto_escalated",
+  "step_auto_advice",
+  "request_held",
+  "request_decided",
+  "request_answered",
+  "request_resolved",
+  "step_advanced",
 ]);
 
 /** 这个任务的时间线里最后一笔「引擎照主智能体的回复做了事」的序号（没有 → 0）。 */

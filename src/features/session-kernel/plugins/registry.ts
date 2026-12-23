@@ -26,6 +26,7 @@ import { commandCenterPlugin } from "./builtin/command-center-plugin";
 import { commandCenterStepPanelPlugin } from "./builtin/command-center-step-panel";
 import { commandCenterPlanCardPlugin } from "./builtin/command-center-plan-card";
 import { commandCenterActionNotePlugin } from "./builtin/command-center-action-note";
+import { commandCenterInteractionCardPlugin } from "./builtin/command-center-interaction-card";
 import { devLogCenterPlugin, DEV_LOG_CENTER_PLUGIN_ID } from "./builtin/dev-log-center";
 import { dialogMemoryPlugin } from "./builtin/dialog-memory";
 import type { SessionPluginDescriptor } from "./types";
@@ -69,6 +70,10 @@ const BUILTIN_SESSION_PLUGINS: SessionPluginDescriptor[] = [
   // 公司实测反馈轮装包后第二轮：主智能体给引擎的动作块（代码块语言 jishu-action）在会话里写成一行
   // 「它的决定」。收口批评审 R-B P1-3：原先写死在内核的 MarkdownPreWithRenderers 里，挪成插件条目。
   commandCenterActionNotePlugin,
+  // v0.10.3 需求2 前半：往来卡片（代码块语言 jishu-interaction 的渲染件）——引擎读会话时把往来
+  // 记录按「相邻同向同类」合成一组（rust:command_center/interaction_cards.rs），这里画成卡片：
+  // 默认折叠、右上角展开 / 收起、展开后限高滚动。
+  commandCenterInteractionCardPlugin,
   // v0.10.0 公司实测反馈轮第 3 条（需求1）：右上角悬浮窗（记忆库摘要 / 本会话钉住的内容 / 进入
   // 记忆菜单）；记忆被写入时自动弹开。会话头的入口按钮已按装包后第三轮反馈去掉，入口归能力中心。
   dialogMemoryPlugin,

@@ -1423,6 +1423,7 @@ mod tests {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         }];
         assert!(has_notices(&messages));
         retain_enabled_notices(&mut messages, NoticeSwitches::default());

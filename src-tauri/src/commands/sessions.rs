@@ -270,7 +270,30 @@ pub(crate) async fn get_session_messages(
     // 装包后第四轮反馈：出方案轮次里落了地的方案换成方案卡片（```jishu-plan 代码块），其余照旧藏。
     if crate::commands::command_center::is_lead_session(&cc, &session_id) {
         let adopted = crate::commands::command_center::adopted_plans(&cc, &session_id);
-        messages = crate::command_center::talk::project_lead_engine_turns(messages, &adopted);
+        let interactions = crate::commands::command_center::task_interactions(&cc, &session_id);
+        let mut projected =
+            crate::command_center::talk::project_lead_engine_turns(messages, &adopted);
+        // v0.10.3 需求2 前半：往来记录合成卡片，按时刻插回对话流——主会话里看得到主智能体和执行者
+        // 的每一次往来（方向 / 类型归卡、相邻同向同类一组、默认折叠；`interaction_cards.rs`）。
+        let cards =
+            crate::command_center::interaction_cards::interaction_card_messages(&interactions);
+        projected =
+            crate::command_center::interaction_cards::merge_interaction_cards(projected, cards);
+        // hub 替人落在主会话里的（任务简报、停下转告）：在剥注入块之前打上 `origin = hub`——剥完
+        // 标记气泡还在，前端据此画「机枢」角标，不让机枢落的话看起来像人自己打的（01 核查 3）。
+        for message in projected.iter_mut() {
+            if message.role == "user"
+                && message.origin.is_none()
+                && message.content.iter().any(|block| {
+                    matches!(block, session::ContentBlock::Text { text, .. }
+                        if text.contains(crate::agent::internal_prompts::TASK_COMPLETION_OPEN)
+                            || text.contains(crate::agent::internal_prompts::TASK_STOPPED_REPORT_OPEN))
+                })
+            {
+                message.origin = Some("hub".to_string());
+            }
+        }
+        messages = projected;
     }
     // 剥注入块并派生 tool_ids——与会话列表同一个函数（见 strip_user_injected_blocks）。
     strip_user_injected_blocks(&mut messages);
@@ -818,6 +841,7 @@ mod tests {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         }
     }
 
@@ -832,6 +856,7 @@ mod tests {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         }
     }
 

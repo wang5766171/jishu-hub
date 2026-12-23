@@ -20,6 +20,17 @@ fn event(kind: &str, at: i64) -> TaskEvent {
 }
 
 #[test]
+fn failed_talk_actions_reach_the_lead_s_next_round() {
+    // v0.10.3 需求2（02 文末「补充」）：异步失败的补告知——`talk_action_failed` 进「自你上次看过
+    // 以后」，主智能体下一轮的现状块里看得见，它才好决定换路、重试还是转告用户；不许只沉在
+    // 任务时间线里。
+    let events = vec![event("talk_action_failed", 10), event("step_started", 11)];
+    let picked = lead_view::since_seen_lines(&events, None, 10_000);
+    assert_eq!(picked.len(), 2, "失败那条要带上：{picked:?}");
+    assert!(picked[0].contains("talk_action_failed"), "{picked:?}");
+}
+
+#[test]
 fn since_seen_picks_the_kinds_in_order_and_caps_at_twelve() {
     let mut events: Vec<TaskEvent> = Vec::new();
     for (i, kind) in [

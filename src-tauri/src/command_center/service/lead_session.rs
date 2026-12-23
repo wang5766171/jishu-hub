@@ -90,6 +90,18 @@ impl CommandCenterService {
             .collect()
     }
 
+    /// 某条分派者会话对应任务的往来记录（读会话时合成往来卡片用，`interaction_cards.rs`）。
+    /// 不是分派者会话 → 空。
+    pub fn interactions_for_lead_session(
+        &self,
+        session_id: &str,
+    ) -> Vec<crate::command_center::interactions::Interaction> {
+        let Ok(Some(task)) = self.store.task_by_lead_session(session_id) else {
+            return Vec::new();
+        };
+        self.interactions_of_task(&task.id)
+    }
+
     /// 某条会话是不是主智能体（分派者）的会话：档案库里打着标、任务是记着它的，或者这一刻
     /// 指挥台正追踪着它（真实会话号刚解析出来、标记还没落库）。读会话时据此把引擎问它的轮次藏起来。
     pub fn is_lead_session(&self, session_id: &str) -> bool {

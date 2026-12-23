@@ -143,6 +143,18 @@ impl CommandCenterService {
                 }
             });
         }
+        // 安排下一批（v0.10.3 需求2，02 文末「补充」）：受理时先判前置（它只给走完的任务用）——
+        // 查任务状态要读档案库（异步），不在这里做；不记动作，交给调用方起独立任务
+        // （[`Self::land_handed_add_batch_tool`]），回执由前置判断的结果决定。
+        if let crate::command_center::talk::TalkAction::AddBatch { .. } = &parsed {
+            return Ok(
+                crate::command_center::talk::LeadToolReceipt::HandedAddBatch {
+                    task_id,
+                    session_id: session_id.to_string(),
+                    action: parsed,
+                },
+            );
+        }
         let receipt = crate::command_center::talk::describe_lead_action(&parsed);
         tracked.tool_actions.push(parsed);
         Ok(crate::command_center::talk::LeadToolReceipt::Done(receipt))

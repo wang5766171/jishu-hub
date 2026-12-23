@@ -79,6 +79,11 @@ mod look;
 // v0.10.1 需求4 L5：建任务、从会话发起、重新分派的入口。
 mod lifecycle;
 pub mod model;
+// v0.10.3 需求2 前半：主智能体与执行者的往来记录（档案库 v13 的 `interactions` 表）——
+// 主会话的往来卡片与看板往来读的同一份；类型对读会话的投影层（sessions.rs）开放。
+pub(crate) mod interactions;
+// v0.10.3 需求2 前半：读会话时把往来记录合成往来卡片（相邻同向同类合成一组）。
+pub(crate) mod interaction_cards;
 mod plan_build;
 // v0.10.2 需求15：方案修订记录（档案库 v10 的 `plan_revisions` 表）。
 mod plan_revisions;

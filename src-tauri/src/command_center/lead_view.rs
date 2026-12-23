@@ -54,6 +54,9 @@ const SINCE_SEEN_EVENT_KINDS: &[&str] = &[
     "lead_action",
     "step_paused",
     "step_released",
+    // 主会话交的事没做成（02 文末「补充」）：异步失败的补告知——不许只沉在任务时间线里，
+    // 主智能体下一轮的现状块里得看得见，它才好决定换路、重试还是转告用户。
+    "talk_action_failed",
 ];
 
 /// 「自你上次看过以后」的那几条（旧的在前，最多 [`SINCE_SEEN_CAP`] 条）。`since` 是上一次

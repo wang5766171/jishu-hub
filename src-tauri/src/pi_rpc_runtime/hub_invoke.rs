@@ -469,6 +469,28 @@ pub(crate) async fn answer_lead_action_with_service<W>(
                     .await;
                 });
             }
+            crate::command_center::talk::LeadToolReceipt::HandedAddBatch {
+                task_id,
+                session_id,
+                action,
+            } => {
+                // 安排下一批（v0.10.3 需求2，02 文末「补充」）受理时先判前置：要读档案库，
+                // 连接循环里不等（同 plan / instruct / scheduling 的死锁理由）。
+                let stdin = stdin.clone();
+                let request_id = request_id.to_string();
+                let service = std::sync::Arc::clone(service);
+                tokio::spawn(async move {
+                    let outcome = service
+                        .land_handed_add_batch_tool(&session_id, &task_id, action)
+                        .await;
+                    write_invoke_response(
+                        &stdin,
+                        &request_id,
+                        outcome.map(|message| serde_json::json!({ "message": message })),
+                    )
+                    .await;
+                });
+            }
             crate::command_center::talk::LeadToolReceipt::HandedInstruct { task_id, action } => {
                 // 「给某一步补一句话」当场做、回执照做成的结果说（2026-12-14 公司体验反馈第 7 条）。
                 // 同样起独立任务：做要读写档案库、起一轮，连接循环里不等。

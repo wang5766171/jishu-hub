@@ -827,6 +827,24 @@ impl CommandCenterService {
         };
         if let Err(e) = self.launch_turn(&step, &agent_id, prompt).await {
             self.on_launch_failure(&step, e).await;
+        } else {
+            // 往来记录（v0.10.3 需求2 前半）：派活是一次「主智能体 → 执行者」的消息往来，落一条
+            // 内容照实（指令原文）——主会话的往来卡片读它画「给 X 发送了一条消息（第 N 步）」。
+            self.log_interaction(super::interactions::NewInteraction::without_result(
+                &step.task_id,
+                Some(&step.id),
+                Some(i64::from(step.position)),
+                super::interactions::InteractionDirection::ToExecutor,
+                super::interactions::InteractionKind::Message,
+                "dispatch",
+                Some(&super::step_agent::agent_name_with(
+                    &*self.agent_label_probe(),
+                    &agent_id,
+                )),
+                &format!("派活（第 {} 步）", step.position),
+                &truncate_chars(step.instruction.trim(), 4000),
+            ))
+            .await;
         }
     }
 
@@ -1087,6 +1105,45 @@ impl CommandCenterService {
         }
         match outcome.end {
             TurnEnd::Complete | TurnEnd::MaxTokens => {
+                // 往来记录（v0.10.3 需求2 前半）：结果上报是执行者的一次「执行者 → 主智能体」消息往来，
+                // 落一条内容照实（上报原文；工具上报的补同一句，与复核材料同源）。复核的结论另落一条。
+                // 同时写一笔 `executor_reported`（不进看板动态，前端作会话重读的触发）：上报那一刻卡片
+                // 就能出现在主会话里，不用等复核完。
+                let mut report = truncate_chars(outcome.text.trim(), 6000);
+                if let Some(step_report) = &outcome.step_result {
+                    // 结果工具上报的内容不在回复文字里：卡片的照实记录补同一句（行文比复核材料
+                    // 那句短，指明来源即可）。
+                    report.push_str(&format!(
+                        "\n\n（结果工具上报：{}）",
+                        prompts::step_report_line(step_report)
+                    ));
+                }
+                let agent_name = super::step_agent::agent_name_with(
+                    &*self.agent_label_probe(),
+                    &executor_agent(&step, &task),
+                );
+                self.log_interaction(super::interactions::NewInteraction::without_result(
+                    &step.task_id,
+                    Some(&step.id),
+                    Some(i64::from(step.position)),
+                    super::interactions::InteractionDirection::FromExecutor,
+                    super::interactions::InteractionKind::Message,
+                    "report",
+                    Some(&agent_name),
+                    &format!("结果上报（第 {} 步）", step.position),
+                    &report,
+                ))
+                .await;
+                let _ = self
+                    .push_event(NewEvent::new(
+                        &step.task_id,
+                        Some(&step.id),
+                        "executor_reported",
+                        format!("{agent_name}上报了{}的结果", step.label()),
+                        None,
+                        self.now(),
+                    ))
+                    .await;
                 self.review_step(&step, &task, &outcome).await
             }
             TurnEnd::Error => self.recover_from_error(&step, &outcome, false).await,
@@ -1271,6 +1328,22 @@ impl CommandCenterService {
             return;
         }
         let agent_id = executor_agent(&next, task);
+        // 往来记录（v0.10.3 需求2 前半）：打断后换做法是发给执行者的话（发给执行者的话，消息类往来）。
+        self.log_interaction(super::interactions::NewInteraction::without_result(
+            &next.task_id,
+            Some(&next.id),
+            Some(i64::from(next.position)),
+            super::interactions::InteractionDirection::ToExecutor,
+            super::interactions::InteractionKind::Message,
+            "interrupt",
+            Some(&super::step_agent::agent_name_with(
+                &*self.agent_label_probe(),
+                &agent_id,
+            )),
+            &format!("打断后换做法（第 {} 步）", next.position),
+            &truncate_chars(continuation.instruction.trim(), 4000),
+        ))
+        .await;
         let prompt = prompts::executor_turn_prompt(
             prompts::TurnKind::Resume,
             &next,
@@ -1408,6 +1481,20 @@ impl CommandCenterService {
                 } else {
                     format!("{}已完成：{}", step.label(), verdict.note)
                 };
+                // 往来记录（v0.10.3 需求2 前半）：复核结论是主智能体自己的判断（不发给谁，确认26）——
+                // 归「其他」、不设方向，落一条「复核第 N 步：通过」。
+                self.log_interaction(super::interactions::NewInteraction::without_result(
+                    &step.task_id,
+                    Some(&step.id),
+                    Some(i64::from(step.position)),
+                    super::interactions::InteractionDirection::None,
+                    super::interactions::InteractionKind::Other,
+                    "review",
+                    None,
+                    &format!("复核第 {} 步：通过", step.position),
+                    &truncate_chars(verdict.note.trim(), 2000),
+                ))
+                .await;
                 let mut next = settled_step(step, StepStatus::Completed, Attention::None, now);
                 next.result_summary = result_summary(&verdict.note, &outcome.text);
                 let event = step_event(&next, "step_completed", text, now);
@@ -1463,6 +1550,35 @@ impl CommandCenterService {
                 ) {
                     return;
                 }
+                // 往来记录（v0.10.3 需求2 前半，落库成功后才记）：复核要返工一次，返工指令另落一条
+                // （发给执行者的话，照实）——主会话里先看到「复核第 N 步：要返工」，紧接着看到返工指令。
+                self.log_interaction(super::interactions::NewInteraction::without_result(
+                    &step.task_id,
+                    Some(&step.id),
+                    Some(i64::from(step.position)),
+                    super::interactions::InteractionDirection::None,
+                    super::interactions::InteractionKind::Other,
+                    "review",
+                    None,
+                    &format!("复核第 {} 步：要返工（第 {round} 轮）", step.position),
+                    &truncate_chars(verdict.note.trim(), 2000),
+                ))
+                .await;
+                self.log_interaction(super::interactions::NewInteraction::without_result(
+                    &step.task_id,
+                    Some(&next.id),
+                    Some(i64::from(next.position)),
+                    super::interactions::InteractionDirection::ToExecutor,
+                    super::interactions::InteractionKind::Message,
+                    "rework",
+                    Some(&super::step_agent::agent_name_with(
+                        &*self.agent_label_probe(),
+                        &executor_agent(&next, task),
+                    )),
+                    &format!("返工指令（第 {} 步，第 {round} 轮）", next.position),
+                    &truncate_chars(instruction.trim(), 4000),
+                ))
+                .await;
                 let agent_id = executor_agent(&next, task);
                 let prompt = prompts::executor_turn_prompt(
                     prompts::TurnKind::Rework,
@@ -1497,6 +1613,22 @@ impl CommandCenterService {
                 let next = settled_step(step, StepStatus::Blocked, Attention::Blocked, now);
                 let step_id = next.id.clone();
                 self.settle(next, lease, event).await;
+                // 往来记录（v0.10.3 需求2 前半）：受阻是执行者报上来的事（执行者 → 主智能体，其他）。
+                self.log_interaction(super::interactions::NewInteraction::without_result(
+                    &step.task_id,
+                    Some(&step.id),
+                    Some(i64::from(step.position)),
+                    super::interactions::InteractionDirection::FromExecutor,
+                    super::interactions::InteractionKind::Other,
+                    "blocked",
+                    Some(&super::step_agent::agent_name_with(
+                        &*self.agent_label_probe(),
+                        &executor_agent(step, task),
+                    )),
+                    &format!("第 {} 步受阻", step.position),
+                    &truncate_chars(question.trim(), 2000),
+                ))
+                .await;
                 self.write_stop(
                     step,
                     StopKind::ExecutorBlocked,

@@ -20,6 +20,7 @@ fn message(block: ContentBlock) -> Message {
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     }
 }
 

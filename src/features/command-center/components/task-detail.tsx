@@ -431,8 +431,11 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
             {/* 分派者对话挪到了「会话」模式（v0.10.0 公司实测反馈轮第 6 条）。 */}
           </div>
 
-          {/* 右栏：这一任务的设置与动态。窄容器时设置块排到「要做成什么」后面、动态排在最后。 */}
-          <div className="contents @5xl:order-none @5xl:flex @5xl:min-w-0 @5xl:flex-col @5xl:gap-4 @5xl:col-start-2 @5xl:row-start-1">
+          {/* 右栏：这一任务的设置与动态。窄容器时设置块排到「要做成什么」后面、动态排在最后。
+              v0.10.3 需求2 前半：宽屏右栏固定在视野里不随页面滚走（粘性列，高度到屏幕
+              底部）——设置块在上，动态区占满剩下的到屏幕底，放不下才在动态区里滚；窄屏动态区
+              排在最后、随内容拉长。 */}
+          <div className="contents @5xl:order-none @5xl:flex @5xl:min-h-0 @5xl:min-w-0 @5xl:flex-col @5xl:gap-4 @5xl:col-start-2 @5xl:row-start-1 @5xl:sticky @5xl:top-4 @5xl:h-[calc(100vh-2rem)] @5xl:self-start">
           <aside
             className={`order-2 @5xl:order-none`}
             aria-label={t("commandCenter.detail.settings")}
@@ -483,7 +486,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
               </div>
             </div>
           </aside>
-          <Timeline events={events} className={`order-5 ${NARROW_ORDER_RESET}`} />
+          <Timeline events={events} className={`order-5 flex-1 ${NARROW_ORDER_RESET}`} />
           </div>
         </div>
       </div>

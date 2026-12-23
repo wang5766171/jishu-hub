@@ -251,6 +251,25 @@ fn request_subject(rec: &RequestRecord) -> String {
     }
 }
 
+/// 请求的内容（往来卡片的照实记录；手里是刚到的请求元数据，不是已落库的记录）：
+/// 工具审批带工具名与自带说明，提问带原文，都缺就一句兜底。与 [`request_subject`] 同一口径。
+fn request_subject_text(meta: &RequestMeta) -> String {
+    match (
+        meta.tool
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        meta.summary
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    ) {
+        (Some(tool), Some(summary)) => format!("{tool}：{summary}"),
+        (Some(only), None) | (None, Some(only)) => only.to_string(),
+        (None, None) => "执行者的请求".to_string(),
+    }
+}
+
 /// 请求刚被接管时写进时间线的一句话。
 fn held_text(incoming: &NewRequest) -> String {
     if incoming.kind == REQUEST_KIND_APPROVAL {
@@ -446,6 +465,11 @@ impl CommandCenterService {
         );
         let now = self.now();
         let text = held_text(&incoming);
+        // 往来卡片里的对方名（执行者显示名）：先取——下面建 rec 要挪走 step / task 的字段。
+        let agent_name = super::step_agent::agent_name_with(
+            &*self.agent_label_probe(),
+            &super::engine::executor_agent(&step, &task),
+        );
         let rec = RequestRecord {
             id: uuid::Uuid::new_v4().simple().to_string(),
             task_id: task.id,
@@ -495,6 +519,46 @@ impl CommandCenterService {
             return Ok(());
         };
         self.emit_event(&written);
+        // 往来记录：执行者发来的请求是往来——提问归「消息」、请求用某个工具归「工具」
+        // （往来卡片的归法：发给谁/谁发来、消息还是工具）。内容照实记（提问原文 / 工具与自带说明）。
+        if incoming.kind == REQUEST_KIND_APPROVAL {
+            self.log_interaction(super::interactions::NewInteraction::without_result(
+                &rec.task_id,
+                rec.step_id.as_deref(),
+                Some(i64::from(step.position)),
+                super::interactions::InteractionDirection::FromExecutor,
+                super::interactions::InteractionKind::Tool,
+                "tool_request",
+                Some(&agent_name),
+                &format!(
+                    "第 {} 步请求使用 {}",
+                    step.position,
+                    incoming.meta.tool.as_deref().unwrap_or("某个工具")
+                ),
+                &truncate_chars(&request_subject_text(&incoming.meta), 2000),
+            ))
+            .await;
+        } else {
+            self.log_interaction(super::interactions::NewInteraction::without_result(
+                &rec.task_id,
+                rec.step_id.as_deref(),
+                Some(i64::from(step.position)),
+                super::interactions::InteractionDirection::FromExecutor,
+                super::interactions::InteractionKind::Message,
+                "question",
+                Some(&agent_name),
+                &format!("提问（第 {} 步）", step.position),
+                &truncate_chars(
+                    incoming
+                        .meta
+                        .prompt
+                        .as_deref()
+                        .unwrap_or("（没有具体内容）"),
+                    2000,
+                ),
+            ))
+            .await;
+        }
         self.route_request(&rec);
         Ok(())
     }
@@ -635,11 +699,69 @@ impl CommandCenterService {
         let parsed =
             prompts::parse_decision(&text).ok_or_else(|| "分派者的裁决无法识别".to_string())?;
         let answer = decision_label(&parsed.decision, &meta);
-        let note = parsed
+        let reply_text = parsed
             .reply
-            .filter(|r| !r.trim().is_empty())
-            .map(|r| format!("（分派者说明：{}）", truncate_chars(r.trim(), 200)))
-            .unwrap_or_default();
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let note = if reply_text.is_empty() {
+            String::new()
+        } else {
+            format!("（分派者说明：{}）", truncate_chars(&reply_text, 200))
+        };
+        // 往来记录（v0.10.3 需求2 前半）：裁决是主智能体的一次往来——裁决工具审批归「工具」，卡片
+        // 写明哪一步、同意还是拒绝、一句理由（确认21）；裁决提问（选了哪一项 / 回了一句）归「消息」。
+        {
+            let (kind, detail, summary, content) = if rec.kind == REQUEST_KIND_APPROVAL {
+                let verdict_word = if parsed.decision.is_approve() {
+                    "同意"
+                } else if parsed.decision.is_deny() {
+                    "拒绝"
+                } else {
+                    "裁决"
+                };
+                let tool = meta.tool.as_deref().unwrap_or("某个工具").trim();
+                let reason = if reply_text.is_empty() {
+                    "（没有写理由）"
+                } else {
+                    reply_text.as_str()
+                };
+                (
+                    super::interactions::InteractionKind::Tool,
+                    "verdict_tool",
+                    format!("第 {} 步：{}使用 {}", step.position, verdict_word, tool),
+                    format!("{}使用 {}：{reason}", verdict_word, tool),
+                )
+            } else {
+                let content = if reply_text.is_empty() {
+                    answer.clone()
+                } else {
+                    format!("{answer}：{reply_text}")
+                };
+                (
+                    super::interactions::InteractionKind::Message,
+                    "verdict_reply",
+                    format!("答复（第 {} 步）", step.position),
+                    content,
+                )
+            };
+            self.log_interaction(super::interactions::NewInteraction::without_result(
+                &rec.task_id,
+                rec.step_id.as_deref(),
+                Some(i64::from(step.position)),
+                super::interactions::InteractionDirection::ToExecutor,
+                kind,
+                detail,
+                Some(&super::step_agent::agent_name_with(
+                    &*self.agent_label_probe(),
+                    &super::engine::executor_agent(&step, &task),
+                )),
+                &summary,
+                &truncate_chars(&content, 2000),
+            ))
+            .await;
+        }
         let mut next = rec.clone();
         next.state = RequestState::Decided.as_str().to_string();
         next.dispatcher_suggestion = Some(parsed.decision.as_str().to_string());
@@ -946,6 +1068,42 @@ impl CommandCenterService {
             }
         };
         delivered.map_err(|e| format!("答复没有送到执行者：{}", truncate_chars(e.trim(), 300)))?;
+        // 往来记录（v0.10.3 需求2 前半）：人工审核档，你的答复经主智能体转达执行者——落一条
+        // 「转达」消息卡（转达归「消息」这一类往来）。智能审核的裁决在 decide_inner 落过了。
+        if rec.tier == Tier::ManualReview {
+            let delivered_text = follow_up
+                .clone()
+                .unwrap_or_else(|| decision_label(&decision, &meta));
+            let wanted = rec.step_id.clone();
+            let context = match wanted {
+                Some(step_id) => self
+                    .db(move |s| {
+                        s.get_step_with_task(&step_id).map(|(step, task)| {
+                            (step.position, super::engine::executor_agent(&step, &task))
+                        })
+                    })
+                    .await
+                    .ok(),
+                None => None,
+            };
+            if let Some((position, agent_id)) = context {
+                self.log_interaction(super::interactions::NewInteraction::without_result(
+                    &rec.task_id,
+                    rec.step_id.as_deref(),
+                    Some(i64::from(position)),
+                    super::interactions::InteractionDirection::ToExecutor,
+                    super::interactions::InteractionKind::Message,
+                    "relay",
+                    Some(&super::step_agent::agent_name_with(
+                        &*self.agent_label_probe(),
+                        &agent_id,
+                    )),
+                    &format!("转达你的答复（第 {position} 步）"),
+                    &truncate_chars(&delivered_text, 2000),
+                ))
+                .await;
+            }
+        }
         let mut next = rec.clone();
         next.state = RequestState::Resolved.as_str().to_string();
         let event = NewEvent::new(

@@ -197,6 +197,8 @@ export const BUILTIN_TO_OUTSIDE: DirectionRule = {
       "指挥台的方案卡：同上",
     "features/session-kernel/plugins/builtin/command-center-action-note.tsx -> features/command-center/components/lead-action-note.tsx":
       "指挥台的引导说明卡：同上",
+    "features/session-kernel/plugins/builtin/command-center-interaction-card.tsx -> features/command-center/components/interaction-card.tsx":
+      "往来卡片（v0.10.3 需求2 前半）：同上——内核里只放描述符，内容件在指挥台自己的特性目录",
     "features/session-kernel/plugins/builtin/dialog-memory.tsx -> features/memory/dialog-memory-panel.tsx":
       "对话记忆面板：内容件在记忆特性目录（同上，登记存量）",
   },

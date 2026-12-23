@@ -26,6 +26,7 @@
 
 use std::sync::Arc;
 
+use super::interactions::{InteractionDirection, InteractionKind, NewInteraction};
 use super::model::*;
 use super::service::CommandCenterService;
 use super::step_edits::{MoveDirection, NewStepContent, StepEditPatch};
@@ -235,6 +236,66 @@ fn clean_str_opt(value: Option<&serde_json::Value>) -> Option<String> {
     clean_str(value?)
 }
 
+/// 调度动作针对的步骤名（`step` 字段；加一步没有）。
+fn step_of_action(action: &LeadSchedulingAction) -> Option<&str> {
+    match action {
+        LeadSchedulingAction::Look { step } => step.as_deref(),
+        LeadSchedulingAction::Continue { step, .. } => Some(step.as_str()),
+        LeadSchedulingAction::Hold { step }
+        | LeadSchedulingAction::Release { step }
+        | LeadSchedulingAction::Skip { step }
+        | LeadSchedulingAction::Retry { step }
+        | LeadSchedulingAction::Move { step, .. }
+        | LeadSchedulingAction::EditStep { step, .. } => Some(step.as_str()),
+        LeadSchedulingAction::AddStep { .. } => None,
+    }
+}
+
+/// 调度动作卡片的行头（「第 N 步：跳过」这类；序号拿不到就只写动作）。
+fn scheduling_summary(action: &LeadSchedulingAction, position: Option<i64>) -> String {
+    let verb = match action {
+        LeadSchedulingAction::Continue { .. } => "接着做",
+        LeadSchedulingAction::Hold { .. } => "暂缓",
+        LeadSchedulingAction::Release { .. } => "放出来",
+        LeadSchedulingAction::Skip { .. } => "跳过",
+        LeadSchedulingAction::Retry { .. } => "重跑",
+        LeadSchedulingAction::Move { .. } => "调顺序",
+        LeadSchedulingAction::AddStep { .. } => "加一步",
+        LeadSchedulingAction::EditStep { .. } => "改一步",
+        LeadSchedulingAction::Look { .. } => "看了一步",
+    };
+    match position {
+        Some(no) => format!("第 {no} 步：{verb}"),
+        None => verb.to_string(),
+    }
+}
+
+/// 调度动作卡片的内容（照实记交上来的动作：带的话原文，其余动作的要点）。
+fn scheduling_content(action: &LeadSchedulingAction) -> String {
+    match action {
+        LeadSchedulingAction::Continue { text, .. } => text.clone().unwrap_or_default(),
+        LeadSchedulingAction::AddStep {
+            title,
+            instruction,
+            after_step,
+            ..
+        } => match after_step {
+            Some(after) => format!("在步骤 {after} 后加「{title}」：{instruction}"),
+            None => format!("加「{title}」：{instruction}"),
+        },
+        LeadSchedulingAction::EditStep { step, .. } => format!("改步骤 {step} 的内容"),
+        LeadSchedulingAction::Move {
+            direction,
+            target_step,
+            step,
+        } => match target_step {
+            Some(target) => format!("把步骤 {step} 挪到步骤 {target} 旁边（{direction}）"),
+            None => format!("把步骤 {step} 挪{direction}"),
+        },
+        _ => String::new(),
+    }
+}
+
 impl CommandCenterService {
     /// 执行主会话交来的一个调度动作（两种搬法共用）。`Ok` 是给它的回执（做成了的结果；
     /// `look` 的回执就是内容），`Err` 是没做成的原因（步骤状态不对、任务在「分派中」、没找到
@@ -248,6 +309,66 @@ impl CommandCenterService {
         if let LeadSchedulingAction::Look { step } = action {
             return self.look_step(task_id, step.as_deref()).await;
         }
+        let wanted = task_id.to_string();
+        let Some((task, steps)) = self
+            .db(move |s| s.get_task_with_steps(&wanted))
+            .await
+            .ok()
+            .flatten()
+        else {
+            return Err("任务不在了".to_string());
+        };
+        // 往来卡片（v0.10.3 需求2 前半）：调度动作归「工具」，先落一条「受理中」，做完补结果。
+        // 带话的 continue 就是「补一句话」——那张卡由 `advance_step` 落（消息），不在这里重复。
+        let record = if action.is_continue_with_text() {
+            None
+        } else {
+            let target = step_of_action(action).and_then(|name| find_step(&steps, name));
+            let position = target.as_ref().map(|step| i64::from(step.position));
+            // 对方：动作针对的那一步的执行者；加一步没有目标，用任务默认执行者顶着。
+            let counterpart = match &target {
+                Some(step) => super::engine::executor_agent(step, &task),
+                None => task.executor_agent_id.clone().unwrap_or_default(),
+            };
+            let counterpart_name = (!counterpart.is_empty())
+                .then(|| {
+                    super::step_agent::agent_name_with(&*self.agent_label_probe(), &counterpart)
+                })
+                .filter(|name| !name.is_empty());
+            self.log_interaction(NewInteraction::pending(
+                task_id,
+                target.as_ref().map(|step| step.id.as_str()),
+                position,
+                InteractionDirection::ToExecutor,
+                InteractionKind::Tool,
+                "scheduling",
+                counterpart_name.as_deref(),
+                &scheduling_summary(action, position),
+                &scheduling_content(action),
+            ))
+            .await
+        };
+        let outcome = self.apply_lead_scheduling_inner(task_id, action).await;
+        match (&outcome, &record) {
+            (Ok(content), Some(record)) => {
+                self.finish_interaction(record.id, true, &truncate_chars(content.trim(), 300))
+                    .await;
+            }
+            (Err(reason), Some(record)) => {
+                self.finish_interaction(record.id, false, &truncate_chars(reason.trim(), 300))
+                    .await;
+            }
+            _ => {}
+        }
+        outcome
+    }
+
+    /// [`Self::apply_lead_scheduling`] 的本体（往来卡片在外层落，这里只做事）。
+    async fn apply_lead_scheduling_inner(
+        self: &Arc<Self>,
+        task_id: &str,
+        action: &LeadSchedulingAction,
+    ) -> Result<String, String> {
         let wanted = task_id.to_string();
         let Some((task, steps)) = self
             .db(move |s| s.get_task_with_steps(&wanted))

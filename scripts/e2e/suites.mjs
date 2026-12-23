@@ -100,6 +100,8 @@ import { noticeCases } from "./blocks/notices.mjs";
 import { trayCases } from "./blocks/tray.mjs";
 import { todoPanelCases } from "./blocks/todo-panel.mjs";
 import { memoryTraceCases } from "./blocks/memory-trace-live.mjs";
+// 主会话的往来卡片（只写未跑：LI-4 要模型随集中测试）
+import { leadInteractionCases } from "./blocks/lead-interactions.mjs";
 import { sessionWaitingCases } from "./blocks/session-waiting.mjs";
 import { engineNameCases } from "./blocks/engine-name.mjs";
 import { infoArchitectureCases } from "./blocks/info-architecture.mjs";
@@ -522,6 +524,11 @@ export const SUITES = {
     name: "待办面板自动弹开（v0.10.3 需求13）",
     desc: "真实路径，要模型（一律 flash）：R13-TP1 新对话发一句「用 todo 工具建 2 条待办再逐条做」——智能体第一条 todo create 出现时面板自己弹开（全程不碰能力中心）、停靠在右缘（确认58，不再悬浮右上角）、「正在进行」分组可见；回合结束后点会话区空白，面板保持展开（停靠槽点外面不缩成胶囊）。智能体没建待办时读落盘定性、如实跳过。布局记忆（localStorage v5 键）用例开始时记下、清掉、收尾原样写回；测试会话留在项目里。真机核查旧缺陷时开日志中心看面板类别的「自动打开（工具触发）」日志。跑的时候别改仓库里的文件（开发实例的 Vite 会整页重载）",
     cases: todoPanelCases,
+  },
+  "lead-interactions": {
+    name: "主会话的往来卡片（v0.10.3 需求2 前半）",
+    desc: "LI-1 ~ LI-3 都不需要模型（用档案里现成的任务，合用的没有时如实跳过）：LI-1 往来卡片默认折叠一行灰底小字、右上角「展开 / 收起」、展开后限高滚动；LI-2 「主智能体的决定」「附带了一个决定」这类行不再出现（被往来卡片取代）；LI-3 看板动态区不再卡在 256 像素的小框里（随内容拉长、最长到屏幕底部）。LI-4 要模型：进行中的任务交「安排下一批」受理当场被拒、能换路的原因回到主智能体面前、卡片带失败原因（真实路径，随集中测试跑）",
+    cases: leadInteractionCases,
   },
   "v0103-memory-trace": {
     name: "记忆追踪（v0.10.3 需求12）",

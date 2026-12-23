@@ -188,6 +188,11 @@ pub struct Message {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// 这条消息是谁落进来的（v0.10.3 需求2 前半）：`hub` = hub 替人落在主会话里的（任务简报、
+    /// 停下转告——认注入标记在剥之前打上，剥完标记气泡还在）。气泡角标据此画「机枢」，
+    /// 不让机枢落的话看起来像人自己打的（01 核查 3，v0.10.2 批次11 留的那句）。别的消息没有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -368,6 +373,7 @@ pub fn parse_message(line: &str) -> Option<Message> {
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     })
 }
 
