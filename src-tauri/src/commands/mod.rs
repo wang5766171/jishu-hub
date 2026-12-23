@@ -30,6 +30,8 @@ pub(crate) mod project_signals;
 pub(crate) mod projects;
 pub(crate) mod runtime_update;
 pub(crate) mod sessions;
+// v0.10.3 需求13 批次03：子代理子会话的只读发现与读取（待办面板的过程视图数据面；数据在 jishu_self::pi_session 的解析）。
+pub(crate) mod subagent_children;
 // v0.10.3 需求22：编辑表单 → SKILL.md 的落盘规则（没改不写、写就写全、文件变过先提示）。
 pub(crate) mod skill_save;
 // v0.10.1 需求6：跨智能体会话共享（聚合会话、切换智能体、某一步换执行者重做；逻辑在 crate::session_handoff）。

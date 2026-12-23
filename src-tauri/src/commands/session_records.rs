@@ -42,10 +42,11 @@ pub(crate) struct ExportSessionFilesResult {
 
 const ONLY_JISHU_HINT: &str = "仅内置智能体（jishu-agent）可用";
 
-/// 这个会话自己的原始记录文件在哪（「打开会话原始目录」用）。定位的是当前
+/// 这个会话自己的原始记录文件在哪（「打开会话原始目录」用；v0.10.3 需求13 批次03
+/// 的子会话定位也用它找主会话文件）。定位的是当前
 /// 段——聚合会话传进来的会话号就是当前段的（列表行本身就是当前段的原生会话，
 /// 临时键经聚合库的别名解析成真实号）；普通会话原样按会话号问适配器。
-fn locate_jishu_record_file(
+pub(crate) fn locate_jishu_record_file(
     registry: &AgentRegistry,
     session_id: &str,
     encoded_name: &str,

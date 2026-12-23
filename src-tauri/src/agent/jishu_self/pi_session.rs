@@ -894,6 +894,18 @@ pub(crate) fn load_pi_session(path: &Path) -> Option<crate::session::Session> {
     Some(session)
 }
 
+/// 子代理子会话的正文读取（v0.10.3 需求13 批次03，实测定的路线：机枢直读
+/// 子会话落盘文件）。与主会话同一套解析（缓存命中复用，面板轮询吃得到）；
+/// 不做 pending 对账——那是主会话的账，子会话没有 hub 侧 pending。解析失败
+/// 如实报错（调用方给面板的提示用）。
+pub(crate) fn load_pi_child_session_messages(
+    path: &Path,
+) -> Result<Vec<crate::session::Message>, String> {
+    load_pi_session_cached(path)
+        .map(|session| session.messages)
+        .ok_or_else(|| format!("子会话文件读取或解析失败：{}", path.display()))
+}
+
 fn parse_pi_session_jsonl(path: &Path, content: &str) -> Option<crate::session::Session> {
     let mut session_id = path.file_stem()?.to_string_lossy().to_string();
     let mut project_path = None;
