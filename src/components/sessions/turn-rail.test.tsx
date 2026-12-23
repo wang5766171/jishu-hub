@@ -150,6 +150,14 @@ describe("TurnRail", () => {
     expect(idleBar?.className).toContain("w-3.5");
   });
 
+  it("亮条带 data-active 稳定标记：用例按 DOM 标记找亮条，不按调色板类名（v0.10.3 需求8）", () => {
+    render(<TurnRail turns={turns} activeIndex={1} onJump={vi.fn()} />);
+    const bars = screen.getAllByRole("button");
+    expect(bars[1].querySelector("span")?.getAttribute("data-active")).toBe("true");
+    expect(bars[0].querySelector("span")?.getAttribute("data-active")).toBeNull();
+    expect(bars[2].querySelector("span")?.getAttribute("data-active")).toBeNull();
+  });
+
   it("renders nothing without turns", () => {
     const { container } = render(<TurnRail turns={[]} activeIndex={0} onJump={vi.fn()} />);
     expect(container.firstChild).toBeNull();

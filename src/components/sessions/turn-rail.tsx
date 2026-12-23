@@ -106,6 +106,8 @@ export function TurnRail({ turns, activeIndex, onJump }: TurnRailProps) {
                 onClick={() => onJump(index)}
               >
                 <span
+                  // v0.10.3 需求8：亮条加稳定标记（用例判据按 DOM 标记，不按调色板类名找）。
+                  data-active={index === activeIndex ? "true" : undefined}
                   className={cn(
                     "h-0.5 rounded-full transition-all duration-200",
                     index === activeIndex
