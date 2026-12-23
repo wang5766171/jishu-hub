@@ -103,6 +103,7 @@ import { memoryTraceCases } from "./blocks/memory-trace-live.mjs";
 import { stepSessionReuseCases } from "./blocks/step-session-reuse.mjs";
 // 主会话的往来卡片（只写未跑：LI-4 要模型随集中测试）
 import { leadInteractionCases } from "./blocks/lead-interactions.mjs";
+import { leadAskCases } from "./blocks/lead-ask-live.mjs";
 import { sessionWaitingCases } from "./blocks/session-waiting.mjs";
 import { engineNameCases } from "./blocks/engine-name.mjs";
 import { infoArchitectureCases } from "./blocks/info-architecture.mjs";
@@ -535,6 +536,11 @@ export const SUITES = {
     name: "待办面板自动弹开（v0.10.3 需求13）",
     desc: "真实路径，要模型（一律 flash）：R13-TP1 新对话发一句「用 todo 工具建 2 条待办再逐条做」——智能体第一条 todo create 出现时面板自己弹开（全程不碰能力中心）、停靠在右缘（确认58，不再悬浮右上角）、「正在进行」分组可见；回合结束后点会话区空白，面板保持展开（停靠槽点外面不缩成胶囊）。智能体没建待办时读落盘定性、如实跳过。布局记忆（localStorage v5 键）用例开始时记下、清掉、收尾原样写回；测试会话留在项目里。真机核查旧缺陷时开日志中心看面板类别的「自动打开（工具触发）」日志。跑的时候别改仓库里的文件（开发实例的 Vite 会整页重载）",
     cases: todoPanelCases,
+  },
+  "lead-ask": {
+    name: "「问」的工具、面板去掉与落点、看板上的往来（v0.10.3 需求2 后半；先写未跑）",
+    desc: "LA-4 / LA-5 不要模型（用档案里现成的任务，合用的没有时如实跳过）：LA-4 右侧栏没有「需要你处理」面板、角标亮带条数、点角标直接落到那个任务的主会话页签；LA-5 步骤卡「最近一条往来」、任务动态里往来卡片按时间排在事件之间（与主会话同一份数据）。LA-1 ~ LA-3 要模型（一律 flash，真实路径，随集中测试跑）：LA-1 人工审核——主智能体出提问卡问你（带建议）、答了转达执行者、全程在「会话」页；LA-2 全托管高风险——提问卡带高风险说明与建议、答后继续；LA-3 受阻全过程在「会话」页（问你 → 答 → 转达 → 任务继续；三档审批各走一轮的后半走查一并记）",
+    cases: leadAskCases,
   },
   "lead-interactions": {
     name: "主会话的往来卡片（v0.10.3 需求2 前半）",
