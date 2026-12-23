@@ -386,3 +386,58 @@ describe("任务列表 · 归档与多选——需求11", () => {
     expect(menuItem("删除 1 项")).toBeInTheDocument();
   });
 });
+
+/**
+ * 需求16：右键菜单每一项都带图标。单个菜单四项（取消任务 / 删除任务 / 归档 / 多选）
+ * 与多选菜单各项都是「图标 + 文字」，图标尺寸（h-3.5 w-3.5）与和文字的间距（mr-2）
+ * 是同一条规矩；删除项沿用危险色（text-(--state-err-ink)）。
+ * 图标规矩见需求16 批次01 的 02-分析与方案「图标规矩」一节。
+ */
+describe("任务列表右键菜单 · 需求16：每一项都带图标", () => {
+  /** 图标规矩：14px（h-3.5 w-3.5）+ 与文字间距 8px（mr-2）。 */
+  const ICON_RULE = ["h-3.5", "w-3.5", "mr-2"];
+  const expectIconed = (item: Element) => {
+    const svg = item.querySelector("svg");
+    expect(svg, `菜单项「${item.textContent}」没有图标`).not.toBeNull();
+    const cls = (svg!.getAttribute("class") ?? "").split(/\s+/);
+    for (const token of ICON_RULE) {
+      expect(cls, `「${item.textContent}」的图标缺 ${token}`).toContain(token);
+    }
+  };
+
+  it("单个菜单四项都是「图标 + 文字」，规矩一致；取消任务=Ban、删除任务=Trash2 带危险色", () => {
+    renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+    fireEvent.contextMenu(row("进行中的任务"), { button: 2, clientX: 10, clientY: 10 });
+    const items = [...document.querySelectorAll("[role='menu'] [role='menuitem']")];
+    expect(items).toHaveLength(4);
+    for (const item of items) expectIconed(item);
+    expect(document.querySelector("[role='menuitem'] svg.lucide-ban")).not.toBeNull();
+    const del = screen.getByRole("menuitem", { name: /^删除任务$/ });
+    expect(del.querySelector("svg.lucide-trash-2")).not.toBeNull();
+    expect((del.querySelector("svg")!.getAttribute("class") ?? "").split(/\s+/)).toContain("text-(--state-err-ink)");
+  });
+
+  it("多选态的右键菜单各项都带图标，规矩一致", () => {
+    renderArchiveList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+    enterMulti("进行中的任务");
+    rightClick("进行中的任务");
+    const items = [...document.querySelectorAll("[role='menu'] [role='menuitem']")];
+    // 勾着 1 项、没归档：菜单是「归档 1 项」「删除 1 项」两项
+    expect(items).toHaveLength(2);
+    for (const item of items) expectIconed(item);
+  });
+
+  it("英文界面下同样：单个菜单四项都是「图标 + 文字」", async () => {
+    renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
+    await i18n.changeLanguage("en");
+    try {
+      fireEvent.contextMenu(screen.getByRole("button", { name: /进行中的任务/ }), { button: 2, clientX: 10, clientY: 10 });
+      expect(screen.getByRole("menuitem", { name: /^Cancel task$/ })).toBeInTheDocument();
+      const items = [...document.querySelectorAll("[role='menu'] [role='menuitem']")];
+      expect(items).toHaveLength(4);
+      for (const item of items) expectIconed(item);
+    } finally {
+      await i18n.changeLanguage("zh");
+    }
+  });
+});

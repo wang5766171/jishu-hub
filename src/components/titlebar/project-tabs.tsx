@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pin, X } from "lucide-react";
+import { CopyX, PanelRightClose, Pin, X } from "lucide-react";
 import type { Project } from "@/types";
 import { cn } from "@/lib/utils";
 import { projectDisplayName } from "@/lib/project-display-name";
@@ -252,6 +252,8 @@ export function ProjectTabs({
           disabled={!canCloseOthers}
           onClick={() => onCloseOthers?.(project)}
         >
+          {/* 需求16：每一项都带图标——两张叠着的方片、后面那张带叉：留着最前面自己，划掉其他（图标规矩见需求16 批次01 的 02） */}
+          <CopyX className="h-3.5 w-3.5 mr-2" />
           {t("titlebar.closeOthers", "关闭其他标签")}
         </ContextMenuItem>
         <ContextMenuItem
@@ -259,6 +261,8 @@ export function ProjectTabs({
           disabled={!canCloseRight}
           onClick={() => onCloseRight?.(project)}
         >
+          {/* 需求16：右边收起——面板右半带叉（右侧栏收起钮同款，图标规矩见需求16 批次01 的 02） */}
+          <PanelRightClose className="h-3.5 w-3.5 mr-2" />
           {t("titlebar.closeRight", "关闭右侧标签")}
         </ContextMenuItem>
         <ContextMenuItem
