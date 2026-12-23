@@ -375,7 +375,7 @@ async fn b01_cu_11_plan_with_redo_reruns_the_finished_step_with_the_written_agen
         "步骤的会话号不再指向 A 的会话"
     );
     let s2 = h.step(&task.id, "另一件");
-    // v0.10.3 需求3（02 §1 补充）：停住仍在方案里的按事实归位——重派回排队中，会话与执行者留着。
+    // v0.10.3 需求3：停住仍在方案里的按事实归位——重派回排队中，会话与执行者留着。
     assert_eq!(
         s2.status,
         StepStatus::Queued,
@@ -813,7 +813,7 @@ fn shorthand_steps_expand_from_the_current_plan() {
     assert!(steps[5].redo);
 }
 
-// ── v0.10.3 需求3（02 §1）：调整方案逐步对比，只动内容变了的步骤 ──────────
+// ── v0.10.3 需求3：调整方案逐步对比，只动内容变了的步骤 ──────────
 
 /// 带自定义标题 / 指令的方案步骤（内容比对用例用）。
 fn planned_content(id: &str, title: &str, instruction: &str) -> PlannedStep {
@@ -906,7 +906,7 @@ fn replan_stops_and_redoes_running_steps_whose_content_changed() {
     );
 }
 
-/// 02 §1 补充（12-23）：处置有了结论之后受阻 / 停住的步骤必须有终态去向——
+/// 需求3 的补充（12-23 用后反馈）：处置有了结论之后受阻 / 停住的步骤必须有终态去向——
 /// 调整方案落地时按事实归位：仍在方案里的重派回排队中，不再被永远挂着「受阻 / 停住」。
 #[test]
 fn replan_redispatches_blocked_and_interrupted_steps_kept_in_the_plan() {

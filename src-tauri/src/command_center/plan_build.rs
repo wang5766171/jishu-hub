@@ -346,7 +346,7 @@ pub(super) struct ReplanMerge {
     pub(super) skipped: Vec<Step>,
     /// 被标跳过时仍在执行的步骤（要先中止）。
     pub(super) skipped_running: Vec<String>,
-    /// 受阻 / 停住归位重派、在跑且内容变了的停下重来：这些行回到排队中（需求3，02 §1 与它的补充）。
+    /// 受阻 / 停住归位重派、在跑且内容变了的停下重来：这些行回到排队中（需求3；停着的步骤不许成为无人清的终态）。
     /// 行还是这一行，内容带新方案的。
     pub(super) redispatch: Vec<Step>,
     /// `redispatch` 里在跑的那几步：落地后要先中止那一轮。
@@ -381,7 +381,7 @@ fn content_unchanged(p: &PlannedStep, e: &Step) -> bool {
         && effective_agent_unchanged(p, e)
 }
 
-/// 重派 / 停下重来的行（需求3，02 §1 与它的补充）：行还是这一行——标题、指令、项目、依赖、执行者
+/// 重派 / 停下重来的行（需求3）：行还是这一行——标题、指令、项目、依赖、执行者
 /// 按新方案（写法与原地改写同一套：执行者没写沿用、会话没写不动），回到排队中等引擎重新派；
 /// 会话与树留着，补话与上下文跟着步骤走；尝试与返工计数清零（重来就是新一轮）。
 fn redispatched_row(
@@ -444,9 +444,9 @@ fn redispatched_row(
 /// 变了 → 原地更新这一行（不再是删掉重插——你点过的执行者、选过的模型都在行上，重插就丢了；
 /// `~n` 后缀也只在真撞名时才出现）。
 ///
-/// 逐步对比（v0.10.3 需求3，02 §1）：id 对不上的方案步骤先按**内容**认步——正在执行、内容没变的
+/// 逐步对比（v0.10.3 需求3）：id 对不上的方案步骤先按**内容**认步——正在执行、内容没变的
 /// 认成同一步、原样保留继续跑（不再「标跳过 + 拆掉重建」）；内容变了的才停下来重来。停着的步骤
-/// （受阻 / 停住）仍在方案里的按事实归位、重派回排队中（02 §1 补充：受阻不许成为无人清的终态）。
+/// （受阻 / 停住）仍在方案里的按事实归位、重派回排队中（受阻不许成为无人清的终态）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn merge_replan(
     task_id: &str,
@@ -504,7 +504,7 @@ pub(super) fn merge_replan(
                     redispatch_wanted.push((e, p));
                 }
             }
-            // 受阻 / 停住：仍在方案里 = 还要它做，归位重派（02 §1 补充：终态必须有着落）。
+            // 受阻 / 停住：仍在方案里 = 还要它做，归位重派（终态必须有着落，不许挂着没人清）。
             StepStatus::Interrupted | StepStatus::Blocked => redispatch_wanted.push((e, p)),
             // 已跳过 / 已取消的不复活。
             StepStatus::Skipped | StepStatus::Cancelled => {}
@@ -591,7 +591,7 @@ pub(super) fn merge_replan(
         now,
         all_steps,
     );
-    // 重派与停下重来（需求3，02 §1 与它的补充）：行还是这一行，内容带新方案的，回到排队中。
+    // 重派与停下重来（需求3）：行还是这一行，内容带新方案的，回到排队中。
     // 在跑且内容变了的那几步落地后要中止那一轮，单独记名单（`abort_running`）。
     let mut redispatch: Vec<Step> = Vec::new();
     let mut abort_running: Vec<String> = Vec::new();
@@ -654,7 +654,7 @@ pub(super) fn merge_replan(
                 delete.push(e.id.clone());
                 dropped += 1;
             }
-            // 不再保留的按跳过收口（终态必须有着落，02 §1 补充）；已暂缓的不再被方案包含
+            // 不再保留的按跳过收口（终态必须有着落，不许无人清）；已暂缓的不再被方案包含
             // 也是「不做」，同样跳过（原来会永远挂着「已暂缓」没人清）。
             StepStatus::Running
             | StepStatus::Interrupted
@@ -700,7 +700,7 @@ pub(super) fn merge_replan(
             now,
         ));
     }
-    // 受阻 / 停住的步骤归位重派（02 §1 补充）：终态必须有着落，各记一条。
+    // 受阻 / 停住的步骤归位重派：终态必须有着落，各记一条。
     if !redispatched_kept.is_empty() {
         events.push(NewEvent::new(
             task_id,

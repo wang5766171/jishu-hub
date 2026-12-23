@@ -1048,7 +1048,7 @@ async fn a_step_that_started_while_the_lead_was_replanning_is_kept_as_it_runs() 
     .await;
     replan.await.unwrap().unwrap();
     h.settle().await;
-    // v0.10.3 需求3（02 §1）：在跑且内容变了的停下来重来——行还是这一行、标题换成新的，
+    // v0.10.3 需求3：在跑且内容变了的停下来重来——行还是这一行、标题换成新的，
     // 旧的那轮被中止，巡检带着新内容重新派。
     let redone = h
         .steps(&task.id)
