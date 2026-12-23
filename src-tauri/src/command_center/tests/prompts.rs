@@ -5,7 +5,7 @@ use serde::Deserialize;
 use super::support::{request, EXECUTOR, PROJECT_A, PROJECT_B};
 use crate::command_center::model::*;
 use crate::command_center::prompts;
-use crate::command_center::prompts::SessionPlan;
+use crate::command_center::reply_parse::SessionPlan;
 
 #[derive(Debug, Deserialize, PartialEq)]
 struct Point {
