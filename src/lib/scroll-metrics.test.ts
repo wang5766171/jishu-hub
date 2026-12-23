@@ -2,6 +2,9 @@
  * 输入区和消息列同宽（v0.10.1 需求1 B2-3 补）：消息列在滚动容器里面，经典滚动条占了 6px 时它的「70%」底数比
  * 外面的输入区小——2026-12-08 跑回归时量到差 4.2px（816.3 对 820.5），消息一多就量得出来。
  * 修法：滚动容器的滚动条位置常留着，输入区外壳右边让出同样的宽度（--classic-scrollbar-w）。
+ * v0.10.3 需求13 批次02 把同一份同宽对齐拓到停靠面板：输入区外壳在滚动条之外再让出
+ * 停靠面板占的宽度（--jishu-panel-dock-*，面板层写在 data-session-dock-scope 上），
+ * 两列的居中盒底数才在停靠时也一致（对话区与输入框错位的反馈修的就是这个）。
  * 这里守三处：量滚动条宽度的那一段、滚动容器和输入区外壳的类名、启动时确实写了那个变量。真实的像素由场景包
  * `v0101-ui` 的 UL-13 在开发实例上量（会话里有没有滚动条都量）。
  */
@@ -23,12 +26,12 @@ describe("经典滚动条占多宽", () => {
     expect(classicScrollbarWidth()).toBeGreaterThanOrEqual(0);
   });
 
-  it("滚动容器的滚动条位置常留着；输入区外壳右边让出同样的宽度", () => {
+  it("滚动容器的滚动条位置常留着；输入区外壳右边让出滚动条那条 + 停靠面板占的宽度", () => {
     const page = read("pages/chat-page.tsx");
     const scroller = page.split(/\r?\n/).find((l) => l.includes("h-full overflow-y-auto pl-[var(--jishu-panel-dock-left,0px)]")) ?? "";
     expect(scroller).not.toBe("");
     expect(scroller).toContain("[scrollbar-gutter:stable]");
-    const wrapper = page.split(/\r?\n/).find((l) => l.includes('"relative shrink-0 mr-[var(--classic-scrollbar-w,0px)]"')) ?? "";
+    const wrapper = page.split(/\r?\n/).find((l) => l.includes('"relative shrink-0 ml-[var(--jishu-panel-dock-left,0px)] mr-[calc(var(--jishu-panel-dock-right,0px)+var(--classic-scrollbar-w,0px))]"')) ?? "";
     expect(wrapper).not.toBe("");
     // 发起页（新对话）没有消息区，输入区外壳不让位（v0.10.2 需求15 批次03 起带 relative：
     // 输入框上方的悬浮位以它为定位基准）。
