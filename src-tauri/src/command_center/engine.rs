@@ -107,6 +107,8 @@ pub(crate) struct TrackedInfo {
     pub outcome: Option<TurnOutcome>,
     /// 已排定自动重试。
     pub retrying: bool,
+    /// 这一轮此刻有没有在跑的工具 / 命令（需求3 第 4 件-⑥：看护分清还在跑与卡死）。
+    pub in_tool: bool,
 }
 
 /// 一个待处理的回合结束。
@@ -397,7 +399,14 @@ fn schedule_task(
             let idle_since = info
                 .map(|i| i.last_event_at)
                 .unwrap_or_else(|| step.last_progress_at.unwrap_or(step.updated_at));
-            match caretaker::inspect(&step, idle_since, now, settings.stuck_threshold_secs) {
+            let in_tool = info.is_some_and(|i| i.in_tool);
+            match caretaker::inspect(
+                &step,
+                idle_since,
+                now,
+                settings.stuck_threshold_secs,
+                in_tool,
+            ) {
                 CaretakerAction::Flag { idle_secs } => {
                     plan.events.push(step_event(
                         &step,

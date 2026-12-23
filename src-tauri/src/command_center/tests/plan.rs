@@ -62,6 +62,7 @@ fn tracked(step_id: &str, last_event_at: i64) -> (String, TrackedInfo) {
             last_event_at,
             outcome: None,
             retrying: false,
+            in_tool: false,
         },
     )
 }
@@ -391,11 +392,11 @@ fn caretaker_inspect_is_pure_and_only_about_running_steps() {
     let _ = settings;
     let mut step = running("s1", "l1");
     assert_eq!(
-        caretaker::inspect(&step, NOW - 599_000, NOW, 600),
+        caretaker::inspect(&step, NOW - 599_000, NOW, 600, false),
         CaretakerAction::Leave
     );
     assert_eq!(
-        caretaker::inspect(&step, NOW - 601_000, NOW, 600),
+        caretaker::inspect(&step, NOW - 601_000, NOW, 600, false),
         CaretakerAction::Flag { idle_secs: 601 }
     );
     assert_eq!(
@@ -410,17 +411,17 @@ fn caretaker_inspect_is_pure_and_only_about_running_steps() {
     step.suspected_stuck = true;
     step.stuck_since = Some(NOW - 1000);
     assert_eq!(
-        caretaker::inspect(&step, NOW - 2000, NOW, 600),
+        caretaker::inspect(&step, NOW - 2000, NOW, 600, false),
         CaretakerAction::Leave,
         "标记之后没有新进展"
     );
     assert_eq!(
-        caretaker::inspect(&step, NOW - 500, NOW, 600),
+        caretaker::inspect(&step, NOW - 500, NOW, 600, false),
         CaretakerAction::Clear
     );
     step.status = StepStatus::Completed;
     assert_eq!(
-        caretaker::inspect(&step, 0, NOW, 600),
+        caretaker::inspect(&step, 0, NOW, 600, false),
         CaretakerAction::Leave
     );
     assert_eq!(caretaker::event_text(&step, CaretakerAction::Leave), None);
@@ -436,4 +437,38 @@ fn progress_timestamps_are_persisted_lazily() {
     let plan = run_plan(&all, &settings, infos, &[]);
     assert!(plan.updates.is_empty() && plan.events.is_empty());
     assert_eq!(plan.progress, vec![("b".to_string(), BASE_MS + 40_000)]);
+}
+
+/// 需求3 第 4 件-⑥（验收 7）：看护分清「还在跑」与「卡死」——这一轮正在跑工具 / 命令
+/// 的（整库测试、打包这类长而正常的活），静默线对齐常规时长（30 分钟）；常规时长内
+/// 不打扰主智能体，过了线照旧标。不在工具里的轮次照旧用配置的阈值。
+#[test]
+fn a_running_tool_call_gets_the_regular_duration_silence_line() {
+    let mut step = running("s1", "l1");
+    // 在跑命令：静默 20 分钟（超过默认阈值 10 分钟、在常规时长内）→ 不标。
+    assert_eq!(
+        caretaker::inspect(&step, NOW - 20 * 60 * 1000, NOW, 600, true),
+        CaretakerAction::Leave,
+        "整库测试 / 打包的常规时长内不打扰主智能体"
+    );
+    // 在跑命令：静默 31 分钟（常规时长之外）→ 照旧标。
+    assert!(matches!(
+        caretaker::inspect(&step, NOW - 31 * 60 * 1000, NOW, 600, true),
+        CaretakerAction::Flag { .. }
+    ));
+    // 不在命令里：照旧 10 分钟线（真在卡死的照旧报）。
+    assert_eq!(
+        caretaker::inspect(&step, NOW - 599_000, NOW, 600, false),
+        CaretakerAction::Leave
+    );
+    assert!(matches!(
+        caretaker::inspect(&step, NOW - 601_000, NOW, 600, false),
+        CaretakerAction::Flag { .. }
+    ));
+    // 用户把阈值调大过默认值时，在跑命令的线也跟着放大（不倒退回 30 分钟以内）。
+    assert_eq!(
+        caretaker::inspect(&step, NOW - 40 * 60 * 1000, NOW, 3600, true),
+        CaretakerAction::Leave
+    );
+    let _ = &mut step;
 }
