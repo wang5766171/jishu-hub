@@ -91,6 +91,18 @@ export interface MemoryBackendState {
   /** agent|project|label → 正文（不存在 = 没有这个文件）。 */
   projectInstructions: Map<string, string>;
   instructionFiles: { label: string; file: string; exists: boolean }[];
+  /** 会话号 → 按会话存的注入记录（新在前；v0.10.3 需求12）。 */
+  injectTrace: Map<string, InjectLogEntry[]>;
+  /** hub_plugin_sessions 的返回（设置页解析会话标题 / 跳转用）。 */
+  sessionsIndex: HubSessionIndexRow[];
+}
+
+/** hub_plugin_sessions 返回行（与后端 snake_case 现形同形）。 */
+export interface HubSessionIndexRow {
+  id: string;
+  title: string;
+  agent_id: string | null;
+  project_path: string | null;
 }
 
 export class MemoryBackend {
@@ -101,6 +113,8 @@ export class MemoryBackend {
     pins: new Map(),
     projectInstructions: new Map(),
     instructionFiles: [],
+    injectTrace: new Map(),
+    sessionsIndex: [],
   };
 
   /** 每次调用的记录（命令名 + 参数），用例里直接断言。 */
@@ -148,6 +162,16 @@ export class MemoryBackend {
 
   seedPins(sessionId: string, items: PinnedItem[]): void {
     this.state.pins.set(sessionId, items.map((item) => ({ ...item })));
+  }
+
+  /** 按会话存的注入记录（新在前；与后端 memory-inject-trace.json 同语义）。 */
+  seedTrace(sessionId: string, entries: InjectLogEntry[]): void {
+    this.state.injectTrace.set(sessionId, entries.map((entry) => ({ ...entry })));
+  }
+
+  /** hub 会话索引（设置页「注入记录」表解析会话标题 / 跳转用）。 */
+  seedSessionsIndex(rows: HubSessionIndexRow[]): void {
+    this.state.sessionsIndex = rows.map((row) => ({ ...row }));
   }
 
   /** 记忆页「项目记忆」分区：各项目各有几条（只数主题文件；按 seeded 的项目层条目数）。 */
@@ -316,6 +340,17 @@ export class MemoryBackend {
     }
     this.state.settingsView.settings = next;
     return { ...next };
+  }
+
+  /** 按会话查注入记录（新在前）。 */
+  memory_inject_trace_get(args: Args): InjectLogEntry[] {
+    const sessionId = typeof args.sessionId === "string" ? args.sessionId : "";
+    return (this.state.injectTrace.get(sessionId) ?? []).map((entry) => ({ ...entry }));
+  }
+
+  /** 跨项目会话索引（设置页解析「哪个会话」用；与后端同形 snake_case）。 */
+  hub_plugin_sessions(): HubSessionIndexRow[] {
+    return this.state.sessionsIndex.map((row) => ({ ...row }));
   }
 
   // ── 个性化指令 ──
@@ -516,6 +551,7 @@ export function makeInjectLog(patch: Partial<InjectLogEntry> = {}): InjectLogEnt
     entries: ["全局 · 用户画像.md · Java 后端开发者"],
     instructions_chars: 62,
     pinned_count: 0,
+    project_path: null,
     ...patch,
   };
 }

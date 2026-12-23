@@ -668,6 +668,9 @@ pub(crate) async fn send_turn(
             // 搬家（首轮的注入状态以临时号记在暂存区，这里迁到真实号下落盘）。
             crate::session_pinned::rename_session(&sid_for_resolve, real_id);
             crate::memory_inject::migrate_session_state(&sid_for_resolve, real_id);
+            // v0.10.3 需求12：按会话存的注入追踪同点迁移（首轮那笔以临时号记在
+            // 暂存区，这里迁到真实号下落盘——临时号回改真实号）。
+            crate::memory_settings::rename_session_trace(&sid_for_resolve, real_id);
             // v0.9.6 需求6 F3：pending 消息记录同点迁移（首条消息以临时 id
             // 记录，ack/加载按真实 id 对账）。
             crate::pending_messages::rename_session(&sid_for_resolve, real_id);
@@ -1650,6 +1653,9 @@ async fn spawn_resume_session_process(
             // 搬家（首轮的注入状态以临时号记在暂存区，这里迁到真实号下落盘）。
             crate::session_pinned::rename_session(&sid_for_resolve, real_id);
             crate::memory_inject::migrate_session_state(&sid_for_resolve, real_id);
+            // v0.10.3 需求12：按会话存的注入追踪同点迁移（首轮那笔以临时号记在
+            // 暂存区，这里迁到真实号下落盘——临时号回改真实号）。
+            crate::memory_settings::rename_session_trace(&sid_for_resolve, real_id);
             // v0.9.6 需求6 F3：pending 消息记录同点迁移（首条消息以临时 id
             // 记录，ack/加载按真实 id 对账）。
             crate::pending_messages::rename_session(&sid_for_resolve, real_id);

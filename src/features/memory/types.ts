@@ -89,6 +89,8 @@ export interface InjectLogEntry {
   entries: string[];
   instructions_chars: number;
   pinned_count: number;
+  /** 注入时的项目根路径（v0.10.3 需求12）；旧记录没有这个字段为 null。 */
+  project_path: string | null;
 }
 
 /** memory_settings_get / memory_settings_set 的返回。 */

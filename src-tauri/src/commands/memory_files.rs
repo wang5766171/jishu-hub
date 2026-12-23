@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 use crate::memory_files::{
     self, ImportPreview, ImportResult, MemoryEntry, MemoryFile, MemoryHit, MemoryLayer, MemoryScope,
 };
-use crate::memory_settings::{self, InstructionVersion, MemorySettings, MemorySettingsFile};
+use crate::memory_settings::{
+    self, InjectLogEntry, InstructionVersion, MemorySettings, MemorySettingsFile,
+};
 use crate::session_pinned::{self, PinAddResult, PinListView};
 
 /// 把阻塞 IO 挪出主线程（与 config.rs / agents.rs 的重 IO 命令同款分层）。
@@ -246,6 +248,15 @@ pub(crate) async fn memory_check(
 #[tauri::command]
 pub(crate) async fn memory_settings_get() -> Result<MemorySettingsFile, String> {
     off_main_thread(memory_settings::load).await
+}
+
+/// 按会话查注入记录（v0.10.3 需求12，「对话记忆」面板「记忆追踪」块的数据
+/// 源）：新在前，每会话最多 200 条（确认54）。
+#[tauri::command]
+pub(crate) async fn memory_inject_trace_get(
+    session_id: String,
+) -> Result<Vec<InjectLogEntry>, String> {
+    off_main_thread(move || memory_settings::session_injections(&session_id)).await
 }
 
 /// 整份保存机制设置；越界取值报错不夹取（不落盘）。返回落盘后的设置。

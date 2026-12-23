@@ -16,6 +16,7 @@ import type {
   ImportPreview,
   ImportPreviewRow,
   ImportResult,
+  InjectLogEntry,
   InstructionView,
   LayerArgs,
   MemoryCheckReport,
@@ -136,6 +137,12 @@ export async function memorySettingsGet(): Promise<MemorySettingsView> {
 /** 越界取值由后端拒绝（不夹取），页面负责显示原因。settings 对象与 get 的返回同形状。 */
 export async function memorySettingsSet(settings: MemorySettings): Promise<MemorySettings> {
   return invokeCommand<MemorySettings>("memory_settings_set", { settings });
+}
+
+/** 按会话查注入记录（v0.10.3 需求12，面板「记忆追踪」块的数据源）：新在前。 */
+export async function memoryInjectTraceGet(sessionId: string): Promise<InjectLogEntry[]> {
+  const rows = await invokeCommand<InjectLogEntry[]>("memory_inject_trace_get", { sessionId });
+  return Array.isArray(rows) ? rows : [];
 }
 
 // ── 个性化指令 ──

@@ -763,6 +763,7 @@ pub fn run() {
             commands::memory_files::memory_check,
             commands::memory_files::memory_settings_get,
             commands::memory_files::memory_settings_set,
+            commands::memory_files::memory_inject_trace_get,
             commands::memory_files::memory_instruction_get,
             commands::memory_files::memory_instruction_save,
             commands::memory_files::memory_instruction_restore,

@@ -384,6 +384,8 @@ pub(crate) async fn delete_agent_session(
         log::warn!("[session-pinned] 删除会话时清理钉住条目失败 {session_id}：{e}");
     }
     crate::memory_inject::remove_session_state(&session_id);
+    // v0.10.3 需求12：按会话存的注入追踪生命周期跟会话走，一并清掉。
+    crate::memory_settings::remove_session_trace(&session_id);
     // 评审遗留第 10 条：挂着的提问 / 审批登记簿跟着会话清——正常删除时引擎一停、回合收场
     // 它自己就销了；停引擎失败时那条残留没有人销（TurnComplete 不会再来），留着到重启。
     crate::acp_runtime::pending_prompts::forget(&session_id);

@@ -99,6 +99,7 @@ import { lensCases } from "./blocks/lenses.mjs";
 import { noticeCases } from "./blocks/notices.mjs";
 import { trayCases } from "./blocks/tray.mjs";
 import { todoPanelCases } from "./blocks/todo-panel.mjs";
+import { memoryTraceCases } from "./blocks/memory-trace-live.mjs";
 import { sessionWaitingCases } from "./blocks/session-waiting.mjs";
 import { engineNameCases } from "./blocks/engine-name.mjs";
 import { infoArchitectureCases } from "./blocks/info-architecture.mjs";
@@ -494,5 +495,10 @@ export const SUITES = {
     name: "待办面板自动弹开（v0.10.3 需求13）",
     desc: "真实路径，要模型（一律 flash）：R13-TP1 新对话发一句「用 todo 工具建 2 条待办再逐条做」——智能体第一条 todo create 出现时面板自己弹开（全程不碰能力中心）、停靠在右缘（确认58，不再悬浮右上角）、「正在进行」分组可见；回合结束后点会话区空白，面板保持展开（停靠槽点外面不缩成胶囊）。智能体没建待办时读落盘定性、如实跳过。布局记忆（localStorage v5 键）用例开始时记下、清掉、收尾原样写回；测试会话留在项目里。真机核查旧缺陷时开日志中心看面板类别的「自动打开（工具触发）」日志。跑的时候别改仓库里的文件（开发实例的 Vite 会整页重载）",
     cases: todoPanelCases,
+  },
+  "v0103-memory-trace": {
+    name: "记忆追踪（v0.10.3 需求12）",
+    desc: "真实路径，要模型（一律 flash；MT6 另要 Claude Code）：R12-MT1 新对话首轮一笔落进面板「记忆追踪」、点开条目与记忆库对得上、落盘真实号+项目路径、设置页行显示会话标题点一下进得去；MT2 长消息过线后多一笔「过线补发」（水位没过线如实跳过）；MT3 钉住变动多一笔、钉住条数对得上；MT4 两个会话互不串；MT5 接着 MT4 重启开发实例后追踪还在、落盘无临时号键（状态对不上时如实跳过）；MT6 Claude Code 会话第一笔带「这家智能体只有第一条消息带」标注（没装时跳过）。数据源是 memory-inject-trace.json（每会话最多 200 笔）；测试记忆与测试会话用完经界面删除。跑的时候别改仓库里的文件",
+    cases: memoryTraceCases,
   },
 };

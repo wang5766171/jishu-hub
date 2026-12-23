@@ -13,6 +13,14 @@
 //!   `[InstructionVersion]`（最近 5 版，新在前）。只存**被替换下来的旧版**，
 //!   当前版以正文文件为准。
 //!
+//! - `<hub_home>/memory-inject-trace.json`：`{ "sessions": { "会话号": […] } }`
+//!   ——按会话存的注入追踪（v0.10.3 需求12，确认54）：每会话一串、新在前、
+//!   每会话最多 200 条，是「对话记忆」面板「记忆追踪」块与「按会话查」命令
+//!   （`memory_inject_trace_get`）的数据源。旧的全局 20 条**不迁**、照旧写在
+//!   `memory-settings.json`（设置页那张全局表不受影响）；临时会话号
+//!   （`pending-` / `new_session_`）的追踪与 memory_inject 的注入状态同一套
+//!   语义——不落盘、由进程内暂存区承接，会话号解析时整体搬到真实号下落盘。
+//!
 //! 语义：设置文件缺失 / 损坏 / 取值越界 → 默认值（不崩溃）；`update_settings`
 //! 对越界取值**报错不夹取**；全部写入原子（temp + rename）；读-改-写经进程内
 //! 互斥量串行（中毒强制恢复）。
@@ -27,6 +35,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::command_config::is_transient_session_id;
 use crate::memory_files::MemoryLayer;
 
 /// 注入时机取值：仅首轮。
@@ -36,12 +45,15 @@ pub const MODE_THRESHOLD: &str = "threshold";
 /// 注入阈值可取范围（百分比，含两端）。
 pub const MIN_INJECT_THRESHOLD_PERCENT: u32 = 10;
 pub const MAX_INJECT_THRESHOLD_PERCENT: u32 = 70;
-/// 注入记录保留条数。
+/// 注入记录保留条数（全局一张表，设置页「注入记录」用）。
 pub const INJECT_LOG_CAP: usize = 20;
+/// 按会话存的注入追踪：每个会话留最近 200 条（v0.10.3 需求12，确认54）。
+pub const INJECT_TRACE_CAP_PER_SESSION: usize = 200;
 /// 指令历史保留版本数。
 pub const INSTRUCTION_HISTORY_KEEP: usize = 5;
 
 const SETTINGS_FILE: &str = "memory-settings.json";
+const TRACE_FILE: &str = "memory-inject-trace.json";
 const INSTRUCTIONS_FILE: &str = "instructions.md";
 const INSTRUCTIONS_HISTORY_FILE: &str = "instructions.history.json";
 
@@ -116,6 +128,10 @@ pub struct InjectLogEntry {
     pub entries: Vec<String>,
     pub instructions_chars: usize,
     pub pinned_count: usize,
+    /// 注入时的项目根路径（v0.10.3 需求12：设置页「点一下进那个会话」的跳转
+    /// 依据）。旧记录没有这个字段，缺省 None——旧行只显示、跳不动。
+    #[serde(default)]
+    pub project_path: Option<String>,
 }
 
 /// `memory-settings.json` 的文件形态。
@@ -127,10 +143,36 @@ pub struct MemorySettingsFile {
     pub inject_log: Vec<InjectLogEntry>,
 }
 
+/// `memory-inject-trace.json` 的文件形态：会话号 → 该会话的注入记录（新在前，
+/// 每会话最多 [`INJECT_TRACE_CAP_PER_SESSION`] 条）。临时会话号不落盘（见模块头）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct InjectTraceFile {
+    pub sessions: std::collections::BTreeMap<String, Vec<InjectLogEntry>>,
+}
+
 /// 设置文件的落盘位置 `<hub_home>/memory-settings.json`。导入导出
 /// （memory_files::import_export）按同一位置读写——路径只在这里定一次。
 pub fn settings_path() -> PathBuf {
     crate::agent::manifest::hub_home().join(SETTINGS_FILE)
+}
+
+/// 按会话存的注入追踪的落盘位置 `<hub_home>/memory-inject-trace.json`。
+fn trace_path() -> PathBuf {
+    crate::agent::manifest::hub_home().join(TRACE_FILE)
+}
+
+/// 临时会话号的追踪暂存区（不落盘，防草稿会话的占位键在文件里堆积；与
+/// memory_inject 的注入状态暂存区同一套语义）。调用方须已持 `write_lock`
+/// （锁序恒为 write_lock → 暂存区）。
+fn transient_traces() -> MutexGuard<'static, std::collections::HashMap<String, Vec<InjectLogEntry>>>
+{
+    static OVERLAY: OnceLock<Mutex<std::collections::HashMap<String, Vec<InjectLogEntry>>>> =
+        OnceLock::new();
+    OVERLAY
+        .get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// 设置文件的读-改-写互斥：整文件重写，两个会话并发改设置 / 记录注入会互相
@@ -224,6 +266,144 @@ pub fn push_inject_log(entry: &InjectLogEntry) -> Result<(), String> {
     file.inject_log.insert(0, entry.clone());
     file.inject_log.truncate(INJECT_LOG_CAP);
     save(&file)
+}
+
+/// 读按会话存的注入追踪。文件缺失 / 损坏 → 空表（记录是旁路数据，坏了不崩）。
+fn trace_load() -> Result<InjectTraceFile, String> {
+    let text = match std::fs::read_to_string(trace_path()) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(InjectTraceFile::default()),
+        Err(e) => {
+            log::warn!("[memory-settings] memory-inject-trace.json 读不出来（{e}），按空表处理");
+            return Ok(InjectTraceFile::default());
+        }
+    };
+    match serde_json::from_str::<InjectTraceFile>(&text) {
+        Ok(file) => Ok(file),
+        Err(e) => {
+            log::warn!("[memory-settings] memory-inject-trace.json 解析失败（{e}），按空表处理");
+            Ok(InjectTraceFile::default())
+        }
+    }
+}
+
+/// 写按会话存的注入追踪（整文件重写，原子写）。
+fn trace_save(file: &InjectTraceFile) -> Result<(), String> {
+    let path = trace_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    }
+    let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
+    crate::util::atomic_write(&path, text.as_bytes())
+        .map_err(|e| format!("写入 {TRACE_FILE} 失败：{e}"))
+}
+
+/// 记一条按会话存的注入追踪（插到该会话最前，超出 200 条的旧记录丢弃；
+/// 确认54）。临时会话号只进暂存区不落盘，会话号解析时由
+/// [`rename_session_trace`] 搬到真实号下。
+pub fn push_inject_trace(entry: &InjectLogEntry) -> Result<(), String> {
+    let _guard = write_lock();
+    if is_transient_session_id(&entry.session_id) {
+        let mut overlay = transient_traces();
+        let list = overlay.entry(entry.session_id.clone()).or_default();
+        list.insert(0, entry.clone());
+        list.truncate(INJECT_TRACE_CAP_PER_SESSION);
+        return Ok(());
+    }
+    let mut file = trace_load()?;
+    let list = file.sessions.entry(entry.session_id.clone()).or_default();
+    list.insert(0, entry.clone());
+    list.truncate(INJECT_TRACE_CAP_PER_SESSION);
+    trace_save(&file)
+}
+
+/// 按会话查注入记录（「对话记忆」面板「记忆追踪」块的数据源）：新在前，
+/// 最多 [`INJECT_TRACE_CAP_PER_SESSION`] 条。临时号查暂存区，真实号查文件。
+pub fn session_injections(session_id: &str) -> Result<Vec<InjectLogEntry>, String> {
+    let _guard = write_lock();
+    if session_id.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    if is_transient_session_id(session_id) {
+        return Ok(transient_traces()
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default());
+    }
+    Ok(trace_load()?
+        .sessions
+        .get(session_id)
+        .cloned()
+        .unwrap_or_default())
+}
+
+/// 迁移合并：把 `moved` 并入 `list`（按时间新→旧重排，截到上限）。
+fn merge_trace_list(list: &mut Vec<InjectLogEntry>, moved: Vec<InjectLogEntry>) {
+    list.extend(moved);
+    list.sort_by_key(|e| std::cmp::Reverse(e.at));
+    list.truncate(INJECT_TRACE_CAP_PER_SESSION);
+}
+
+/// 会话号迁移（临时号回改真实号；与 `memory_inject::migrate_session_state`
+/// 同一挂载点，在 id 解析回调里调用）：临时号下的注入追踪搬到真实号下落盘；
+/// 真实号已有记录时合并（按时间新→旧重排，截到上限）。`from == to` 或
+/// `from` 无记录时无操作；失败只记日志（迁移是尽力而为，最坏结果是首轮那笔
+/// 不在追踪里）。
+pub fn rename_session_trace(from: &str, to: &str) {
+    if from == to || from.trim().is_empty() || to.trim().is_empty() {
+        return;
+    }
+    let result = (|| -> Result<(), String> {
+        let _guard = write_lock();
+        let moved = if is_transient_session_id(from) {
+            transient_traces().remove(from).unwrap_or_default()
+        } else {
+            let mut file = trace_load()?;
+            let list = file.sessions.remove(from).unwrap_or_default();
+            if !list.is_empty() {
+                trace_save(&file)?;
+            }
+            list
+        };
+        if moved.is_empty() {
+            return Ok(());
+        }
+        if is_transient_session_id(to) {
+            let mut overlay = transient_traces();
+            merge_trace_list(overlay.entry(to.to_string()).or_default(), moved);
+            return Ok(());
+        }
+        let mut file = trace_load()?;
+        let mut list = file.sessions.remove(to).unwrap_or_default();
+        merge_trace_list(&mut list, moved);
+        file.sessions.insert(to.to_string(), list);
+        trace_save(&file)
+    })();
+    if let Err(e) = result {
+        log::warn!("[memory-settings] 注入追踪迁移失败 {from} → {to}：{e}");
+    }
+}
+
+/// 会话删除时清对应键（生命周期跟会话走）。失败只记日志。
+pub fn remove_session_trace(session_id: &str) {
+    if session_id.trim().is_empty() {
+        return;
+    }
+    let result = (|| -> Result<(), String> {
+        let _guard = write_lock();
+        if is_transient_session_id(session_id) {
+            transient_traces().remove(session_id);
+            return Ok(());
+        }
+        let mut file = trace_load()?;
+        if file.sessions.remove(session_id).is_some() {
+            trace_save(&file)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        log::warn!("[memory-settings] 清理会话注入追踪失败 {session_id}：{e}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -483,6 +663,7 @@ mod tests {
             entries: vec!["全局 · 用户画像.md · 独立开发者".into()],
             instructions_chars: 0,
             pinned_count: 0,
+            project_path: None,
         }
     }
 
@@ -598,6 +779,147 @@ mod tests {
             raw["inject_log"][0]["water_percent"],
             serde_json::Value::Null
         );
+    }
+
+    // ── 按会话存的注入追踪（v0.10.3 需求12，确认54）──
+
+    #[test]
+    fn inject_trace_per_session_cap_200_newest_first_and_isolated() {
+        let _home = HubHome::new();
+        // 两个会话各写一串：互不串、各自新在前。
+        for at in 0..10 {
+            let mut entry = log_entry(at);
+            entry.session_id = "s1".into();
+            push_inject_trace(&entry).unwrap();
+        }
+        for at in 10..20 {
+            let mut entry = log_entry(at);
+            entry.session_id = "s2".into();
+            push_inject_trace(&entry).unwrap();
+        }
+        let s1 = session_injections("s1").unwrap();
+        let s2 = session_injections("s2").unwrap();
+        assert_eq!(s1.len(), 10);
+        assert_eq!(s2.len(), 10, "两个会话互不串");
+        assert_eq!(s1[0].at, 9, "新在前");
+        assert_eq!(s1[9].at, 0);
+        assert!(s1.windows(2).all(|w| w[0].at > w[1].at), "严格新→旧");
+        assert_eq!(s2[0].at, 19);
+        // 别的会号查不到、空号返回空。
+        assert!(session_injections("s3").unwrap().is_empty());
+        assert!(session_injections("  ").unwrap().is_empty());
+
+        // 单会话上限 200：写满 205 条只留最近 200 笔。
+        for at in 100..305 {
+            let mut entry = log_entry(at);
+            entry.session_id = "full".into();
+            push_inject_trace(&entry).unwrap();
+        }
+        let full = session_injections("full").unwrap();
+        assert_eq!(full.len(), INJECT_TRACE_CAP_PER_SESSION);
+        assert_eq!(full[0].at, 304, "新在前");
+        assert_eq!(full[199].at, 105, "最旧的被挤出");
+
+        // 全局 20 条那张表不受追踪影响：另存一份、各走各的上限。
+        for at in 0..25 {
+            push_inject_log(&log_entry(at)).unwrap();
+        }
+        assert_eq!(load().unwrap().inject_log.len(), INJECT_LOG_CAP);
+        assert_eq!(session_injections("s1").unwrap().len(), 10);
+        // 文件形态：sessions 一个键；旧的全局文件里没有追踪数据（不迁）。
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(trace_path()).unwrap()).unwrap();
+        let keys: Vec<String> = raw.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["sessions"]);
+        assert_eq!(raw["sessions"]["s1"].as_array().unwrap().len(), 10);
+        let old_raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(settings_path()).unwrap()).unwrap();
+        assert!(
+            old_raw.get("sessions").is_none(),
+            "旧的全局表里没有按会话的键"
+        );
+    }
+
+    #[test]
+    fn inject_trace_transient_overlay_rename_and_merge() {
+        let _home = HubHome::new();
+        // 临时号只进暂存区不落盘；查得到。（用本用例专属的临时号：暂存区是
+        // 进程级全局，别的用例留下的同键残留会串进来。）
+        let mut first = log_entry(1);
+        first.session_id = "pending-r12-a".into();
+        first.project_path = Some("D:/work/app".into());
+        push_inject_trace(&first).unwrap();
+        assert!(!std::fs::exists(trace_path()).unwrap(), "临时号不落盘");
+        assert_eq!(session_injections("pending-r12-a").unwrap().len(), 1);
+
+        // 真实号先有一笔，临时号那笔迁移过来合并：按时间新→旧、不丢。
+        let mut existing = log_entry(5);
+        existing.session_id = "real-r12-1".into();
+        push_inject_trace(&existing).unwrap();
+        rename_session_trace("pending-r12-a", "real-r12-1");
+        let merged = session_injections("real-r12-1").unwrap();
+        assert_eq!(
+            merged.iter().map(|e| e.at).collect::<Vec<_>>(),
+            [5, 1],
+            "合并后按时间新→旧"
+        );
+        assert!(
+            session_injections("pending-r12-a").unwrap().is_empty(),
+            "旧键清掉"
+        );
+        assert_eq!(merged[1].project_path.as_deref(), Some("D:/work/app"));
+        // 迁移后落盘（重启还在）。
+        assert!(std::fs::exists(trace_path()).unwrap());
+
+        // 临时号 → 临时号（跨层迁移不存在，但语义上照搬）：不落盘（前面那步
+        // 迁移已建了文件，这里验文件里不出现临时号键）。
+        let mut second = log_entry(2);
+        second.session_id = "new_session_r12-b".into();
+        push_inject_trace(&second).unwrap();
+        rename_session_trace("new_session_r12-b", "pending-r12-c");
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(trace_path()).unwrap()).unwrap();
+        assert!(
+            raw["sessions"].get("pending-r12-c").is_none(),
+            "临时号不落盘"
+        );
+        assert_eq!(session_injections("pending-r12-c").unwrap().len(), 1);
+
+        // 无记录 / 自迁 / 空号：无操作不报错。
+        rename_session_trace("never-seen-r12", "real-r12-2");
+        rename_session_trace("real-r12-1", "real-r12-1");
+        rename_session_trace(" ", "real-r12-2");
+        assert_eq!(session_injections("real-r12-1").unwrap().len(), 2);
+        assert!(session_injections("real-r12-2").unwrap().is_empty());
+    }
+
+    #[test]
+    fn inject_trace_corrupt_file_treated_as_empty_and_recovers() {
+        let _home = HubHome::new();
+        std::fs::write(trace_path(), "{ 这不是 json").unwrap();
+        assert!(session_injections("s1").unwrap().is_empty());
+        // 损坏文件在下次写入时被正常重写。
+        let mut entry = log_entry(1);
+        entry.session_id = "s1".into();
+        push_inject_trace(&entry).unwrap();
+        assert_eq!(session_injections("s1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn remove_session_trace_clears_key() {
+        let _home = HubHome::new();
+        let mut entry = log_entry(1);
+        entry.session_id = "s-r12-del".into();
+        push_inject_trace(&entry).unwrap();
+        remove_session_trace("s-r12-del");
+        assert!(session_injections("s-r12-del").unwrap().is_empty());
+        // 临时号同样可清；空号无操作。
+        let mut transient = log_entry(2);
+        transient.session_id = "pending-r12-del".into();
+        push_inject_trace(&transient).unwrap();
+        remove_session_trace("pending-r12-del");
+        assert!(session_injections("pending-r12-del").unwrap().is_empty());
+        remove_session_trace(" ");
     }
 
     // ── 指令正文与历史 ──
