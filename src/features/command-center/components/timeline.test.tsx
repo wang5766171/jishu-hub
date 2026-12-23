@@ -35,3 +35,37 @@ describe("时间线：新的几种事件照常显示", () => {
     expect(container).not.toHaveTextContent("方案已确认开始执行");
   });
 });
+
+// ── v0.10.3 需求2 前半：动态区随内容拉长+ 上报事件不进动态 ──────────────
+
+describe("动态区：去 256 像素上限", () => {
+  it("滚动容器不再写死 max-h-64；动态区自己随内容拉长（宽屏由右栏粘性列撑高）", () => {
+    const { container } = render(
+      <Timeline
+        events={[
+          makeEvent({ seq: 1, kind: "step_started", text: "步骤 1 开始执行" }),
+          makeEvent({ seq: 2, kind: "step_completed", text: "步骤 1 已完成" }),
+        ]}
+      />,
+    );
+    const log = container.querySelector("[role='log']") as HTMLElement;
+    expect(log.className).not.toContain("max-h-64");
+    expect(log.className).toContain("overflow-y-auto");
+    expect(log.className).toContain("min-h-0");
+    expect(log.className).toContain("flex-1");
+    // 事件多时高度随内容走（没有 max-h 兜着），放不下才在动态区里滚。
+  });
+
+  it("执行者的结果上报（executor_reported）不进动态：主会话的往来卡片已经照实画了", () => {
+    const { container } = render(
+      <Timeline
+        events={[
+          makeEvent({ seq: 1, kind: "executor_reported", text: "codex 上报了步骤 3 的结果" }),
+          makeEvent({ seq: 2, kind: "step_completed", text: "步骤 3 已完成" }),
+        ]}
+      />,
+    );
+    expect(container).not.toHaveTextContent("上报了步骤 3 的结果");
+    expect(container).toHaveTextContent("步骤 3 已完成");
+  });
+});
