@@ -65,8 +65,10 @@ pub(crate) async fn deliver_queued_lead_message(
     let Some(session_id) = task.dispatcher_session_id.clone() else {
         return Ok(());
     };
-    // 等发言权：引擎那一轮已经收场，这里通常立刻拿到；拿不到就排在占着的轮次后面（同人的规矩）。
-    let Some(started) = service.begin_lead_turn(&session_id).await else {
+    // 等发言权（先过「请主会话」的全局名额，v0.10.3 需求2 并入第 6 件：完成汇报 / 停下转告 /
+    // 排队的话都是请主会话做事，和引擎的问共用同一道闸；名额跟发言权拴在一起，主智能体答完
+    // 才还）：引擎那一轮已经收场，这里通常立刻拿到；拿不到就排在占着的轮次后面（同人的规矩）。
+    let Some(started) = service.begin_lead_turn_gated(&session_id).await else {
         return Ok(());
     };
     let project_path = service.lead_workspace().project_path;

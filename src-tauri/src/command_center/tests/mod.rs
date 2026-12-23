@@ -67,3 +67,5 @@ mod steer_queue;
 mod worktree;
 // v0.10.3 需求19：任务分组——分组表与任务上的分组列、上限、删除不删任务、档案库升到 v12。
 mod task_groups;
+// v0.10.3 需求2 并入第 6 件：「请主会话」通道的全局同时在跑上限（排队 / 依次发起）。
+mod lead_gate;

@@ -153,8 +153,32 @@ impl CommandCenterService {
     /// 顺手登记追踪：这一轮的事件已经在路上，不登记的话引擎收不到「它答完了」、发言权还不回去。
     /// 不是分派者会话 → `None`。引擎自己发起的回合不走这里——它正拿着发言权。
     pub async fn begin_lead_turn(&self, session_id: &str) -> Option<LeadTurnStarted> {
+        self.begin_lead_turn_inner(session_id, false).await
+    }
+
+    /// 同 [`Self::begin_lead_turn`]，但先拿一个「请主会话」的全局名额（v0.10.3 需求2 并入第 6 件）：
+    /// 引擎代人送的送话（完成汇报 / 停下转告 / 排队话冲队列，接入层的 `deliver_queued_lead_message`）
+    /// 走这里——名额跟发言权一起攥到主智能体答完（拴在 [`LeadTurn`] 上，收场 / 释放时随 Drop 归还）。
+    /// 人自己打字不走这里（不拿名额）：人的动作不该被后台任务堵着。
+    pub async fn begin_lead_turn_gated(&self, session_id: &str) -> Option<LeadTurnStarted> {
+        self.begin_lead_turn_inner(session_id, true).await
+    }
+
+    async fn begin_lead_turn_inner(
+        &self,
+        session_id: &str,
+        gated: bool,
+    ) -> Option<LeadTurnStarted> {
         let (task_id, block) = self.lead_talk_block(session_id).await?;
+        // 顺序与引擎的问一致：先拿这个任务的锁、再拿全局名额（两边都是 lock → slot，
+        // 没有人持名额等锁，不会成环）。任务是这一刻才从会话号认出来的，所以名额只能在这里拿、
+        // 不能提到调用方。
         let permit = self.dispatcher_lock(&task_id).lock_owned().await;
+        let lead_slot = if gated {
+            Some(self.acquire_lead_slot(&task_id, "送话").await)
+        } else {
+            None
+        };
         self.track(session_id, &task_id, None, Role::Dispatcher, true);
         // 新的一轮从零开始：上一轮要是留下过经工具交来的动作（没走到回合结束），不带到这一轮。
         // （`plan_landed` 不清：任务有了方案就不再接 plan，见 `record_lead_tool_action`。）
@@ -167,22 +191,26 @@ impl CommandCenterService {
         }
         self.lock_rt()
             .lead_turns
-            .insert(task_id.clone(), LeadTurn { permit });
+            .insert(task_id.clone(), LeadTurn { permit, lead_slot });
         Some(LeadTurnStarted { task_id, block })
     }
 
     /// 在会话里发起任务的第一句（v0.10.0 装包后第七轮反馈第 1 条）：和人在分派者会话里说话同样对待——
     /// 先登记追踪（新会话用临时键），并攥着这个任务的发言权直到主智能体答完。
+    /// 这条路也先拿一个全局名额（v0.10.3 需求2 并入第 6 件）：一次起一批任务时不再几十个引擎
+    /// 同时起，满了排队依次发起；名额同样拴在 [`LeadTurn`] 上、答完随 Drop 归还。
     pub(in crate::command_center) async fn begin_lead_turn_new_session(
         &self,
         task_id: &str,
         pending_key: &str,
     ) {
+        // 顺序同上：先锁、后名额（lock → slot，不成环）。
         let permit = self.dispatcher_lock(task_id).lock_owned().await;
+        let lead_slot = Some(self.acquire_lead_slot(task_id, "发起").await);
         self.track(pending_key, task_id, None, Role::Dispatcher, false);
         self.lock_rt()
             .lead_turns
-            .insert(task_id.to_string(), LeadTurn { permit });
+            .insert(task_id.to_string(), LeadTurn { permit, lead_slot });
     }
 
     /// 人的那一轮没发出去：把这个任务的发言权还回去。
