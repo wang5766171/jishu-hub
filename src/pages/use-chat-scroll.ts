@@ -16,6 +16,8 @@
  * ⑧ v0.10.3 需求8：平滑滚动结束复核补滚（verifyAndCorrect，最多三次）+「滚到底」
  *   （按钮 / 导航条最底下那根）复核到位后接逐帧贴底跟随（与回答中自动跟到底同一条
  *   循环 beginBottomFollow，确认37）；
+ * ⑨ v0.10.3 需求8：横杠跳转不再「先记住你点的」——亮条由滚动侦测按「视口顶上那一
+ *   行」算（确认38）。
  *
  * 隐式执行序警示（fix22 教训，迁移时保留原序）：scrollAction 消费 →
  * 消息加载 → 节点会话轮询回填。本 hook 只拥有滚动域；指令的「写入方」
@@ -617,8 +619,9 @@ export function useChatScroll({
       const el = messageAreaRef.current;
       if (!el) return;
       userScrollAtRef.current = performance.now();
-      setActiveTurnIndex(index);
-      // 需求8：最底下那根 = 最后一轮，与「滚到底」按钮同一条路。
+      // 需求8 ⑦：不再「先记住你点的」——亮哪根由滚动侦测按「视口顶上那一行」算
+      //（确认38），平滑滚动途中依次亮过、落定后停在目标轮。
+      // 需求8 ⑥：最底下那根 = 最后一轮，与「滚到底」按钮同一条路。
       if (turnSummaries.length > 0 && index >= turnSummaries.length - 1) {
         handleScrollToBottom();
         return;

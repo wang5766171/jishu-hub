@@ -892,8 +892,8 @@ describe("useChatScroll · 滚动时找「当前轮次」（v0.10.1 需求1 A4�
 // 高度算一次就完，途中占位行被换成真行、落点就偏。这一组用例钉四件事：
 // ① 跳转落点按真实高度量（量前先把路径行排版——withRenderedRows，与搜索跳转同一套）；
 // ② 滚完复核补滚（最多三次）；③「滚到底」（按钮 / 导航条最底下那根）复核到位后接
-// 逐帧贴底跟随（确认37）。
-describe("useChatScroll · 需求8：量高定位、复核补滚、贴底跟随", () => {
+// 逐帧贴底跟随（确认37）；④ 跳转不再「先记住你点的」，亮条由侦测按视口顶那一行算。
+describe("useChatScroll · 需求8：量高定位、复核补滚、贴底跟随、亮条口径", () => {
   let clock: { now: number };
 
   beforeEach(() => {
@@ -1068,5 +1068,22 @@ describe("useChatScroll · 需求8：量高定位、复核补滚、贴底跟随"
     expect(jumpCalls).toHaveLength(1);
     expect(jumpCalls[0]).not.toBe(h.el.scrollHeight);
     expect(jumpCalls[0]).toBe(LIST_TOP + ROW_HEIGHT); // 行 1 顶在 500，视口停在 0 时落点就是 500
+  });
+
+  it("⑦ 跳转不再先记住你点的：亮条保持侦测口径（视口顶那一行），滚过去后侦测接管", async () => {
+    const h = mountTurns(4);
+    h.rerender([message, message, message, message]);
+    await scrollTo(h, LIST_TOP + 2 * ROW_HEIGHT + 10); // 侦测：视口顶上是第 2 轮
+    expect(h.result.current.activeTurnIndex).toBe(2);
+    const calls = recordScrollTo(h);
+    act(() => {
+      h.result.current.handleJumpToTurn(0); // 点第 0 轮（非最后一轮）
+    });
+    // 旧做法此刻已把亮条置成 0；现在亮条仍按视口顶那一行算（还没滚过去，仍是 2）
+    expect(h.result.current.activeTurnIndex).toBe(2);
+    expect(calls[0]).toBe(LIST_TOP); // 滚动指令照发（落点 = 第 0 轮行顶 200）
+    // 滚过去之后侦测接管：亮的是第 0 轮
+    await scrollTo(h, LIST_TOP);
+    expect(h.result.current.activeTurnIndex).toBe(0);
   });
 });
