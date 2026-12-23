@@ -555,13 +555,15 @@ pub const PROMPT_TASK_PLAN_BRIEF: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-plan-brief.md"),
 };
 
-/// 执行者步骤指令的附注，四种情形住同一份、按情形留一个裁剪片段：`{{#retry}}`（发送失败自动重试）、
-/// `{{#resume}}`（重新执行）、`{{#redo}}` / `{{#redo_no_reason}}`（换执行者重做，用户说了 / 没说不满意哪里）。
-/// 另有 `{{#dirty_tree}}`（v0.10.2 需求16：工作树里有上一次留下的没提交的改动）——它和四种情形
-/// **叠着用**（重派 / 恢复 / 重试的附注后面单独再接这一句）。占位符 `{{reason}}`（只有 redo 用）。
+/// 执行者步骤指令的附注，五种情形住同一份、按情形留一个裁剪片段：`{{#retry}}`（发送失败自动重试）、
+/// `{{#resume}}`（重新执行）、`{{#inherit}}`（沿用会话的第一轮，v0.10.3 需求10：占位符
+/// `{{prev_position}}`、`{{prev_title}}`、`{{title}}`）、`{{#redo}}` / `{{#redo_no_reason}}`（换执行者重做，
+/// 用户说了 / 没说不满意哪里）。另有 `{{#dirty_tree}}`（v0.10.2 需求16：工作树里有上一次留下的没提交的
+/// 改动）——它和前几种情形**叠着用**（重派 / 恢复 / 重试的附注后面单独再接这一句）。占位符 `{{reason}}`
+/// （只有 redo 用）。
 pub const PROMPT_TASK_NOTES: VersionedPrompt = VersionedPrompt {
     id: "task-notes",
-    version: 3,
+    version: 4,
     body: include_str!("../../resources/prompts/task-notes.md"),
 };
 

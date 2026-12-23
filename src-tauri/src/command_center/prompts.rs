@@ -142,6 +142,7 @@ pub(super) fn note_seg_with(kind: NoteKind, reason: &str) -> String {
         &[
             ("retry", kind == NoteKind::Retry),
             ("resume", kind == NoteKind::Resume),
+            ("inherit", false),
             ("redo", kind == NoteKind::Redo),
             ("redo_no_reason", kind == NoteKind::RedoNoReason),
             // 树脏时另走 [`dirty_tree_seg`] 叠在附注后面：这里一律不带它。
@@ -161,6 +162,7 @@ pub(super) fn dirty_tree_seg() -> String {
         &[
             ("retry", false),
             ("resume", false),
+            ("inherit", false),
             ("redo", false),
             ("redo_no_reason", false),
             ("dirty_tree", true),
@@ -168,6 +170,29 @@ pub(super) fn dirty_tree_seg() -> String {
         &[],
     )
     .trim()
+    .to_string()
+}
+
+/// 沿用会话的第一轮附注（v0.10.3 需求10，02 §2.3）：告诉执行者这个会话之前做的是哪一步、
+/// 现在是新的一步接着做——不是「上一轮没做完」。单独渲染：其它附注不用这些占位符。
+pub(super) fn inherit_note_seg(prev_position: u32, prev_title: &str, title: &str) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_NOTES,
+        &[
+            ("retry", false),
+            ("resume", false),
+            ("inherit", true),
+            ("redo", false),
+            ("redo_no_reason", false),
+            ("dirty_tree", false),
+        ],
+        &[
+            ("prev_position", prev_position.to_string().as_str()),
+            ("prev_title", prev_title),
+            ("title", title),
+        ],
+    )
+    .trim_end()
     .to_string()
 }
 

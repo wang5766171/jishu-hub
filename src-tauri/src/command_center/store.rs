@@ -401,11 +401,14 @@ impl Store {
     }
 
     /// 按真实会话号找步骤。
+    /// 这条会话现在算谁的（v0.10.3 需求10，确认47）：一个会话可以先后装多个步骤，人在会话页
+    /// 发话、侧边任务面板的「本步骤」都算给**序号最大的那一步**（步骤按序号先后跑，序号最大
+    /// 就是最新上会话的）；之前取的是排在前面的那一步。是否「停着可以继续」由调用方按状态判。
     pub fn find_step_by_session(&self, session_id: &str) -> Result<Option<Step>, String> {
         Ok(self
             .steps_where("session_id = ?1", params![session_id])?
             .into_iter()
-            .next())
+            .next_back())
     }
 
     /// tick 的一次性落盘：若干步骤整行覆盖 + 刷新最近进展时刻 + 追加时间线 + 写「停下的说明」，

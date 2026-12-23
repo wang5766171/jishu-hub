@@ -1050,3 +1050,135 @@ async fn a_stale_heartbeat_releases_the_archive() {
         "接管后标「已打断」等人，不重新排队"
     );
 }
+
+// ── 被沿用的树不清（v0.10.3 需求10，确认48 / 验收 8）──────────────────────
+
+/// 批次方案 JSON（带 session 字段）：每项是 (id, 标题, worktree 取值, session 写法或空, 依赖)。
+fn wt_inherit_plan(repo: &str, steps: &[(&str, &str, &str, Option<&str>, &[&str])]) -> String {
+    let items: Vec<String> = steps
+        .iter()
+        .map(|(id, title, worktree, session, deps)| {
+            let deps: Vec<String> = deps.iter().map(|d| format!("\"{d}\"")).collect();
+            let session_part = match session {
+                Some(raw) => format!(r#", "session": {raw}"#),
+                None => String::new(),
+            };
+            format!(
+                "{{\"id\": \"{id}\", \"title\": \"{title}\", \"instruction\": \"执行：{title}\", \
+                 \"project\": \"{repo}\", \"depends_on\": [{}], \"worktree\": \"{worktree}\"{session_part}}}",
+                deps.join(",")
+            )
+        })
+        .collect();
+    format!(
+        "{{\"title\": \"登录功能\", \"steps\": [{}]}}",
+        items.join(", ")
+    )
+}
+
+/// 安排下一批时，被后面步骤沿用的树不清；沿用的那步开跑时用同一棵（同名）树、会话接着跑。
+#[tokio::test]
+async fn a_tree_reused_by_an_inheriting_step_is_not_swept_and_the_session_continues() {
+    let Some(repo) = temp_repo() else { return };
+    let repo = repo_path(&repo);
+    let h = Harness::new();
+    let (task, landed) = start_in_tree(&h, &repo, &[("s1", "第一批", "own", &[])]).await;
+    // 真实会话号落库（沿用那步要抄它）：假运行时的临时键换成 native-done-1。
+    let step = h.step(&task.id, "第一批");
+    let key = h.step_key(&step).await;
+    h.push(
+        &key,
+        vec![TapEvent::SessionResolved {
+            native_id: "native-done-1".to_string(),
+        }],
+    );
+    h.tick().await;
+    let _ = landed;
+    run_to_settled(&h, &task).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done, "第一批收场了");
+    let step1 = h.step(&task.id, "第一批");
+    let tree1 = step1.worktree_path.clone().expect("第一批的树备好了");
+    assert_eq!(
+        step1.session_id.as_deref(),
+        Some("native-done-1"),
+        "真实会话号落库了"
+    );
+    let session1 = step1.session_id.clone().unwrap();
+
+    // 安排第 2 批：第 2 步沿用第 1 步的会话（写 "session": 1），树照默认（独占一棵）。
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let adding = tokio::spawn(async move { me.add_batch(&task_id, "接着前面的做").await });
+    let n = h.dispatcher_calls() + 1;
+    h.await_dispatcher(n).await;
+    h.dispatcher_reply(
+        n,
+        &wt_inherit_plan(&repo, &[("s1", "接着改", "own", Some("1"), &[])]),
+    )
+    .await;
+    adding.await.unwrap().unwrap();
+
+    // 第 2 步落地时抄了会话号与树名（同一棵树），并记下沿用来源。
+    let step2 = h.step(&task.id, "接着改");
+    assert_eq!(
+        step2.session_id.as_deref(),
+        Some(session1.as_str()),
+        "会话号抄被沿用那步的"
+    );
+    assert_eq!(step2.session_from.as_deref(), Some(step1.id.as_str()));
+    assert_eq!(
+        step2.worktree_branch.as_deref(),
+        step1.worktree_branch.as_deref(),
+        "树名抩被沿用那步的（同名，目录还在就直接用）"
+    );
+
+    // 开跑：安排下一批时批次 1 的树已被清掉（那一刻还没有人沿用），开跑前按同名重备出一棵
+    // （从集成分支拉），会话照常接着跑、第一轮接回原会话。
+    h.tick().await;
+    let started = h.step(&task.id, "接着改");
+    assert_eq!(started.status, StepStatus::Running);
+    assert_eq!(
+        started.worktree_path.as_deref(),
+        Some(tree1.as_str()),
+        "同名树重备出来，路径一致"
+    );
+    until(|| h.executor_sends().len() >= 2).await;
+    let sends = h.executor_sends();
+    assert_eq!(
+        sends.last().unwrap().session_id.as_deref(),
+        Some(session1.as_str()),
+        "第一轮接回原会话"
+    );
+
+    // 把第 2 步做完（任务收场），再安排第 3 批。
+    let key = h.step_key(&started).await;
+    let review = h.dispatcher_calls() + 1;
+    h.push(
+        &key,
+        vec![text_event("干完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(review, DONE).await;
+    h.tick().await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done, "第 2 批收场了");
+
+    // 安排第 3 批：清树这遍，第 1 步的树被第 2 步（沿用了它的会话）占着——不清。
+    let me = h.svc.clone();
+    let task_id = task.id.clone();
+    let adding = tokio::spawn(async move { me.add_batch(&task_id, "再来一批").await });
+    let n = h.dispatcher_calls() + 1;
+    h.await_dispatcher(n).await;
+    h.dispatcher_reply(
+        n,
+        &wt_inherit_plan(&repo, &[("s1", "第三批", "own", None, &[])]),
+    )
+    .await;
+    adding.await.unwrap().unwrap();
+    h.tick().await;
+    assert!(Path::new(&tree1).exists(), "被沿用的树不清：{tree1}");
+    assert!(
+        h.has_event("沿用了这个会话，树不清理"),
+        "时间线写明为什么留着：{}",
+        h.texts().join("\n")
+    );
+}

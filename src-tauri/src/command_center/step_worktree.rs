@@ -148,9 +148,13 @@ fn same_tree(a: &str, b: &str) -> bool {
     normalize_path(a) == normalize_path(b)
 }
 
-/// 一个任务名下要收拾的树（去重后的）：(项目路径, 树路径, 分支名)。`before_batch` 给了只收
-/// 这一批之前的步骤的树（安排下一批时用），没给就全部。
-fn trees_of(steps: &[Step], before_batch: Option<u32>) -> Vec<(String, String, String)> {
+/// 一个任务名下要收拾的树（去重后的）：(项目路径, 树路径, 分支名, 主步 id, 主步 session)。
+/// `before_batch` 给了只收这一批之前的步骤的树（安排下一批时用），没给就全部。带主步的
+/// 会话号：被后面步骤沿用的树不清（v0.10.3 需求10，确认48）。
+fn trees_of(
+    steps: &[Step],
+    before_batch: Option<u32>,
+) -> Vec<(String, String, String, String, Option<String>)> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for step in steps {
@@ -163,7 +167,13 @@ fn trees_of(steps: &[Step], before_batch: Option<u32>) -> Vec<(String, String, S
             continue;
         };
         if !path.trim().is_empty() && seen.insert(path.clone()) {
-            out.push((step.project_path.clone(), path.clone(), branch.clone()));
+            out.push((
+                step.project_path.clone(),
+                path.clone(),
+                branch.clone(),
+                step.id.clone(),
+                step.session_id.clone(),
+            ));
         }
     }
     out
@@ -195,7 +205,28 @@ pub(super) async fn sweep_task_worktrees(
         .map(str::to_string);
     let mut removed: Vec<String> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
-    for (project, path, branch) in trees_of(&steps, before_batch) {
+    for (project, path, branch, owner_id, owner_session) in trees_of(&steps, before_batch) {
+        // 被后面步骤沿用的树不清（v0.10.3 需求10，确认48）：同一个会话还要在这棵树里接着干。
+        // 沿用的那步抄了会话号，同会话的别的步骤就是它。
+        if let Some(session) = owner_session
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Some(inheritor) = steps.iter().find(|other| {
+                other.id != owner_id
+                    && other
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|other_session| other_session.trim() == session)
+            }) {
+                kept.push(format!(
+                    "{branch}：{}沿用了这个会话，树不清理",
+                    inheritor.label()
+                ));
+                continue;
+            }
+        }
         if !Path::new(&path).is_dir() {
             continue; // 已经不在了（人在终端里收过）：不用管。
         }

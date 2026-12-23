@@ -174,6 +174,57 @@ pub(super) fn executor_agent(step: &Step, task: &Task) -> String {
         .unwrap_or_default()
 }
 
+/// 这一步是不是「沿用会话的第一轮」（v0.10.3 需求10）：记着来源、而且还没发过任何一轮
+/// （档案里只有本次派发的那一笔 step_started；重试 / 重派过的接回原会话照旧说「接着做」）。
+/// 返回 (被沿用那一步, 会话号)；不是沿用、或来源不在了（被人调过方案）都是 `None`。
+/// 只在附注那里用：不是沿用轮不发额外查询。
+async fn inherit_source_of(svc: &CommandCenterService, step: &Step) -> Option<(Step, String)> {
+    let source_id = step.session_from.as_deref()?;
+    if resumable_session(step).is_none() {
+        return None;
+    }
+    // 只有这一步还没发过任何一轮时才算「第一轮」：step_started 已写入本次派发的那一笔，
+    // 所以第一轮恰好是一笔；重试 / 重派过的不止。
+    let started = svc
+        .db({
+            let task_id = step.task_id.clone();
+            let step_id = step.id.clone();
+            move |s| s.count_step_events(&task_id, &step_id, "step_started")
+        })
+        .await
+        .unwrap_or(1);
+    if started != 1 {
+        return None;
+    }
+    let source_id = source_id.to_string();
+    let task_id = step.task_id.clone();
+    let source = svc
+        .db(move |s| {
+            Ok(s.list_steps(&task_id)?
+                .into_iter()
+                .find(|s| s.id == source_id))
+        })
+        .await
+        .ok()
+        .flatten()?;
+    let session = resumable_session(step)?.to_string();
+    Some((source, session))
+}
+
+/// 被沿用的会话还有一轮在跑（v0.10.3 需求10，验收 6）：同一会话同一时间只能有一轮，这一步先不派，
+/// 等它停下（下轮巡检再领租约）。同会话的判定与落地方式无关：几个步骤共享同一个会话号，其中有一个
+/// 还在执行就等。
+fn session_held_by_running(current: &[Step], step: &Step) -> bool {
+    let Some(session) = resumable_session(step) else {
+        return false;
+    };
+    current.iter().any(|other| {
+        other.id != step.id
+            && other.status == StepStatus::Running
+            && resumable_session(other).is_some_and(|other_session| other_session == session)
+    })
+}
+
 /// 错误消息说人话：去空白、限长、空则给个兜底。
 pub(super) fn plain_error(message: &str) -> String {
     let message = truncate_chars(message.trim(), 300);
@@ -545,6 +596,10 @@ fn schedule_task(
         if tree_held_by_sibling(&current, &step) {
             continue;
         }
+        // 被沿用的会话还有一轮在跑（v0.10.3 需求10，验收 6）：等它停下才开始。
+        if session_held_by_running(&current, &step) {
+            continue;
+        }
         // 指令还没写（克隆出来等写的，v0.10.3 需求10）：等指令写上才派——执行者拿到空指令没处着手。
         if step.instruction.trim().is_empty() {
             continue;
@@ -795,8 +850,17 @@ impl CommandCenterService {
             }
         };
         // 已有会话的步骤被重新发起（人点了重试 / 改方案后重新执行）：接回原来的会话，并说清是接着做。
+        // 沿用会话的第一轮（v0.10.3 需求10）另有一句：这个会话之前做的是第 N 步，现在是新的一步——
+        // 只有这一步还没发过任何一轮时才附（重试 / 重派过的接回原会话照旧说「接着做」）。
+        let inherit_source = if retry {
+            None
+        } else {
+            inherit_source_of(self.as_ref(), &step).await
+        };
         let plain_note = if retry {
             retry_note()
+        } else if let Some((source, _)) = &inherit_source {
+            super::prompts::inherit_note_seg(source.position, &source.title, &step.title)
         } else if resumable_session(&step).is_some() {
             resume_note()
         } else {
@@ -821,6 +885,17 @@ impl CommandCenterService {
             Some(text) => text,
             None => plain_note,
         };
+        // 分支决策（日志规矩）：沿用会话的第一轮在应用日志里写明沿的是谁——真机排障时「这一轮
+        // 为什么开头不是新会话」从这里对时间线。
+        if let Some((source, session)) = &inherit_source {
+            log::info!(
+                "[command-center] {}沿用第 {} 步「{}」的会话 {}（第一轮接着做）",
+                step.label(),
+                source.position,
+                source.title,
+                session
+            );
+        }
         let prompt = match self.executor_prompt_of(&step, &task, &note, report).await {
             Ok(prompt) => prompt,
             Err(e) => {
