@@ -1234,6 +1234,56 @@ impl CommandCenterService {
                     .await;
                 self.review_step(&step, &task, &outcome).await
             }
+            TurnEnd::Error | TurnEnd::Handled if outcome.abort_requested => {
+                // 引擎自己要求的中止（人打断 / 跳过 / 取消 / 新方案不再保留），收场却以出错
+                // 到达——运行时把被中止的一轮报成出错，打断与出错撞在同一个收场里
+                //（v0.10.3 需求3 第 4 件-⑦，12-20 夜「打断之后被标成失败：未知原因」的根）。
+                // 这一轮是「被打断了」，不是「执行中途出错」：状态归停住，不自动重试（重试
+                // 等于把人刚停掉的东西又拉起来），不请主会话；时间线由发起方写，这里只落状态。
+                let now = self.now();
+                log::info!(
+                    "[command-center] {}被要求中止的那一轮以出错收场：按停住收口，不当失败（需求3 第 4 件-⑦）",
+                    step.label()
+                );
+                let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), None).await {
+                    self.untrack_step(&step.id);
+                }
+            }
+            TurnEnd::Error | TurnEnd::Handled
+                if outcome
+                    .external_abort
+                    .as_ref()
+                    .is_some_and(|abort| abort.by == super::launcher::AbortSource::User) =>
+            {
+                // 人停的（步骤会话页点了停止）以出错收场到达：同样是停住，不标失败、不重试。
+                let now = self.now();
+                let event = step_event(
+                    &step,
+                    "step_interrupted",
+                    format!(
+                        "{}被打断了（你在会话里点了停止），已有产出保留，可推进或重试",
+                        step.label()
+                    ),
+                    now,
+                );
+                let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), Some(event)).await
+                {
+                    self.untrack_step(&step.id);
+                    self.write_stop(
+                        &step,
+                        StopKind::UserStop,
+                        format!(
+                            "{}停下来了：你在这一步的会话里点了停止。已经做到的部分都还在",
+                            step.label()
+                        ),
+                        Some("要继续，点「推进」或「重试」".to_string()),
+                        StopBy::User,
+                    )
+                    .await;
+                }
+            }
             TurnEnd::Error => self.recover_from_error(&step, &outcome, false).await,
             TurnEnd::Handled => self.recover_from_error(&step, &outcome, true).await,
             TurnEnd::Aborted => {
@@ -1263,7 +1313,7 @@ impl CommandCenterService {
                             &step,
                             "step_interrupted",
                             format!(
-                                "已打断{}（你在会话里点了停止），已有产出保留，可推进或重试",
+                                "{}被打断了（你在会话里点了停止），已有产出保留，可推进或重试",
                                 step.label()
                             ),
                             now,

@@ -146,7 +146,7 @@ impl StepStatus {
         ("running", StepStatus::Running, "执行中"),
         ("completed", StepStatus::Completed, "已完成"),
         ("failed", StepStatus::Failed, "失败"),
-        ("interrupted", StepStatus::Interrupted, "已打断"),
+        ("interrupted", StepStatus::Interrupted, "停住"),
         ("blocked", StepStatus::Blocked, "受阻"),
         ("skipped", StepStatus::Skipped, "已跳过"),
         ("cancelled", StepStatus::Cancelled, "已取消"),

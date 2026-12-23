@@ -230,14 +230,14 @@ impl CommandCenterService {
         }
         let text = if deferred {
             format!(
-                "已打断{}，已有产出保留，可推进或重试（这一轮还在启动，一有动静就会停下）",
+                "{}被打断了，已有产出保留，可推进或重试（这一轮还在启动，一有动静就会停下）",
                 next.label()
             )
         } else if notified {
-            format!("已打断{}，已有产出保留，可推进或重试", next.label())
+            format!("{}被打断了，已有产出保留，可推进或重试", next.label())
         } else {
             format!(
-                "已打断{}（没能通知执行者停下，它这一轮可能还在跑），已有产出保留，可推进或重试",
+                "{}被打断了（没能通知执行者停下，它这一轮可能还在跑），已有产出保留，可推进或重试",
                 next.label()
             )
         };
@@ -251,7 +251,7 @@ impl CommandCenterService {
             StopBy::User,
         )
         .await;
-        self.retire_step(&step.id, "步骤已打断，请求作废", now, keep_session)
+        self.retire_step(&step.id, "步骤被打断了，请求作废", now, keep_session)
             .await;
         Ok(next)
     }

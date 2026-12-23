@@ -111,7 +111,7 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.status.step.running": "进行中",
   "commandCenter.status.step.completed": "已完成",
   "commandCenter.status.step.failed": "失败",
-  "commandCenter.status.step.interrupted": "已打断",
+  "commandCenter.status.step.interrupted": "停住",
   "commandCenter.status.step.blocked": "受阻",
   "commandCenter.status.step.skipped": "已跳过",
   "commandCenter.status.step.cancelled": "已取消",

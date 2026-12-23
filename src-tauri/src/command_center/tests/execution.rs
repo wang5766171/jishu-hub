@@ -739,7 +739,7 @@ async fn interrupt_aborts_the_turn_and_keeps_the_step_resumable() {
     );
     assert!(after.lease_token.is_none() && after.finished_at.is_none());
     assert_eq!(h.launcher.aborts(), vec![key.clone()]);
-    assert!(h.has_event("已打断步骤 1「干活」，已有产出保留，可推进或重试"));
+    assert!(h.has_event("步骤 1「干活」被打断了，已有产出保留，可推进或重试"));
     assert_eq!(
         h.task(&task.id).status,
         TaskStatus::Attention,
@@ -796,7 +796,7 @@ async fn abort_from_outside_marks_the_step_interrupted() {
     let step = h.step(&task.id, "干活");
     assert_eq!(step.status, StepStatus::Interrupted);
     assert_eq!(step.attention, Attention::None, "人停的不标注意");
-    assert!(h.has_event("已打断步骤 1「干活」（你在会话里点了停止），已有产出保留，可推进或重试"));
+    assert!(h.has_event("步骤 1「干活」被打断了（你在会话里点了停止），已有产出保留，可推进或重试"));
     assert!(h.launcher.aborts().is_empty(), "引擎自己没有发起中止");
     assert!(h.handle_sends().is_empty(), "人停的不请主会话处置");
 }
@@ -1892,4 +1892,43 @@ async fn a_review_verdict_can_release_paused_steps() {
     let released = h.step(&task.id, "打包");
     assert_eq!(released.status, StepStatus::Queued);
     assert!(h.has_event("放了出来"), "{}", h.texts().join(" | "));
+}
+
+/// 需求3 第 4 件-⑦（验收 8）：引擎自己要求的中止（人打断）以出错收场到达时——
+/// 这一步是「停住」不是「失败」，不再记「执行中途出错：未知原因」。
+/// 12-20 夜：打断之后步骤被标成「失败：未知原因」，下游被「上游失败」挡住。
+#[tokio::test]
+async fn an_engine_requested_abort_arriving_as_an_error_stops_not_fails() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 引擎自己要求了中止（人打断 / 跳过 / 取消那一刻已标记），收场却以出错到达
+    //（运行时把被中止的一轮报成出错）——打断与出错撞在同一个收场里。
+    h.push(&key, vec![text_event("做了一半")]);
+    h.svc.mark_abort_requested(&key);
+    fail_turn(&h, &key, "上下文太长");
+    h.tick().await;
+    let stopped = h.step(&task.id, "干活");
+    assert_eq!(
+        stopped.status,
+        StepStatus::Interrupted,
+        "打断是「停住」，不是「执行中途出错」"
+    );
+    assert_eq!(stopped.error, None, "不写「未知原因」式的错误");
+    assert_eq!(stopped.attention, Attention::None);
+    assert!(!h.has_event("执行中途出错"), "{}", h.texts().join(" | "));
+    assert!(h.handle_sends().is_empty(), "不请主会话处置");
+}
+
+/// 人停的（会话页点了停止）以出错收场到达：同样是「停住」，不标「失败」。
+#[tokio::test]
+async fn a_user_stop_arriving_as_an_error_stops_not_fails() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![text_event("做了一半")]);
+    h.svc.note_user_abort(&key);
+    fail_turn(&h, &key, "上下文太长");
+    h.tick().await;
+    let stopped = h.step(&task.id, "干活");
+    assert_eq!(stopped.status, StepStatus::Interrupted);
+    assert!(!h.has_event("已标记为失败"), "{}", h.texts().join(" | "));
 }

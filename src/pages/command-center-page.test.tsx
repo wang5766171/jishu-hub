@@ -46,7 +46,7 @@ const STEP_STATUS_ZH: Record<StepStatus, string> = {
   running: "进行中",
   completed: "已完成",
   failed: "失败",
-  interrupted: "已打断",
+  interrupted: "停住",
   blocked: "受阻",
   skipped: "已跳过",
   cancelled: "已取消",

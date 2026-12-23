@@ -679,7 +679,7 @@ async fn interrupting_a_step_retires_its_open_request() {
     h.svc.interrupt_step(&step.id).await.unwrap();
     let rec = h.request(0);
     assert_eq!(rec.state, "failed");
-    assert_eq!(rec.final_answer.as_deref(), Some("步骤已打断，请求作废"));
+    assert_eq!(rec.final_answer.as_deref(), Some("步骤被打断了，请求作废"));
     assert_eq!(h.step(&task.id, "干活").attention, Attention::None);
     assert!(
         h.svc

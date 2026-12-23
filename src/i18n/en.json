@@ -2919,7 +2919,7 @@
         "running": "In progress",
         "completed": "Done",
         "failed": "Failed",
-        "interrupted": "Interrupted",
+        "interrupted": "Halted",
         "blocked": "Blocked",
         "skipped": "Skipped",
         "cancelled": "Cancelled",
