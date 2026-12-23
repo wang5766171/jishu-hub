@@ -134,6 +134,8 @@ import { extensionToggleLiveCases } from "./blocks/extension-toggle-live.mjs";
 import { settingsSidebarR14Cases } from "./blocks/settings-sidebar-r14.mjs";
 // 技能分发三处隐患（表单保存不回退、归属登记不删用户副本、签名带技能指纹；先写不跑）
 import { skillDeployLiveCases } from "./blocks/skill-deploy-live.mjs";
+// 插件市场接自有清单源（列表排序 / 直查镜像 / 更新清单；先写不跑）
+import { registryListCases } from "./blocks/registry-list.mjs";
 // 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
@@ -253,6 +255,11 @@ export const SUITES = {
     name: "扩展包开关联动·真实路径（先写未跑）",
     desc: "关 / 开一个扩展包会真的改引擎注册与登记簿（做完核对「结束 = 开始」，restore 兜底开回）：ET-1 要模型（flash 一类）——新会话让模型调 pi-lens 的诊断工具（前提成立才算）→ 经插件中心关掉 → 原会话下一句不再有它的工具调用、应用日志里有「回收重拉」与预热池当场回收各一条 → 新会话也没有 → 重开后原会话下一句又有了；ET-2 不需要模型——关着的卡上名字、版本、「已禁用」、开关关，卡上出现「下一句生效」提示，开回后收起；ET-3 要联网（piindex 目录可达）——市场对关着的包不给「安装」只给「去插件中心打开」，点了落到插件中心「已安装 → 扩展包」那张卡",
     cases: extensionToggleLiveCases,
+  },
+  "registry-list": {
+    name: "插件市场·自有清单源（先写未跑）",
+    desc: "插件市场「扩展生态」接 jishu-registry 清单源的联网用例（三条都不安装、不改设置）：RL-1 列表按周下载量从多到少、正常联网时顶上无回落提示；RL-2 完整包名直查国内镜像——pi 扩展出卡标来源、不是 pi 扩展给「这不是 pi 扩展」提示；RL-3 「更新清单」按钮照旧能手动刷。断网快照与 Gitee 弄错走 GitHub 的真机项留集中测试（见需求15 测试清单）",
+    cases: registryListCases,
   },
   "skill-deploy-live": {
     name: "技能分发三处隐患·真实路径（先写未跑）",

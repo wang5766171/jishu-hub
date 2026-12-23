@@ -36,6 +36,7 @@ pub mod internal_prompts;
 // v0.9.7 需求3 C2-③：技能市场（腾讯 SkillHub 对接）。
 pub mod piindex;
 pub mod plugin;
+pub mod registry_list;
 pub mod skillhub;
 pub mod tool_plugin;
 pub mod traits;

@@ -129,6 +129,8 @@ interface PiOnlinePackage {
   description: string;
   publisher: string;
   date: string;
+  /** 需求15：来源标注的 i18n key（现搜兜底 / 直查镜像的每条标注，确认67）。 */
+  source_note?: string;
 }
 
 /** 需求3 补充（2026-11-13）：Pi Index 在线目录条目（piindex.dev——
@@ -157,6 +159,25 @@ interface PiOverrideEntryView {
   builtin: boolean;
   display: string;
   replaced_by: string;
+}
+
+/** 需求15：清单状态（后端 registry_list_status，snake_case——契约锚定见
+ *  cross-boundary-contract.test.ts）。from_fallback = 这次是靠本机兕底拿
+ *  到的（顶上写「清单可能不是最新」）；days_stale ≥ 7 写「清单 N 天没更新」。 */
+interface RegistryListStatusView {
+  source: string;
+  from_fallback: boolean;
+  generated_at: string | null;
+  days_stale: number | null;
+  fetched_at: string | null;
+}
+
+/** 需求15：完整包名直查镜像的结果（hit 的卡进 online 列表；miss 存后端给的
+ *  提示文案——「这不是 pi 扩展」/「npm 上没有这个包」）。 */
+interface PackageLookupState {
+  state: "hit" | "miss";
+  name: string;
+  message?: string;
 }
 
 /** 需求4 D4-8b：扩展统一登记簿条目（extension_registry_list，snake_case）。 */
@@ -193,6 +214,15 @@ function catalogPackageDir(src: string): string {
   const rest = src.replace(/^npm:/, "");
   const at = rest.lastIndexOf("@");
   return at > 0 ? rest.slice(0, at) : rest;
+}
+
+/** 需求15：搜索词是否像一个完整 npm 包名（无空白、@scope/name 或 name）——
+ *  清单里搜不到的包名直查 npm 国内镜像；带空格 / 中文的关键词不
+ *  是包名，不触发直查。 */
+const NPM_PKG_NAME_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
+export function looksLikePackageName(kw: string): boolean {
+  const t = kw.trim();
+  return t.length > 1 && !/\s/.test(t) && NPM_PKG_NAME_RE.test(t);
 }
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
@@ -536,8 +566,11 @@ export function PluginMarketPanel({
     (display: string, conflicts: PiConflictView[]) => askConflictDialog(confirmDialog, t, display, conflicts),
     [confirmDialog, t],
   );
-  // 需求3 补充：piindex 检索结果（在线库主源；npm 检索为兜底）；更新检查。
+  // 需求3 补充：piindex 检索结果（在线库主源；清单三级回落全空时 npm 兜底）；更新检查。
   const [piindex, setPiindex] = useState<PiindexEntry[] | null>(null);
+  // 需求15：清单状态（顶上提示的数据源）与完整包名直查镜像的结果。
+  const [registryStatus, setRegistryStatus] = useState<RegistryListStatusView | null>(null);
+  const [lookup, setLookup] = useState<PackageLookupState | null>(null);
   // 需求3 四轮：分类过滤 / 重新加载。
   const [extCategory, setExtCategory] = useState<string>("all");
   const [reloading, setReloading] = useState(false);
@@ -600,7 +633,13 @@ export function PluginMarketPanel({
   }, [piindex]);
   const filteredPiindex = useMemo(() => {
     if (!piindex) return null;
-    return extCategory === "all" ? piindex : piindex.filter((e) => e.category.split("/").some((c) => c.trim() === extCategory));
+    const base =
+      extCategory === "all"
+        ? piindex
+        : piindex.filter((e) => e.category.split("/").some((c) => c.trim() === extCategory));
+    // 需求15：列表默认按周下载量从多到少——上游清单已排好，这里
+    // 兜一道稳排序：转换/回落链任何一环乱了也不破坏口径；无下载量的排最后。
+    return [...base].sort((a, b) => (b.weekly_downloads ?? -1) - (a.weekly_downloads ?? -1));
   }, [piindex, extCategory]);
   // 客户端分页（在线库全量 ~170 条）：过滤结果切片，页码/过滤变化自动对齐。
   const extTotal = filteredPiindex?.length ?? 0;
@@ -655,31 +694,73 @@ export function PluginMarketPanel({
         const overrides = await invokeCommand<PiOverrideEntryView[]>("pi_extension_overrides_list").catch(() => []);
         if (runId !== marketLoadRunId) return;
         setPiOverrides(overrides ?? []);
-        // 需求3 补充：在线库主源换 Pi Index（piindex.dev/awesome-pi 清单），
-        // npm pi-package 检索为兜底（piindex 不可达时回落）。
+        const kw = debouncedOnlineKw.trim();
+        // v0.10.3 需求15：在线库主源换自有清单源 jishu-registry（Gitee →
+        // GitHub → 本机三级回落，后端内部处理）；清单取不到才退 npm 国内
+        // 镜像现搜（每条标来源）。直查镜像：完整包名清单里搜不到时。
+        const lookupPackage = async (name: string) => {
+          const entry = await invokeCommand<PiindexEntry>("pi_package_lookup", { package: name }).catch((e) => {
+            if (runId === marketLoadRunId) setLookup({ state: "miss", name, message: userFacingError(e) });
+            return null;
+          });
+          if (runId !== marketLoadRunId) return;
+          if (entry) {
+            setLookup({ state: "hit", name });
+            setPiindex(null);
+            setOnline([
+              {
+                name: entry.name,
+                version: "",
+                description: entry.description,
+                publisher: "",
+                date: "",
+                source_note: "market.lookupFromMirror",
+              },
+            ]);
+          }
+        };
         try {
           const results = await invokeCommand<PiindexEntry[]>("piindex_search", {
-            keyword: debouncedOnlineKw.trim() || null,
+            keyword: kw || null,
           });
           if (runId !== marketLoadRunId) return;
           setPiindex(results ?? []);
           // 全量目录快照冻结（分类基准，不随搜索变化）。
-          if (!debouncedOnlineKw.trim()) fullCatalogRef.current = results ?? [];
+          if (!kw) fullCatalogRef.current = results ?? [];
           setOnline(null);
+          setLookup(null);
+          // 完整包名清单里搜不到 → 直查 npm 国内镜像：是 pi 扩展就出卡，
+          // 不是后端返回提示文案（确认67）。
+          if (kw && (results ?? []).length === 0 && looksLikePackageName(kw)) {
+            await lookupPackage(kw);
+          }
         } catch {
           if (runId !== marketLoadRunId) return;
           setPiindex(null);
-          try {
-            const results = await invokeCommand<PiOnlinePackage[]>("pi_package_search", {
-              keyword: debouncedOnlineKw.trim() || null,
-            });
-            if (runId !== marketLoadRunId) return;
-            setOnline(results ?? []);
-          } catch (e) {
-            if (runId !== marketLoadRunId) return;
-            setError(userFacingError(e));
+          if (kw && looksLikePackageName(kw)) {
+            // 清单三级回落全空：包名形态直接查镜像（不出关键词现搜列表）。
+            setOnline(null);
+            setLookup(null);
+            await lookupPackage(kw);
+          } else {
+            setLookup(null);
+            try {
+              const results = await invokeCommand<PiOnlinePackage[]>("pi_package_search", {
+                keyword: kw || null,
+              });
+              if (runId !== marketLoadRunId) return;
+              // 现搜来的结果每条标明来源（确认67）。
+              setOnline((results ?? []).map((p) => ({ ...p, source_note: "market.searchedFromNpm" })));
+            } catch (e) {
+              if (runId !== marketLoadRunId) return;
+              setError(userFacingError(e));
+            }
           }
         }
+        // 清单状态（顶上提示的数据源）：本次是不是本机兕底、数据多少天没变。
+        const status = await invokeCommand<RegistryListStatusView>("registry_list_status").catch(() => null);
+        if (runId !== marketLoadRunId) return;
+        setRegistryStatus(status);
       } else if (source === "skills") {
         const kw = debouncedKeyword.trim() || null;
         const result = await invokeCommand<SkillhubListResult>("skillhub_list", {
@@ -1132,7 +1213,7 @@ export function PluginMarketPanel({
               }
             >
               {reloading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-              <span className="ml-0.5">{t("market.reload", "重新加载")}</span>
+              <span className="ml-0.5">{t("market.updateList", "更新清单")}</span>
             </Button>
           )}
           <Button variant="outline" size="sm" title={t("config.refresh")} aria-label={t("config.refresh")} onClick={() => void load()} disabled={loading}>
@@ -1286,6 +1367,27 @@ export function PluginMarketPanel({
       {/* 已装态的提示：独立于清单长度——台账读不到时每张卡片都是「状态未知」，
           这里说明原因并给重试（二轮评审 P2-6）。 */}
       {renderInstalledNotice("page")}
+
+      {/* 需求15：清单状态条（扩展生态页签）——本次靠本机兕底拿到的写「可能
+          不是最新」；清单数据 ≥7 天没同步写「N 天没更新」（定时任务挂了）。 */}
+      {source === "extensions" && registryStatus?.from_fallback && (
+        <div
+                    data-registry-notice="fallback"
+          className="flex items-center gap-2 rounded-md border border-l3 bg-fill px-3 py-2 text-xs text-foreground"
+        >
+          {t("market.listMaybeStale", "清单可能不是最新")}
+        </div>
+      )}
+      {source === "extensions" &&
+        registryStatus?.days_stale != null &&
+        registryStatus.days_stale >= 7 && (
+          <div
+                        data-registry-notice="stale"
+            className="flex items-center gap-2 rounded-md border border-l3 bg-fill px-3 py-2 text-xs text-foreground"
+          >
+            {t("market.listStaleDays", "清单 {{days}} 天没更新了", { days: registryStatus.days_stale })}
+          </div>
+        )}
 
       {/* v0.9.8 需求8 D8-1：后台拉到新目录的页内横幅（替代自动 reload 打断
           浏览）——点查看刷新列表；× 关闭不刷新（下次事件再提示）。 */}
@@ -1501,7 +1603,17 @@ export function PluginMarketPanel({
         </div>
       )}
 
-      {/* v0.9.8 需求8 A3：扩展目录慢载兜底（无缓存+拉取中：先加载中态，
+          {/* 需求15：完整包名直查镜像不是 pi 扩展（或 npm 上没有）的提示。 */}
+          {source === "extensions" && !error && lookup?.state === "miss" && lookup.message && (
+            <div
+                            data-lookup-miss=""
+              className="rounded-md border border-l3 bg-fill px-3 py-2 text-xs text-foreground"
+            >
+              {lookup.message}
+            </div>
+          )}
+
+          {/* v0.9.8 需求8 A3：扩展目录慢载兜底（无缓存+拉取中：先加载中态，
           8s 后转「网络不佳」+重试；预拉取就位后仅首装首开可见）。
           D8-2：npm 兜底已有数据（online）时整块撤下——修前兜底出列表但
           转圈永挂；重试钮 8s 提示出现即允许点击（修前等 20s 超时+兜底
@@ -1857,12 +1969,20 @@ export function PluginMarketPanel({
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={pkg.name}>
                       {pkg.name}
                     </span>
-                    <span className="shrink-0 font-mono text-2xs text-muted-foreground/70">v{pkg.version}</span>
+                    {pkg.version && (
+                      <span className="shrink-0 font-mono text-2xs text-muted-foreground/70">v{pkg.version}</span>
+                    )}
                   </div>
                   <p className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground" title={pkg.description}>
                     {pkg.description || "-"}
                   </p>
                   <div className="mt-auto flex items-center gap-1 pt-1 text-2xs text-muted-foreground/70">
+                    {/* 需求15：现搜兜底 / 直查镜像的每条来源标注（确认67）。 */}
+                    {pkg.source_note && (
+                      <span data-source-note="" className="shrink-0 rounded bg-muted px-1 py-0.5">
+                        {t(pkg.source_note)}
+                      </span>
+                    )}
                     {pkg.publisher && <span>@{pkg.publisher}</span>}
                     {pkg.date && <span>{pkg.date}</span>}
                     <span className="flex-1" />

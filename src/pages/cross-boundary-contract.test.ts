@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 const repoRoot = join(__dirname, "..", "..");
 const piindexRs = readFileSync(join(repoRoot, "src-tauri", "src", "agent", "piindex.rs"), "utf-8");
+const registryListRs = readFileSync(join(repoRoot, "src-tauri", "src", "agent", "registry_list.rs"), "utf-8");
 const marketPageTs = readFileSync(join(repoRoot, "src", "pages", "plugin-market.tsx"), "utf-8");
 const updatesTs = readFileSync(join(repoRoot, "src", "pages", "plugin-market-updates.ts"), "utf-8");
 
@@ -47,6 +48,12 @@ describe("跨端契约：piindex 更新状态字段（snake_case 冻结口径）
   it("PiindexEntry：Rust ↔ TS 逐字段一致", () => {
     expect(tsInterfaceFields(marketPageTs, "PiindexEntry")).toEqual(
       rustStructFields(piindexRs, "PiindexEntry"),
+    );
+  });
+
+  it("RegistryListStatus：Rust ↔ TS 逐字段一致（需求15 清单状态，提示条数据源）", () => {
+    expect(tsInterfaceFields(marketPageTs, "RegistryListStatusView")).toEqual(
+      rustStructFields(registryListRs, "RegistryListStatus"),
     );
   });
 

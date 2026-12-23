@@ -1,30 +1,24 @@
-//! Pi Index 在线目录与扩展/技能更新（v0.9.7 需求3 补充，2026-11-13 二轮）。
+//! 插件市场「扩展生态」的目录与扩展/技能更新（v0.10.3 需求15 改造）。
 //!
-//! 数据源：`GET https://piindex.dev/zh/`（Pi 社区资源目录中文页）——静态
-//! HTML 全量内嵌 194 条资源卡片，其中带 `pi install npm:/git:` 安装命令的
-//! ≈170 条（扩展包+主题等 pi 包）全量收录，带**中文说明/中文分类/星数/
-//! 周下载量/安装命令/piindex 链接**，一次 GET 即结构化清单（站点无 JSON
-//! API——页面即接口；robots 允许抓取）。解析规则：正则提取卡片字段；
-//! 失败回落 npm pi-package 检索（前端兜底）。
+//! 数据源：自有清单源 **jishu-registry**（GitHub + Gitee 两仓库，每天由
+//! 那边的定时任务生成 npm 全部 pi 扩展的清单）——取用三级回落（Gitee 带
+//! 缓存标记 → GitHub → 本机磁盘缓存 → 随包快照）、每天最多取一次、「清单
+//! N 天没更新」的口径全部集中在 [`super::registry_list`]。不再抓
+//! piindex.dev 的网页：站点换了首页后清单断供（01-根因分析），解析网页的
+//! 旧路整段已删，磁盘上旧缓存（piindex-cache.json）也不再读。
 //!
-//! 更新机制（skill 与扩展统一）：
-//! - **检测更新**：已装清单 → 各源并发查 latest（扩展=npm registry
-//!   dist-tags；技能=SkillHub detail.version）→ 与本地记录比对。
-//! - **批量更新**：扩展走 pi 包管理器 install npm:pkg@latest（装载+
-//!   settings.json 钉定注册一步完成）；技能=逐项重跑 `skillhub_install`
-//!   （覆盖安装+台账刷新）。两种更新都幂等。
+//! 本文件保留两块：
+//! - [`PiindexEntry`]：市场卡条目的跨端冻结形状——registry_list 把新清单
+//!   条目转换成本形状（类别英→中、npm 页面地址自拼），市场页 / 插件中心 /
+//!   装后引导卡 / 插件推荐预检索的消费端不用改形状；
+//! - 扩展与技能的检测 / 批量更新（扩展「检查更新」v0.10.3 需求15 改查
+//!   npm 国内镜像的单个包信息——此前查国外官方源）。
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
-
-const LIST_URL: &str = "https://piindex.dev/zh/";
-const LIST_TTL: Duration = Duration::from_secs(10 * 60);
-/// 预期卡片量级（站点改版/解析漂移的告警线——低于此值视为解析失败回落）。
-const MIN_EXPECTED_CARDS: usize = 100;
 
 /// 评审八（camelCase→snake_case 统一）：全仓 JSON 字段口径收敛为
 /// snake_case——多词字段源码名本就是 snake_case，仅删 rename 属性即随
@@ -56,12 +50,7 @@ pub struct PiindexEntry {
     pub search_text: String,
 }
 
-// ── 在线目录（piindex.dev/zh/ 卡片解析 + 缓存） ──
-
-fn cache() -> &'static Mutex<Option<(Instant, Vec<PiindexEntry>)>> {
-    static CACHE: OnceLock<Mutex<Option<(Instant, Vec<PiindexEntry>)>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
-}
+// ── 清单的取与检索（委托 registry_list——三级回落 / 缓存 / 每日一次都在那边）──
 
 fn http() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
@@ -73,95 +62,57 @@ fn http() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// 磁盘缓存（需求3 四轮裁决：扩展列表 DB 缓存，每日首次打开比对更新）：
-///  = { schema, fetchedAt, entries }。
-///
-/// **schema 版本闸**：字段增删即 +1——旧版负载（无标记或版本不符）整体
-/// 视为无缓存走网络重拉。否则新增 Option 字段（如 downloadTrend）在旧
-/// 缓存上静默反序列化为 None，「重新加载」也救不回来（六轮收版实测：
-/// 同日跨版本装包后涨跌数据永不出现，根因即此）。
-fn disk_cache_path() -> std::path::PathBuf {
-    crate::agent::manifest::hub_home().join("piindex-cache.json")
+/// 清单条目 → 市场卡条目（保序——上游已按周下载量排好）。
+fn entries_of(packages: Vec<super::registry_list::RegistryPackage>) -> Vec<PiindexEntry> {
+    packages
+        .iter()
+        .map(super::registry_list::entry_from_package)
+        .collect()
 }
 
-/// 当前缓存结构版本（v1=无 schema 标记的历史负载；v2=camelCase 字段；
-/// v3=snake_case 字段——评审八：PiindexEntry 去掉 rename_all 后负载字段
-/// 全变 snake_case，旧 camel 负载靠此闸整体拒收走网络重拉，不依赖反序列化
-/// 恰好失败）。
-const CACHE_SCHEMA: u64 = 3;
-
-/// 磁盘缓存快照：(当日新鲜, 条目)。schema 不符/条目过少/解析失败 → None。
-fn disk_cache_snapshot() -> Option<(bool, Vec<PiindexEntry>)> {
-    let content = std::fs::read_to_string(disk_cache_path()).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
-    if value.get("schema").and_then(|v| v.as_u64()) != Some(CACHE_SCHEMA) {
-        return None;
-    }
-    let entries: Vec<PiindexEntry> = serde_json::from_value(value.get("entries")?.clone()).ok()?;
-    if entries.len() < MIN_EXPECTED_CARDS {
-        return None;
-    }
-    let fresh = value
-        .get("fetchedAt")
-        .and_then(|v| v.as_str())
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .is_some_and(|at| {
-            // 本地日历日内视为新鲜（每日首次打开触发比对更新）。
-            at.with_timezone(&chrono::Local).date_naive() == chrono::Local::now().date_naive()
-        });
-    Some((fresh, entries))
+/// 检索：关键词命中名称/说明（大小写不敏感；空关键词返回常用清单全量）。
+/// 常用清单搜不到再去全量（按需下载，registry_list 内部两级）。清单本身
+/// 取不到（三级回落全空）才 Err——前端据此退 npm 国内镜像现搜。
+/// v0.10.1 需求5：中文说明也参与——「中文说明里有这个词」的卡此前搜不到。
+pub async fn piindex_search(keyword: Option<&str>) -> Result<Vec<PiindexEntry>, String> {
+    Ok(entries_of(
+        super::registry_list::search_packages(keyword).await?,
+    ))
 }
 
-fn write_disk_cache(entries: &[PiindexEntry]) {
-    let payload = serde_json::json!({
-        "schema": CACHE_SCHEMA,
-        "fetchedAt": chrono::Utc::now().to_rfc3339(),
-        "entries": entries,
-    });
-    if let Ok(serialized) = serde_json::to_string_pretty(&payload) {
-        let _ = crate::util::atomic_write(&disk_cache_path(), serialized.as_bytes());
-    }
+/// 手动触发刷新（「更新清单」按钮）：绕过两级缓存强制网络拉取 → 写盘。
+pub async fn piindex_refresh() -> Result<Vec<PiindexEntry>, String> {
+    Ok(entries_of(super::registry_list::refresh_packages().await?))
 }
 
-async fn fetch_list() -> Result<Vec<PiindexEntry>, String> {
-    fetch_list_inner(false).await
+/// 整份常用清单（内存缓存 → 当日磁盘缓存命中就不联网；都没有才三级回落）。
+/// 给检索函数（v0.10.1 需求5 `equip search` 与首条消息的预检索）用：那边
+/// 按自己的命中规则在清单上筛，不走上面的子串检索。
+pub async fn piindex_entries() -> Result<Vec<PiindexEntry>, String> {
+    let outcome = super::registry_list::popular_list(false).await?;
+    Ok(entries_of(outcome.list.packages))
 }
 
 // ── v0.9.8 需求8 A1：启动后台预拉取（每日对齐从「首次打开市场」提前到
-//    「应用启动」——公司弱网首开市场不再空白等待）──────────────────────────
+//    「应用启动」——弱网首开市场直接渲染缓存）──────────────────────────
 
-/// 单次预拉取：force 直连网络全量拉取（上游无版本号，「增量」的正确形态是
-/// 全量拉取+差异判定——写盘一次幂等，无差异时 fetchedAt 更新即当日对齐）。
-/// 返回是否有数据变化（决定是否 emit `piindex-updated`）。
+/// v0.10.3 需求15：预拉取改走 registry_list（当日磁盘缓存命中即零网络，
+/// 「每天最多取一次」由磁盘缓存保证；变化判定按清单条目数据比）。
 async fn prefetch_once() -> Result<bool, String> {
-    let prev: Vec<serde_json::Value> = disk_cache_snapshot()
-        .map(|(_, entries)| {
-            entries
-                .iter()
-                .map(|e| serde_json::to_value(e).unwrap_or_default())
-                .collect()
-        })
-        .unwrap_or_default();
-    let fresh = fetch_list_inner(true).await?;
-    let next: Vec<serde_json::Value> = fresh
-        .iter()
-        .map(|e| serde_json::to_value(e).unwrap_or_default())
-        .collect();
-    Ok(prev != next)
+    super::registry_list::prefetch_once().await
 }
 
-/// 预拉取跳过判定（纯函数可单测）：当日缓存已对齐 → true（零网络）。
+/// 预拉取跳过判定（纯委托）：当日缓存已对齐 → true（零网络）。
 fn prefetch_should_skip() -> bool {
-    disk_cache_snapshot().is_some_and(|(fresh, _)| fresh)
+    super::registry_list::prefetch_should_skip()
 }
 
 /// 启动后台预拉取（lib.rs setup 延后 ~10s 调用，避开启动高峰）：
-/// 1. 无磁盘缓存（首装）→ 全量拉取写盘；
-/// 2. 有缓存且 fetchedAt 非当日 → 全量拉取对齐（fetch 内写盘含 fetchedAt，
-///    有差异与否都达成「当日对齐」——差异只影响是否通知前端）；
+/// 1. 无磁盘缓存（首装）→ 三级回落取一次写盘；
+/// 2. 有缓存且非当日 → 对齐；
 /// 3. 当日已对齐 → 跳过（零网络）；
-/// 4. 失败静默重试一次（30s 退避），再失败放弃（下次启动再来）——启动预拉取
-///    失败不弹任何 UI。
+/// 4. 失败静默重试一次（30s 退避），再失败放弃（下次启动再来）——启动
+///    预拉取失败不弹任何 UI。
 /// 数据有变化 → emit `piindex-updated`（市场页若开着增量刷新）。
 pub async fn piindex_prefetch(app: tauri::AppHandle) {
     if prefetch_should_skip() {
@@ -186,267 +137,11 @@ pub async fn piindex_prefetch(app: tauri::AppHandle) {
         log::info!("[piindex] prefetch 重试成功（首次失败: {e}）");
     }
     if changed {
-        log::info!("[piindex] prefetch: 目录数据有更新，emit piindex-updated");
+        log::info!("[piindex] prefetch: 清单数据有更新，emit piindex-updated");
         let _ = app.emit("piindex-updated", ());
     } else {
-        log::info!("[piindex] prefetch: 目录数据无变化（fetchedAt 已对齐当日）");
+        log::info!("[piindex] prefetch: 清单数据无变化（当日已对齐）");
     }
-}
-
-/// `force=true` 绕过两级缓存直连网络（「重新加载」按钮——只清内存缓存
-/// 不够，当日磁盘缓存仍会短路命中，刷新变成空转）。
-async fn fetch_list_inner(force: bool) -> Result<Vec<PiindexEntry>, String> {
-    if !force {
-        // 注意作用域：内存锁必须在此块内释放——下方磁盘命中分支要再次
-        // lock 同一 Mutex，std::Mutex 不可重入，合并作用域 = 自锁死锁
-        //（15:02 包「扩展生态一直转圈」根因：应用启动首次打开 + 当日磁盘
-        // 缓存有效即触发，IPC 永不返回）。
-        {
-            let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((at, list)) = guard.as_ref() {
-                if at.elapsed() < LIST_TTL && list.len() >= MIN_EXPECTED_CARDS {
-                    return Ok(list.clone());
-                }
-            }
-        }
-        // 内存缓存缺失：当日磁盘缓存命中直接用（不碰网络）。
-        if let Some((true, entries)) = disk_cache_snapshot() {
-            *cache().lock().unwrap_or_else(|e| e.into_inner()) =
-                Some((Instant::now(), entries.clone()));
-            return Ok(entries);
-        }
-    }
-    let body = http()?
-        .get(LIST_URL)
-        .send()
-        .await
-        .map_err(|e| format!("piindex 不可达: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("piindex 响应异常: {e}"))?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
-    let list = parse_piindex_html(&body);
-    if list.len() < MIN_EXPECTED_CARDS {
-        // 站点改版/结构漂移——宁可回落 npm 检索也不给残缺清单。
-        return Err(format!(
-            "piindex 清单解析异常（{} 条 < 预期 {}）——可能站点改版",
-            list.len(),
-            MIN_EXPECTED_CARDS
-        ));
-    }
-    write_disk_cache(&list);
-    *cache().lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), list.clone()));
-    Ok(list)
-}
-
-/// 提取 HTML 属性值（已 HTML 实体反转义）。
-fn attr_of(html: &str, name: &str) -> Option<String> {
-    let pattern = regex::Regex::new(&format!(r#"{name}="([^"]*)""#)).ok()?;
-    pattern
-        .captures(html)
-        .and_then(|c| c.get(1))
-        .map(|m| html_unescape(m.as_str()))
-}
-
-/// 剥标签取纯文本（压缩空白）。
-fn text_of(html: &str) -> String {
-    let stripped = regex::Regex::new(r"<[^>]+>")
-        .map(|re| re.replace_all(html, " "))
-        .unwrap_or_default();
-    let squashed = regex::Regex::new(r"\s+")
-        .map(|re| re.replace_all(&stripped, " "))
-        .unwrap_or_default();
-    html_unescape(squashed.trim())
-}
-
-fn html_unescape(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-}
-
-/// 查询串百分号编码（RFC 3986 非保留字符直通；UTF-8 字节逐个转义——
-/// 作用域包名 `@scope/pkg` 的 @ 与 / 也编码，避免拼进 ?q= 被截断）。
-fn url_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-/// 解析 `<article class="resource">` 卡片（收录全部带 `pi install npm:/git:`
-/// 安装命令的资源卡——扩展包 131 + 主题 35 + 其余 4 ≈ 170 条；curl 安装/
-/// 无命令卡与 pi 无关不收）。提取哪些字段以 [`PiindexEntry`] 为准。
-fn parse_piindex_html(body: &str) -> Vec<PiindexEntry> {
-    let card_re = match regex::Regex::new(r#"(?s)<article class="resource"([^>]*)>(.*?)</article>"#)
-    {
-        Ok(re) => re,
-        Err(_) => return Vec::new(),
-    };
-    let mut out = Vec::new();
-    for caps in card_re.captures_iter(body) {
-        let attrs = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-        let inner = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-        // 安装命令（data-copy；缺失回退 code 文本）。
-        let install = attr_of(inner, "data-copy")
-            .or_else(|| {
-                regex::Regex::new(r"(?s)<code>(.*?)</code>")
-                    .ok()
-                    .and_then(|re| re.captures(inner))
-                    .and_then(|c| c.get(1))
-                    .map(|m| html_unescape(m.as_str().trim()))
-            })
-            .unwrap_or_default();
-        // 收录闸：pi 包管理器可安装（npm:/git: 源）。本地路径等其余形态跳过。
-        if !(install.starts_with("pi install npm:") || install.starts_with("pi install git:")) {
-            continue;
-        }
-        // 名称：package-link 文本 → 标题链接 data-package（132/135 卡是 GitHub
-        // 直链形态，带 data-package 属性——收版反馈：大量卡片只有编码名，
-        // 根因即此处只认 package-link）→ 安装命令尾段反解。
-        let name = regex::Regex::new(r#"class="package-link"[^>]*>([^<]+)</a>"#)
-            .ok()
-            .and_then(|re| re.captures(inner))
-            .and_then(|c| c.get(1))
-            .map(|m| html_unescape(m.as_str().trim()))
-            .or_else(|| attr_of(inner, "data-package"));
-        let name = name.unwrap_or_else(|| {
-            install
-                .split_whitespace()
-                .last()
-                .unwrap_or_default()
-                .trim_start_matches("npm:")
-                .to_string()
-        });
-        if name.is_empty() {
-            continue;
-        }
-        // npm 包名：仅 `pi install npm:<pkg>` 形态提供一键安装。
-        let npm_package = install
-            .strip_prefix("pi install npm:")
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty());
-        // 中文说明：直接 <p> → <details> 折叠形态（description-full /
-        // description-preview——收版反馈：pi-better-web-search 等 10 张卡
-        // 无说明即此结构）。
-        let description = regex::Regex::new(r"(?s)resource-description[^>]*>\s*<p>(.*?)</p>")
-            .ok()
-            .and_then(|re| re.captures(inner))
-            .and_then(|c| c.get(1))
-            .map(|m| text_of(m.as_str()))
-            .or_else(|| {
-                regex::Regex::new(r#"(?s)<p class="description-full">(.*?)</p>"#)
-                    .ok()
-                    .and_then(|re| re.captures(inner))
-                    .and_then(|c| c.get(1))
-                    .map(|m| text_of(m.as_str()))
-            })
-            .or_else(|| {
-                regex::Regex::new(r#"(?s)<span class="description-preview">(.*?)</span>"#)
-                    .ok()
-                    .and_then(|re| re.captures(inner))
-                    .and_then(|c| c.get(1))
-                    .map(|m| text_of(m.as_str()))
-            })
-            .unwrap_or_default();
-        // 中文分类（多个以 / 连接）+ 类型中文名。
-        let category = regex::Regex::new(r#"class="resource-tag"[^>]*data-label="([^"]+)""#)
-            .ok()
-            .map(|re| {
-                re.captures_iter(inner)
-                    .filter_map(|c| c.get(1))
-                    .map(|m| html_unescape(m.as_str()))
-                    .collect::<Vec<_>>()
-                    .join("/")
-            })
-            .unwrap_or_default();
-        let kind_label = regex::Regex::new(r#"class="resource-kind"[^>]*data-label="([^"]+)""#)
-            .ok()
-            .and_then(|re| re.captures(inner))
-            .and_then(|c| c.get(1))
-            .map(|m| html_unescape(m.as_str()))
-            .unwrap_or_default();
-        // GitHub 仓库 + 详情页链接（相对 → 绝对）。
-        let github_url =
-            regex::Regex::new(r#"href="(https://github.com/[^"]+)"[^>]*data-repo-link"#)
-                .ok()
-                .and_then(|re| re.captures(inner))
-                .and_then(|c| c.get(1))
-                .map(|m| html_unescape(m.as_str()));
-        let detail_url = regex::Regex::new(r#"class="package-link"\s+href="(/zh/packages/[^"]+)""#)
-            .ok()
-            .and_then(|re| re.captures(inner))
-            .and_then(|c| c.get(1))
-            .map(|m| format!("https://piindex.dev{}", m.as_str()))
-            // 无详情页的卡（绝大多数）落 piindex 站内检索页——站点 JS 读
-            // ?q= 参数预填搜索框，打开即定位到该卡（查看来源恒落 piindex）。
-            .or_else(|| Some(format!("https://piindex.dev/zh/?q={}", url_encode(&name))));
-        out.push(PiindexEntry {
-            name,
-            description,
-            npm_package,
-            github_url,
-            install_command: install,
-            category,
-            kind_label,
-            detail_url,
-            stars: attr_of(attrs, "data-stars").and_then(|v| v.parse().ok()),
-            weekly_downloads: attr_of(attrs, "data-downloads").and_then(|v| v.parse().ok()),
-            // 周下载涨跌（▼30%/▲1%，stats 区 trend span；缺失为 None）。
-            download_trend: regex::Regex::new(r#"class="trend (?:up|down)">([^<]+)<"#)
-                .ok()
-                .and_then(|re| re.captures(inner))
-                .and_then(|c| c.get(1))
-                .map(|m| html_unescape(m.as_str().trim())),
-            search_text: attr_of(attrs, "data-search").unwrap_or_default(),
-        });
-    }
-    out
-}
-
-/// 手动触发刷新（「重新加载」按钮）：清内存缓存 → 绕过磁盘缓存强制网络
-/// 拉取 → 写盘（两级缓存都换新）。
-pub async fn piindex_refresh() -> Result<Vec<PiindexEntry>, String> {
-    *cache().lock().unwrap_or_else(|e| e.into_inner()) = None;
-    fetch_list_inner(true).await
-}
-
-/// 检索：关键词命中站点预拼的中文英文全文（data-search）+ 名称/包名
-/// （大小写不敏感；空关键词返回全量）。v0.10.1 需求5：中文说明也参与——
-/// 「中文说明里有这个词」的卡此前搜不到。
-pub async fn piindex_search(keyword: Option<&str>) -> Result<Vec<PiindexEntry>, String> {
-    let list = fetch_list().await?;
-    let Some(kw) = keyword.filter(|k| !k.trim().is_empty()) else {
-        return Ok(list);
-    };
-    let kw = kw.trim().to_lowercase();
-    Ok(list
-        .into_iter()
-        .filter(|e| {
-            e.search_text.to_lowercase().contains(&kw)
-                || e.name.to_lowercase().contains(&kw)
-                || e.description.to_lowercase().contains(&kw)
-                || e.npm_package
-                    .as_deref()
-                    .is_some_and(|p| p.to_lowercase().contains(&kw))
-        })
-        .collect())
-}
-
-/// 整份目录（内存缓存 → 当日磁盘缓存命中就不联网；都没有才拉一次）。给检索
-/// 函数（v0.10.1 需求5 `equip search` 与首条消息的预检索）用：那边按自己的
-/// 命中规则在清单上筛，不走上面的子串检索。
-pub async fn piindex_entries() -> Result<Vec<PiindexEntry>, String> {
-    fetch_list().await
 }
 
 // ── 扩展（pi packages）检测/批量更新 ──
@@ -483,13 +178,16 @@ fn read_packages() -> Result<Vec<String>, String> {
 }
 
 async fn npm_latest(pkg: &str) -> Result<String, String> {
+    // v0.10.3 需求15：「检查更新」改查 npm 国内镜像的单个包信息（此前查
+    // 国外官方源 registry.npmjs.org，国内不保证一直稳；镜像同一
+    // 份 npm 数据，dist-tags.latest 相同）。
     let value: serde_json::Value = http()?
-        .get(format!("https://registry.npmjs.org/{pkg}"))
+        .get(format!("https://registry.npmmirror.com/{pkg}"))
         .send()
         .await
-        .map_err(|e| format!("npm registry 不可达: {e}"))?
+        .map_err(|e| format!("npm 镜像不可达: {e}"))?
         .error_for_status()
-        .map_err(|e| format!("npm 查询失败（{pkg}）: {e}"))?
+        .map_err(|e| format!("npm 镜像查询失败（{pkg}）: {e}"))?
         .json()
         .await
         .map_err(|e| e.to_string())?;
@@ -770,170 +468,6 @@ pub async fn skillhub_check_update(slug: &str) -> Result<SkillUpdateStatus, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 磁盘缓存文件类测试串行锁（Rust 测试默认并行——两个测试并发读写
-    /// 同一 piindex-cache.json 会互踩：一个删文件，另一个落入真实网络
-    /// 请求导致超时假失败）。评审 P1-18（M7）：锁内测试同时持有
-    /// crate 级 env_test_lock 共享锁——碰 JISHU_HUB_HOME 的测试跨模块互斥，
-    /// 防其它模块的 env 测试与本组测试竞态改写 home。
-    static CACHE_TESTS_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// 清单解析：npm/git 卡收录（主题卡同收）、curl/无命令卡跳过、
-    /// git 卡 detail_url 兜底站内检索页、安装命令照录。
-    #[test]
-    fn parses_piindex_cards() {
-        let body = r#"<article class="resource" id="pi-web-access-x" data-kind="packages" data-stars="1779" data-downloads="295964" data-search="pi-web-access 网页与搜索 pi install npm:pi-web-access">
-          <div class="resource-heading"><h3><a class="package-link" href="/zh/packages/pi-web-access/">pi-web-access</a></h3></div>
-          <div class="resource-description"><p>Web 搜索、URL 获取与 PDF 提取。</p></div>
-          <div class="resource-categories"><a class="resource-kind" data-label="扩展包">扩展包</a><a class="resource-tag" data-label="网页与搜索">网页与搜索</a></div>
-          <a href="https://github.com/nicobailon/pi-web-access" data-repo-link="true">查看项目</a>
-          <span class="resource-stats"><span class="stat" title="npm 每周下载量"><svg></svg>29.6万/周<span class="trend down">▼30%</span></span></span>
-          <div class="install-command"><code>pi install npm:pi-web-access</code><button data-copy="pi install npm:pi-web-access"></button></div>
-        </article>
-        <article class="resource" data-kind="packages" data-search="pi-websearch git">
-          <h3><a class="package-link" href="https://github.com/code-yeongyu/pi-websearch" data-package="@code-yeongyu/pi-websearch">@code-yeongyu/pi-websearch</a></h3>
-          <div class="resource-categories"><a class="resource-kind" data-label="扩展包">扩展包</a></div>
-          <div class="install-command"><code>pi install git:github.com/code-yeongyu/pi-websearch</code><button data-copy="pi install git:github.com/code-yeongyu/pi-websearch"></button></div>
-        </article>
-        <article class="resource" data-kind="themes" data-search="tokyo night 主题">
-          <h3><a class="package-link" href="https://github.com/x/pi-tokyo-night" data-package="pi-tokyo-night">pi-tokyo-night</a></h3>
-          <div class="resource-categories"><a class="resource-kind" data-label="主题">主题</a><a class="resource-tag" data-label="暗色主题">暗色主题</a></div>
-          <div class="install-command"><code>pi install npm:pi-tokyo-night</code><button data-copy="pi install npm:pi-tokyo-night"></button></div>
-        </article>
-        <article class="resource" data-kind="clients" data-search="curl 客户端">
-          <h3><a class="package-link" href="https://github.com/x/some-client" data-package="some-client">some-client</a></h3>
-          <div class="install-command"><code>curl -fsSL https://example.com | sh</code></div>
-        </article>
-        <article class="resource" data-kind="themes"><h3><a class="package-link" href="/zh/packages/t/">theme-x</a></h3></article>"#;
-        let list = parse_piindex_html(body);
-        assert_eq!(list.len(), 3, "npm/git 卡收（含主题），curl/无命令卡跳过");
-        let e = &list[0];
-        assert_eq!(e.name, "pi-web-access");
-        assert_eq!(e.npm_package.as_deref(), Some("pi-web-access"));
-        assert_eq!(e.install_command, "pi install npm:pi-web-access");
-        assert!(e.description.contains("Web 搜索"));
-        assert_eq!(e.category, "网页与搜索");
-        assert_eq!(e.kind_label, "扩展包");
-        assert_eq!(e.stars, Some(1779));
-        assert_eq!(e.weekly_downloads, Some(295964));
-        assert_eq!(e.download_trend.as_deref(), Some("▼30%"));
-        assert!(e
-            .detail_url
-            .as_deref()
-            .unwrap_or("")
-            .ends_with("/zh/packages/pi-web-access/"));
-        assert!(e.github_url.as_deref().unwrap_or("").contains("github.com"));
-        // git 源卡：npm 包名缺失、命令照录、详情页兜底站内检索（?q= 编码）。
-        let g = &list[1];
-        assert_eq!(g.name, "@code-yeongyu/pi-websearch");
-        assert_eq!(g.npm_package, None);
-        assert_eq!(
-            g.install_command,
-            "pi install git:github.com/code-yeongyu/pi-websearch"
-        );
-        assert_eq!(
-            g.detail_url.as_deref(),
-            Some("https://piindex.dev/zh/?q=%40code-yeongyu%2Fpi-websearch")
-        );
-        // 主题 npm 卡同收，类型徽标保留。
-        let th = &list[2];
-        assert_eq!(th.name, "pi-tokyo-night");
-        assert_eq!(th.kind_label, "主题");
-        assert_eq!(th.npm_package.as_deref(), Some("pi-tokyo-night"));
-    }
-
-    /// 死锁回归（15:02 包事故）：内存缓存空 + 当日 schema:2 磁盘缓存 →
-    /// 磁盘命中分支须能再次拿锁并返回（std::Mutex 不可重入；此前内存锁
-    /// 作用域与磁盘分支合并 = 同线程自锁，IPC 永久挂起=扩展生态转圈）。
-    /// 哨兵式：5s 超时即视为死锁失败。
-    #[tokio::test]
-    async fn fetch_list_disk_hit_path_does_not_deadlock() {
-        let _serial = CACHE_TESTS_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        // P1-18（M7）：碰 disk_cache_path（JISHU_HUB_HOME）的测试持共享 env 锁。
-        let _env = crate::agent::manifest::env_test_lock()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let entry = PiindexEntry {
-            name: "pi-x".to_string(),
-            description: String::new(),
-            npm_package: Some("pi-x".to_string()),
-            github_url: None,
-            install_command: "pi install npm:pi-x".to_string(),
-            category: String::new(),
-            kind_label: String::new(),
-            detail_url: None,
-            stars: None,
-            weekly_downloads: None,
-            download_trend: None,
-            search_text: String::new(),
-        };
-        let path = disk_cache_path();
-        let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let current = serde_json::json!({
-            "schema": CACHE_SCHEMA,
-            "fetchedAt": chrono::Local::now().to_rfc3339(),
-            "entries": vec![entry; MIN_EXPECTED_CARDS],
-        });
-        std::fs::write(&path, current.to_string()).unwrap();
-        *cache().lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let outcome =
-            tokio::time::timeout(std::time::Duration::from_secs(5), fetch_list_inner(false)).await;
-        assert!(
-            outcome.is_ok(),
-            "fetch_list_inner 超时——磁盘缓存命中路径自锁死锁"
-        );
-        assert!(outcome.unwrap().is_ok());
-        *cache().lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let _ = std::fs::remove_file(&path);
-    }
-
-    /// 磁盘缓存 schema 闸：旧版负载（无 schema 标记）整体拒收——否则新增
-    /// Option 字段在旧缓存上静默读出 None，同日跨版本装包后新数据永不出现
-    /// （六轮收版实测回归锚点）。
-    #[test]
-    fn disk_cache_schema_gates_old_payloads() {
-        let _serial = CACHE_TESTS_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        // P1-18（M7）：碰 disk_cache_path（JISHU_HUB_HOME）的测试持共享 env 锁。
-        let _env = crate::agent::manifest::env_test_lock()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let entry = PiindexEntry {
-            name: "pi-x".to_string(),
-            description: String::new(),
-            npm_package: Some("pi-x".to_string()),
-            github_url: None,
-            install_command: "pi install npm:pi-x".to_string(),
-            category: String::new(),
-            kind_label: String::new(),
-            detail_url: None,
-            stars: None,
-            weekly_downloads: None,
-            download_trend: None,
-            search_text: String::new(),
-        };
-        let path = disk_cache_path();
-        let dir = path.parent().unwrap().to_path_buf();
-        let _ = std::fs::create_dir_all(&dir);
-        // 旧版负载（无 schema 标记，其余字段齐备且当日）→ None。
-        let legacy = serde_json::json!({
-            "fetchedAt": chrono::Local::now().to_rfc3339(),
-            "entries": vec![entry.clone(); MIN_EXPECTED_CARDS],
-        });
-        std::fs::write(&path, legacy.to_string()).unwrap();
-        assert!(disk_cache_snapshot().is_none(), "旧 schema 负载必须拒收");
-        // 当前 schema → 命中。
-        let current = serde_json::json!({
-            "schema": CACHE_SCHEMA,
-            "fetchedAt": chrono::Local::now().to_rfc3339(),
-            "entries": vec![entry; MIN_EXPECTED_CARDS],
-        });
-        std::fs::write(&path, current.to_string()).unwrap();
-        let (fresh, entries) = disk_cache_snapshot().expect("当前 schema 应命中");
-        assert!(fresh, "当日 fetchedAt 应视为新鲜");
-        assert_eq!(entries.len(), MIN_EXPECTED_CARDS);
-        let _ = std::fs::remove_file(&path);
-    }
-
     /// settings.json 条目拆分（npm:pkg@ver）。
     #[test]
     fn splits_pinned_packages() {
@@ -948,8 +482,6 @@ mod tests {
         assert_eq!(split_package("git:https://x"), None);
     }
 
-    /// 评审 P2：版本数值段比较器——段缺失补 0（"1.0"=="1.0.0" 不误报有
-    /// 更新）、数值序正确（"1.2.10"≠"1.2.9" 不误判相等）、非数字段回退
     /// 字符串不等。
     #[test]
     fn version_ne_numeric_segment_compare() {
@@ -967,7 +499,6 @@ mod tests {
         assert!(!version_ne("abc", "abc"));
     }
 
-    /// v0.10.0 需求13（UU-1 ~ UU-3）：检查更新按实际装着的版本比；登记串上的旧
     /// 版本号不作数（内置包手动更新后登记被改回钉定版本的现场）。
     #[test]
     fn update_status_goes_by_the_version_actually_installed() {
@@ -988,7 +519,6 @@ mod tests {
         assert!(!s.has_update);
     }
 
-    /// 评审 P2：批量更新报告——updated/failed 双列如实分装、保序、
     /// partial failure 不丢失败项也不拦成功项。
     #[test]
     fn batch_report_splits_updated_and_failed() {
@@ -1011,57 +541,5 @@ mod tests {
         let all_bad = batch_report(vec![("y".to_string(), Err("e".to_string()))]);
         assert!(all_bad.updated.is_empty() && all_bad.failed.len() == 1);
         assert_eq!(batch_report(Vec::new()).updated.len(), 0);
-    }
-
-    /// v0.9.8 需求8 A1：预拉取跳过判定——当日缓存已对齐跳过（零网络），
-    /// 隔日/无缓存触发预拉取。
-    #[test]
-    fn prefetch_skip_decision_by_day() {
-        let _serial = CACHE_TESTS_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        let _env = crate::agent::manifest::env_test_lock()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let entry = PiindexEntry {
-            name: "pi-x".to_string(),
-            description: String::new(),
-            npm_package: Some("pi-x".to_string()),
-            github_url: None,
-            install_command: "pi install npm:pi-x".to_string(),
-            category: String::new(),
-            kind_label: String::new(),
-            detail_url: None,
-            stars: None,
-            weekly_downloads: None,
-            download_trend: None,
-            search_text: String::new(),
-        };
-        let path = disk_cache_path();
-        let _ = std::fs::create_dir_all(path.parent().unwrap());
-        // 当日 fetchedAt → 跳过
-        std::fs::write(
-            &path,
-            serde_json::json!({
-                "schema": CACHE_SCHEMA,
-                "fetchedAt": chrono::Local::now().to_rfc3339(),
-                "entries": vec![entry.clone(); MIN_EXPECTED_CARDS],
-            })
-            .to_string(),
-        )
-        .unwrap();
-        assert!(prefetch_should_skip(), "当日缓存应跳过预拉取");
-        // 隔日 fetchedAt → 触发
-        let yesterday = chrono::Local::now() - chrono::Duration::days(1);
-        std::fs::write(
-            &path,
-            serde_json::json!({
-                "schema": CACHE_SCHEMA,
-                "fetchedAt": yesterday.to_rfc3339(),
-                "entries": vec![entry; MIN_EXPECTED_CARDS],
-            })
-            .to_string(),
-        )
-        .unwrap();
-        assert!(!prefetch_should_skip(), "隔日缓存应触发预拉取");
-        let _ = std::fs::remove_file(&path);
     }
 }

@@ -425,6 +425,11 @@ pub fn run() {
                     }
                 });
             }
+            // v0.10.3 需求15：登记随包快照的 resource 目录（安装包带的常用
+            // 清单前 300；三级回落的最后一级，dev 模式多半没有 → 缺省无快照）。
+            if let Ok(dir) = app.path().resource_dir() {
+                agent::registry_list::set_snapshot_resource_dir(dir);
+            }
             // v0.9.8 需求8 A1：piindex 启动后台预拉取——延后 10s 避开启动
             // 高峰（update 检查同款模式）；每日对齐从「首次打开市场」提前到
             // 「应用启动」，公司弱网首开市场直接渲染缓存。失败静默（重试一次
@@ -732,6 +737,8 @@ pub fn run() {
             commands::market::skillhub_uninstall,
             commands::packages::piindex_search,
             commands::packages::piindex_refresh,
+            commands::packages::registry_list_status,
+            commands::packages::pi_package_lookup,
             commands::packages::extension_check_update,
             commands::market::skillhub_check_update,
             commands::packages::extension_check_updates,
