@@ -132,6 +132,8 @@ import { modelDefaultsCases } from "./blocks/model-defaults-live.mjs";
 // 扩展包开关联动（关掉真生效、关闭是一种状态、市场不给安装；先写不跑）
 import { extensionToggleLiveCases } from "./blocks/extension-toggle-live.mjs";
 import { settingsSidebarR14Cases } from "./blocks/settings-sidebar-r14.mjs";
+// 技能分发三处隐患（表单保存不回退、归属登记不删用户副本、签名带技能指纹；先写不跑）
+import { skillDeployLiveCases } from "./blocks/skill-deploy-live.mjs";
 // 任务指挥台的 Worktree 模式（勾模式建任务、步骤备树、收场清树）
 import { worktreeModeCases } from "./blocks/worktree-mode.mjs";
 import { planCapsuleCases } from "./blocks/plan-capsule.mjs";
@@ -251,6 +253,11 @@ export const SUITES = {
     name: "扩展包开关联动·真实路径（先写未跑）",
     desc: "关 / 开一个扩展包会真的改引擎注册与登记簿（做完核对「结束 = 开始」，restore 兜底开回）：ET-1 要模型（flash 一类）——新会话让模型调 pi-lens 的诊断工具（前提成立才算）→ 经插件中心关掉 → 原会话下一句不再有它的工具调用、应用日志里有「回收重拉」与预热池当场回收各一条 → 新会话也没有 → 重开后原会话下一句又有了；ET-2 不需要模型——关着的卡上名字、版本、「已禁用」、开关关，卡上出现「下一句生效」提示，开回后收起；ET-3 要联网（piindex 目录可达）——市场对关着的包不给「安装」只给「去插件中心打开」，点了落到插件中心「已安装 → 扩展包」那张卡",
     cases: extensionToggleLiveCases,
+  },
+  "skill-deploy-live": {
+    name: "技能分发三处隐患·真实路径（先写未跑）",
+    desc: "表单保存 / 归属登记 / 技能指纹三处修复的界面与真实路径（目标插件自适应找目录形式源技能插件，没有如实跳过；动真实环境的部分先快照、restore 兜底并核对「结束 = 开始」）：SD-1 不需要模型——编辑表单什么都不改保存不回退（内容与 mtime 都不动）、改描述只换描述且 frontmatter 其余字段与顺序原样；SD-2 不需要模型——启用前手工放的副本禁用后还在、重新启用照旧同步、登记不记成机枢写的；SD-3 要模型（flash 一类）——改 SKILL.md 后原会话下一句按漂移回收换新进程（日志见 drift + recycling）、只改 references 不换；SD-4 不需要模型——v1 登记表读到即升 v2（每条带谁写的），目录形式源条目记 preexisting。冲突弹卡（文件在表单开着时被别处改过 →「听表单」确认）由后端单测覆盖，GUI 冲突卡留手测",
+    cases: skillDeployLiveCases,
   },
   closeout: {
     name: "首次右键菜单复现·界面",

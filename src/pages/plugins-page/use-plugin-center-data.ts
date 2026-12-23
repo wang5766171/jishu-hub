@@ -35,6 +35,9 @@ export function usePluginCenterData() {
   const [extVersions, setExtVersions] = useState<Record<string, string>>({});
   const [extPins, setExtPins] = useState<Array<{ source: string; package: string; version: string }>>([]);
   const [skillLedger, setSkillLedger] = useState<Record<string, string>>({});
+  // 需求22 确认90：「启用前就在」的技能副本分布（技能卡「副本是你自己放的，
+  // 禁用后还在」提示）。读不到 → 空表（提示不露，不阻塞清单）。
+  const [skillPreexisting, setSkillPreexisting] = useState<Array<{ dir_name: string; agents: string[] }>>([]);
   // 技能台账读不到（台账文件读不了或不是合法 JSON）：保留上一次读到的，技能页签里
   // 标出读取失败——后端读失败会报错，不再吞成「一个都没装」。
   const [skillLedgerUnreadable, setSkillLedgerUnreadable] = useState(false);
@@ -98,7 +101,7 @@ export function usePluginCenterData() {
     }
     // 扩展包（pi 生态件）/技能台账/钉版快照/目录元数据（失败静默——
     // 各自独立展示位，不阻塞插件清单）。
-    const [sources, versions, pins, ledger, piindex] = await Promise.all([
+    const [sources, versions, pins, ledger, piindex, preexisting] = await Promise.all([
       fetchInstalledExtensionSources(),
       invokeCommand<Record<string, string>>("pi_package_installed_versions").catch(() => ({}) as Record<string, string>),
       invokeCommand<Array<{ source: string; package: string; version: string }>>("pi_package_builtin_pins").catch(() => []),
@@ -107,6 +110,7 @@ export function usePluginCenterData() {
         name: string; description: string; npm_package: string | null; install_command: string;
         detail_url: string | null; category: string;
       }>>("piindex_search", { keyword: null }).catch(() => null),
+      invokeCommand<Array<{ dir_name: string; agents: string[] }>>("skill_preexisting_copies").catch(() => []),
     ]);
     setExtInstalledUnreadable(sources === null);
     if (sources) setExtInstalled(sources);
@@ -114,6 +118,7 @@ export function usePluginCenterData() {
     setExtPins(pins ?? []);
     setSkillLedgerUnreadable(ledger === null);
     if (ledger) setSkillLedger(ledger);
+    setSkillPreexisting(Array.isArray(preexisting) ? preexisting : []);
     setPiindexMeta(piindex ?? []);
     setExtInstalledLoaded(true);
   }, []);
@@ -158,6 +163,7 @@ export function usePluginCenterData() {
     setSkillLedger,
     skillLedgerUnreadable,
     setSkillLedgerUnreadable,
+    skillPreexisting,
     piindexMeta,
     extGui,
     pluginDeps,

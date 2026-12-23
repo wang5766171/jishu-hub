@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { invokeCommand } from "@/hooks/use-invoke";
+import { devLog } from "@/lib/dev-log";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
@@ -103,13 +104,18 @@ export function PluginCreateDialog({
   skillResolverEnabled = true,
 }: CreateProps) {
   const { t } = useTranslation();
-  const { alert: alertDialog, dialogNode } = useConfirmDialog();
+  const { alert: alertDialog, confirm: confirmDialog, dialogNode } = useConfirmDialog();
   const [templateKey, setTemplateKey] = useState("blank");
   const [form, setForm] = useState<FormState>(templates[0].form);
   /** M4：编辑时表单不可表达的段（[pi_extension]），提交时原文透传。 */
   const [preservedSections, setPreservedSections] = useState<Record<string, unknown>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 需求22 确认89：表单打开时的 SKILL.md 内容快照（技能名 → SHA-256，
+  // plugin_get 的 skill_files）。保存时随 skillExpect 带回；文件在表单
+  // 开着时被别处改过、又在表单里改了描述，后端拒保存（SKILL_FILE_CHANGED:
+  // 前缀），这里弹「听表单」确认卡，确认后带 confirmOverwrite 重试。
+  const [skillExpect, setSkillExpect] = useState<Record<string, string>>({});
   const isEdit = !!editPluginId;
 
   // 编辑模式：打开时拉取现有 manifest 预填（失败则表单保持原样并提示）。
@@ -122,6 +128,13 @@ export function PluginCreateDialog({
           const parsed = parseManifest(json);
           setForm(parsed.form);
           setPreservedSections(parsed.preserved);
+          // 需求22：打开时的内容快照（仅目录形式插件的 SKILL.md；数组缺省 = 无）。
+          const files = Array.isArray(json.skill_files) ? json.skill_files : [];
+          const expect: Record<string, string> = {};
+          for (const f of files as Array<{ name?: unknown; hash?: unknown }>) {
+            if (typeof f?.name === "string" && typeof f?.hash === "string") expect[f.name] = f.hash;
+          }
+          setSkillExpect(expect);
         }
       })
       .catch((err) => setError(String(err)));
@@ -474,6 +487,55 @@ export function PluginCreateDialog({
     </>
   );
 
+  /** 需求22 确认89：编辑保存带内容快照（skillExpect）。后端发现技能文件
+   * 在表单打开后变过且未确认 → 返回 SKILL_FILE_CHANGED: 前缀错误，这里
+   * 弹「听表单」确认卡，确认后带 confirmOverwrite 重试；取消则留在表单。
+   * 保存规则（没改不写 / 写就写全）在后端，前端只管冲突提示。 */
+  const updateWithConflictGate = async (
+    manifest: Record<string, unknown>,
+  ): Promise<{ id: string; path: string }> => {
+    const doUpdate = (confirmOverwrite: boolean) =>
+      invokeCommand<{ id: string; path: string }>("plugin_update", {
+        pluginId: editPluginId,
+        manifest,
+        skillExpect,
+        confirmOverwrite,
+      });
+    try {
+      return await doUpdate(false);
+    } catch (err) {
+      const msg = String(err);
+      if (!msg.startsWith("SKILL_FILE_CHANGED:")) throw err;
+      const skills = msg
+        .slice("SKILL_FILE_CHANGED:".length)
+        .split(",")
+        .filter(Boolean)
+        .join("、");
+      devLog("plugin", "skill file changed since dialog opened, asking user:", skills);
+      const ok = await confirmDialog({
+        title: tr(
+          "plugins.skillFileConflictTitle",
+          "技能文件在表单打开后变过",
+        ),
+        description: t(
+          "plugins.skillFileConflictDesc",
+          "{{skills}} 的 SKILL.md 在表单打开以后被别处改过。按表单保存会盖掉那边的改动（只换描述和正文）。",
+          { skills },
+        ),
+        confirmText: tr("plugins.skillFileConflictConfirm", "仍按表单保存"),
+      });
+      if (!ok) {
+        throw new Error(
+          tr(
+            "plugins.skillFileConflictCancelled",
+            "已取消保存——技能文件保持别处改过的样子",
+          ),
+        );
+      }
+      return doUpdate(true);
+    }
+  };
+
   const handleSubmit = async () => {
     setSubmitting(true);
     setError(null);
@@ -504,10 +566,7 @@ export function PluginCreateDialog({
         return;
       }
       const created = isEdit
-        ? await invokeCommand<{ id: string; path: string }>("plugin_update", {
-            pluginId: editPluginId,
-            manifest,
-          })
+        ? await updateWithConflictGate(manifest)
         : await invokeCommand<{ id: string; path: string }>("plugin_create", {
             manifest,
           });

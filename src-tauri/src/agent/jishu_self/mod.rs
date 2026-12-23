@@ -1188,7 +1188,7 @@ mod tests {
         let idle = serde_json::json!({"cacheWarming": "idle"});
         let unset = serde_json::json!({});
         let odd = serde_json::json!({"cacheWarming": "sometimes"});
-        let tag = |cfg: &serde_json::Value| config_tag_text(Some(cfg), "ext", "");
+        let tag = |cfg: &serde_json::Value| config_tag_text(Some(cfg), "ext", "", "fp");
         assert!(tag(&off).ends_with(";cacheWarming=off"), "{}", tag(&off));
         assert_ne!(tag(&off), tag(&idle), "改了模式，签名就变");
         assert!(
@@ -1199,7 +1199,7 @@ mod tests {
             tag(&odd).ends_with(";cacheWarming=streaming"),
             "不认识的值：按 hub 默认"
         );
-        assert!(config_tag_text(None, "ext", "").ends_with(";cacheWarming=streaming"));
+        assert!(config_tag_text(None, "ext", "", "").ends_with(";cacheWarming=streaming"));
         assert!(
             tag(&off).contains("toolApproval=smart;bundledExt=ext;"),
             "旧的那几段照旧"
@@ -1211,16 +1211,17 @@ mod tests {
     /// 下一句照旧带着它。撤掉签名里的这一段，这条会红。
     #[test]
     fn installed_packages_enabled_set_is_part_of_the_process_signature() {
-        let tag = |packages: &[&str]| {
+        let tag = |packages: &[&str], fp: &str| {
             config_tag_text(
                 None,
                 "ext",
                 &packages_enabled_tag(&packages.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+                fp,
             )
         };
         // 关 / 开改变启用集 → 签名变（关 = 从注册表摘掉，开 = 加回）。
-        let with_lens = tag(&["npm:pi-lens@4.3.0"]);
-        let without_lens = tag(&[]);
+        let with_lens = tag(&["npm:pi-lens@4.3.0"], "fp");
+        let without_lens = tag(&[], "fp");
         assert_ne!(
             with_lens, without_lens,
             "关掉 pi-lens 后签名必须变：{} vs {}",
@@ -1235,8 +1236,8 @@ mod tests {
         assert!(without_lens.contains("piPkgs="), "{}", without_lens);
         // 注册顺序不影响签名（同一启用集算同一条，不因顺序抖动而回收）。
         assert_eq!(
-            tag(&["npm:a@1", "npm:b@2"]),
-            tag(&["npm:b@2", "npm:a@1"]),
+            tag(&["npm:a@1", "npm:b@2"], "fp"),
+            tag(&["npm:b@2", "npm:a@1"], "fp"),
             "启用集按集合算，顺序无关"
         );
         // 原来的三段照旧（审批档、随包扩展、保温模式），新段夹在随包扩展与保温模式之间。
@@ -1244,6 +1245,7 @@ mod tests {
             Some(&serde_json::json!({"cacheWarming": "off"})),
             "x,y",
             "npm:p@1",
+            "abc123",
         );
         assert!(
             full.contains("toolApproval=smart;bundledExt=x,y;"),
@@ -1252,6 +1254,117 @@ mod tests {
         );
         assert!(full.contains(";piPkgs=npm:p@1;"), "{}", full);
         assert!(full.ends_with(";cacheWarming=off"), "{}", full);
+    }
+
+    /// v0.10.3 需求22（确认91）：技能指纹要进进程启动签名——引擎的技能清单是
+    /// 启动时读进内存、之后不重读的；技能加 / 删 / 改了描述以后旧进程（含预热
+    /// 池）手里的清单还是旧的。撤掉签名里的这一段，这条会红。
+    #[test]
+    fn installed_skills_fingerprint_is_part_of_the_process_signature() {
+        let tag = |fp: &str| config_tag_text(None, "ext", "", fp);
+        // 技能集变了（指纹变了）→ 签名变。
+        let before = tag("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let after = tag("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        assert_ne!(before, after, "技能指纹变了签名必须变");
+        // 签名里能看出是技能指纹段（回收重拉的判别证据），位置在 piPkgs 与 cacheWarming 之间。
+        let full = config_tag_text(None, "x", "npm:p@1", "f00d");
+        assert!(full.contains(";skillsFp=f00d;"), "{}", full);
+        assert!(
+            full.contains("piPkgs=npm:p@1;skillsFp=f00d;cacheWarming="),
+            "{}",
+            full
+        );
+    }
+
+    /// 技能指纹的口径（确认91）：只看「目录名 + SKILL.md 大小 + 改动时间」——
+    /// 稳定可重现；加 / 删 / 改 SKILL.md 都变；**只改 references 不变**；
+    /// 没有 SKILL.md 的目录不算；与目录遍历顺序无关。全程临时 home，不碰
+    /// 用户真实的技能目录。
+    #[test]
+    fn skills_fingerprint_tracks_skill_md_only() {
+        let home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let skills = crate::agent::jishu_self::paths::agent_dir()
+            .unwrap()
+            .join("skills");
+        std::fs::create_dir_all(skills.join("alpha")).unwrap();
+        std::fs::create_dir_all(skills.join("alpha").join("references")).unwrap();
+        std::fs::write(skills.join("alpha/SKILL.md"), "v1").unwrap();
+        std::fs::write(skills.join("alpha/references/guide.md"), "g1").unwrap();
+        std::fs::create_dir_all(skills.join("beta")).unwrap();
+        std::fs::write(skills.join("beta/SKILL.md"), "b1").unwrap();
+
+        let base = skills_fingerprint_tag();
+        assert!(!base.is_empty(), "技能目录在：指纹非空");
+        assert_eq!(skills_fingerprint_tag(), base, "没有变化时指纹稳定");
+
+        // 只改 references 下的文件：指纹不变（正文调用时现读，不用换进程）。
+        std::fs::write(skills.join("alpha/references/guide.md"), "g2").unwrap();
+        assert_eq!(skills_fingerprint_tag(), base, "只改 references 不换进程");
+
+        // 改 SKILL.md：指纹变。
+        std::fs::write(skills.join("alpha/SKILL.md"), "v2-longer").unwrap();
+        let changed = skills_fingerprint_tag();
+        assert_ne!(changed, base, "改 SKILL.md 后指纹变");
+
+        // 加一个技能：指纹再变。
+        std::fs::create_dir_all(skills.join("gamma")).unwrap();
+        std::fs::write(skills.join("gamma/SKILL.md"), "g").unwrap();
+        let added = skills_fingerprint_tag();
+        assert_ne!(added, changed);
+
+        // 删掉一个技能的 SKILL.md（引擎清单里它也没了）：指纹再变。
+        std::fs::remove_file(skills.join("beta/SKILL.md")).unwrap();
+        let removed = skills_fingerprint_tag();
+        assert_ne!(removed, added);
+
+        // 没有 SKILL.md 的目录不算（新建空目录不影响指纹）。
+        std::fs::create_dir_all(skills.join("not-a-skill")).unwrap();
+        assert_eq!(skills_fingerprint_tag(), removed);
+
+        // 目录读不到 → 空串（与 packages 段同一口径）。
+        assert_eq!(
+            skills_fingerprint_for(&home.path().join("nope")),
+            "",
+            "读不到技能目录 → 空串"
+        );
+        drop(home); // 守卫离开作用域时还原临时 home
+    }
+
+    /// 指纹每一轮都要算一次（01 开工核查）：十几个文件的元数据应当毫秒级。
+    /// 实测 30 个技能、200 次计算，均摊单次 1.7~2ms（全量测试并发负载下会
+    /// 抖到 5ms+——同 v0.10.3 需求9 的回滚计时抖动一类，断言只给 500ms 的
+    /// 粗上限防实现意外劣化，实测数字打进输出供批次 04 引用）。
+    #[test]
+    fn skills_fingerprint_is_cheap_per_round() {
+        let home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let skills = crate::agent::jishu_self::paths::agent_dir()
+            .unwrap()
+            .join("skills");
+        for i in 0..30 {
+            let dir = skills.join(format!("skill-{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), format!("skill {i}")).unwrap();
+        }
+        let rounds = 200;
+        let start = std::time::Instant::now();
+        let mut last = String::new();
+        for _ in 0..rounds {
+            last = skills_fingerprint_tag();
+        }
+        let elapsed = start.elapsed();
+        let per_call_ms = elapsed.as_secs_f64() * 1000.0 / rounds as f64;
+        assert!(!last.is_empty());
+        assert!(
+            per_call_ms < 500.0,
+            "指纹单次 {:.3}ms 超出粗预算（实现意外劣化；总 {:?}/{} 轮）",
+            per_call_ms,
+            elapsed,
+            rounds
+        );
+        eprintln!(
+            "[需求22 开工核查] 技能指纹耗时实测：30 技能 × {} 轮，均摊单次 {:.3}ms",
+            rounds, per_call_ms
+        );
     }
 
     /// v0.9.8 评审修复轮 R2：预检用的 npm 安装源——版本号/版本范围原样保留，
@@ -1373,6 +1486,10 @@ impl ConfigAdapter for JishuSelfAgent {
             // v0.10.3 需求9：已装扩展包的启用集（pi settings.json 的 packages）——
             // 关 / 开市场装的扩展包后旧进程按漂移回收重拉（确认39）。
             &packages_enabled_tag(&pi_registry::registered_packages()),
+            // v0.10.3 需求22：技能指纹（目录名 + SKILL.md 大小 + 改动时间的
+            // 排序哈希，只算 SKILL.md）——技能加 / 删 / 改后旧进程与预热池
+            // 里的旧进程按漂移回收重拉（确认91）。
+            &skills_fingerprint_tag(),
         ))
     }
 
@@ -1540,19 +1657,22 @@ impl crate::agent::config_roles::ModelStore for JishuSelfAgent {
 }
 
 /// 进程启动签名里「不在命令行上、Pi 启动时读进去就不重读」的那一段配置（纯函数，`process_config_tag` 的芯）：
-/// 审批档、随包扩展的启用集、**已装扩展包的启用集**、保温模式。
+/// 审批档、随包扩展的启用集、**已装扩展包的启用集**、**技能指纹**、保温模式。
 /// - 随包扩展（v0.10.0 收口批评审 P0）：关 / 开之后旧进程（含预热池里的）要在下次发送时按漂移回收重拉。
 /// - 已装扩展包启用集（v0.10.3 需求9 确认39）：从插件市场装的扩展包（pi-lens 这类）开没开原先不在
 ///   签名里，关了以后已开的会话和预热池里的进程下一句照旧带着它——与随包扩展同一套，不另起机制。
+/// - 技能指纹（v0.10.3 需求22 确认91）：引擎的技能清单是进程启动时读进内存、之后不重读的——技能加 /
+///   删 / 改了描述以后，旧进程（含预热池）手里的清单还是旧的；指纹变了同样按漂移回收重拉。与上面两段
+///   同一条原则：新段都在这一处拼，别在调用点另拼。
 /// - 保温模式（v0.10.1 需求1 C-4）：Pi 启动时从设置里读进 cache warmer、之后不重读；不进签名的话，
 ///   改完模式下已经起着的会话和预热进程还按旧模式保温。
-/// - 需求22 会在这一段里继续加技能指纹：新段都加在这里一处拼，别在调用点另拼。
 static NO_CONFIG: serde_json::Value = serde_json::Value::Null;
 
 pub(super) fn config_tag_text(
     cfg: Option<&serde_json::Value>,
     bundled_ext: &str,
     pi_pkgs: &str,
+    skills_fp: &str,
 ) -> String {
     let cfg = cfg.unwrap_or(&NO_CONFIG);
     let approval = cfg
@@ -1561,8 +1681,53 @@ pub(super) fn config_tag_text(
         .unwrap_or("smart");
     let warming = config::effective_cache_warming_in(cfg);
     format!(
-        "toolApproval={approval};bundledExt={bundled_ext};piPkgs={pi_pkgs};cacheWarming={warming}"
+        "toolApproval={approval};bundledExt={bundled_ext};piPkgs={pi_pkgs};skillsFp={skills_fp};cacheWarming={warming}"
     )
+}
+
+/// 技能指纹（需求22 确认91）：jishu_self 技能目录下每个技能的
+/// 「目录名 + SKILL.md 大小 + 改动时间（秒）」按行排序后取 SHA-256。
+/// **只算 SKILL.md**（正文调用时现读，references 变了不用换进程）；
+/// SKILL.md 被删 / 加 / 改都会改变行集合 → 指纹必变；读不到技能目录 →
+/// 空串（如实反映「一个技能都装载不了」，与 packages 段同一口径）。
+pub(super) fn skills_fingerprint_tag() -> String {
+    match crate::agent::jishu_self::paths::agent_dir() {
+        Ok(dir) => skills_fingerprint_for(&dir.join("skills")),
+        Err(_) => String::new(),
+    }
+}
+
+/// [`skills_fingerprint_tag`] 的纯投影（测试可注入目录）。
+pub(super) fn skills_fingerprint_for(dir: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return String::new();
+    };
+    let mut rows: Vec<String> = Vec::new();
+    for entry in entries.flatten() {
+        let skill_md = entry.path().join("SKILL.md");
+        let Ok(meta) = std::fs::metadata(&skill_md) else {
+            // 没有 SKILL.md 的目录不进指纹（引擎的技能清单也装载不了它）。
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().to_string();
+        let size = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        rows.push(format!("{name}:{size}:{mtime}"));
+    }
+    rows.sort();
+    let mut hasher = Sha256::new();
+    for row in &rows {
+        hasher.update(row.as_bytes());
+        // 行间分隔（同 agent_runtime::acp_command_signature 的 escape 约定）。
+        hasher.update(b"\x1e");
+    }
+    format!("{:x}", hasher.finalize())
 }
 
 /// 进程启动签名里的「已装扩展包启用集」段（v0.10.3 需求9 确认39）：pi settings.json

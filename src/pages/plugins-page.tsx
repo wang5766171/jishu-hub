@@ -68,7 +68,7 @@ export function PluginsPage({
     result, loading, setLoading, listUnreadable, mcpHealth, setExtInstalled, extInstalledUnreadable, setExtInstalledUnreadable,
     extInstalledLoaded,
     extVersions, setExtVersions, extPins, skillLedger, setSkillLedger, skillLedgerUnreadable, setSkillLedgerUnreadable,
-    piindexMeta, extGui, pluginDeps, refresh, refreshExtGui, extSources,
+    skillPreexisting, piindexMeta, extGui, pluginDeps, refresh, refreshExtGui, extSources,
   } = usePluginCenterData();
   // 动作层（开关 / 卸载 / 导入扩展 / 重新加载 / 安装）在 usePluginCenterActions 里（B4-2 拆出来的，只搬位置）。
   const {
@@ -360,7 +360,7 @@ export function PluginsPage({
   /** 一张插件卡的渲染在 plugin-card.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */
   const renderCard = (plugin: PluginDescriptor) =>
     renderPluginCard(plugin, {
-      t, tr, agents, busyIds, installingIds, spotlightId, pendingIds, skillLedger, mcpHealth, pluginDeps,
+      t, tr, agents, busyIds, installingIds, spotlightId, pendingIds, skillLedger, skillPreexisting, mcpHealth, pluginDeps,
       batchUpdates, skillUpdates, checkingUpdates, updateBusy, implOfCard,
       handleToggle, handleRemove, handleInstall, withBusy, mergeSkillUpdate, refresh,
       alertDialog, confirmDialog, setActiveTab, setSearch, setCreateOpen, setEditPluginId,

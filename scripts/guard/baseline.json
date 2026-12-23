@@ -753,7 +753,12 @@
         "src-tauri/src/window_lifecycle.rs::log::error!(\"[window] 退出确认请求发不出去，这次退出取消: {e}\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 没有应用图标，托盘图标换不了\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 读不到「需要你处理」的任务，托盘提示没改：{e}\");",
-        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");"
+        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");",
+        "src-tauri/src/agent/skill_deploy.rs::\"[skill-deploy] 归属登记表升版 v1→v2：{} 条（目录形式源按「启用前就在」{} 条，不回收；其余记 hub）\",",
+        "src-tauri/src/commands/skill_save.rs::\"[skill-form] {plugin_id}: 技能 {} 的 SKILL.md 在表单打开后变过，未经确认拒绝保存（听表单需用户确认）\",",
+        "src-tauri/src/commands/skill_save.rs::\"[skill-form] {plugin_id}/{dir_name}: 文件在表单打开后变过，用户确认听表单，已按表单覆盖（只换描述与正文）\"",
+        "src-tauri/src/commands/skill_save.rs::log::info!(\"[skill-form] {plugin_id}/{dir_name}: SKILL.md 已更新（只换描述与正文，其余字段原样保留）\");",
+        "src-tauri/src/commands/skill_save.rs::\"[skill-form] {plugin_id}: {} 项与文件此刻内容一致，未写文件\","
       ]
     },
     "e2e-palette-selector": {
