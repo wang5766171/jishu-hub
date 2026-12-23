@@ -44,8 +44,9 @@ pub(crate) use hub_invoke::{
 };
 #[allow(unused_imports)]
 pub(crate) use normalize::{
-    book_pi_usage, normalize_pi_agent_event, pi_compaction_record, pi_segment_usage, pi_turn_usage,
-    pi_warm_usage, with_notice_events, UsageBooking,
+    book_pi_usage, model_request_error_log_line, model_turn_error_message,
+    normalize_pi_agent_event, pi_compaction_record, pi_segment_usage, pi_turn_usage, pi_warm_usage,
+    with_notice_events, UsageBooking,
 };
 #[allow(unused_imports)]
 pub(crate) use prompts::{
@@ -902,6 +903,9 @@ async fn pi_rpc_connection_loop(
     // Pi may run awaited agent_end handlers and queue another core run after the
     // final turn_end, so keep the GUI stream alive until agent_settled.
     let mut pending_turn_complete: Option<NormalizedEvent> = None;
+    // v0.10.3 需求2 并入第 7 件：最近一小轮的模型请求出错原文（turn_end stopReason=error 时
+    // 记下）——不再重试的收场（agent_end willRetry=false）拿它记日志；正常收场会把它清掉。
+    let mut turn_error_message: Option<String> = None;
     // 攒着的那条收场是不是运行时自己合成的中止（取消 / 停旧一轮重发路径补的位），不是 pi 的
     // turn_end（v0.10.2 需求15 批次12）。是：pi 真的 turn_end(aborted) 到了就**替换**它，不先发出去——
     // 不然同一次取消会发出两条收场，指挥台那边只吞得掉第一条，第二条把刚起的新一轮记成「被系统中止」。
@@ -2140,6 +2144,11 @@ async fn pi_rpc_connection_loop(
                             .and_then(|v| v.as_str())
                             .unwrap_or_default();
                         let events = normalize_pi_agent_event(&msg, context_window, &mut steer_texts);
+                        // v0.10.3 需求2 并入第 7 件：这一小轮以模型错误收场的话记住错误原文——
+                        // 下面的日志点（自动重试 / 不再重试）要用；正常收场在这里一并清掉。
+                        if event_type == "turn_end" {
+                            turn_error_message = model_turn_error_message(&events, &msg);
+                        }
                         // 助手消息开始时报的渠道 / 模型记在这个进程的句柄上：页面来晚了、接上进行中的
                         // 回合时据此告诉它会话头该写哪个模型（chat_turn_model）。
                         for event in &events {
@@ -2384,6 +2393,21 @@ async fn pi_rpc_connection_loop(
                                     json!({ "event": event_type }),
                                 );
                             }
+                        }
+                        // v0.10.3 需求2 并入第 7 件：模型请求出错记一行应用日志（哪个会话、什么错、
+                        // 第几次重试）——会自动重试的在 auto_retry_start 记；不再重试的在这里
+                        //（agent_end 带 willRetry=false）记；记完把 turn_end 记下的出错清掉。
+                        let (model_error_line, model_error_consumed) = model_request_error_log_line(
+                            event_type,
+                            &msg,
+                            &session_id,
+                            turn_error_message.as_deref(),
+                        );
+                        if let Some(line) = model_error_line {
+                            log::warn!("{line}");
+                        }
+                        if model_error_consumed {
+                            turn_error_message = None;
                         }
                         // A final turn_end is only a candidate completion. Pi still
                         // awaits agent_end extension handlers, which may ask the user

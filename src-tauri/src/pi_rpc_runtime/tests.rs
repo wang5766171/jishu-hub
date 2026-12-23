@@ -5900,3 +5900,131 @@ async fn resent_parked_steer_is_not_dropped_when_stdout_is_ready_too() {
         lost
     );
 }
+
+// ── v0.10.3 需求2 并入第 7 件：模型请求出错的日志行 ─────────────────────────
+// 12-22 早那次连接失败，限流 / 连接被重置 / 超时一共 164 次，应用日志一个字没有；
+// 从这里起每一次出错都记一行：哪个会话、什么错、第几次重试（行为在线，行文在这里测）。
+
+mod model_error_log {
+    use super::*;
+
+    fn line(
+        event_type: &str,
+        event: serde_json::Value,
+        session: &str,
+        turn_error: Option<&str>,
+    ) -> (Option<String>, bool) {
+        model_request_error_log_line(event_type, &event, session, turn_error)
+    }
+
+    #[test]
+    fn auto_retry_start_records_one_line_with_session_error_and_attempt() {
+        let msg = serde_json::json!({
+            "type": "auto_retry_start",
+            "attempt": 2, "maxAttempts": 5, "delayMs": 4000,
+            "errorMessage": "HTTP 429 Too Many Requests"
+        });
+        let (logged, consumed) = line("auto_retry_start", msg, "sess-1", None);
+        let logged = logged.expect("自动重试的那次要记一行");
+        assert!(logged.contains("sess-1"), "行里要有会话：{logged}");
+        assert!(logged.contains("2/5"), "行里要有第几次重试：{logged}");
+        assert!(logged.contains("429"), "行里要有错误原文：{logged}");
+        assert!(!consumed, "这一行不消费 turn_end 记下的出错");
+    }
+
+    #[test]
+    fn long_or_multiline_error_is_trimmed_to_one_line() {
+        let long = format!("{}\n第二行", "x".repeat(2000));
+        let msg = serde_json::json!({
+            "type": "auto_retry_start",
+            "attempt": 1, "maxAttempts": 3, "delayMs": 1000,
+            "errorMessage": long
+        });
+        let (logged, _) = line("auto_retry_start", msg, "s", None);
+        let logged = logged.unwrap();
+        assert!(!logged.contains('\n'), "日志要是一行：{logged}");
+        assert!(
+            logged.chars().count() < 1000,
+            "超长错误原文要截短（全文在会话记录里）：{} 字",
+            logged.chars().count()
+        );
+    }
+
+    #[test]
+    fn final_failure_records_once_and_consumes_the_captured_error() {
+        let end = serde_json::json!({ "type": "agent_end", "willRetry": false });
+        let (logged, consumed) = line("agent_end", end.clone(), "sess-9", Some("connection reset"));
+        let logged = logged.expect("不再重试的出错要记一行");
+        assert!(logged.contains("sess-9"), "行里要有会话：{logged}");
+        assert!(
+            logged.contains("connection reset"),
+            "行里要有错误原文：{logged}"
+        );
+        assert!(consumed, "记完把 turn_end 记下的出错清掉");
+        // 成功收场的 agent_end（之前没有出错）不记。
+        let (logged, consumed) = line("agent_end", end, "sess-9", None);
+        assert!(logged.is_none(), "没有出错的收场不记：{logged:?}");
+        assert!(!consumed);
+    }
+
+    #[test]
+    fn retried_and_legacy_agent_end_stay_silent() {
+        // 还会重试的那一次由 auto_retry_start 记（它带着第几次重试），agent_end 不重复记。
+        let retrying = serde_json::json!({ "type": "agent_end", "willRetry": true });
+        let (logged, _) = line("agent_end", retrying, "s", Some("err"));
+        assert!(logged.is_none());
+        // 旧版 pi 的 agent_end 不带 willRetry：不记，防和 auto_retry_start 重复。
+        let legacy = serde_json::json!({ "type": "agent_end" });
+        let (logged, _) = line("agent_end", legacy, "s", Some("err"));
+        assert!(logged.is_none());
+        // 其他事件一律不记。
+        let (logged, _) = line("turn_end", serde_json::json!({}), "s", Some("err"));
+        assert!(logged.is_none());
+        let (logged, _) = line("message_end", serde_json::json!({}), "s", Some("err"));
+        assert!(logged.is_none());
+    }
+
+    #[test]
+    fn turn_end_error_is_captured_from_the_normalized_event() {
+        let msg = serde_json::json!({
+            "type": "turn_end",
+            "message": { "role": "assistant", "stopReason": "error", "errorMessage": "connection reset" }
+        });
+        let events = normalize_pi_agent_event(&msg, None, &mut Vec::new());
+        assert_eq!(
+            model_turn_error_message(&events, &msg).as_deref(),
+            Some("connection reset")
+        );
+        // 正常收场：None（调用方拿它清掉记着的上一个错）。
+        let ok = serde_json::json!({
+            "type": "turn_end",
+            "message": { "role": "assistant", "stopReason": "stop" }
+        });
+        let events = normalize_pi_agent_event(&ok, None, &mut Vec::new());
+        assert_eq!(model_turn_error_message(&events, &ok), None);
+        // 报了 error 但没有 errorMessage：给「未知错误」。
+        let no_msg = serde_json::json!({
+            "type": "turn_end",
+            "message": { "role": "assistant", "stopReason": "error" }
+        });
+        let events = normalize_pi_agent_event(&no_msg, None, &mut Vec::new());
+        assert_eq!(
+            model_turn_error_message(&events, &no_msg).as_deref(),
+            Some("未知错误")
+        );
+        // 多行 / 超长：收成一行、截短。
+        let messy = serde_json::json!({
+            "type": "turn_end",
+            "message": { "role": "assistant", "stopReason": "error",
+                         "errorMessage": format!("{}\n第二行", "y".repeat(2000)) }
+        });
+        let events = normalize_pi_agent_event(&messy, None, &mut Vec::new());
+        let captured = model_turn_error_message(&events, &messy).unwrap();
+        assert!(!captured.contains('\n'), "要是一行：{captured}");
+        assert!(
+            captured.chars().count() < 1000,
+            "要截短：{} 字",
+            captured.chars().count()
+        );
+    }
+}
