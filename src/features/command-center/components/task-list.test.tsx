@@ -404,7 +404,8 @@ describe("任务列表 · 归档与多选——需求11", () => {
 });
 
 /**
- * 需求16：右键菜单每一项都带图标。单个菜单四项（取消任务 / 删除任务 / 归档 / 多选）
+ * 需求16：右键菜单每一项都带图标。单个菜单七项（重命名 / 取消任务 / 删除任务 / 悬浮窗口 / 加入分组 / 归档 / 多选
+ * ——其中「重命名」「悬浮窗口」「加入分组」是需求20 / 18 / 19 加的，照同一条规矩带图标）
  * 与多选菜单各项都是「图标 + 文字」，图标尺寸（h-3.5 w-3.5）与和文字的间距（mr-2）
  * 是同一条规矩；删除项沿用危险色（text-(--state-err-ink)）。
  * 图标规矩见需求16 批次01 的 02-分析与方案「图标规矩」一节。
@@ -421,11 +422,12 @@ describe("任务列表右键菜单 · 需求16：每一项都带图标", () => {
     }
   };
 
-  it("单个菜单四项都是「图标 + 文字」，规矩一致；取消任务=Ban、删除任务=Trash2 带危险色", () => {
+  it("单个菜单七项都是「图标 + 文字」，规矩一致；取消任务=Ban、删除任务=Trash2 带危险色", () => {
     renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
     fireEvent.contextMenu(row("进行中的任务"), { button: 2, clientX: 10, clientY: 10 });
     const items = [...document.querySelectorAll("[role='menu'] [role='menuitem']")];
-    expect(items).toHaveLength(4);
+    // 七项 = 原四项（取消任务 / 删除任务 / 归档 / 多选）+ 需求20「重命名」+ 需求18「悬浮窗口」+ 需求19「加入分组」
+    expect(items).toHaveLength(7);
     for (const item of items) expectIconed(item);
     expect(document.querySelector("[role='menuitem'] svg.lucide-ban")).not.toBeNull();
     const del = screen.getByRole("menuitem", { name: /^删除任务$/ });
@@ -443,14 +445,14 @@ describe("任务列表右键菜单 · 需求16：每一项都带图标", () => {
     for (const item of items) expectIconed(item);
   });
 
-  it("英文界面下同样：单个菜单四项都是「图标 + 文字」", async () => {
+  it("英文界面下同样：单个菜单七项都是「图标 + 文字」", async () => {
     renderList([rowOf({ id: "t-live", title: "进行中的任务", status: "active" })]);
     await i18n.changeLanguage("en");
     try {
       fireEvent.contextMenu(screen.getByRole("button", { name: /进行中的任务/ }), { button: 2, clientX: 10, clientY: 10 });
       expect(screen.getByRole("menuitem", { name: /^Cancel task$/ })).toBeInTheDocument();
       const items = [...document.querySelectorAll("[role='menu'] [role='menuitem']")];
-      expect(items).toHaveLength(4);
+      expect(items).toHaveLength(7);
       for (const item of items) expectIconed(item);
     } finally {
       await i18n.changeLanguage("zh");
