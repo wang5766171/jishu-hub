@@ -59,7 +59,8 @@ pub enum LeadSchedulingAction {
         direction: String,
         target_step: Option<String>,
     },
-    /// 加一步（不给 `after_step` 接在最后）。
+    /// 加一步（不给 `after_step` 接在最后）。`session` 写被沿用那一步（v0.10.3 需求10）：
+    /// 步骤序号或 id；不写 = 新会话。
     AddStep {
         title: String,
         instruction: String,
@@ -68,6 +69,7 @@ pub enum LeadSchedulingAction {
         provider: Option<String>,
         model: Option<String>,
         after_step: Option<String>,
+        session: Option<String>,
     },
     /// 改一步（没给的字段不改）。
     EditStep {
@@ -123,6 +125,7 @@ impl LeadSchedulingAction {
                 provider: clean_str_opt(value.get("provider")),
                 model: clean_str_opt(value.get("model")),
                 after_step: value.get("after_step").and_then(step_field_opt),
+                session: value.get("session").and_then(step_field_opt),
             }),
             "edit_step" => {
                 let optional = |key: &str| -> Option<Option<String>> {
@@ -510,6 +513,7 @@ impl CommandCenterService {
                 provider,
                 model,
                 after_step,
+                session,
             } => {
                 let content = NewStepContent {
                     title: title.clone(),
@@ -520,6 +524,7 @@ impl CommandCenterService {
                     agent_id: agent.clone(),
                     provider: provider.clone(),
                     model: model.clone(),
+                    session_from: session.clone(),
                 };
                 let next = match after_step {
                     Some(wanted) => {
@@ -570,6 +575,8 @@ impl CommandCenterService {
                     provider: provider.clone(),
                     model: model.clone(),
                     depends_on: depends_on.clone(),
+                    // 主智能体的 edit_step 不管会话安排（那是方案与「加一步」的事），这里永远不改。
+                    session: None,
                 };
                 let next = self
                     .update_step_as(&target.id, patch, super::plan_revisions::ACTOR_LEAD)

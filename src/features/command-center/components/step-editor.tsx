@@ -79,6 +79,9 @@ export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor 
   // 空串 = 跟任务（服务商/模型名）；只在执行者是内置智能体时可选。
   const [executorId, setExecutorId] = useState(editing?.agent_id?.trim() ?? "");
   const [modelValue, setModelValue] = useState(editing?.provider && editing?.model ? `${editing.provider}/${editing.model}` : "");
+  // 会话一栏（v0.10.3 需求10）：空串 = 新会话；步骤 id = 沿用那一步。编辑时动过才重写（没动不改）。
+  const [sessionFrom, setSessionFrom] = useState(editing?.session_from ?? "");
+  const [sessionTouched, setSessionTouched] = useState(false);
   const [placementAfter, setPlacementAfter] = useState(initialAfter);
   const [placementTouched, setPlacementTouched] = useState(false);
   const perStep = isPerStep(task);
@@ -88,6 +91,27 @@ export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor 
     () => steps.filter((item) => item.id !== editing?.id).sort((a, b) => a.position - b.position),
     [steps, editing?.id],
   );
+  // 会话候选：带会话号的步骤（编辑时不含它自己），按序号排。
+  const sessionCandidates = useMemo(
+    () => steps.filter((item) => item.session_id !== null && item.id !== editing?.id).sort((a, b) => a.position - b.position),
+    [steps, editing?.id],
+  );
+  const sessionOptions = useMemo(
+    () => [
+      { value: "", label: t("commandCenter.stepAdjust.sessionNew"), title: t("commandCenter.stepAdjust.sessionNew") },
+      ...sessionCandidates.map((item) => ({
+        value: item.id,
+        label: t("commandCenter.stepAdjust.sessionInherit", { n: item.position, title: item.title }),
+        title: t("commandCenter.stepAdjust.sessionInherit", { n: item.position, title: item.title }),
+      })),
+    ],
+    [sessionCandidates, t],
+  );
+  const changeSession = (value: string) => {
+    setSessionFrom(value);
+    setSessionTouched(true);
+  };
+
   const projectOptions = useMemo(
     () =>
       cc.projects.map((item) => ({
@@ -137,6 +161,8 @@ export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor 
         // 执行者与模型只对分步指定的任务开放；统一执行者的任务照任务规则，不发这两栏。
         // 方案卡上开的那份（omitExecutor）也不发：执行者、模型在卡上的两栏里改，编辑不动它们。
         ...(perStep && !omitExecutor ? { agentId: executorId || null, ...chosenModel } : {}),
+        // 会话一栏：选了来源才带（追加 / 插入）；编辑动过才发（null = 改回新会话）。
+        ...(mode === "edit" ? {} : sessionFrom !== "" ? { sessionFrom } : {}),
       };
       if (mode === "edit" && editing !== null) {
         // 依赖动过才重写：没动就不改（「接在最后」是按当下算出来的，人没选就不碰）。
@@ -145,7 +171,11 @@ export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor 
             ? [placementAfter]
             : tailStepIds(steps, editing.id)
           : undefined;
-        await cc.updateStep(editing.id, { ...content, ...(dependsOn !== undefined ? { dependsOn } : {}) });
+        await cc.updateStep(editing.id, {
+          ...content,
+          ...(dependsOn !== undefined ? { dependsOn } : {}),
+          ...(sessionTouched ? { session: sessionFrom === "" ? null : sessionFrom } : {}),
+        });
       } else if (mode === "insert" && placementAfter) {
         await cc.insertStep(task.id, placementAfter, content);
       } else if (mode === "append") {
@@ -236,6 +266,23 @@ export function StepEditor({ mode, task, steps, step, afterStepId, omitExecutor 
           </div>
         </div>
       )}
+      {/* 会话一栏（v0.10.3 需求10）：新会话，或沿用某一步的会话（接着那一步做）。 */}
+      <div className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-foreground">{t("commandCenter.stepAdjust.session")}</span>
+        <div className="min-w-48 flex-1">
+          <PickerMenu
+            caption={t("commandCenter.stepAdjust.session")}
+            picker="step-editor-session"
+            value={sessionFrom}
+            options={sessionOptions}
+            onChange={changeSession}
+            disabled={busy}
+            emptyText={t("commandCenter.stepAdjust.sessionNew")}
+            className="h-(--control-h-md)"
+            data-step-editor-session=""
+          />
+        </div>
+      </div>
       <div className="flex flex-col gap-1">
         <span className="text-xs font-medium text-foreground">{t("commandCenter.stepAdjust.placement")}</span>
         <div className="flex flex-wrap items-center gap-2">

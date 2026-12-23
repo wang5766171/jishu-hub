@@ -366,7 +366,7 @@ export async function createTask(
   return task;
 }
 /** 在「分派方案」面板里点「开始执行」，读回任务离开了「待确认方案」。 */
-async function startTaskGui(ctx, id) {
+export async function startTaskGui(ctx, id) {
   await selectTask(ctx, id);
   const start = planPanel(ctx, id).getByRole("button", { name: /^(开始执行|Start)$/ });
   await expect(start).toBeEnabled({ timeout: 10000 });
@@ -2349,7 +2349,7 @@ async function findTask(ctx, predicate) {
  * 经界面安排下一批：在步骤区写一句话、点「安排」。任务先转「分派中」，等分派者出方案后离开它。
  * 返回此时的详情（`confirming` / `active`，或没能安排成功时回到走完的状态——时间线里有 dispatch_gave_up）。
  */
-async function addBatchGui(ctx, taskId, instruction) {
+export async function addBatchGui(ctx, taskId, instruction) {
   await selectTask(ctx, taskId);
   const before = (await getTask(ctx, taskId)).task.status;
   const input = addBatchInput(ctx);

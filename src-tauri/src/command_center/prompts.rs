@@ -142,6 +142,7 @@ pub(super) fn note_seg_with(kind: NoteKind, reason: &str) -> String {
         &[
             ("retry", kind == NoteKind::Retry),
             ("resume", kind == NoteKind::Resume),
+            ("inherit", false),
             ("redo", kind == NoteKind::Redo),
             ("redo_no_reason", kind == NoteKind::RedoNoReason),
             // 树脏时另走 [`dirty_tree_seg`] 叠在附注后面：这里一律不带它。
@@ -161,6 +162,7 @@ pub(super) fn dirty_tree_seg() -> String {
         &[
             ("retry", false),
             ("resume", false),
+            ("inherit", false),
             ("redo", false),
             ("redo_no_reason", false),
             ("dirty_tree", true),
@@ -168,6 +170,29 @@ pub(super) fn dirty_tree_seg() -> String {
         &[],
     )
     .trim()
+    .to_string()
+}
+
+/// 沿用会话的第一轮附注（v0.10.3 需求10）：告诉执行者这个会话之前做的是哪一步、
+/// 现在是新的一步接着做——不是「上一轮没做完」。单独渲染：其它附注不用这些占位符。
+pub(super) fn inherit_note_seg(prev_position: u32, prev_title: &str, title: &str) -> String {
+    render(
+        &internal_prompts::PROMPT_TASK_NOTES,
+        &[
+            ("retry", false),
+            ("resume", false),
+            ("inherit", true),
+            ("redo", false),
+            ("redo_no_reason", false),
+            ("dirty_tree", false),
+        ],
+        &[
+            ("prev_position", prev_position.to_string().as_str()),
+            ("prev_title", prev_title),
+            ("title", title),
+        ],
+    )
+    .trim_end()
     .to_string()
 }
 
@@ -443,8 +468,26 @@ fn current_plan_lines(current: &[Step], mode: ExecutorMode, default_executor: &s
     current
         .iter()
         .map(|step| {
+            // 这一步的会话有多长（v0.10.3 需求10）：带会话号的写「已跑 N 轮」，超了加一句长会话
+            // 提示——提示不强制，分派者据此判断沿用值不值得。
+            let turns_note = match step
+                .session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                None => String::new(),
+                Some(_) => {
+                    let turns = step.attempt + step.rework_rounds;
+                    if turns >= super::batch_prompts::LONG_SESSION_TURNS {
+                        format!("；已跑 {turns} 轮；{}", long_session_hint_seg())
+                    } else {
+                        format!("；已跑 {turns} 轮")
+                    }
+                }
+            };
             format!(
-                "{}「{}」 状态：{}；项目：{}{}{}\n",
+                "{}「{}」 状态：{}；项目：{}{turns_note}{}{}\n",
                 step.id,
                 step.title,
                 step.status.label(),
@@ -890,19 +933,104 @@ pub fn executor_turn_prompt(
 pub use super::reply_parse::{
     extract_json_object, parse_decision, parse_escalation, parse_json, parse_plan, parse_relay,
     parse_step_marker, parse_verdict, validate_plan, PlanContext, PlanDoc, PlanStep, PlannedStep,
-    StepMarker, Verdict, VerdictKind,
+    SessionPlan, StepMarker, Verdict, VerdictKind,
 };
 
 /// 方案校验没过时回给分派者的原因：步骤写的项目不在可用项目清单里（话术 `task-reasons`，任务限定 /
 /// 没限定项目范围两种说法各一个片段）。填进考卷的纠正说明，所以去掉尾随空白。
 pub(super) fn reason_project_not_listed(id: &str, name: &str, locked: bool) -> String {
+    let mut clips = [false; 13];
+    clips[0] = locked;
+    clips[1] = !locked;
     render(
         &internal_prompts::PROMPT_TASK_REASONS,
-        &[("project_locked", locked), ("project_open", !locked)],
+        // 同一份话术里沿用那族的片段这里全裁掉（顺序见 reason_session 的表）。
+        &[
+            ("project_locked", clips[0]),
+            ("project_open", clips[1]),
+            ("session_cycle", false),
+            ("session_kept_no_session", false),
+            ("session_new_step", false),
+            ("session_no_position", false),
+            ("session_unknown", false),
+            ("inherit_no_session", false),
+            ("inherit_project", false),
+            ("inherit_agent", false),
+            ("inherit_running", false),
+            ("inherit_status", false),
+            ("session_same_no_deps", false),
+        ],
         &[("id", id), ("name", name)],
     )
     .trim_end()
     .to_string()
+}
+
+/// 沿用会话这一族的原因（v0.10.3 需求10，话术 `task-reasons` v2）：`kind` 选片段，其余是占位符。
+/// 方案校验的退回原因填进考卷的纠正说明、人直接调整的原因报给用户——同一份措辞，去掉尾随空白。
+pub fn reason_session(kind: SessionReason, fills: &[(&str, &str)]) -> String {
+    let clips: [(&str, bool); 13] = [
+        ("project_locked", false),
+        ("project_open", false),
+        ("session_cycle", kind == SessionReason::SessionCycle),
+        (
+            "session_kept_no_session",
+            kind == SessionReason::SessionKeptNoSession,
+        ),
+        ("session_new_step", kind == SessionReason::SessionNewStep),
+        (
+            "session_no_position",
+            kind == SessionReason::SessionNoPosition,
+        ),
+        ("session_unknown", kind == SessionReason::SessionUnknown),
+        (
+            "inherit_no_session",
+            kind == SessionReason::InheritNoSession,
+        ),
+        ("inherit_project", kind == SessionReason::InheritProject),
+        ("inherit_agent", kind == SessionReason::InheritAgent),
+        ("inherit_running", kind == SessionReason::InheritRunning),
+        ("inherit_status", kind == SessionReason::InheritStatus),
+        (
+            "session_same_no_deps",
+            kind == SessionReason::SessionSameNoDeps,
+        ),
+    ];
+    render(&internal_prompts::PROMPT_TASK_REASONS, &clips, fills)
+        .trim_end()
+        .to_string()
+}
+
+/// [`reason_session`] 的片段名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionReason {
+    /// 沿用链成环。
+    SessionCycle,
+    /// 本方案里的已有步骤没有会话（没开跑过）。
+    SessionKeptNoSession,
+    /// 本方案里的新步骤还没有会话。
+    SessionNewStep,
+    /// 序号在任务里不存在。
+    SessionNoPosition,
+    /// session 写法认不出。
+    SessionUnknown,
+    /// 被沿用那一步还没有会话（确认45）。
+    InheritNoSession,
+    /// 不是同一个项目（确认45）。
+    InheritProject,
+    /// 不是同一个执行者（确认45）。
+    InheritAgent,
+    /// 还在跑（确认45）。
+    InheritRunning,
+    /// 别的不可沿用的状态（排队中 / 已暂缓 / 已取消）。
+    InheritStatus,
+    /// 同一批两步共用一个会话却没有先后依赖（确认45）。
+    SessionSameNoDeps,
+}
+
+/// 考卷里步骤行的「太长」提示（v0.10.3 需求10，确认44；话术 `task-long-session`）。
+pub fn long_session_hint_seg() -> String {
+    render(&internal_prompts::PROMPT_TASK_LONG_SESSION, &[], &[])
 }
 
 /// 项目在时间线里的叫法：清单里有名字用名字，否则用路径末段。

@@ -144,6 +144,7 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
              ALTER TABLE steps DROP COLUMN base_commit;
              ALTER TABLE steps DROP COLUMN worktree_group;
              ALTER TABLE steps DROP COLUMN lease_owner;
+             ALTER TABLE steps DROP COLUMN session_from;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
 
@@ -153,7 +154,7 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 13, "当前程序支持的是 v13");
+    assert_eq!(SCHEMA_VERSION, 14, "当前程序支持的是 v14");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -1144,6 +1145,7 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
              ALTER TABLE steps DROP COLUMN base_commit;
              ALTER TABLE steps DROP COLUMN worktree_group;
              ALTER TABLE steps DROP COLUMN lease_owner;
+             ALTER TABLE steps DROP COLUMN session_from;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
 
@@ -1213,6 +1215,7 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
              ALTER TABLE steps DROP COLUMN base_commit;
              ALTER TABLE steps DROP COLUMN worktree_group;
              ALTER TABLE steps DROP COLUMN lease_owner;
+             ALTER TABLE steps DROP COLUMN session_from;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
 
@@ -1304,4 +1307,128 @@ async fn a_new_batch_of_a_manual_review_task_goes_back_to_awaiting() {
     h.svc.start_task(&task.id).await.unwrap();
     finish_running(&h, &task.id).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+}
+
+// ── 沿用会话的落地（v0.10.3 需求10）：步骤行抄会话与树、开头一句时间线 ──
+
+/// 批次方案落地时，写了 `session` 的新步骤把被沿用那步的会话号与树抩过来；时间线带一句开头。
+#[test]
+fn batch_landing_copies_session_tree_and_writes_the_inherit_line() {
+    use crate::command_center::model::WorktreeUse;
+    use crate::command_center::plan_build::{session_inherit_events, steps_from_plan};
+    use crate::command_center::reply_parse::{PlannedStep, SessionPlan};
+
+    let mut source = sample_step("t1-s1", "t1", StepStatus::Completed);
+    source.position = 1;
+    source.title = "装依赖".into();
+    source.project_path = PROJECT_A.into();
+    source.session_id = Some("native-done-1".into());
+    source.worktree_branch = Some("1a2b3c4d-s1".into());
+    let inherit = PlannedStep {
+        id: "s2".into(),
+        title: "接着改".into(),
+        instruction: "做".into(),
+        project_path: PROJECT_A.into(),
+        depends_on: vec!["s1".into()],
+        agent_id: None,
+        redo: false,
+        worktree: WorktreeUse::Own,
+        session: SessionPlan::Inherit("t1-s1".into()),
+    };
+    let steps = steps_from_plan(
+        "t1",
+        &[inherit.clone()],
+        &|plan_id: &str| format!("t1-b2-{plan_id}"),
+        2,
+        2,
+        BASE_MS,
+        &[source.clone()],
+    );
+    assert_eq!(steps.len(), 1);
+    assert_eq!(
+        steps[0].session_id.as_deref(),
+        Some("native-done-1"),
+        "会话号抄被沿用那步的"
+    );
+    assert_eq!(steps[0].session_from.as_deref(), Some("t1-s1"));
+    assert_eq!(
+        steps[0].worktree_branch.as_deref(),
+        Some("1a2b3c4d-s1"),
+        "树名也抄过来"
+    );
+    // 没写 session 的新步骤不受影响。
+    let plain = PlannedStep {
+        session: SessionPlan::NotWritten,
+        ..inherit.clone()
+    };
+    let steps = steps_from_plan(
+        "t1",
+        &[plain],
+        &|plan_id: &str| format!("t1-b2-{plan_id}"),
+        2,
+        2,
+        BASE_MS,
+        &[source.clone()],
+    );
+    assert_eq!(steps[0].session_id, None);
+    assert_eq!(steps[0].session_from, None);
+
+    // 时间线开头一句：给这一行摆上沿用来源再记。
+    let mut inherited_row = steps[0].clone();
+    inherited_row.session_from = Some("t1-s1".into());
+    let events = session_inherit_events(&[inherited_row], &[source]);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].step_id.as_deref(), Some(steps[0].id.as_str()));
+    assert!(
+        events[0].text.contains("沿用第 1 步「装依赖」的会话"),
+        "{}",
+        events[0].text
+    );
+}
+
+/// 【前面的批次】的步骤行带「执行者 / 已跑 N 轮」（v0.10.3 需求10，确认50），超 60 轮提示
+/// 「建议新开会话」但不拦——考卷照常列、沿用照常允许。
+#[test]
+fn history_lines_carry_executor_and_turns_with_the_long_session_hint() {
+    use crate::command_center::batch_prompts::{history_lines, LONG_SESSION_TURNS};
+    let mut ran = sample_step("t1-s1", "t1", StepStatus::Completed);
+    ran.position = 1;
+    ran.title = "装依赖".into();
+    ran.project_path = PROJECT_A.into();
+    ran.session_id = Some("native-1".into());
+    ran.result_summary = Some("装好了".into());
+    let mut assigned = ran.clone();
+    assigned.agent_id = Some("other-agent".into());
+    let mut long = ran.clone();
+    long.position = 3;
+    long.attempt = LONG_SESSION_TURNS;
+    let batch = [crate::command_center::batches::BatchRecord {
+        no: 1,
+        instruction: Some("先做接口"),
+        steps: &[ran, assigned, long],
+    }];
+    let text = history_lines(&batch);
+    assert!(
+        text.contains("执行者：默认"),
+        "没指定执行者的写「默认」：{text}"
+    );
+    assert!(text.contains("执行者：other-agent"));
+    assert!(text.contains("已跑 0 轮"));
+    assert!(text.contains(&format!("已跑 {} 轮", LONG_SESSION_TURNS)));
+    assert!(
+        text.matches("这个会话很长，建议新开会话").count() == 1,
+        "只有超线的写长会话提示：{text}"
+    );
+    // 没开跑过的步骤（没有会话号）不写轮数。
+    let mut queued = sample_step("t1-s9", "t1", StepStatus::Queued);
+    queued.position = 9;
+    queued.session_id = None;
+    let batch = [crate::command_center::batches::BatchRecord {
+        no: 1,
+        instruction: None,
+        steps: &[queued],
+    }];
+    let text = history_lines(&batch);
+    assert!(!text.contains("已跑"), "{text}");
+    assert_eq!(LONG_SESSION_TURNS, 60, "确认44 的数：先按 60 轮");
 }

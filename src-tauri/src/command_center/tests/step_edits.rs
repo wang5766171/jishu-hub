@@ -38,6 +38,7 @@ fn content(title: &str, project: &str) -> NewStepContent {
         agent_id: None,
         provider: None,
         model: None,
+        session_from: None,
     }
 }
 
@@ -910,4 +911,200 @@ async fn hold_and_release_are_refused_out_of_line() {
     h.tick().await;
     let refusal = h.svc.hold_step(&step.id).await.unwrap_err();
     assert!(refusal.contains("任务已完成"), "{refusal}");
+}
+
+// ── 沿用会话与克隆（v0.10.3 需求10，确认45 / 49）─────────────────────────
+
+/// 一个 Worktree 模式的任务：第 1 步已经做完、带真实会话号与树（现场摆好，不走真 git）。
+async fn task_with_ran_tree_step(h: &Harness) -> Task {
+    let mut req = request(Tier::FullAuto);
+    req.worktree_mode = true;
+    let task = h.create_with(req).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "写接口", PROJECT_A, &[]),
+            ("s2", "排队的一步", PROJECT_A, &["s1"]),
+        ]),
+    )
+    .await;
+    let mut done = h.step(&task.id, "写接口");
+    done.status = StepStatus::Completed;
+    done.session_id = Some("native-done-1".into());
+    done.worktree_path = Some(format!(
+        "{PROJECT_A}/.jishu-hub/worktrees/{}",
+        done.worktree_branch.clone().unwrap_or_default()
+    ));
+    done.base_commit = Some("0123456789abcdef0123456789abcdef01234567".into());
+    done.result_summary = Some("接口写好了".into());
+    done.finished_at = Some(1_000);
+    h.write_step(&done);
+    // 第 2 步暂缓（它带着指令、依赖已满足，巡检会派它——树在假项目里备不出，会挂起等重试）。
+    let mut queued = h.step(&task.id, "排队的一步");
+    queued.status = StepStatus::Paused;
+    h.write_step(&queued);
+    task
+}
+
+/// 追加一步沿用做完那步的会话：会话号与树都抄过来；条件不满足时整句退回。
+#[tokio::test]
+async fn append_step_inherits_session_and_tree_from_the_ran_step() {
+    let h = Harness::new();
+    let task = task_with_ran_tree_step(&h).await;
+    let source = h.step(&task.id, "写接口");
+    assert_eq!(source.session_id.as_deref(), Some("native-done-1"));
+
+    let mut wanted = content("接着改", PROJECT_A);
+    wanted.session_from = Some(source.id.clone());
+    let next = h.svc.append_step(&task.id, &wanted, None).await.unwrap();
+    assert_eq!(
+        next.session_id.as_deref(),
+        Some("native-done-1"),
+        "会话号抄被沿用那步的"
+    );
+    assert_eq!(next.session_from.as_deref(), Some(source.id.as_str()));
+    assert_eq!(
+        next.worktree_branch.as_deref(),
+        source.worktree_branch.as_deref(),
+        "树名也抄过来"
+    );
+
+    // 条件不满足：换了项目，退回写明差在哪。
+    let mut cross = content("换个项目做", PROJECT_B);
+    cross.session_from = Some(source.id.clone());
+    let reason = h.svc.append_step(&task.id, &cross, None).await.unwrap_err();
+    assert!(reason.contains("不是同一个项目"), "{reason}");
+}
+
+/// 编辑一步的会话一栏：改成沿用别的步骤 / 改回新会话都生效（验收 7 的落库层）。
+#[tokio::test]
+async fn edit_step_can_switch_session_target_and_back_to_fresh() {
+    let h = Harness::new();
+    let task = task_with_ran_tree_step(&h).await;
+    let source = h.step(&task.id, "写接口");
+    let mut wanted = content("接着改", PROJECT_A);
+    wanted.session_from = Some(source.id.clone());
+    let next = h.svc.append_step(&task.id, &wanted, None).await.unwrap();
+    assert_eq!(next.session_from.as_deref(), Some(source.id.as_str()));
+    // 依赖已满足，巡检随时会派它：先暂缓（可编辑状态），编辑不被「已经在做了」挡下。
+    h.svc.hold_step(&next.id).await.unwrap();
+
+    // 改回新会话：会话号与来源清掉，树回到默认（自己的那棵，分支名不空）。
+    let cleared = h
+        .svc
+        .update_step(
+            &next.id,
+            StepEditPatch {
+                session: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.session_id, None);
+    assert_eq!(cleared.session_from, None);
+    assert_ne!(
+        cleared.worktree_branch, source.worktree_branch,
+        "树名回到默认自己的那棵，不再跟着来源"
+    );
+    assert!(
+        cleared.worktree_branch.is_some(),
+        "Worktree 模式的步骤默认还是有自己的树"
+    );
+
+    // 再改成沿用：会话号与来源写上，树跟着来源。
+    let switched = h
+        .svc
+        .update_step(
+            &next.id,
+            StepEditPatch {
+                session: Some(Some(source.id.clone())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(switched.session_id.as_deref(), Some("native-done-1"));
+    assert_eq!(switched.session_from.as_deref(), Some(source.id.as_str()));
+    assert_eq!(
+        switched.worktree_branch.as_deref(),
+        source.worktree_branch.as_deref()
+    );
+    h.svc.release_step(&next.id).await.unwrap();
+}
+
+/// 「从这一步克隆出一步」（确认49 / 验收 10）：四样带过来、标题加「（续）」、指令空。
+#[tokio::test]
+async fn clone_step_carries_project_executor_tree_and_session_with_blank_instruction() {
+    let h = Harness::new();
+    let task = task_with_ran_tree_step(&h).await;
+    let source = h.step(&task.id, "写接口");
+
+    let cloned = h.svc.clone_step(&source.id).await.unwrap();
+    assert_eq!(
+        cloned.title,
+        format!("{}（续）", source.title),
+        "标题加「（续）」"
+    );
+    assert_eq!(cloned.instruction, "", "指令空着等写");
+    assert_eq!(cloned.project_path, source.project_path, "项目带过来");
+    assert_eq!(cloned.agent_id, source.agent_id, "执行者带过来");
+    assert_eq!(
+        cloned.session_id.as_deref(),
+        source.session_id.as_deref(),
+        "会话带过来"
+    );
+    assert_eq!(cloned.session_from.as_deref(), Some(source.id.as_str()));
+    assert_eq!(
+        cloned.worktree_branch.as_deref(),
+        source.worktree_branch.as_deref(),
+        "工作树带过来"
+    );
+    // 依赖接在最后：当前「后面没有别的步骤依赖它」的叶子（第 2 步）。
+    let leaf = h.step(&task.id, "排队的一步");
+    assert_eq!(cloned.depends_on, vec![leaf.id.clone()]);
+
+    // 来源没有会话（排队中的新步骤）时克隆被挡下：没什么可带的。
+    let queued = h
+        .svc
+        .append_step(&task.id, &content("排队的一步", PROJECT_A), None)
+        .await
+        .unwrap();
+    let reason = h.svc.clone_step(&queued.id).await.unwrap_err();
+    assert!(reason.contains("还没有会话"), "{reason}");
+}
+
+/// 指令为空的步骤（克隆出来等写的）不派发：轮到它也不领租约，写上指令才跑。
+#[tokio::test]
+async fn a_blank_instruction_step_is_never_dispatched() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "写接口", PROJECT_A, &[])]))
+        .await;
+    let mut done = h.step(&task.id, "写接口");
+    done.status = StepStatus::Completed;
+    done.session_id = Some("native-done-1".into());
+    done.result_summary = Some("接口写好了".into());
+    done.finished_at = Some(1_000);
+    h.write_step(&done);
+
+    let cloned = h.svc.clone_step(&done.id).await.unwrap();
+    h.tick().await;
+    let after = h.step(&task.id, &cloned.title);
+    assert_eq!(after.status, StepStatus::Ready, "依赖满足但不开跑");
+    assert!(h.executor_sends().is_empty());
+    // 写上指令之后照常开跑。
+    h.svc
+        .update_step(
+            &cloned.id,
+            StepEditPatch {
+                instruction: Some("把剩下的做完".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    h.tick().await;
+    let started = h.step(&task.id, &cloned.title);
+    assert_eq!(started.status, StepStatus::Running);
 }

@@ -191,14 +191,14 @@ describe("步骤卡：统一执行者的任务不多显示，分步指定的任�
     expect(container.textContent).toContain("步骤 1 · 写验证码组件");
   });
 
-  it("分步指定：每一步都写「执行：X」；「…」只在还没开始的步骤上（E26 / E27）", () => {
+  it("分步指定：每一步都写「执行：X」；「…」在还没开始的步骤上，带会话的步骤也有（克隆用，v0.10.3 需求10）（E26 / E27）", () => {
     const task = perStepTask({ status: "active" });
     const steps = [
       step({ id: "s-queued", position: 1 }),
       step({ id: "s-ready", position: 2, status: "ready" }),
       step({ id: "s-running", position: 3, status: "running", session_id: "sess-3" }),
-      step({ id: "s-done", position: 4, status: "completed", agent_id: "claude_code" }),
-      step({ id: "s-failed", position: 5, status: "failed" }),
+      step({ id: "s-done", position: 4, status: "completed", agent_id: "claude_code", session_id: "sess-4" }),
+      step({ id: "s-failed", position: 5, status: "failed", session_id: "sess-5" }),
     ];
     const { container } = render(
       <CommandCenterContext.Provider value={stateOf()}>
@@ -217,6 +217,10 @@ describe("步骤卡：统一执行者的任务不多显示，分步指定的任�
     expect([...container.querySelectorAll("[data-step-more]")].map((el) => el.closest("li")?.getAttribute("data-step-id"))).toEqual([
       "s-queued",
       "s-ready",
+      // 带会话的步骤也有「…」（克隆用，v0.10.3 需求10）。
+      "s-running",
+      "s-done",
+      "s-failed",
     ]);
   });
 

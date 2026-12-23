@@ -55,6 +55,20 @@ export interface StepCardProps {
 /** 「…」里开了哪一张小表单（编辑这一步 / 在它后面插入一步）；null = 没开。 */
 type OpenEditor = { kind: "edit" } | { kind: "insert" } | null;
 
+/** 这一步沿用了谁的会话（v0.10.3 需求10）：在步骤清单里找得到来源行就返回它，找不到（来源被调掉了）返回 null。 */
+function sessionFromOf(steps: readonly CommandCenterStep[] | undefined, step: CommandCenterStep): CommandCenterStep | null {
+  if (step.session_from === null || steps === undefined) return null;
+  return steps.find((item) => item.id === step.session_from) ?? null;
+}
+
+/** 跳到那一步（看板上滚到它的卡片）。步骤 id 是引擎生成的（uuid / `任务号-s<N>` / `~n`），
+ *  不会带引号或方括号，属性选择器直接内插即可。 */
+function jumpToStep(stepId: string): void {
+  document
+    .querySelector(`[data-step-id="${stepId}"]`)
+    ?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
 export function StepCard({
   step,
   executorAgentId,
@@ -103,6 +117,8 @@ export function StepCard({
   const showExecutor = perStep || showModel;
   // 直接调整的「…」：排队中 / 就绪 / 已暂缓的步骤才有；方案待确认时卡片只读（执行者由面板给的下拉负责）。
   const adjustable = !locked && task !== null && canAdjustStep(step);
+  // 沿用了谁的会话（v0.10.3 需求10）：来源行在这份步骤清单里就能点过去看（找不到的不出这一行）。
+  const inheritSource = sessionFromOf(steps, step);
   // 停下的说明（v0.10.2 需求15 批次02）：有它时优先——那一行已经写明为什么停，原来的错误 / 摘要不再重复出。
   const stopNote = step.stop_note;
   const note = stopNote === null ? (step.error ?? step.result_summary) : null;
@@ -126,6 +142,17 @@ export function StepCard({
             <p className="mt-0.5 text-xs text-muted-foreground" title={step.project_path}>
               {t("commandCenter.step.project")}：{projectLabel ?? t("commandCenter.step.noProject")}
             </p>
+          )}
+          {inheritSource !== null && (
+            <button
+              type="button"
+              className="mt-0.5 block text-left text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
+              data-step-session-from={step.id}
+              title={t("commandCenter.step.sessionFromTitle")}
+              onClick={() => jumpToStep(inheritSource.id)}
+            >
+              {t("commandCenter.step.sessionFrom", { n: inheritSource.position })}
+            </button>
           )}
           {/* 这一步的工作树（v0.10.2 需求16）：备好了写树名（悬停看整棵树的路径），还没备只写「待备树」。 */}
           {step.worktree_branch !== null && (
@@ -162,7 +189,7 @@ export function StepCard({
         <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
           <StepStatusBadge status={step.status} />
           {executorPicker}
-          {adjustable && task !== null && (
+          {(adjustable || (task !== null && step.session_id !== null)) && (
             <StepAdjustMenu
               step={step}
               task={task}

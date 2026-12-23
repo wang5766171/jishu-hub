@@ -473,6 +473,7 @@ async fn plan_changing_actions_are_refused_while_the_task_is_dispatching() {
                 agent_id: None,
                 provider: None,
                 model: None,
+                session_from: None,
             },
             None,
             "lead",

@@ -657,7 +657,13 @@ fn planned(id: &str, agent: Option<&str>, redo: bool) -> PlannedStep {
         agent_id: agent.map(str::to_string),
         redo,
         worktree: WorktreeUse::None,
+        session: prompts_session(),
     }
+}
+
+/// 本文件的用例都不写 `session`（v0.10.3 需求10 的字段）。
+fn prompts_session() -> crate::command_center::reply_parse::SessionPlan {
+    crate::command_center::reply_parse::SessionPlan::NotWritten
 }
 
 fn existing(id: &str, status: StepStatus, agent: Option<&str>, session: Option<&str>) -> Step {
@@ -685,7 +691,7 @@ fn merge_only_redoes_finished_steps_marked_redo() {
         planned("s3", None, true),
         planned("s4", None, false),
     ];
-    let merged = merge_replan("t1", &steps, &plan, &ids, 5, now);
+    let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 5, now);
     assert_eq!(
         merged.redone.len(),
         2,

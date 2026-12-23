@@ -2257,6 +2257,7 @@ DROP TABLE plan_revisions;
              ALTER TABLE steps DROP COLUMN base_commit;
              ALTER TABLE steps DROP COLUMN worktree_group;
              ALTER TABLE steps DROP COLUMN lease_owner;
+             ALTER TABLE steps DROP COLUMN session_from;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
 

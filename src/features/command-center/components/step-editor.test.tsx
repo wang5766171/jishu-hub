@@ -35,6 +35,7 @@ const actions = {
   removeStep: vi.fn(async () => {}),
   holdStep: vi.fn(async () => {}),
   releaseStep: vi.fn(async () => {}),
+  cloneStep: vi.fn(async () => {}),
   setStepAgent: vi.fn(async () => {}),
   startTask: vi.fn(async () => {}),
 };
@@ -267,9 +268,12 @@ describe("「…」菜单：编辑 / 上移 / 下移 / 在后面插入 / 删除 
     const steps = stepsOf(2);
     const { container } = mountCard(task, steps);
     openMenu(container, "task-1-s1");
-    for (const name of ["编辑", "上移", "下移", "在后面插入", "暂缓", "删除"]) {
+    for (const name of ["编辑", "上移", "下移", "在后面插入", "从这一步克隆出一步", "暂缓", "删除"]) {
       expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
     }
+    // 克隆对「还没开跑过」的步骤灰掉并写明原因（没有会话可带）。
+    expect(menuItem("从这一步克隆出一步")).toBeDisabled();
+    expect(menuItem("从这一步克隆出一步")).toHaveAttribute("title", "这一步还没开跑过，没有会话可带");
     // 第一步的上移：写明已经在最前面。
     expect(menuItem("上移")).toHaveAttribute("title", "已经在最前面");
     fireEvent.click(menuItem("下移"));
@@ -388,7 +392,7 @@ describe("「…」菜单：编辑 / 上移 / 下移 / 在后面插入 / 删除 
     expect(menuItem("暂缓")).toBeEnabled();
   });
 
-  it("执行中、已结束的步骤不出「…」；统一执行者的任务也出（内容、顺序、删除两种任务都能改）", () => {
+  it("带会话的步骤都有「…」（克隆用，v0.10.3 需求10）；没有会话又不可调整的不出", () => {
     const task = unifiedTask();
     const steps = [
       makeStep({ id: "task-1-run", status: "running", session_id: "sess-run" }),
@@ -404,8 +408,140 @@ describe("「…」菜单：编辑 / 上移 / 下移 / 在后面插入 / 删除 
         </ul>
       </CommandCenterContext.Provider>,
     );
-    expect(container.querySelector('[data-step-id="task-1-run"] [data-step-more]')).toBeNull();
+    // 带会话号的执行中 / 已完成步骤也有菜单（里面只有「克隆」这一项能用）。
+    expect(container.querySelector('[data-step-id="task-1-run"] [data-step-more]')).not.toBeNull();
     expect(container.querySelector('[data-step-id="task-1-ok"] [data-step-more]')).not.toBeNull();
-    expect(container.querySelector('[data-step-id="task-1-done"] [data-step-more]')).toBeNull();
+    expect(container.querySelector('[data-step-id="task-1-done"] [data-step-more]')).not.toBeNull();
+    // 没有会话、又不可调整（已完成）的步骤：菜单整个不出。
+    const done = makeStep({ id: "task-1-plain", position: 4, status: "completed", session_id: null });
+    const view = render(
+      <CommandCenterContext.Provider value={stateOf(makeDetail({ task, steps: [...steps, done], batches: [] }))}>
+        <StepCard step={done} steps={[...steps, done]} executorAgentId={task.executor_agent_id} task={task} />
+      </CommandCenterContext.Provider>,
+    );
+    expect(view.container.querySelector('[data-step-id="task-1-plain"] [data-step-more]')).toBeNull();
+  });
+});
+
+// ── 沿用会话与克隆（v0.10.3 需求10）───────────────────────────────────
+
+describe("沿用会话与克隆", () => {
+  it("做完的步骤也有「…」：克隆项可用，点它调 cloneStep；还在跑的灰掉写明原因", () => {
+    const task = unifiedTask();
+    const steps = [
+      makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed", session_id: "native-1", session_from: null }),
+      makeStep({ id: "task-1-s2", position: 2, title: "写测试", status: "queued", session_id: null, depends_on: ["task-1-s1"] }),
+    ];
+    const { container } = mountCard(task, steps);
+    // 已完成的步骤（不可调整）也有菜单，且只有克隆这一项。
+    openMenu(container, "task-1-s1");
+    expect(screen.getByRole("menuitem", { name: "从这一步克隆出一步" })).toBeEnabled();
+    expect(screen.queryByRole("menuitem", { name: "编辑" })).toBeNull();
+    fireEvent.click(menuItem("从这一步克隆出一步"));
+    expect(actions.cloneStep).toHaveBeenCalledWith("task-1-s1");
+
+    // 执行中的步骤：克隆灰掉写明原因。
+    const running = makeStep({ id: "task-1-s3", position: 3, title: "收尾", status: "running", session_id: "native-3" });
+    const view = mountCard(task, [...steps, running], 2);
+    openMenu(view.container, "task-1-s3");
+    expect(menuItem("从这一步克隆出一步")).toBeDisabled();
+    expect(menuItem("从这一步克隆出一步")).toHaveAttribute("title", "还在跑，等它停下来再克隆");
+  });
+
+  it("沿用了谁的会话：卡片上小字可点，跳到那一步", () => {
+    const jump = vi.fn();
+    (HTMLElement.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = jump;
+    const task = unifiedTask();
+    const steps = [
+      makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed", session_id: "native-1" }),
+      makeStep({
+        id: "task-1-s2",
+        position: 2,
+        title: "写测试",
+        status: "queued",
+        session_id: "native-1",
+        session_from: "task-1-s1",
+        depends_on: ["task-1-s1"],
+      }),
+    ];
+    // 两张卡都在文档里：点沿用小字跳到来源那张。
+    const detail = makeDetail({ task, steps, batches: [] });
+    const { container } = render(
+      <CommandCenterContext.Provider value={stateOf(detail)}>
+        <ul>
+          {steps.map((step) => (
+            <StepCard key={step.id} step={step} steps={steps} executorAgentId={task.executor_agent_id} task={task} />
+          ))}
+        </ul>
+      </CommandCenterContext.Provider>,
+    );
+    const link = container.querySelector("[data-step-session-from='task-1-s2']") as HTMLElement;
+    expect(link).toHaveTextContent("沿用第 1 步的会话");
+    fireEvent.click(link);
+    expect(jump).toHaveBeenCalled();
+  });
+
+  it("编辑表单的会话一栏：默认照现在的沿用画；改回新会话时 updateStep 带 session: null；没动不发", async () => {
+    const task = unifiedTask();
+    const steps = [
+      makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed", session_id: "native-1" }),
+      makeStep({
+        id: "task-1-s2",
+        position: 2,
+        title: "写测试",
+        status: "paused",
+        session_id: "native-1",
+        session_from: "task-1-s1",
+        depends_on: ["task-1-s1"],
+      }),
+    ];
+    const { container } = mountCard(task, steps, 1);
+    openMenu(container, "task-1-s2");
+    fireEvent.click(menuItem("编辑"));
+    const editor = container.querySelector('[data-step-editor="edit"]') as HTMLElement;
+    // 会话候选里列出带会话的步骤（不含它自己）。
+    fireEvent.click(editor.querySelector('[data-picker="step-editor-session"]') as HTMLElement);
+    const option = screen.getByRole("option", { name: "新会话" });
+    fireEvent.click(option);
+    fireEvent.change(editor.querySelector("[data-step-editor-title]")!, { target: { value: "写测试" } });
+    fireEvent.change(editor.querySelector("[data-step-editor-instruction]")!, { target: { value: "补测试" } });
+    fireEvent.click(editor.querySelector("[data-step-editor-submit]") as HTMLElement);
+    await waitFor(() => expect(actions.updateStep).toHaveBeenCalled());
+    expect(actions.updateStep).toHaveBeenLastCalledWith("task-1-s2", expect.objectContaining({ session: null }));
+
+    // 没动会话一栏就保存：不发 session 字段。
+    actions.updateStep.mockClear();
+    const view2 = mountCard(task, steps, 1);
+    openMenu(view2.container, "task-1-s2");
+    fireEvent.click(menuItem("编辑"));
+    const editor2 = view2.container.querySelector('[data-step-editor="edit"]') as HTMLElement;
+    fireEvent.change(editor2.querySelector("[data-step-editor-title]")!, { target: { value: "写测试" } });
+    fireEvent.change(editor2.querySelector("[data-step-editor-instruction]")!, { target: { value: "补测试" } });
+    fireEvent.click(editor2.querySelector("[data-step-editor-submit]") as HTMLElement);
+    await waitFor(() => expect(actions.updateStep).toHaveBeenCalled());
+    const calls = actions.updateStep.mock.calls as unknown as Array<[string, Record<string, unknown>]>;
+    const last = calls[calls.length - 1];
+    expect(last).toBeDefined();
+    expect("session" in last[1]).toBe(false);
+  });
+
+  it("追加表单的会话一栏：默认新会话，选了来源随内容交给 appendStep", async () => {
+    const task = unifiedTask();
+    const steps = [
+      makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed", session_id: "native-1" }),
+    ];
+    const { container } = mountAppend(task, steps);
+    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    const editor = container.querySelector('[data-step-editor="append"]') as HTMLElement;
+    fillAppendForm(editor);
+    fireEvent.click(editor.querySelector('[data-picker="step-editor-session"]') as HTMLElement);
+    fireEvent.click(screen.getByRole("option", { name: "沿用第 1 步 · 写接口" }));
+    fireEvent.click(editor.querySelector("[data-step-editor-submit]") as HTMLElement);
+    await waitFor(() => expect(actions.appendStep).toHaveBeenCalled());
+    expect(actions.appendStep).toHaveBeenLastCalledWith(
+      "task-1",
+      expect.objectContaining({ sessionFrom: "task-1-s1" }),
+      undefined,
+    );
   });
 });

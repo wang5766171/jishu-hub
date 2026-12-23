@@ -883,6 +883,12 @@ impl Harness {
         self.store.list_steps(task_id).expect("读步骤")
     }
 
+    /// 直接把一步的整行写回档案库（摆「跑过一轮 / 备好了树」这类现场的用）。
+    pub fn write_step(&self, step: &Step) {
+        let conn = self.store.connect().unwrap();
+        crate::command_center::store::update_step_row(&conn, step, None).unwrap();
+    }
+
     pub fn step(&self, task_id: &str, title: &str) -> Step {
         self.steps(task_id)
             .into_iter()

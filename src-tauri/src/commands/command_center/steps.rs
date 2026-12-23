@@ -147,7 +147,8 @@ fn as_patch_field(field: Clearable) -> Option<Option<String>> {
 /// 在最后追加一步（v0.10.2 需求15，02 第 2 条）。校验、事务、修订、时间线都在任务层
 /// （`command_center/step_edits.rs`）；这里校验执行者的可用性，带了模型时走第 8 条的守卫
 /// （这一步换完执行者是谁：不给执行者 = 任务的默认那一个）。`after_step_ids` 不给 =
-/// 接在最后（依赖当前所有「后面没有别的步骤依赖它」的步骤）。
+/// 接在最后（依赖当前所有「后面没有别的步骤依赖它」的步骤）。`session` 是沿用谁的会话
+/// （v0.10.3 需求10）：被沿用那一步的步骤 id 或显示序号，不给 = 新会话。
 #[tauri::command]
 pub(crate) async fn command_center_append_step(
     app: AppHandle,
@@ -159,6 +160,7 @@ pub(crate) async fn command_center_append_step(
     agent_id: Option<String>,
     provider: Option<String>,
     model: Option<String>,
+    session: Option<String>,
     after_step_ids: Option<Vec<String>>,
 ) -> Result<Step, String> {
     let service = service(&cc)?;
@@ -190,6 +192,7 @@ pub(crate) async fn command_center_append_step(
         agent_id,
         provider,
         model,
+        session_from: session,
     };
     service
         .append_step(&task_id, &content, after_step_ids)
@@ -209,6 +212,7 @@ pub(crate) async fn command_center_insert_step(
     agent_id: Option<String>,
     provider: Option<String>,
     model: Option<String>,
+    session: Option<String>,
 ) -> Result<Step, String> {
     let service = service(&cc)?;
     let (_projects, agents) = candidates(&app).await?;
@@ -239,6 +243,7 @@ pub(crate) async fn command_center_insert_step(
         agent_id,
         provider,
         model,
+        session_from: session,
     };
     service
         .insert_step(&task_id, &after_step_id, &content)
@@ -246,7 +251,8 @@ pub(crate) async fn command_center_insert_step(
 }
 
 /// 编辑一步（02 第 4 条）：没给的字段不改；执行者给 null = 改回任务的默认执行者，
-/// 服务商 / 模型给 null = 清掉。只对「分步指定」的任务能按步骤选执行者；给了模型时走第 8 条
+/// 服务商 / 模型给 null = 清掉；会话（v0.10.3 需求10）给 null / 空白 = 改回新会话，给了值 = 沿用那一步
+/// （步骤 id 或显示序号）。只对「分步指定」的任务能按步骤选执行者；给了模型时走第 8 条
 /// 的守卫（这一步换完执行者是谁：执行者没动就是它现在那一个，清掉执行者 = 任务默认）。
 #[tauri::command]
 pub(crate) async fn command_center_update_step(
@@ -260,6 +266,7 @@ pub(crate) async fn command_center_update_step(
     provider: Clearable,
     model: Clearable,
     depends_on: Option<Vec<String>>,
+    session: Clearable,
 ) -> Result<Step, String> {
     let service = service(&cc)?;
     let (_projects, agents) = candidates(&app).await?;
@@ -305,8 +312,20 @@ pub(crate) async fn command_center_update_step(
         provider: patch_provider,
         model: patch_model,
         depends_on,
+        session: as_patch_field(session),
     };
     service.update_step(&step_id, patch).await
+}
+
+/// 从这一步克隆出一步（v0.10.3 需求10，确认49 / 验收 10）：新步骤带着项目、执行者、工作树、会话，
+/// 标题加「（续）」，指令空着等写。校验与落库在任务层（`step_edits.rs::clone_step`）。
+#[tauri::command]
+pub(crate) async fn command_center_clone_step(
+    cc: tauri::State<'_, CommandCenterState>,
+    step_id: String,
+) -> Result<Step, String> {
+    let service = service(&cc)?;
+    service.clone_step(&step_id).await
 }
 
 /// 挪动一步（02 第 4 条）：`up` / `down` 在同一次序里挪一格，`to` 挪到 `target_step_id`

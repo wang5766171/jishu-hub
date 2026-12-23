@@ -1693,3 +1693,161 @@ async fn tool_progress_counts_as_progress_for_the_caretaker() {
     assert_eq!(step.status, StepStatus::Running);
     assert!(h.launcher.aborts().is_empty());
 }
+
+// ── 沿用会话的接回与首轮说明（v0.10.3 需求10，确认42 / 46 / 47）─────────────
+
+/// 一个任务：批次 1 的第 1 步真流程做完（真实会话号 native-done-1、任务已完成），再安排
+/// 批次 2：第 2 步写 "session": 1 沿用第 1 步的会话（方案落地抄会话与来源，依赖已满足）。
+async fn task_with_inheriting_step(h: &Harness) -> (Task, Step) {
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 真实会话号落库（沿用那步抄的就是它）。
+    resolve(&h, &task.id, &key, "native-done-1").await;
+    let n = finish_turn(&h, &key, "装好了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(n, DONE).await; // 复核通过，任务「已完成」
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+    assert_eq!(
+        h.step(&task.id, "干活").session_id.as_deref(),
+        Some("native-done-1")
+    );
+
+    // 安排批次 2：分派者的批次方案里第 2 步写 "session": 1。
+    let me = std::sync::Arc::clone(&h.svc);
+    let id = task.id.clone();
+    let adding = tokio::spawn(async move { me.add_batch(&id, "接着前面的做").await });
+    h.await_dispatcher(3).await;
+    let plan_json = format!(
+        "{{\"title\": \"登录功能\", \"steps\": [{{\"id\": \"s2\", \"title\": \"接着改\", \"instruction\": \"执行：接着改\", \"project\": \"{PROJECT_A}\", \"depends_on\": [], \"session\": 1}}]}}"
+    );
+    h.dispatcher_reply(3, &plan_json).await;
+    let _ = adding.await;
+    let step = h.step(&task.id, "接着改");
+    let first = h.step(&task.id, "干活");
+    assert_eq!(
+        step.session_from.as_deref(),
+        Some(first.id.as_str()),
+        "落地记下沿用来源"
+    );
+    assert_eq!(
+        step.session_id.as_deref(),
+        first.session_id.as_deref(),
+        "会话号抄被沿用那步的"
+    );
+    (task, step)
+}
+
+/// 第一轮按会话号接回（不开新会话），指令附「这个会话之前做的是第 N 步」；日志与时间线对得上。
+#[tokio::test]
+async fn an_inheriting_step_resumes_the_copied_session_with_the_inherit_note() {
+    let h = Harness::new();
+    let (task, step) = task_with_inheriting_step(&h).await;
+    h.tick().await;
+    until(|| h.executor_sends().len() >= 2).await;
+    let sends = h.executor_sends();
+    let sent = sends.last().expect("沿用那步的发送");
+    assert_eq!(
+        sent.session_id.as_deref(),
+        Some("native-done-1"),
+        "第一轮按抄来的会话号接回（同一条会话往下记），不开新会话"
+    );
+    assert!(sent.pending_key.is_none());
+    assert!(
+        sent.message.contains("这个会话之前做的是第 1 步「干活」"),
+        "首轮说明写明沿的是谁：{}",
+        sent.message
+    );
+    assert!(
+        sent.message.contains("现在是新的一步「接着改」"),
+        "{}",
+        sent.message
+    );
+    assert!(
+        !sent.message.contains("上一轮执行没有做完"),
+        "不是「重新执行」那句"
+    );
+    // 时间线的开头一句（应用日志那一行走 log::info!，测试环境不落盘，不在这里断言）。
+    let texts = h.texts();
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("沿用第 1 步「干活」的会话")),
+        "时间线有这一句：{texts:?}"
+    );
+    let _ = task;
+    let _ = step;
+}
+
+/// 被沿用那一步还在跑：这一步等它停下才开始（验收 6）；停下来之后下一轮巡检照常领租约。
+#[tokio::test]
+async fn an_inheriting_step_waits_until_the_source_session_is_free() {
+    let h = Harness::new();
+    let (task, _) = task_with_inheriting_step(&h).await;
+    // 第 1 步「还在跑」（有人点了重试）：沿用那步不领租约。
+    let mut running = h.step(&task.id, "干活");
+    running.status = StepStatus::Running;
+    running.lease_token = Some("lease-src".into());
+    running.lease_at = Some(BASE_MS);
+    running.started_at = Some(BASE_MS);
+    running.last_progress_at = Some(BASE_MS);
+    h.write_step(&running);
+    h.tick().await;
+    let waiting = h.step(&task.id, "接着改");
+    assert_eq!(
+        waiting.status,
+        StepStatus::Ready,
+        "依赖满足但不领租约：被沿用的会话还有一轮在跑"
+    );
+    assert_eq!(
+        h.executor_sends().len(),
+        1,
+        "没有新的一轮（第 1 条是批次 1 的）"
+    );
+
+    // 跑完停了：下一轮巡检照常派。
+    let mut stopped = running;
+    stopped.status = StepStatus::Completed;
+    stopped.lease_token = None;
+    stopped.lease_at = None;
+    stopped.finished_at = Some(2_000);
+    h.write_step(&stopped);
+    h.tick().await;
+    let started = h.step(&task.id, "接着改");
+    assert_eq!(started.status, StepStatus::Running, "等到了，开始");
+    until(|| h.executor_sends().len() >= 2).await;
+    assert_eq!(
+        h.executor_sends().last().unwrap().session_id.as_deref(),
+        Some("native-done-1")
+    );
+}
+
+/// 人在会话页发话算给最新的那一步（确认47）：同一条会话上第 2 步（最新）停着，续的是第 2 步。
+#[tokio::test]
+async fn user_speech_on_a_shared_session_belongs_to_the_latest_step() {
+    let h = Harness::new();
+    let (task, _) = task_with_inheriting_step(&h).await;
+    // 沿用那步也摆成「已打断」（停着）：同一条会话上它是最新的一步。
+    let mut interrupted = h.step(&task.id, "接着改");
+    interrupted.status = StepStatus::Interrupted;
+    interrupted.session_id = Some("native-done-1".into());
+    h.write_step(&interrupted);
+    // 发话归属：查会话归谁（resume_step_on_user_message 的同一条查询）。
+    let found = h
+        .store
+        .find_step_by_session("native-done-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.id, interrupted.id, "算给最新的那一步，不是第 1 步");
+    // 续跑路径：人在会话页发话，第 2 步继续执行（第 1 步的记录不动）。
+    let key = "native-done-1".to_string();
+    h.svc.resume_step_on_user_message(key).await.unwrap();
+    let resumed = h.step(&task.id, "接着改");
+    assert_eq!(
+        resumed.status,
+        StepStatus::Running,
+        "发话让最新停着的一步继续"
+    );
+    assert_eq!(
+        h.step(&task.id, "干活").status,
+        StepStatus::Completed,
+        "第 1 步的记录不动"
+    );
+}

@@ -19,24 +19,12 @@ use std::collections::{HashMap, HashSet};
 use super::engine::settled_step;
 use super::model::*;
 use super::prompts::PlannedStep;
-use super::reply_parse;
+use super::prompts::{reason_session, SessionReason};
+use super::reply_parse::{self, plan_id_of, SessionPlan};
 use super::store::Store;
 
-/// 步骤 id 里方案用的那一段：`<任务 id>-s3` → `s3`，`<任务 id>-s3~1` → `s3`。
-///
-/// 第 2 批起 id 带批次前缀（`<任务 id>-b2-s1`，见 [`allocate_step_id`]）：按这一步自己
-/// 所属的批次号摘掉**一个**前缀——所以方案 id 本身长得像 `b2-s1` 也不会认错。
-fn plan_id_of<'a>(step: &'a Step, task_id: &str) -> Option<&'a str> {
-    let rest = step.id.strip_prefix(task_id)?;
-    let rest = rest.strip_prefix('-').unwrap_or(rest);
-    let rest = if step.batch_no > 1 {
-        rest.strip_prefix(&format!("b{}-", step.batch_no))
-            .unwrap_or(rest)
-    } else {
-        rest
-    };
-    Some(rest.split('~').next().unwrap_or(rest))
-}
+// 步骤 id 里方案用的那一段（`plan_id_of`）拏到了 `reply_parse`（v0.10.3 需求10：沿用校验也要把
+// 方案 id 对回真实步骤行，从这里出，落地与校验不抄两份）。
 
 /// 重出方案的简写展开（v0.10.2 需求15，02 第 7 节）：没改的步骤在输出里可以只写 `{"id": "d5"}`，
 /// 解析时按当前方案把它展开成完整的一步——标题、内容、项目、执行者都取当前那一行；依赖是真实
@@ -154,8 +142,112 @@ pub(super) fn allocate_step_id(
     candidate
 }
 
-/// 按方案生成步骤行（都是排队中），落进第 `batch_no` 批。`real_id_of` 把方案 id 换成
-/// 步骤 id。
+/// 沿用会话的步骤落库时该有的样子：会话号与树都抩被沿用那步的（v0.10.3 需求10）。
+pub(super) fn apply_inherited_session(step: &mut Step, source: &Step) {
+    step.session_id = source.session_id.clone();
+    step.session_from = Some(source.id.clone());
+    // 树抩过来（分支名与组）；被清掉的树由准备树那一步按同名重备，不在这里补救。
+    step.worktree_branch = source.worktree_branch.clone();
+    step.worktree_group = source.worktree_group.clone();
+}
+
+/// 同一个会话同一时间只能有一轮（v0.10.3 需求10，确认45）：这一次落地里，凡是用同一个会话的步骤
+/// 两两之间都必须有先后依赖（传递地）。`plan` 是校验过的方案（`session` 已解析成最终源头行 id），
+/// `existing` 是任务此刻的全部步骤行（没写 `session` 的已有步骤按行上的会话算）。不满足时点名是
+/// 哪两步、差在哪；整份退回由调用方做。
+pub(super) fn check_session_dependencies(
+    task_id: &str,
+    plan: &[PlannedStep],
+    existing: &[Step],
+) -> Result<(), String> {
+    // 这一次落地里每一步将用的会话：写沿用取被沿用那步的会话号；没写的已有步骤按它行上的。
+    let mut session_of: HashMap<&str, Option<&str>> = HashMap::with_capacity(plan.len());
+    for p in plan {
+        let session = match &p.session {
+            SessionPlan::Inherit(source_id) => existing
+                .iter()
+                .find(|row| row.id == *source_id)
+                .and_then(|row| row.session_id.as_deref()),
+            SessionPlan::New => None,
+            SessionPlan::NotWritten => existing
+                .iter()
+                .find(|row| plan_id_of(row, task_id) == Some(p.id.as_str()))
+                .and_then(|row| row.session_id.as_deref()),
+        };
+        session_of.insert(p.id.as_str(), session.filter(|s| !s.is_empty()));
+    }
+    // 依赖能否传递到达（方案内的依赖，`checked_deps` 已保证都指向方案里存在的 id、无环）。
+    let deps_of = |id: &str| -> Vec<&str> {
+        plan.iter()
+            .find(|p| p.id == id)
+            .map(|p| p.depends_on.iter().map(String::as_str).collect())
+            .unwrap_or_default()
+    };
+    let reaches = |from: &str, to: &str| -> bool {
+        let mut seen: Vec<&str> = vec![from];
+        let mut queue: Vec<&str> = deps_of(from);
+        while let Some(next) = queue.pop() {
+            if next == to {
+                return true;
+            }
+            if seen.contains(&next) {
+                continue;
+            }
+            seen.push(next);
+            queue.extend(deps_of(next));
+        }
+        false
+    };
+    for i in 0..plan.len() {
+        for j in (i + 1)..plan.len() {
+            let (a, b) = (&plan[i], &plan[j]);
+            let same = match (session_of[a.id.as_str()], session_of[b.id.as_str()]) {
+                (Some(a_session), Some(b_session)) => a_session == b_session,
+                _ => false,
+            };
+            if !same || a.id == b.id {
+                continue;
+            }
+            if !reaches(&a.id, &b.id) && !reaches(&b.id, &a.id) {
+                return Err(reason_session(
+                    SessionReason::SessionSameNoDeps,
+                    &[("a", a.id.as_str()), ("b", b.id.as_str())],
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 时间线：沿用会话的步骤各记一句「沿用第 N 步「标题」的会话」（这一步时间线的开头一句）。
+/// `steps` 是刚落地 / 刚改过的步骤，`rows` 是任务里全部步骤行（拿被沿用那步的序号与标题）。
+pub(super) fn session_inherit_events(steps: &[Step], rows: &[Step]) -> Vec<NewEvent> {
+    steps
+        .iter()
+        .filter_map(|step| {
+            let source_id = step.session_from.as_deref()?;
+            let source = rows.iter().find(|row| row.id == source_id)?;
+            Some(NewEvent::new(
+                &step.task_id,
+                Some(&step.id),
+                "step_session_inherited",
+                format!(
+                    "沿用第 {} 步「{}」的会话（同一条会话往下记，第 {} 步的记录不动）",
+                    source.position, source.title, source.position
+                ),
+                Some(serde_json::json!({
+                    "source_step_id": source.id,
+                    "session_id": step.session_id,
+                })),
+                step.created_at,
+            ))
+        })
+        .collect()
+}
+
+/// 按方案生成步骤行（都是排队中），落进第 `batch_no` 批。`real_id_of` 把方案 id 换成步骤 id。
+/// `rows` 是任务此刻的全部步骤行（v0.10.3 需求10）：沿用会话的步骤从这几行里找被沿用那步，
+/// 把它的会话号与树抩过来。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn steps_from_plan(
     task_id: &str,
@@ -164,6 +256,7 @@ pub(super) fn steps_from_plan(
     first_position: u32,
     batch_no: u32,
     now: i64,
+    rows: &[Step],
 ) -> Vec<Step> {
     plan.iter()
         .enumerate()
@@ -185,6 +278,13 @@ pub(super) fn steps_from_plan(
             let (branch, group) = plan_worktree_columns(task_id, &p.id, batch_no, &p.worktree);
             step.worktree_branch = branch;
             step.worktree_group = group;
+            // 沿用会话（v0.10.3 需求10）：会话号与树都抩被沿用那步的（同一条会话往下记、
+            // 被沿用的树不清；被清掉的树由准备树那一步按同名重备）。校验已确认来源存在。
+            if let SessionPlan::Inherit(source_id) = &p.session {
+                if let Some(source) = rows.iter().find(|row| row.id == *source_id) {
+                    apply_inherited_session(&mut step, source);
+                }
+            }
             step
         })
         .collect()
@@ -259,8 +359,8 @@ pub(super) struct ReplanMerge {
 
 /// 把新方案并进现有步骤（规则见 `CommandCenterService::apply_replan`）。
 ///
-/// `existing` 是**最新批次**的步骤（重新分派只动最新批次）；`all_ids` 是这个任务全部
-/// 步骤的 id——新步骤的 id 不能和任何批次的撞；`next_position` 接在任务里最大的序号后面
+/// `existing` 是**最新批次**的步骤（重新分派只动最新批次）；`all_steps` 是这个任务全部步骤——新步骤的
+/// id 不能和任何批次的撞，沿用会话的来源行也可能在前面批次里；`next_position` 接在任务里最大的序号后面
 /// （批次之后序号跨批次连续）。
 ///
 /// 按内容比（02 第 4 条第 6 点）：还没开始、方案里又有的步骤，内容和执行者都没变 → 原行不动；
@@ -271,6 +371,7 @@ pub(super) fn merge_replan(
     task_id: &str,
     existing: &[Step],
     plan: &[PlannedStep],
+    all_steps: &[Step],
     all_ids: &[String],
     next_position: u32,
     now: i64,
@@ -322,11 +423,18 @@ pub(super) fn merge_replan(
     for (e, p) in matched {
         let deps: Vec<String> = p.depends_on.iter().map(|d| real_id_of(d)).collect();
         let agent = p.agent_id.clone().or_else(|| e.agent_id.clone());
+        // 会话（v0.10.3 需求10）：方案写了才算改；没写不动这一行原有的会话安排。
+        let session_changed = match &p.session {
+            SessionPlan::NotWritten => false,
+            SessionPlan::New => e.session_id.is_some() || e.session_from.is_some(),
+            SessionPlan::Inherit(source) => e.session_from.as_deref() != Some(source.as_str()),
+        };
         let unchanged = e.title == p.title
             && e.instruction == p.instruction
             && e.project_path == p.project_path
             && e.depends_on == deps
-            && agent == e.agent_id;
+            && agent == e.agent_id
+            && !session_changed;
         if unchanged {
             continue;
         }
@@ -348,10 +456,32 @@ pub(super) fn merge_replan(
             next.worktree_branch = branch;
             next.worktree_group = group;
         }
+        // 会话（v0.10.3 需求10）：写 `new` 清掉沿用（树还没备的话按新方案的那棵）；写步骤把会话号与树
+        // 抩被沿用那步的；没写保持原样。
+        match &p.session {
+            SessionPlan::New => {
+                next.session_id = None;
+                next.session_from = None;
+            }
+            SessionPlan::Inherit(source_id) => {
+                if let Some(source) = all_steps.iter().find(|row| row.id == *source_id) {
+                    apply_inherited_session(&mut next, source);
+                }
+            }
+            SessionPlan::NotWritten => {}
+        }
         next.updated_at = now;
         update.push(next);
     }
-    let insert = steps_from_plan(task_id, &fresh, &real_id_of, next_position, batch_no, now);
+    let insert = steps_from_plan(
+        task_id,
+        &fresh,
+        &real_id_of,
+        next_position,
+        batch_no,
+        now,
+        all_steps,
+    );
     // 换执行者重做（v0.10.1 需求6 H14）：行还是这一行——标题、指令、项目、依赖按新方案；执行者取新方案
     // 写的（没写沿用原来的，同 T4），和原来不是同一个才换；回到排队中，上一轮的痕迹清掉。
     let redone: Vec<(Step, Step)> = redo_wanted
@@ -506,7 +636,15 @@ pub(super) fn replan_landing(
         executor_changes,
         redone,
         summary,
-    } = merge_replan(&task.id, &existing, plan, &all_ids, next_position, now);
+    } = merge_replan(
+        &task.id,
+        &existing,
+        plan,
+        steps,
+        &all_ids,
+        next_position,
+        now,
+    );
     // 全任务的最终清单（修订记录的快照、编号重排都按它）：最新批次换成并方案后的样子——
     // 原地更新的用新行、跳过的带着新状态、删掉的不在；别的批次原样；新步骤接在后面。
     let landed_row = |e: &Step| -> Step {
@@ -597,6 +735,25 @@ pub(super) fn replan_landing(
     );
     next.updated_at = now;
     let mut all_events = events;
+    // 沿用会话的步骤各记一句开头（v0.10.3 需求10）：新增的、以及原地更新里新写了沿用的。
+    let mut newly_inherited: Vec<Step> = insert
+        .iter()
+        .filter(|step| step.session_from.is_some())
+        .cloned()
+        .collect();
+    for step in update
+        .iter()
+        .filter(|step| step.session_from.is_some())
+        .filter(|step| {
+            steps
+                .iter()
+                .find(|old| old.id == step.id)
+                .is_some_and(|old| old.session_from != step.session_from)
+        })
+    {
+        newly_inherited.push(step.clone());
+    }
+    all_events.extend(session_inherit_events(&newly_inherited, steps));
     // 已经开始执行（含出方案那几分钟里刚起跑的）、已经停下或做完又没标 redo 的步骤原样保留：新方案里对它们
     // 写了改动的，没有采用——明说，不静默。
     let unchanged: Vec<String> = plan

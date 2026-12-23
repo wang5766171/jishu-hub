@@ -427,6 +427,11 @@ pub struct Step {
     /// 另一个**活**实例派发的步骤，本实例不重排、不巡检、不派第二个执行者。
     #[serde(default)]
     pub lease_owner: Option<String>,
+    /// 沿用了谁的会话（v0.10.3 需求10）：被沿用那一步的步骤 id；`None` = 自己的新会话。落地（或人直接
+    /// 调整、克隆）时把被沿用那步的会话号抄到 `session_id` 上（同一条会话往下记，不分叉）；来源留着，
+    /// 界面的「沿用第 N 步的会话」、执行者第一轮的「这个会话之前做的是第 N 步」附注、被沿用的树不清都按它认。
+    #[serde(default)]
+    pub session_from: Option<String>,
 }
 
 fn default_batch_no() -> u32 {
@@ -494,6 +499,7 @@ impl Step {
             base_commit: None,
             worktree_group: None,
             lease_owner: None,
+            session_from: None,
         }
     }
 

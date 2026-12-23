@@ -16,6 +16,11 @@ use super::model::*;
 use super::prompts::project_label;
 use crate::agent::internal_prompts;
 
+/// 「太长」的数（v0.10.3 需求10，确认44；开发时定，真机量集中测试对账）：一个步骤的会话
+/// 跑到这么多轮以上，考卷里写一句「这个会话很长，建议新开会话」，照常允许沿用。
+/// 轮数口径是引擎记录的近似值（发起过的轮次 + 返工轮数），不是会话文件里的消息条数。
+pub const LONG_SESSION_TURNS: u32 = 60;
+
 /// 「前情」里每个步骤最多这么多字。
 const PRIOR_STEP_CHARS: usize = 200;
 /// 「前情」总量上限（字）。
@@ -23,11 +28,39 @@ const PRIOR_TOTAL_CHARS: usize = 3000;
 /// 给分派者的「前面的批次」里，每个步骤的产出 / 原因最多这么多字。
 const HISTORY_NOTE_CHARS: usize = 400;
 
-/// 一行「标题（项目）：状态。产出 / 原因」，`max_chars` 是产出或原因的上限。
+/// 一行「标题（项目，执行者：X，已跑 N 轮）：状态。产出 / 原因」，`max_chars` 是产出或原因的上限。
+/// 「执行者 / 已跑 N 轮」两样是给分派者判断能不能沿用的（v0.10.3 需求10）：执行者没指定的写「默认」
+/// （它实际用的就是任务默认那一个）；只有带会话号（开跑过）的才写「已跑 N 轮」，超了
+/// [`LONG_SESSION_TURNS`] 再添一句长会话提示——提示不强制，照常允许沿用。
 fn step_line(step: &Step, max_chars: usize) -> String {
     let project = project_label(&step.project_path, &[]);
+    let executor = match step
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+    {
+        Some(agent) => agent.to_string(),
+        None => "默认".to_string(),
+    };
+    let mut extra = format!("，执行者：{executor}");
+    let has_session = step
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    if has_session {
+        let turns = step.attempt + step.rework_rounds;
+        extra.push_str(&format!("，已跑 {turns} 轮"));
+        if turns >= LONG_SESSION_TURNS {
+            extra.push_str(&format!(
+                "；{}",
+                crate::command_center::prompts::long_session_hint_seg()
+            ));
+        }
+    }
     let mut out = format!(
-        "- 步骤 {}「{}」（项目：{project}）：{}",
+        "- 步骤 {}「{}」（项目：{project}{extra}）：{}",
         step.position,
         step.title,
         step.status.label()

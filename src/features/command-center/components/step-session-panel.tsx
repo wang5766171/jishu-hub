@@ -299,9 +299,25 @@ function StepList({
 }
 
 function CurrentStep({ info, executorId = null }: { info: StepInfo; executorId?: string | null }) {
+  const { t } = useTranslation();
+  // 这一步沿用了谁的会话（v0.10.3 需求10）：同一条会话上比它早、离它最近的那一步。
+  const inheritSource = info.steps
+    .filter(
+      (brief) =>
+        brief.id !== info.step_id &&
+        brief.session_id !== null &&
+        brief.session_id === info.session_id,
+    )
+    .sort((a, b) => a.position - b.position)
+    .pop();
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-l2 bg-card p-2">
       <span className="break-words text-sm font-medium text-foreground">{info.step_title}</span>
+      {inheritSource !== undefined && (
+        <span className="text-2xs text-muted-foreground" data-panel-session-from="">
+          {t("commandCenter.step.sessionFrom", { n: inheritSource.position })}
+        </span>
+      )}
       <span className="flex flex-wrap items-center gap-1.5">
         <StepStatusBadge status={info.step_status} />
         <AttentionBadge attention={info.attention} />

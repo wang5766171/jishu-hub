@@ -273,6 +273,7 @@ fn upgrading_from_v11_adds_the_table_and_the_column_without_touching_existing_ro
             .unwrap()
             .execute_batch(
                 "ALTER TABLE tasks DROP COLUMN group_id;
+                 ALTER TABLE steps DROP COLUMN session_from;
                  DROP TABLE task_groups;
                  PRAGMA user_version = 11;",
             )
@@ -350,7 +351,8 @@ fn a_failed_v12_upgrade_leaves_nothing_behind_and_the_next_open_succeeds() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "DROP TABLE task_groups;
+            "ALTER TABLE steps DROP COLUMN session_from;
+             DROP TABLE task_groups;
              ALTER TABLE tasks DROP COLUMN group_id;
              ALTER TABLE tasks ADD COLUMN group_id TEXT;
              PRAGMA user_version = 11;",

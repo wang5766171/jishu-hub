@@ -190,6 +190,7 @@ impl CommandCenterService {
                             self.admit_and_validate_plan(
                                 &task,
                                 &doc,
+                                &all_steps,
                                 &mut projects,
                                 &context.known_agents,
                             )
@@ -495,6 +496,7 @@ impl CommandCenterService {
             1,
             1,
             now,
+            &[],
         );
         // 落库前把编号排成连续的 1 … N（02 第 5 条）：初次方案本来就是，过一遍是立规矩。
         let moved = super::plan_build::renumber(&mut steps);
@@ -580,20 +582,29 @@ impl CommandCenterService {
         &self,
         task: &Task,
         doc: &prompts::PlanDoc,
+        steps: &[Step],
         projects: &mut Vec<KnownProject>,
         known_agents: &[String],
     ) -> Result<Vec<PlannedStep>, String> {
         self.admit_new_projects(task, doc, projects).await;
-        prompts::validate_plan(
+        let validated = prompts::validate_plan(
             doc,
             &prompts::PlanContext {
                 projects,
                 known_agents,
                 projects_locked: !task.project_scope.is_empty(),
+                // 沿用会话的校验用（v0.10.3 需求10）：任务此刻的全部步骤与默认执行者。
+                task_id: &task.id,
+                steps,
+                default_executor: task.executor_agent_id.as_deref(),
             },
             // v0.10.2 需求16：开了 Worktree 模式的任务才认方案里的 worktree 字段。
             task.worktree_mode,
-        )
+        )?;
+        // 同一个会话同一时间只能有一轮（v0.10.3 需求10，确认45）：这次落地里共用同一个会话的
+        // 步骤之间必须有先后依赖，不满足整份退回。
+        super::plan_build::check_session_dependencies(&task.id, &validated, steps)?;
+        Ok(validated)
     }
 
     /// 对话里交上来的方案落地（工具调用当场校验落地、回复文字里的动作块，同一条路；
@@ -640,7 +651,7 @@ impl CommandCenterService {
                 .collect();
         let mut projects = listed.clone();
         let validated = self
-            .admit_and_validate_plan(&task, doc, &mut projects, &context.known_agents)
+            .admit_and_validate_plan(&task, doc, &steps, &mut projects, &context.known_agents)
             .await?;
         let steps_count = validated.len();
         // 方案用到的、清单外的目录这时才真正登记成项目；登记不成这一版不落地（原因原样回给调用方）。

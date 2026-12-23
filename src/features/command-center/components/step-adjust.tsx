@@ -6,9 +6,20 @@
  * 入口按任务与步骤两道门守着（`executor-mode.ts` 的 directAdjustBlocked / canAdjustStep），不可用时
  * 置灰并写明原因。「＋ 追加步骤」在方案卡底部和看板步骤区底部各一枚，点开是同一张 `step-editor` 表单。
  */
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { MoreHorizontal, Plus } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  ListPlus,
+  MoreHorizontal,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -24,7 +35,8 @@ import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { InlineNotice } from "./inline-notice";
 import { StepEditor } from "./step-editor";
 
-/** 菜单里的一项。`confirm` 的那一项点一次只进入待确认，再点一次才执行（约 4 秒自动退回）。 */
+/** 菜单里的一项。`confirm` 的那一项点一次只进入待确认，再点一次才执行（约 4 秒自动退回）。
+ *  `icon` 照需求16 的图标规矩：lucide-react、`h-3.5 w-3.5 mr-2`（删除类危险动作另带危险色）。 */
 interface MenuItem {
   key: string;
   label: string;
@@ -32,6 +44,7 @@ interface MenuItem {
   disabled?: boolean;
   confirm?: boolean;
   onSelect?: () => void;
+  icon?: ReactNode;
 }
 
 /** 待确认多久自动解除（和打断 / 跳过的两段式按钮同一个节奏）。 */
@@ -116,6 +129,11 @@ export function StepMoreMenu({ items }: { items: MenuItem[] }) {
                   armed && "font-medium text-(--state-err-ink)",
                 )}
               >
+                {item.icon !== undefined && (
+                  <span className="mr-0 flex shrink-0 items-center [&>svg]:h-3.5 [&>svg]:w-3.5 [&>svg]:mr-2">
+                    {item.icon}
+                  </span>
+                )}
                 {armed ? t("commandCenter.confirmAgain") : item.label}
               </button>
             );
@@ -148,57 +166,100 @@ export function StepAdjustMenu({
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const action = useActionState();
-  if (!canAdjustStep(step)) return null;
+  // 「从这一步克隆出一步」（v0.10.3 需求10，确认49）：带着会话的步骤都有这一项（克隆的意义在
+  // 带着会话往下做）；还在跑 / 还没开跑过的灰掉并写明原因。
+  const clonable = step.session_id !== null;
+  if (!canAdjustStep(step) && !clonable) return null;
   const blocked = directAdjustBlocked(task);
   const blockedReason = blocked ? t(directAdjustBlockedKey(task)) : undefined;
   const ordered = [...steps].sort((a, b) => a.position - b.position);
   const index = ordered.findIndex((item) => item.id === step.id);
   const canMoveUp = index > 0;
   const canMoveDown = index >= 0 && index < ordered.length - 1;
+  const adjustable = canAdjustStep(step);
+  // 克隆灰态的次序：任务被挡（分派中 / 待确认 / 已结束）> 还没停 > 还没开跑过（没有会话可带）。
+  const cloneDisabled =
+    blocked || step.status === "running" || step.session_id === null;
+  const cloneTitle = blocked
+    ? blockedReason
+    : step.status === "running"
+      ? t("commandCenter.stepAdjust.cloneRunning")
+      : step.session_id === null
+        ? t("commandCenter.stepAdjust.cloneNoSession")
+        : t("commandCenter.stepAdjust.cloneHint");
   // 暂缓对排队中 / 就绪；取消暂缓对已暂缓（canAdjustStep 保证必居其一）。
   const holdOrRelease: MenuItem = canReleaseStep(step)
     ? {
         key: "release",
         label: t("commandCenter.stepAdjust.release"),
+        icon: <Play aria-hidden />,
         onSelect: () => void action.run("release-step", () => cc.releaseStep(step.id)),
       }
     : {
         key: "hold",
         label: t("commandCenter.stepAdjust.hold"),
+        icon: <Pause aria-hidden />,
         onSelect: () => void action.run("hold-step", () => cc.holdStep(step.id)),
       };
   const items: MenuItem[] = [
-    { key: "edit", label: t("commandCenter.stepAdjust.edit"), disabled: blocked, title: blockedReason, onSelect: onEdit },
+    ...(adjustable
+      ? [
+          {
+            key: "edit",
+            label: t("commandCenter.stepAdjust.edit"),
+            disabled: blocked,
+            title: blockedReason,
+            onSelect: onEdit,
+            icon: <Pencil aria-hidden />,
+          },
+          {
+            key: "move-up",
+            label: t("commandCenter.stepAdjust.moveUp"),
+            disabled: blocked || !canMoveUp,
+            title: blocked ? blockedReason : !canMoveUp ? t("commandCenter.stepAdjust.moveFirst") : undefined,
+            onSelect: () => void action.run("move-step", () => cc.moveStep(step.id, "up")),
+            icon: <ArrowUp aria-hidden />,
+          },
+          {
+            key: "move-down",
+            label: t("commandCenter.stepAdjust.moveDown"),
+            disabled: blocked || !canMoveDown,
+            title: blocked ? blockedReason : !canMoveDown ? t("commandCenter.stepAdjust.moveLast") : undefined,
+            onSelect: () => void action.run("move-step", () => cc.moveStep(step.id, "down")),
+            icon: <ArrowDown aria-hidden />,
+          },
+          {
+            key: "insert-after",
+            label: t("commandCenter.stepAdjust.insertAfter"),
+            disabled: blocked,
+            title: blockedReason,
+            onSelect: onInsertAfter,
+            icon: <ListPlus aria-hidden />,
+          },
+        ]
+      : []),
     {
-      key: "move-up",
-      label: t("commandCenter.stepAdjust.moveUp"),
-      disabled: blocked || !canMoveUp,
-      title: blocked ? blockedReason : !canMoveUp ? t("commandCenter.stepAdjust.moveFirst") : undefined,
-      onSelect: () => void action.run("move-step", () => cc.moveStep(step.id, "up")),
+      key: "clone",
+      label: t("commandCenter.stepAdjust.clone"),
+      disabled: cloneDisabled,
+      title: cloneTitle,
+      onSelect: () => void action.run("clone-step", () => cc.cloneStep(step.id)),
+      icon: <Copy aria-hidden />,
     },
-    {
-      key: "move-down",
-      label: t("commandCenter.stepAdjust.moveDown"),
-      disabled: blocked || !canMoveDown,
-      title: blocked ? blockedReason : !canMoveDown ? t("commandCenter.stepAdjust.moveLast") : undefined,
-      onSelect: () => void action.run("move-step", () => cc.moveStep(step.id, "down")),
-    },
-    {
-      key: "insert-after",
-      label: t("commandCenter.stepAdjust.insertAfter"),
-      disabled: blocked,
-      title: blockedReason,
-      onSelect: onInsertAfter,
-    },
-    holdOrRelease,
-    {
-      key: "remove",
-      label: t("commandCenter.stepAdjust.remove"),
-      confirm: true,
-      disabled: blocked,
-      title: blockedReason ?? t("commandCenter.stepAdjust.removeHint"),
-      onSelect: () => void action.run("remove-step", () => cc.removeStep(step.id)),
-    },
+    ...(adjustable
+      ? [
+          holdOrRelease,
+          {
+            key: "remove",
+            label: t("commandCenter.stepAdjust.remove"),
+            confirm: true,
+            disabled: blocked,
+            title: blockedReason ?? t("commandCenter.stepAdjust.removeHint"),
+            onSelect: () => void action.run("remove-step", () => cc.removeStep(step.id)),
+            icon: <Trash2 aria-hidden className="text-(--state-err-ink)" />,
+          },
+        ]
+      : []),
   ];
   return (
     <div className="flex min-w-0 flex-col gap-1" data-step-adjust={step.id}>

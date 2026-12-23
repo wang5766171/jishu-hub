@@ -90,6 +90,7 @@ export const makeStep = (overrides: Partial<CommandCenterStep> = {}): CommandCen
   base_commit: null,
   worktree_group: null,
   lease_owner: null,
+  session_from: null,
   ...overrides,
 });
 
