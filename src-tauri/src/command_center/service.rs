@@ -55,7 +55,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{mpsc, oneshot, Notify, Semaphore};
 
 use super::engine::{self, TrackedInfo};
 use super::launcher::{
@@ -142,6 +142,16 @@ pub enum EngineTurnView {
     PlanVisible,
 }
 
+/// 「请主会话」通道的全局同时在跑上限（v0.10.3 需求2 并入第 6 件）：出方案（拆步 /
+/// 改写 / 安排下一批）、复核、处置、裁决、转达，连同会话里发起任务的第一轮、完成汇报 / 停下转告 /
+/// 排队话冲队列（接入层的送话），全部共用这一道闸——同一时刻最多这么多轮在往主会话跑，超出的
+/// 排队依次发起。治的就是 2026-12-22 早 06:48 那种场面：70 个任务同时各给主会话发了一条、各起了
+/// 一个引擎，接着限流 / 连接被重置一共 164 次。每个任务自己的锁（`dispatcher_permit`）不动：那把
+/// 锁管「同一任务同一时刻只做一件」，这道闸管「任务之间同时在跑几件」。**数值是代定
+/// E(需求2)-1**（定为 4 的理由与不覆盖的范围见需求2 批次01 的 02 / 决策清单）；人在主会话里自己
+/// 打字不经这道闸（那是人的动作，不该被后台任务堵着）。
+pub const LEAD_TURN_LIMIT: usize = 4;
+
 /// 内存运行态。`on_events` 与各后台任务共用一把锁，锁内不做 IO。
 pub(super) struct Runtime {
     /// 键（临时键或发起时给的会话号）─▶ 在册会话。
@@ -197,6 +207,11 @@ pub(super) struct Runtime {
     /// 正在做「完成汇报」的任务（v0.10.2 需求15 批次08）：汇报那一轮是几分钟的模型调用，
     /// 巡检期间不再重复发起；事件写成功后库里的判定翻假，这里只是防并发。重启后为空。
     pub completion_reporting: HashSet<String>,
+    /// 「请主会话」通道的全局名额（v0.10.3 需求2 并入第 6 件，[`LEAD_TURN_LIMIT`] 个）：
+    /// 引擎的问（`launcher.rs` 的 `ask_dispatcher_holding`）、会话里发起任务的第一轮
+    /// （`lifecycle.rs` 的 `open_lead_conversation`）与接入层的送话（`commands` 的
+    /// `deliver_queued_lead_message`）各拿着一个名额跑，满了排队。
+    pub lead_slots: Arc<Semaphore>,
 }
 
 /// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
@@ -221,6 +236,12 @@ pub(super) struct LeadTurn {
     /// 只为它的 Drop 攥着锁：这一项从 `lead_turns` 里拿掉，锁就还回去。
     #[allow(dead_code)]
     permit: tokio::sync::OwnedMutexGuard<()>,
+    /// 「请主会话」的全局名额（v0.10.3 需求2 并入第 6 件）：引擎代人送的送话（完成汇报 / 停下转告 /
+    /// 排队话）与会话里发起任务的第一轮在拿发言权前先拿名额，名额就拴在这里——主智能体答完
+    ///（`absorb` 收走 LeadTurn）或话没发出去（`release_lead_turn`）时随 Drop 归还。人在主会话里
+    /// 自己打字的那一轮不带名额（`None`）：人的动作不该被后台任务堵着。
+    #[allow(dead_code)]
+    lead_slot: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 /// 读一个会话的消息（接入层建服务之后交给引擎，[`CommandCenterService::set_session_reader`]）：
@@ -283,6 +304,7 @@ impl Default for Runtime {
             lead_pending_messages: HashMap::new(),
             swept_worktree_tasks: HashSet::new(),
             completion_reporting: HashSet::new(),
+            lead_slots: Arc::new(Semaphore::new(LEAD_TURN_LIMIT)),
         }
     }
 }

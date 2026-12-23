@@ -700,6 +700,35 @@ impl CommandCenterService {
         self.dispatcher_lock(task_id).lock_owned().await
     }
 
+    /// 拿一个「请主会话」的全局名额（v0.10.3 需求2 并入第 6 件，上限 [`super::LEAD_TURN_LIMIT`]）：
+    /// 没满立刻给，满了排队（先进先出，tokio 信号量公平发号），拿到为止。排过队的两步都记日志
+    ///（什么时候开始排、排了多久拿到）——时序锚点，真机排障靠它还原「几十个任务同时请主会话」时
+    /// 谁在等、等了多久。没排队的不刷这两行（平时的复核 / 裁决都在限额之内）。
+    /// 接入层的送话（完成汇报 / 停下转告 / 排队话）也经这里拿名额，`what` 写「送话」。
+    pub async fn acquire_lead_slot(
+        &self,
+        task_id: &str,
+        what: &str,
+    ) -> tokio::sync::OwnedSemaphorePermit {
+        let slots = self.lock_rt().lead_slots.clone();
+        let queued = slots.available_permits() == 0;
+        if queued {
+            log::info!(
+                "[command-center] 任务 {task_id} 请主会话（{what}）排队（上限 {}）",
+                super::LEAD_TURN_LIMIT
+            );
+        }
+        let started = std::time::Instant::now();
+        let permit = slots.acquire_owned().await.expect("信号量不会被关闭");
+        if queued {
+            log::info!(
+                "[command-center] 任务 {task_id} 请主会话（{what}）：排到了（等 {} ms）",
+                started.elapsed().as_millis()
+            );
+        }
+        permit
+    }
+
     /// 请分派者答一件事，等它这一轮说完。每次调用都记进分派者对话。超时或出错时
     /// 那一轮被留在原地（不中止）。答复之后不紧接着落地的事用它；要落地的先拿
     /// [`Self::dispatcher_permit`]，再用 [`Self::ask_dispatcher_holding`]。
@@ -735,6 +764,10 @@ impl CommandCenterService {
         F: FnOnce(&Task, &[Step]) -> AskTurn,
     {
         let _permit = permit;
+        // v0.10.3 需求2 并入第 6 件：全局名额——满了在这里排队（任务之间的那道闸；每任务自己的锁
+        // 上面已经拿着）。排队的时长**不占**这一轮自己的时限：拿到名额才算这一轮开始（等了多久
+        // 由 acquire_lead_slot 自己记日志），不然排在后面的任务会把排队那几分钟也算进分派者超时里。
+        let lead_slot = self.acquire_lead_slot(task_id, kind).await;
         let started = self.now();
         let settings = self.settings();
         let snapshot = self
@@ -902,6 +935,10 @@ impl CommandCenterService {
                 }
             }
         };
+        // v0.10.3 需求2 并入第 6 件：名额到这一轮有了结果（回音 / 超时 / 没能发起）就还回去——
+        // 超时的那一轮运行时里可能还在跑，但引擎已经不等它了，闸按「引擎还在等」的口径放行。
+        // 在下面冲排队话（flush_lead_pending）之前还：不占着名额做不在闸里的事。
+        drop(lead_slot);
         {
             let mut rt = self.lock_rt();
             let abandoned =

@@ -360,6 +360,108 @@ fn user_message_text(event: &serde_json::Value) -> String {
         .unwrap_or_default()
 }
 
+// ── 模型请求出错的日志行（v0.10.3 需求2 并入第 7 件）──────────────────────────────
+// 12-22 早那次连接失败，限流 / 连接被重置 / 超时一共 164 次，应用日志里一个字都没有，
+// 全靠逐个翻会话记录才数出来；从这里起，每一次模型请求出错都在应用日志里记一行：
+// 哪个会话、什么错、第几次重试（对齐「先从日志取证」的规矩）。
+
+/// 错误原文进日志的上限（字符）：日志不打整段正文，全文在会话记录里。
+const MODEL_ERROR_LINE_MAX_CHARS: usize = 400;
+
+/// 错误原文收成一行、截短：换行 / 制表压成空格，超长截断（不补省略号——排障
+/// 看的是错误类型与要点，不是尾部）。
+fn model_error_oneline(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(MODEL_ERROR_LINE_MAX_CHARS)
+        .collect()
+}
+
+/// turn_end 那一小轮是不是以模型错误收场（stopReason=error）；是的话记下错误原文——
+/// 重试用尽 / 不再重试时（`model_request_error_log_line`）要用。不是错误收场 →
+/// `None`，调用方拿它清掉上一个记着的错。
+pub(crate) fn model_turn_error_message(
+    events: &[NormalizedEvent],
+    event: &serde_json::Value,
+) -> Option<String> {
+    let is_error = events.iter().any(|e| {
+        matches!(
+            e,
+            NormalizedEvent::TurnComplete {
+                reason: TurnEndReason::Error,
+                ..
+            }
+        )
+    });
+    if !is_error {
+        return None;
+    }
+    let cleaned = model_error_oneline(
+        event
+            .get("message")
+            .and_then(|m| m.get("errorMessage"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+    );
+    Some(if cleaned.is_empty() {
+        "未知错误".to_string()
+    } else {
+        cleaned
+    })
+}
+
+/// 这条事件要不要记「模型请求出错」的日志、记的话行是什么；`consumed` = 记完把
+/// turn_end 记下的出错清掉（调用方照做）。每一次出错只记一行：
+/// - 会自动重试的在 `auto_retry_start` 记（它带着第几次重试、退避时长与错误原文）；
+/// - 不再重试的（重试用尽 / 错误不可重试 / 没开重试）在 `agent_end` 带
+///   `willRetry=false` 时记；
+/// - 旧版 pi 的 agent_end 不带 willRetry：不记，防和 auto_retry_start 重复记同一次。
+pub(crate) fn model_request_error_log_line(
+    event_type: &str,
+    event: &serde_json::Value,
+    session_id: &str,
+    turn_error: Option<&str>,
+) -> (Option<String>, bool) {
+    match event_type {
+        "auto_retry_start" => {
+            let attempt = event.get("attempt").and_then(|v| v.as_u64()).unwrap_or(0);
+            let max = event
+                .get("maxAttempts")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let delay = event.get("delayMs").and_then(|v| v.as_u64()).unwrap_or(0);
+            let error = model_error_oneline(
+                event
+                    .get("errorMessage")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default(),
+            );
+            let error = if error.is_empty() {
+                "未知错误"
+            } else {
+                &error
+            };
+            (
+                Some(format!(
+                    "[pi-rpc] 会话 {session_id} 模型出错（重试 {attempt}/{max}，{delay} ms 后）：{error}"
+                )),
+                false,
+            )
+        }
+        "agent_end" if event.get("willRetry").and_then(|v| v.as_bool()) == Some(false) => (
+            turn_error.map(|err| format!("[pi-rpc] 会话 {session_id} 模型出错（不再重试）：{err}")),
+            turn_error.is_some(),
+        ),
+        _ => (None, false),
+    }
+}
+
 pub(crate) fn normalize_pi_agent_event(
     event: &serde_json::Value,
     context_window: Option<u64>,
