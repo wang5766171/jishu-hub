@@ -9,7 +9,7 @@ import { CloseBehaviorSetting } from "@/features/window-lifecycle/close-behavior
 export function WindowPage() {
   const { t } = useTranslation();
   return (
-    <div className="max-w-(--settings-content-max-w) space-y-6 p-6" data-window-page="">
+    <div className="space-y-6 p-6" data-window-page="">
       <div>
         {/* 页面标题比二级标题再大一档（18 对 16 像素），和外观页同一档 */}
         <h2 className="text-lg font-semibold">{t("manage.menuWindow")}</h2>

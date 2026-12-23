@@ -382,7 +382,7 @@ export function PluginsPage({
     });
 
   return (
-    <div className="flex h-full min-h-0 max-w-(--settings-content-max-w) flex-col gap-4 overflow-y-auto p-6">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-6">
       {dialogNode}
       {/* 扩展包详情弹窗在 ext-detail-dialog.tsx 里（B4-2 拆出来的，只搬位置）；它要用到的东西在这里一次传进去。 */}
       {renderExtDetailDialog({ extDetailMeta, setExtDetailMeta, tr })}

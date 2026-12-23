@@ -69,7 +69,7 @@ function KeyCap({ label }: { label: string }) {
 export function ShortcutsPage() {
   const { t } = useTranslation();
   return (
-    <div className="max-w-(--settings-content-max-w) space-y-8 p-6" data-shortcuts-page="">
+    <div className="space-y-8 p-6" data-shortcuts-page="">
       <div>
         <h2 className="text-lg font-semibold">{t("manage.menuShortcuts")}</h2>
         <p className="mt-1 text-xs text-muted-foreground">{t("manage.pageDescShortcuts")}</p>

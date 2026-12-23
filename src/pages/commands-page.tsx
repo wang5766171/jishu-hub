@@ -74,7 +74,7 @@ export function CommandsPage() {
   }
 
   return (
-    <div className="max-w-(--settings-content-max-w) space-y-6 p-6 h-full overflow-auto">
+    <div className="space-y-6 p-6 h-full overflow-auto">
       {/* v0.10.3 需求17：区块标题行共用件——「新增命令」紧跟标题，不再两端对齐（页头行尾不放东西） */}
       <SectionHeaderRow
         heading={

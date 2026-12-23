@@ -215,7 +215,7 @@ export function MemoryManager({
   const countKnown = status === "ready" || entries.length > 0;
 
   return (
-    <div className={cn("flex h-full min-h-0 max-w-(--settings-content-max-w) flex-col gap-4", layout === "stack" ? "gap-3 p-3" : "p-6")} data-memory-manager={scope}>
+    <div className={cn("flex h-full min-h-0 flex-col gap-4", layout === "stack" ? "gap-3 p-3" : "p-6")} data-memory-manager={scope}>
       {/* v0.10.3 需求17：区块标题行共用件——「新增」等操作紧跟标题，不再两端对齐（行尾不放东西） */}
       <SectionHeaderRow
         className="mb-0"
