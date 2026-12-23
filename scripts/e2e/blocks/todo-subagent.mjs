@@ -1,0 +1,177 @@
+/** 
+ * 积木：待办面板 · 子代理面（用例编号 R13C-TP1 ~ TP3）。
+ *
+ * 需要模型（一律 flash；真实路径——真的让主智能体用 subagent 工具派子代理）：
+ * - R13C-TP1  主会话派一个子代理做件小事：面板里出现子代理行（名字 + 「执行中」）→
+ *             点行：面板切成它的过程（它说的话、调的工具、结果，从头滚到尾），
+ *             还在跑时正文持续更新（两次抽样只增不减）→ 点「回到待办」回列表；
+ *             全程对话区一直是主会话的（消息列与输入框不被换掉、不新开页面）；
+ *             回合结束后子代理行翻「已完成」；切走再切回本会话，点它的行
+ *             过程照常看得到（子会话落盘文件还在、主会话记录里的定位还在）。
+ *             它名下有没有待办如实核：当前随包智能体（worker 等）不带 todo
+ *             工具（前台子代理不继承环境扩展——实测确认），待办子节没有就
+ *             不判红；「造一个带 todo 的子代理派单」的走查归手测清单（R13C-08）。
+ * - R13C-TP3  步骤会话同装配：发起一个一次性任务跑一步 → 进它的步骤会话 →
+ *             待办面板照常打开（同一块面板装配；没有子代理调用时空态照旧）。
+ *
+ * 不需要模型：
+ * - （并入 TP1 收尾）历史重开看过程不另设用例。
+ *
+ * 测试会话留在项目里（真实路径用例同一规矩）。跑的时候别改仓库里的文件。
+ */
+import { expect } from "../lib-pw.mjs";
+import { findSessionFilesById, listSessions } from "./common-v0100.mjs";
+import { createTask, enterStepSession, selectTask } from "./command-center.mjs";
+import fs from "node:fs";
+
+const PANEL = '[data-panel-id="session.todo-board"]';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 打开待办面板（能力中心 → 待办；没开就点开，开着就复用）。 */
+async function openTodoPanel(page) {
+  const panel = page.locator(PANEL);
+  if ((await panel.count()) > 0) return panel;
+  await page.locator('[data-session-hub-button]').first().click();
+  await page.locator('[data-plugin-action="session.todo-board"], [data-panel-action="session.todo-board"]').first().click();
+  await expect(panel).toBeVisible({ timeout: 10000 });
+  return panel;
+}
+
+/** 主会话落盘里有没有 subagent 工具的调用（判断「没弹」是不是因为没派子代理）。 */
+async function sessionUsedSubagent(ctx) {
+  try {
+    await sleep(2000);
+    const list = await listSessions(ctx);
+    const id = list[0]?.id;
+    if (!id) return null;
+    const files = findSessionFilesById(String(id), ctx.since ?? 0);
+    if (!files.length) return null;
+    const text = fs.readFileSync(files[files.length - 1], "utf8");
+    return /"name"\s*:\s*"subagent"|"tool"\s*:\s*"subagent"/.test(text);
+  } catch {
+    return null;
+  }
+}
+
+export const todoSubagentCases = [
+  {
+    id: "R13C-TP1",
+    name: "子代理行进面板；点行看过程（跑动中持续更新）；回到待办；对话区不动；完成后历史重开还能看",
+    feature: "待办面板 · 子代理面",
+    steps:
+      "新对话 → 发一句让主智能体用 subagent 工具（worker）派子代理做件小事并等它跑完 → 期间打开待办面板 → 核子代理行（名字 + 执行中）→ 点行：面板切成过程（有对话内容），隔几秒再抽一次样（只增不减）→ 点「回到待办」→ 核对话区没被换掉 → 等回合结束核行翻「已完成」→ 切走再切回本会话 → 点行：过程照常看得到 → 截图",
+    expect:
+      "子代理行带执行者名（worker）与状态；过程视图出现且内容随跑动增长（两次抽样非减）；「回到待办」切回列表；消息列与输入框一直是主会话的（没被换掉、没新开页面）；回合结束后行翻「已完成」；切走再切回后点行过程仍可看。智能体没派子代理时读会话落盘核对并如实跳过；子代理名下没有待办节不算红（见文件头说明）",
+    needs: "model",
+    timeoutMs: 420000,
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await app.ensureWorkspace();
+      if (app.closeGuideCards) await app.closeGuideCards();
+      await app.newConversation();
+      ctx.state.sessionsCreated = (ctx.state.sessionsCreated ?? 0) + 1;
+      ctx.since = Date.now();
+      await expect(page.locator('[data-session-hub-button]').first(), "会话页的能力中心按钮").toBeVisible({ timeout: 20000 });
+
+      await app.send("用 subagent 工具派一个子代理（agent 参数填 worker）：让它用 read 工具读一下当前目录里的任意一个文件，然后用一句话汇报读到了什么。不要做别的事。");
+      if (!(await app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
+
+      await openTodoPanel(page);
+      // 子代理行出现（回合进行中就应有；等引擎把 subagent 调用提交进主会话流）。
+      let row = null;
+      for (let i = 0; i < 20 && !row; i++) {
+        await sleep(2000);
+        row = page.locator("[data-subagent-row]").first();
+        if ((await row.count()) === 0) row = null;
+      }
+      if (!row) {
+        const used = await sessionUsedSubagent(ctx);
+        if (used === false) ctx.skip("智能体这轮没派子代理（落盘里没有 subagent 调用），判据不适用");
+        throw new Error("回合已推进但面板里一直没有子代理行——面板认调用的路不对");
+      }
+      await expect(row).toContainText("worker");
+      await ctx.shot("TP1-子代理行");
+
+      // 点行 → 过程视图；跑动中持续更新（两次抽样，正文长度非减）。
+      await row.click();
+      const transcript = page.locator("[data-subagent-transcript]").first();
+      await expect(transcript).toBeVisible({ timeout: 10000 });
+      await expect(transcript.locator("[data-subagent-back]")).toBeVisible();
+      const sampleLen = async () => (await transcript.textContent())?.length ?? 0;
+      const firstSample = await sampleLen();
+      await sleep(6000);
+      const secondSample = await sampleLen();
+      if (secondSample < firstSample) {
+        throw new Error(`过程视图在跑动中变短了（${firstSample} → ${secondSample}）：持续更新或拼接有问题`);
+      }
+      await ctx.shot("TP1-过程视图跑动中");
+
+      // 回到待办；对话区不动（消息列的用户消息还在、输入框还在）。
+      await transcript.locator("[data-subagent-back]").click();
+      await expect(page.locator("[data-subagent-transcript]")).toHaveCount(0);
+      await expect(page.locator('[data-panel-id="session.todo-board"]')).toBeVisible();
+      await expect(app.composer(), "对话区输入框（对话区不因过程视图被换掉）").toBeVisible();
+
+      // 等回合结束，子代理行翻「已完成」。
+      await app.waitTurn({ budgetMs: 300000 });
+      await sleep(3000);
+      await expect(page.locator("[data-subagent-row]").first()).toContainText("已完成", { timeout: 20000 });
+
+      // 历史重开：切走（新对话）再切回本会话，过程照常可看。
+      const sessionId = await app.currentSessionId?.();
+      await app.newConversation();
+      if (sessionId) await app.openSession?.(sessionId);
+      else {
+        // openSession 助手不可用时走侧栏第一行（刚用过的会话在最前）。
+        await page.locator("[data-session-list] [data-session-row]").first().click();
+      }
+      const panelAgain = await openTodoPanel(page);
+      await expect(panelAgain.locator("[data-subagent-row]").first()).toBeVisible({ timeout: 15000 });
+      await panelAgain.locator("[data-subagent-row]").first().click();
+      await expect(page.locator("[data-subagent-transcript]").first()).toBeVisible({ timeout: 10000 });
+      const reopened = (await page.locator("[data-subagent-transcript]").first().textContent())?.length ?? 0;
+      if (reopened <= 0) throw new Error("完成后重开：过程视图是空的（子会话文件或定位信息没接上）");
+      await ctx.shot("TP1-完成后重开过程");
+    },
+  },
+  {
+    id: "R13C-TP3",
+    name: "步骤会话里同一块待办面板照常装配（空态照旧）",
+    feature: "待办面板 · 子代理面（任务指挥台）",
+    steps:
+      "发起一个一次性任务（一步：让执行者只回复收到）→ 等它跑完 → 看板里进这一步的步骤会话 → 打开待办面板 → 核面板正常装配（空态文案照旧，没有子代理节）→ 截图",
+    expect:
+      "步骤会话里待办面板照常打开（同一块装配：没有待办、没有子代理调用时空态文案出现；面板挂法与主会话同一套）。任务建不出来或没有可进的步骤会话时如实跳过",
+    needs: "model",
+    timeoutMs: 300000,
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await app.ensureWorkspace();
+      if (app.closeGuideCards) await app.closeGuideCards();
+      // 一次性项目 + 一步任务（真实路径；测试建的任务默认留着）。
+      const proj = { name: `e2e-r13c-tp3-${Date.now()}`, path: "" };
+      try {
+        const task = await createTask(ctx, {
+          goal: "只验证步骤会话的面板装配。第 1 步：不要调用任何工具，回复两个字：收到。完成后结束。",
+          scope: [proj.name],
+          start: true,
+        });
+        await selectTask(ctx, task.id);
+        // 等第 1 步跑完再进步骤会话（跑动中进去也行，但空态判据在跑动中会被工具卡搅浑）。
+        await sleep(60000);
+        await enterStepSession(ctx, task.id, 1);
+      } catch (e) {
+        ctx.skip(`一次性任务或步骤会话进不去（${String(e).slice(0, 120)}）——判据不适用`);
+      }
+      const panel = await openTodoPanel(page);
+      await expect(panel).toBeVisible({ timeout: 10000 });
+      // 没有待办、没有子代理调用：空态照旧；也没有子代理节。
+      const empty = panel.locator("text=暂无待办");
+      if ((await empty.count()) === 0) {
+        // 步骤会话里执行者建了待办也不算红——只核没有「子代理节」这种新装配的误植。
+        await expect(panel.locator("[data-subagent-section]")).toHaveCount(0);
+      }
+      await ctx.shot("TP3-步骤会话面板");
+    },
+  },
+];

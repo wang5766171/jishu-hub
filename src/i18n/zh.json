@@ -1995,7 +1995,13 @@
       "batchDone": "已完成批次 · {{n}} 条",
       "batchCurrent": "当前批次",
       "groupActive": "正在进行",
-      "groupDone": "已完成 · {{n}} 条"
+      "groupDone": "已完成 · {{n}} 条",
+      "agentRunning": "执行中",
+      "agentDone": "已完成",
+      "agentFailed": "失败",
+      "backToTodos": "回到待办",
+      "transcriptLoading": "正在读它的过程记录…",
+      "transcriptUnavailable": "暂时读不到它的过程记录"
     },
     "toolResult": {
       "notTable": "非表格 JSON（需含 columns + rows）",

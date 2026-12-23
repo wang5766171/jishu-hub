@@ -541,6 +541,9 @@ pub fn run() {
             channel_models_store::model_visibility_list,
             channel_models_store::model_visibility_set,
             commands::sessions::get_session_messages,
+            // v0.10.3 需求13 批次03：子代理子会话的只读发现与读取（待办面板过程视图）。
+            commands::subagent_children::subagent_child_runs,
+            commands::subagent_children::subagent_child_messages,
             commands::sessions::delete_agent_session,
             commands::sessions::persist_interaction_blocks,
             commands::sessions::persist_partial_assistant,
