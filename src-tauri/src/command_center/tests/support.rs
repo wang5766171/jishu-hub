@@ -1271,6 +1271,17 @@ pub fn approval_event(request_key: &str) -> TapEvent {
     }
 }
 
+/// 全托管下会命中高风险的审批请求（删目录的命令，风险分级里的破坏性一类）。
+pub fn high_risk_approval_event(request_key: &str) -> TapEvent {
+    TapEvent::ApprovalRequest {
+        request_key: request_key.to_string(),
+        approval_kind: "command".to_string(),
+        tool: Some("bash".to_string()),
+        summary: Some("rm -rf build".to_string()),
+        payload: serde_json::json!({"command": "rm -rf build"}),
+    }
+}
+
 pub fn interaction_event(request_key: &str, options: &[(&str, &str)]) -> TapEvent {
     TapEvent::InteractionRequest {
         request_key: request_key.to_string(),

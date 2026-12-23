@@ -677,6 +677,11 @@ pub(super) const STALE_TURN_GRACE: Duration = Duration::from_millis(15_000);
 /// 发起本身超过了这一轮的时限之后，最多再等这么久看它到底发起去了没有（`ask_dispatcher_holding`）。
 pub(super) const LAUNCH_GRACE: Duration = Duration::from_millis(15_000);
 
+/// 「等用户」最多续多少片（v0.10.3 需求2 后半，E(需求2)-1）：每片都是一个分派者超时的窗口，
+/// 默认 120 秒一片 × 120 片 ≈ 4 小时——提问卡挂着时引擎一直等，但给一个上限兑底，
+/// 免得进程失联后残留的登记项把一轮任务的水远挂住。
+const ASK_WAIT_SLICES: u32 = 120;
+
 /// 等上一轮收场时多久再看一次。收场时会立刻被叫醒，这个间隔只是叫醒丢了时的兜底。
 const SETTLE_POLL: Duration = Duration::from_millis(200);
 
@@ -933,12 +938,22 @@ impl CommandCenterService {
                         );
                     }
                 }
-                match with_timeout(&self.timer, remaining(), rx).await {
-                    Err(TimedOut) => Err(DISPATCH_TIMEOUT_ERR.to_string()),
-                    Ok(Err(_)) => Err("没能等到分派者的回音".to_string()),
-                    Ok(Ok(Err(e))) => Err(e),
-                    Ok(Ok(Ok(text))) => Ok(text),
-                }
+                let (outcome, saw_card) = self
+                    .wait_dispatcher_reply(
+                        &task.id,
+                        &sent.session_key,
+                        kind,
+                        rx,
+                        timeout_ms,
+                        remaining(),
+                    )
+                    .await;
+                // v0.10.3 需求2 后半：这一轮里主会话有没有出过提问卡——人工审核档的处置据此
+                // 区分「问过了、用户答了」（动作照执行）与「没问 / 没人答」（只记建议）。
+                self.lock_rt()
+                    .ask_user_answered
+                    .insert(task.id.clone(), saw_card);
+                outcome
             }
         };
         // v0.10.3 需求2 并入第 6 件：名额到这一轮有了结果（回音 / 超时 / 没能发起）就还回去——
@@ -984,6 +999,101 @@ impl CommandCenterService {
         let (task_id, seen_at) = (task.id.clone(), self.now());
         let _ = self.db(move |s| s.touch_lead_seen(&task_id, seen_at)).await;
         outcome
+    }
+
+    /// 等分派者这一轮的回音，带「等用户」的延长（v0.10.3 需求2 后半，E(需求2)-1）：
+    /// 人工审核的请求（relay）、全托管的高风险（ask）、处置（handle）这三种轮次里，主智能体
+    /// 可能调提问工具把事带到你面前——提问卡挂着没人答的时候，引擎不按超时放弃，改为
+    /// 一片一片地等下去（「你不在的时候它问的就等着」；没人时怎么处置归路线图「指挥台持久化与护栏」那一版）。
+    /// 每片都是一个分派者超时的窗口，到点看主会话上有没有挂着的提问卡 / 审批卡
+    /// （`acp_runtime::pending_prompts`：只记过了事件门、发往界面的；执行者的请求被扣着不进这里，
+    /// 所以这个判定只对主会话生效）；挂着就续一片，最多 [`ASK_WAIT_SLICES`] 片。
+    /// 返回（回音结果，这一轮里主会话有没有出过提问卡）；后者给人工审核档的处置用。
+    /// 进入 / 结束「等用户」各记一行日志（时序锚点，真机排隷靠它）。
+    async fn wait_dispatcher_reply(
+        &self,
+        task_id: &str,
+        session_key: &str,
+        kind: &str,
+        rx: oneshot::Receiver<Result<String, String>>,
+        timeout_ms: i64,
+        first_slice: Duration,
+    ) -> (Result<String, String>, bool) {
+        const ASKED_KINDS: [&str; 3] = [
+            DispatcherTurn::RELAY,
+            DispatcherTurn::ASK,
+            DispatcherTurn::HANDLE,
+        ];
+        let waits_for_user = ASKED_KINDS.contains(&kind);
+        let mut rx = std::pin::pin!(rx);
+        let mut saw_card = false;
+        let mut announced = false;
+        let mut slices_left = ASK_WAIT_SLICES;
+        let mut first = true;
+        let outcome = loop {
+            let slice = if first {
+                first_slice
+            } else {
+                Duration::from_millis(timeout_ms.max(1) as u64)
+            };
+            first = false;
+            let wait = std::future::poll_fn(|cx| rx.as_mut().poll(cx));
+            match with_timeout(&self.timer, slice, wait).await {
+                Err(TimedOut) => {
+                    let pending = waits_for_user && self.lead_has_pending_prompts(session_key);
+                    if pending {
+                        saw_card = true;
+                        if !announced {
+                            announced = true;
+                            log::info!(
+                                "[command-center] 任务 {task_id} 的分派者轮次（{kind}）在等用户答复提问卡，继续等"
+                            );
+                        }
+                        slices_left -= 1;
+                        if slices_left > 0 {
+                            continue;
+                        }
+                        log::warn!(
+                            "[command-center] 任务 {task_id} 等用户答复提问卡已超过 {ASK_WAIT_SLICES} 个窗口，不再等"
+                        );
+                    }
+                    break Err(DISPATCH_TIMEOUT_ERR.to_string());
+                }
+                Ok(Err(_)) => break Err("没能等到分派者的回音".to_string()),
+                Ok(Ok(Err(e))) => break Err(e),
+                Ok(Ok(Ok(text))) => break Ok(text),
+            }
+        };
+        if announced {
+            log::info!(
+                "[command-center] 任务 {task_id} 等用户答复提问卡结束（{}）",
+                if outcome.is_ok() {
+                    "有回音"
+                } else {
+                    "没等到"
+                }
+            );
+        }
+        (outcome, saw_card)
+    }
+
+    /// 主会话上此刻有没有挂着的提问卡 / 审批卡（等用户的延长判定用）：事件换成真实会话号后
+    /// 登记簿按真实号记，所以查发起时用的键加上指向同一追踪的别名。只读内存与进程级登记簿。
+    fn lead_has_pending_prompts(&self, session_key: &str) -> bool {
+        let mut keys = vec![session_key.to_string()];
+        {
+            let rt = self.lock_rt();
+            if let Some(canonical) = rt.canonical_key(session_key) {
+                keys.push(canonical.clone());
+                for (alias, target) in rt.aliases.iter() {
+                    if *target == canonical && alias != &canonical {
+                        keys.push(alias.clone());
+                    }
+                }
+            }
+        }
+        keys.iter()
+            .any(|key| !crate::acp_runtime::pending_prompts::list(key).is_empty())
     }
 
     /// 这个任务的分派者会话上还在跑的那一轮：上一次提问超时留下的，或者人正说到一半的。还没出过声的不算

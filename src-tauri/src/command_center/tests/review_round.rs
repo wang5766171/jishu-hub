@@ -27,11 +27,12 @@ async fn full_auto_high_risk_approval_goes_to_the_user_instead_of_auto_approving
     let h = Harness::new();
     let (task, _, key) = h.start_single(Tier::FullAuto).await;
     h.push(&key, vec![dangerous_push("req-1")]);
-    h.tick().await;
+    h.tick_now().await;
+    until(|| h.request(0).state == "escalated").await;
 
-    // 不自动放行：进「需要你处理」。
+    // 不自动放行：经主智能体出提问卡问你（带建议）。等你答卡时请求已在「需要你处理」里。
     let shown = h.svc.get_task(&task.id).unwrap().open_requests;
-    assert_eq!(shown.len(), 1, "高风险请求要留在处理面板里");
+    assert_eq!(shown.len(), 1, "高风险请求要留在「需要你处理」里");
     assert_eq!(shown[0].state, "escalated");
     assert_eq!(shown[0].risk, "high");
     assert_eq!(
@@ -39,9 +40,9 @@ async fn full_auto_high_risk_approval_goes_to_the_user_instead_of_auto_approving
         Some(ESCALATED_HIGH_RISK)
     );
     assert!(h.launcher.approvals().is_empty(), "高风险操作不能自动放行");
-    assert_eq!(h.step(&task.id, "干活").attention, Attention::ManualReview);
+    until(|| h.step(&task.id, "干活").attention == Attention::ManualReview).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
-    assert!(h.has_kind("request_escalated_high_risk"));
+    until(|| h.has_kind("request_escalated_high_risk")).await;
     assert!(
         h.texts()
             .iter()
@@ -52,23 +53,21 @@ async fn full_auto_high_risk_approval_goes_to_the_user_instead_of_auto_approving
     assert!(
         h.texts()
             .iter()
-            .any(|t| t.contains("已转给你确认：bash：git push --force origin main")),
+            .any(|t| t.contains("已交给主会话向你确认：bash：git push --force origin main")),
         "带上请求本身：{:?}",
         h.texts()
     );
+    h.await_dispatcher(2).await;
+    let prompt = h.dispatcher_prompts()[1].clone();
+    assert!(prompt.contains("高风险"), "考卷带高风险说明：{prompt}");
 
-    // 用户答复直接送达执行者，不经分派者。
-    let dispatcher_calls = h.dispatcher_calls();
-    h.svc
-        .answer_request(&shown[0].id, AnswerValue::Approve)
-        .await
-        .unwrap();
+    // 主智能体出卡、用户同意：走既有送达路径到执行者（v0.10.3 需求2 后半不再绕过主智能体）。
+    h.dispatcher_reply(2, r#"{"decision": "approve"}"#).await;
     h.settle().await;
     assert_eq!(
         h.launcher.approvals(),
         vec![(key, "req-1".to_string(), true)]
     );
-    assert_eq!(h.dispatcher_calls(), dispatcher_calls);
     assert_eq!(h.step(&task.id, "干活").attention, Attention::None);
 }
 
@@ -350,6 +349,8 @@ async fn recovery_leaves_a_task_awaiting_confirmation_untouched() {
 
 #[tokio::test]
 async fn the_dispatcher_reason_stays_on_the_request_card() {
+    // v0.10.3 需求2 后半：主智能体的建议在它自己出的提问卡上（不落请求记录）；你的答复
+    // 就是决定。旧的 dispatcher_reason 列不再写，留着兼容旧数据。
     let h = Harness::new();
     let (task, _, key) = h.start_single(Tier::ManualReview).await;
     h.push(
@@ -361,54 +362,17 @@ async fn the_dispatcher_reason_stays_on_the_request_card() {
     );
     h.tick_now().await;
     h.await_dispatcher(2).await;
-    h.dispatcher_reply(
-        2,
-        r#"{"summary": "执行者想知道登录用哪种令牌", "suggestion": "option:b", "reason": "乙不依赖第三方，回滚也简单"}"#,
-    )
-    .await;
-
-    let shown = h.svc.get_task(&task.id).unwrap().open_requests;
-    assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].state, "escalated");
-    assert_eq!(
-        shown[0].dispatcher_reason.as_deref(),
-        Some("乙不依赖第三方，回滚也简单"),
-        "卡片直接能拿到分派者的理由"
-    );
-    assert_eq!(
-        h.store.get_request(&shown[0].id).unwrap().dispatcher_reason,
-        shown[0].dispatcher_reason,
-        "落在档案里，重启后还在"
-    );
-    // 这一轮不是高风险升级：升级原因留空，风险照实。
-    assert_eq!(shown[0].escalated_reason, None);
-    assert_eq!(shown[0].risk, RISK_NORMAL);
-
-    // 分派者没给理由：就是空，不编一个。
-    let id = shown[0].id.clone();
-    h.svc
-        .answer_request(&id, AnswerValue::Option("b".into()))
-        .await
-        .unwrap();
+    let id = h.svc.get_task(&task.id).unwrap().open_requests[0]
+        .id
+        .clone();
+    h.dispatcher_reply(2, r#"{"decision": "option:b"}"#).await;
     h.settle().await;
-    h.push(
-        &key,
-        vec![
-            interaction_event("q-2", &[("a", "方案甲")]),
-            text_event("继续"),
-        ],
-    );
-    h.tick_now().await;
-    h.await_dispatcher(3).await;
-    h.dispatcher_reply(
-        3,
-        r#"{"summary": "还想再确认一次", "suggestion": "option:a", "reason": "  "}"#,
-    )
-    .await;
-    let shown = h.svc.get_task(&task.id).unwrap().open_requests;
-    assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].dispatcher_reason, None, "空白理由等于没给");
-    assert!(shown[0].dispatcher_summary.as_deref() == Some("还想再确认一次"));
+
+    let rec = h.store.get_request(&id).unwrap();
+    assert_eq!(rec.state, "resolved");
+    assert_eq!(rec.dispatcher_reason, None, "旧列不再写");
+    assert_eq!(rec.final_answer.as_deref(), Some("选择「方案乙」"));
+    assert!(h.has_event("你已答复执行者的请求：选择「方案乙」，正在转达"));
 }
 
 // ── R3：最近进展 ────────────────────────────────────────────────────────
@@ -666,46 +630,45 @@ async fn attention_tasks_are_listed_most_recently_first() {
     let k2 = h.step_key(&h.step(&second.id, "乙活")).await;
     assert!(h.svc.attention_tasks().unwrap().is_empty());
 
-    // 先后两个任务各出一件要人答复的事。
+    // 先后两个任务各出一件要人答复的事（提问卡挂着等你，请求停在「已转给你」）。
     h.push(&k1, vec![interaction_event("q-1", &[("a", "甲")])]);
     h.tick_now().await;
     h.await_dispatcher(3).await;
-    h.dispatcher_reply(
-        3,
-        r#"{"summary": "s", "suggestion": "option:a", "reason": ""}"#,
-    )
-    .await;
-    h.settle().await;
+    until(|| h.task(&first.id).status == TaskStatus::Attention).await;
     assert_eq!(h.svc.attention_tasks().unwrap(), vec![first.id.clone()]);
     h.clock.advance(5000);
     h.push(&k2, vec![interaction_event("q-2", &[("a", "乙")])]);
     h.tick_now().await;
     h.await_dispatcher(4).await;
-    h.dispatcher_reply(
-        4,
-        r#"{"summary": "s", "suggestion": "option:a", "reason": ""}"#,
-    )
-    .await;
-    h.settle().await;
+    until(|| h.task(&second.id).status == TaskStatus::Attention).await;
     assert_eq!(
         h.svc.attention_tasks().unwrap(),
         vec![second.id.clone(), first.id.clone()],
         "最近有动静的在前"
     );
 
-    // 答复了第二个：它退出列表。
-    let open = h.svc.get_task(&second.id).unwrap().open_requests;
-    h.svc
-        .answer_request(&open[0].id, AnswerValue::Option("a".into()))
-        .await
-        .unwrap();
-    h.settle().await;
+    // 答复了第二个（在它那张卡上答）：它退出列表，最近有动静的第一个还在。
+    let key2 = h.dispatcher_key(4).await;
+    h.push(
+        &key2,
+        vec![text_event(r#"{"decision": "option:a"}"#), complete_event()],
+    );
+    until(|| h.task(&second.id).status != TaskStatus::Attention).await;
     assert_eq!(h.svc.attention_tasks().unwrap(), vec![first.id.clone()]);
+
+    // 第一张卡也答了：第一个任务也退出列表。
+    let key1 = h.dispatcher_key(3).await;
+    h.push(
+        &key1,
+        vec![text_event(r#"{"decision": "option:a"}"#), complete_event()],
+    );
+    until(|| h.task(&first.id).status != TaskStatus::Attention).await;
+    assert!(h.svc.attention_tasks().unwrap().is_empty());
 
     // 等着确认方案的任务不算「需要处理」。
     let waiting = gated_task(&h).await;
     assert_eq!(h.task(&waiting.id).status, TaskStatus::Confirming);
-    assert_eq!(h.svc.attention_tasks().unwrap(), vec![first.id.clone()]);
+    assert!(h.svc.attention_tasks().unwrap().is_empty());
 }
 
 /// 在同一套装配里再建一个不勾「自动执行」的任务（按任务记，不影响别的任务）。

@@ -650,6 +650,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 view,
                 risk,
                 user_answer: answer,
+                high_risk_category: "",
             },
         )
     };
@@ -677,6 +678,22 @@ fn cases() -> Vec<(&'static str, String)> {
     out.push((
         "approval-escalate",
         approval(ApprovalKind::Escalate, &question_view, "", ""),
+    ));
+    // v0.10.3 需求2 后半：全托管高风险同卷，多高风险说明片段（带规则命中的类别名）。
+    out.push((
+        "approval-escalate-high-risk",
+        prompts::approval_prompt(
+            ApprovalKind::Escalate,
+            &ApprovalArgs {
+                goal: GOAL,
+                step_title: &step.title,
+                step_instruction: &step.instruction,
+                view: &approval_view,
+                risk: "",
+                user_answer: "",
+                high_risk_category: "推送或改写版本记录",
+            },
+        ),
     ));
     out.push((
         "approval-relay",

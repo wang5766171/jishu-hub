@@ -417,10 +417,12 @@ pub(crate) fn handle_prompt(
         ],
         &[],
     );
-    // 另外两条没有占位符，也走同一个取法（编译期常量直接渲染，评审遗留第 14 条）——
+    // 另外三条没有占位符，也走同一个取法（编译期常量直接渲染，评审遗留第 14 条）——
     // 以前按登记 id 运行时查表、读不到时悄悄变空：考卷少一段没有人报错。
     let rule_interrupt = render(&internal_prompts::PROMPT_TASK_RULE_INTERRUPT, &[], &[]);
     let rule_escalate = render(&internal_prompts::PROMPT_TASK_RULE_ESCALATE, &[], &[]);
+    // 「先问用户」那一条（v0.10.3 需求2 后半）：必须用户定的事先用提问工具问用户（带建议）。
+    let rule_ask = render(&internal_prompts::PROMPT_TASK_RULE_ASK, &[], &[]);
     // 结尾的纠正括注：有就多一个空行 + 「（……）」，没有就什么都不添。
     let corrective_tail = corrective
         .map(|note| format!("\n（{note}）"))
@@ -461,6 +463,8 @@ pub(crate) fn handle_prompt(
             ("rules_stuck_last", is_stuck && last_chance),
             ("rules_stuck", is_stuck && !last_chance),
             ("rules_other", !is_stuck),
+            // 人工审核档的说明（v0.10.3 需求2 后半）：处置不会自动执行，先问用户、有答复才按动作执行。
+            ("manual_review", task.tier == Tier::ManualReview),
         ],
         &[
             ("json_only", json_only.as_str()),
@@ -480,6 +484,7 @@ pub(crate) fn handle_prompt(
             ("rule_interrupt", rule_interrupt.as_str()),
             ("rule_instruct", rule_instruct.as_str()),
             ("rule_escalate", rule_escalate.as_str()),
+            ("rule_ask", rule_ask.as_str()),
             ("corrective_tail", corrective_tail.as_str()),
             ("history_lines", history_lines.as_str()),
             ("attempt", attempt.as_str()),
@@ -720,9 +725,11 @@ impl CommandCenterService {
             ev.data = Some(data.clone());
             ev
         };
-        // 人工审核档：只记建议，步骤不动。「停下的说明」换成主会话看过的那一行：
-        // 建议用它写的，来路记主会话（02 的 17.1）。
-        if task.tier == Tier::ManualReview {
+        // 人工审核档：主智能体把问题用提问卡带给用户、用户答了，就按答复选的动作执行（等同用户
+        // 亲自处置；v0.10.3 需求2 后半）；它没问或没人答（这一轮没出过提问卡）时照旧只记建议，
+        // 步骤不动。「停下的说明」换成主会话看过的那一行：建议用它写的，来路记主会话。
+        let asked_user = self.lead_ask_user_answered(&task.id);
+        if task.tier == Tier::ManualReview && !asked_user {
             let _ = self
                 .push_event(event(
                     "step_auto_advice",

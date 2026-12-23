@@ -212,6 +212,10 @@ pub(super) struct Runtime {
     /// （`lifecycle.rs` 的 `open_lead_conversation`）与接入层的送话（`commands` 的
     /// `deliver_queued_lead_message`）各拿着一个名额跑，满了排队。
     pub lead_slots: Arc<Semaphore>,
+    /// 最近一次「问用户」的轮次里，主会话有没有出过提问卡且等到了人（v0.10.3 需求2 后半）：
+    /// 人工审核档的处置据此区分「问过了、用户答了（动作照执行）」与「没问 / 没人答（只记建议）」。
+    /// 按任务记、每次问完覆盖；处置流程读完即弃，不落库。
+    pub ask_user_answered: HashMap<String, bool>,
 }
 
 /// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
@@ -305,6 +309,7 @@ impl Default for Runtime {
             swept_worktree_tasks: HashSet::new(),
             completion_reporting: HashSet::new(),
             lead_slots: Arc::new(Semaphore::new(LEAD_TURN_LIMIT)),
+            ask_user_answered: HashMap::new(),
         }
     }
 }

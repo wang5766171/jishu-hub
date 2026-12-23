@@ -567,6 +567,9 @@ pub struct ApprovalArgs<'a> {
     pub risk: &'a str,
     /// 用户的答复（relay 用）。
     pub user_answer: &'a str,
+    /// 全托管高风险（v0.10.3 需求2 后半）：非空时 escalate 卷多高风险说明片段，值是规则命中的
+    /// 类别名；其余轮次传空。
+    pub high_risk_category: &'a str,
 }
 
 /// 三档审批一个入口：智能裁决 / 转述给用户 / 转达给执行者（`task-decide` /
@@ -585,6 +588,7 @@ pub fn approval_prompt(kind: ApprovalKind, args: &ApprovalArgs<'_>) -> String {
         ("step", step.as_str()),
         ("request", request.as_str()),
     ];
+    let mut clips: Vec<(&str, bool)> = Vec::new();
     let prompt = match kind {
         ApprovalKind::Relay => {
             fills.push(("user_answer", args.user_answer.trim()));
@@ -597,11 +601,15 @@ pub fn approval_prompt(kind: ApprovalKind, args: &ApprovalArgs<'_>) -> String {
                 fills.push(("risk", args.risk));
                 &internal_prompts::PROMPT_TASK_DECIDE
             } else {
+                clips.push(("high_risk", !args.high_risk_category.is_empty()));
+                if !args.high_risk_category.is_empty() {
+                    fills.push(("category", args.high_risk_category));
+                }
                 &internal_prompts::PROMPT_TASK_ESCALATE
             }
         }
     };
-    render(prompt, &[], &fills)
+    render(prompt, &clips, &fills)
 }
 
 /// `approval.rs` 三个调用点共用的取料封装：goal 与步骤字段从 task / step 里取，
@@ -615,6 +623,19 @@ pub(super) fn approval_prompt_of(
     risk: &str,
     user_answer: &str,
 ) -> String {
+    approval_prompt_of_with_risk(kind, task, step, view, risk, user_answer, "")
+}
+
+/// [`approval_prompt_of`] 的全参版（v0.10.3 需求2 后半）：高风险的问人轮多类别名。
+pub(super) fn approval_prompt_of_with_risk(
+    kind: ApprovalKind,
+    task: &Task,
+    step: &Step,
+    view: &RequestView<'_>,
+    risk: &str,
+    user_answer: &str,
+    high_risk_category: &str,
+) -> String {
     approval_prompt(
         kind,
         &ApprovalArgs {
@@ -624,6 +645,7 @@ pub(super) fn approval_prompt_of(
             view,
             risk,
             user_answer,
+            high_risk_category,
         },
     )
 }
@@ -932,9 +954,9 @@ pub fn executor_turn_prompt(
 
 // 模型回话的解析与方案校验在 `reply_parse.rs`（那边是纯读法，不拼话术）；名字从这里按原路径转出，调用点不用改。
 pub use super::reply_parse::{
-    extract_json_object, parse_decision, parse_escalation, parse_json, parse_plan, parse_relay,
-    parse_step_marker, parse_verdict, validate_plan, PlanContext, PlanDoc, PlanStep, PlannedStep,
-    StepMarker, Verdict, VerdictKind,
+    extract_json_object, parse_decision, parse_json, parse_plan, parse_relay, parse_step_marker,
+    parse_verdict, validate_plan, PlanContext, PlanDoc, PlanStep, PlannedStep, StepMarker, Verdict,
+    VerdictKind,
 };
 
 /// 方案校验没过时回给分派者的原因：步骤写的项目不在可用项目清单里（话术 `task-reasons`，任务限定 /

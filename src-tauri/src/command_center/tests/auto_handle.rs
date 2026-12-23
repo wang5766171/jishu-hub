@@ -170,6 +170,66 @@ async fn under_manual_review_the_dispatcher_only_leaves_a_suggestion() {
     until(|| h.has_event("这个任务要你审核，不自动执行")).await;
 }
 
+/// v0.10.3 需求2 后半：人工审核档，主智能体把问题用提问卡带给用户、用户答了——
+/// 按答复选的动作照执行（等同用户亲自处置）。
+#[tokio::test]
+async fn manual_review_executes_the_action_after_the_lead_asked_and_the_user_answered() {
+    let h = Harness::new();
+    // 处置轮先不回话（排空脚本）：回话由用例按时序给。
+    h.launcher.script_handle(vec![None]);
+    let (task, _, key) = h.start_single(Tier::ManualReview).await;
+    let review = block_step(&h, &key).await;
+    // 处置轮的回话已排空（它的 ask 会一直挂着等），复核回话手动投递，不走 digested。
+    let review_key = h.dispatcher_key(review).await;
+    h.push(
+        &review_key,
+        vec![text_event(BLOCKED_VERDICT), complete_event()],
+    );
+    until(|| h.handle_sends().len() == 1).await;
+    let handle_key = h.handle_key(1).await;
+    // 主会话出了一张提问卡（挂着等人答）：登记簿记一条，像真实运行时那样。
+    crate::acp_runtime::pending_prompts::observe(
+        "dispatcher-agent",
+        &handle_key,
+        &[question_prompt("ask-1")],
+    );
+    // 推钟过处置轮的时限。分片推（每片 15 秒、中间让执行权）：等它真的睡下、到点、
+    // 看到挂着的提问卡、续下一片——提问卡挂着时不按超时放弃。
+    for _ in 0..40 {
+        h.clock.advance_secs(15);
+        yield_a_few().await;
+    }
+    assert_eq!(step_of(&h, &task).status, StepStatus::Blocked, "还在等用户");
+    assert!(
+        !h.has_event("受阻后分派者的建议"),
+        "挂着提问卡时不是只记建议，在等答复"
+    );
+    // 用户答了（登记簿摘卡），主智能体按答复回动作。
+    crate::acp_runtime::pending_prompts::remove(&handle_key, "ask-1");
+    h.push(&handle_key, vec![text_event(INSTRUCT), complete_event()]);
+    h.settle().await;
+    // 这一次不是只记建议：动作照执行（等同用户点了推进）。
+    assert_eq!(step_of(&h, &task).status, StepStatus::Running);
+    assert!(h.executor_sends().len() > 1, "执行者收到了用户答复里的话");
+    assert!(!h.has_event("这个任务要你审核，不自动执行"));
+}
+
+/// 一条发往界面的提问事件（登记簿的形状，见 `acp_runtime::pending_prompts`）。
+fn question_prompt(request_id: &str) -> crate::agent::normalized::NormalizedEvent {
+    crate::agent::normalized::NormalizedEvent::InteractionRequest {
+        request_id: request_id.to_string(),
+        prompt: "这步要个口令，你定".to_string(),
+        options: vec![],
+        allow_multiple: false,
+        allow_custom_text: true,
+        required: true,
+        transport: Default::default(),
+        origin: Default::default(),
+        delivery_hint: Default::default(),
+        correlation: None,
+    }
+}
+
 #[tokio::test]
 async fn a_stuck_step_is_judged_by_the_dispatcher_without_being_interrupted() {
     let h = Harness::new();

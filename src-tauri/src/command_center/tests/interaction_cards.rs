@@ -2,12 +2,15 @@
 //! 折叠行的口径、卡片 JSON 的形状、按时刻插回消息流。决定行的退役（`talk.rs` 的摘除）在 talk
 //! 自己的测试里。
 
+use super::support::{sample_task, temp_db, BASE_MS};
 use crate::command_center::interaction_cards::{
     interaction_card_messages, merge_interaction_cards,
 };
 use crate::command_center::interactions::{
     Interaction, InteractionDirection, InteractionKind, InteractionResult, InteractionResultState,
 };
+use crate::command_center::model::*;
+use crate::command_center::store::Store;
 use crate::session::{ContentBlock, Message};
 
 fn record(
@@ -277,4 +280,80 @@ fn card_at(at: i64) -> Message {
         model: None,
         origin: None,
     }
+}
+
+/// v0.10.3 需求2 后半：看板上的往来用同一份投影——`card_docs` 与会话里的卡片消息同一形状
+/// （direction / kind / title / entries），条目带 stepNo（步骤卡取「最近一条往来」用）。
+#[test]
+fn card_docs_match_the_session_cards_shape() {
+    use crate::command_center::interaction_cards::card_docs;
+    let records = vec![
+        record(
+            1,
+            InteractionDirection::ToExecutor,
+            InteractionKind::Message,
+            Some(3),
+            Some("codex"),
+            "派活（第 3 步）",
+            100,
+        ),
+        record(
+            2,
+            InteractionDirection::None,
+            InteractionKind::Other,
+            None,
+            None,
+            "复核第 3 步：通过",
+            130,
+        ),
+    ];
+    let docs = card_docs(&records);
+    assert_eq!(docs.len(), 2, "方向变了分两组");
+    assert_eq!(docs[0]["direction"], "to_executor");
+    assert_eq!(docs[0]["kind"], "message");
+    assert_eq!(docs[0]["title"], "给 codex 发送了一条消息（第 3 步）");
+    assert_eq!(docs[0]["entries"][0]["stepNo"], 3);
+    assert_eq!(docs[0]["entries"][0]["content"], "内容 1");
+    assert_eq!(docs[1]["direction"], "none");
+    assert_eq!(docs[1]["kind"], "other");
+    assert_eq!(docs[1]["title"], "复核第 3 步：通过");
+    assert!(
+        docs[1]["entries"][0].get("stepNo").is_none(),
+        "没有步骤的往来不写 stepNo"
+    );
+}
+
+/// 任务详情带往来卡片（v0.10.3 需求2 后半）：任务动态与步骤卡读的就是详情里这一份。
+#[test]
+fn task_detail_carries_interaction_cards() {
+    use crate::command_center::interactions::NewInteraction;
+    let (store, _path, _dir) = temp_db();
+    store
+        .insert_task(
+            &sample_task("t-detail", TaskStatus::Active),
+            &TaskContext::default(),
+        )
+        .unwrap();
+    store
+        .record_interaction(
+            &NewInteraction::without_result(
+                "t-detail",
+                None,
+                Some(2),
+                InteractionDirection::ToExecutor,
+                InteractionKind::Message,
+                "dispatch",
+                Some("codex"),
+                "派活（第 2 步）",
+                "把登录页写完",
+            ),
+            BASE_MS,
+        )
+        .unwrap();
+    let detail = store.get_task_detail("t-detail").unwrap().unwrap();
+    assert_eq!(detail.interaction_cards.len(), 1);
+    assert_eq!(
+        detail.interaction_cards[0]["title"],
+        "给 codex 发送了一条消息（第 2 步）"
+    );
 }

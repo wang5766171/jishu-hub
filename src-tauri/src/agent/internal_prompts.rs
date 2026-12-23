@@ -360,7 +360,10 @@ pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
 /// `{{#rules_stuck}}` / `{{#rules_other}}`（判定规则三选一）。
 pub const PROMPT_TASK_HANDLE: VersionedPrompt = VersionedPrompt {
     id: "task-handle",
-    version: 3,
+    // v4（v0.10.3 需求2 后半）：加「把事带到用户面前」的问人规矩——必须用户定的事先用提问工具
+    // 问用户（带建议）、按答复选动作，问不了 / 没人答才 escalate（task-rule-ask 公共段）；
+    // 人工审核档多一段「要用户亲自审核」的说明（先问、有答复才按动作执行）。
+    version: 4,
     body: include_str!("../../resources/prompts/task-handle.md"),
 };
 
@@ -372,11 +375,12 @@ pub const PROMPT_TASK_DECIDE: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-decide.md"),
 };
 
-/// 分派者·把执行者的请求转述给用户。占位符 `{{json_only}}`、`{{goal}}`、`{{step}}`、
-/// `{{request}}`、`{{choice_values}}`。
+/// 分派者·人工审核的请求交给用户（v0.10.3 需求2 后半：主智能体自己出提问卡、带建议，
+/// 用户答复后回决定；全托管高风险同卷，多高风险说明片段）。占位符 `{{json_only}}`、`{{goal}}`、
+/// `{{step}}`、`{{request}}`、`{{choice_values}}`；裁剪片段 `{{#high_risk}}`（高风险说明 + `{{category}}`）。
 pub const PROMPT_TASK_ESCALATE: VersionedPrompt = VersionedPrompt {
     id: "task-escalate",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-escalate.md"),
 };
 
@@ -638,6 +642,14 @@ pub const PROMPT_TASK_RULE_ESCALATE: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-rule-escalate.md"),
 };
 
+/// 处置判定规则里「先问用户」那一条（v0.10.3 需求2 后半：三种情形各用一次）——必须用户定的事
+/// 先用提问工具问用户（带建议），按答复选动作；问不了 / 没人答才 escalate。无占位符。
+pub const PROMPT_TASK_RULE_ASK: VersionedPrompt = VersionedPrompt {
+    id: "task-rule-ask",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-rule-ask.md"),
+};
+
 /// 处置判定规则里「补一句话」那一条。裁剪片段 `{{#can_hear}}`：这一步还在执行、它还收得到话
 /// （疑似卡住）时多出「，而它还收得到话」。
 pub const PROMPT_TASK_RULE_INSTRUCT: VersionedPrompt = VersionedPrompt {
@@ -792,6 +804,7 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_LONG_SESSION,
         &PROMPT_TASK_RULE_INTERRUPT,
         &PROMPT_TASK_RULE_ESCALATE,
+        &PROMPT_TASK_RULE_ASK,
         &PROMPT_TASK_RULE_INSTRUCT,
         &PROMPT_TASK_EXECUTOR_REPLY,
         // v0.10.1 需求6：切换智能体时给接手的智能体的那段内部提示词（接手 / 切回两种）。
@@ -1269,6 +1282,9 @@ mod tests {
                     "{{rule_interrupt}}",
                     "{{rule_instruct}}",
                     "{{rule_escalate}}",
+                    // v0.10.3 需求2 后半：问人规矩与人工审核档说明。
+                    "{{rule_ask}}",
+                    "{{#manual_review}}",
                     "{{corrective_tail}}",
                 ],
             ),
@@ -1285,11 +1301,14 @@ mod tests {
             ),
             (
                 &PROMPT_TASK_ESCALATE,
+                // v0.10.3 需求2 后半：不再转述（summary/suggestion 退役）——出卡 + 回决定。
                 vec![
                     "{{request}}",
                     "{{choice_values}}",
-                    "\"summary\"",
-                    "\"suggestion\"",
+                    "提问工具",
+                    "{{#high_risk}}",
+                    "{{category}}",
+                    "\"decision\"",
                 ],
             ),
             (&PROMPT_TASK_RELAY, vec!["{{user_answer}}", "\"reply\""]),
