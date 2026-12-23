@@ -5,8 +5,8 @@
  * 底座，过程视图只是面板内容切换（确认61：侧边栏里看、不新开页面）。
  *
  * 轮询纪律（代定 E(需求13)-5）：面板开着才拉；面板上有在跑的子代理时每
- * 1.5s 一轮；文件没变大就不重拉（解析有缓存，但传 Message[] 走 IPC，
- * 省一次是一次）。
+ * 1.5s 一轮，都不在跑了拉完一轮就停；文件没变大就不重拉（解析有缓存，但传
+ * Message[] 走 IPC，省一次是一次）。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,6 +42,10 @@ export function useSubagentChildren(
   calls: SubagentCallView[],
 ): Map<string, ChildEntry> {
   const [entries, setEntries] = useState<Map<string, ChildEntry>>(new Map());
+  /** entries 的 ref 镜像：tick 里要读「上一轮落下的那一帧」。effect 不随 entries
+   * 重建，闭包里的 entries 永远是 effect 建起来那一刻的旧帧——直接读会让每轮都
+   * 当作没拉过、全部重拉，「文件没变大不重拉」就落空了（收口走查修的）。 */
+  const entriesRef = useRef(entries);
   /** 每个 callId 最近一次拉到的文件字节数（重拉判断；文件没变大不重拉）。 */
   const fetchedRef = useRef(new Map<string, number>());
   const seqRef = useRef(0);
@@ -129,21 +133,26 @@ export function useSubagentChildren(
         });
       }
       if (!alive || seq !== seqRef.current) return;
-      const next = new Map(entries);
+      const next = new Map(entriesRef.current);
       let changed = false;
       for (const call of callsRef.current) {
         if (await refreshCall(call, runs, next, () => seq === seqRef.current)) changed = true;
         if (!alive || seq !== seqRef.current) return;
       }
-      if (changed) setEntries(next);
+      if (changed) {
+        entriesRef.current = next;
+        setEntries(next);
+      }
     };
-    const timer = window.setInterval(tick, POLL_INTERVAL_MS);
+    // 只在还有子代理在跑时持续轮询；都不在跑了拉完这一轮就停（清单与正文都
+    // 不会再变，没必要每 1.5s 扫一次目录、记一行日志）。
+    const timer = calls.some((c) => c.running) ? window.setInterval(tick, POLL_INTERVAL_MS) : null;
     void tick();
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
     };
-    // entries 不进依赖：tick 里读旧一帧，只在 changed 时落新 Map（轮询语义不变）。
+    // entries 不进依赖：tick 读 ref 镜像里的上一帧，只在 changed 时落新 Map（轮询语义不变）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [callsKey, sessionId, encodedName]);
 

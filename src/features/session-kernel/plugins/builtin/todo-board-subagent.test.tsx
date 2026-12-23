@@ -176,6 +176,26 @@ describe("待办面板 · 子代理面", () => {
     expect(container.querySelector('[data-subagent-transcript-error=""]')).toBeTruthy();
   });
 
+  it("文件没变大不重拉：还在跑的子代理过了两轮，正文只拉过一次（E(需求13)-5）", async () => {
+    invokeRoutes({ runs: [RUN_A], messages: CHILD_MESSAGES });
+    render(<Panel ctx={ctxWith([subagentCallMsg("s1", true)])} />);
+    await flushTimers(10);
+    await flushTimers(3200);
+    const body = invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_messages").length;
+    const runs = invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_runs").length;
+    expect(runs).toBeGreaterThanOrEqual(3);
+    expect(body).toBe(1);
+  });
+
+  it("都不在跑了：拉完一轮就停，不再每 1.5s 扫清单", async () => {
+    invokeRoutes({ runs: [RUN_A], messages: CHILD_MESSAGES });
+    render(<Panel ctx={ctxWith([subagentCallMsg("s1", false)])} />);
+    await flushTimers(10);
+    await flushTimers(3200);
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_runs").length).toBe(1);
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_messages").length).toBe(1);
+  });
+
   it("面板上没有子代理调用时，行为与批次01 一致（空态照旧、不画子代理节）", () => {
     invokeRoutes({ runs: [], messages: [] });
     const { container } = render(
