@@ -46,7 +46,7 @@ import { clearCreateTaskDraft } from "../create-task-draft";
 import { getLeadWorkspace } from "../api";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { isUsableAgent, TIER_DESC_KEY, TIER_LABEL_KEY, TIER_ORDER, UNUSABLE_OPTION_KEY } from "../labels";
-import { filterScopeProjects, realScopeProjects, scopeDisplayName } from "../scope-filter";
+import { filterScopeProjects, scopeDisplayName } from "../scope-filter";
 import type { CommandCenterAgent, LeadWorkspace, Tier } from "../types";
 import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
@@ -81,14 +81,11 @@ function ScopePicker({ value, onChange }: { value: string[]; onChange: (paths: s
   const names = value
     .map((path) => cc.projects.find((project) => project.path === path))
     .filter((project): project is NonNullable<typeof project> => project !== undefined);
-  // 候选先滤掉测试留下的（v0.10.3 需求4，认法在后端、候选上标 test_leftover）：出方案材料与
-  // 范围搜索同一套口径；看板表单的胶囊不过滤（场景包按一次性项目名点胶囊建任务，范围是用户划的线）。
-  const realProjects = realScopeProjects(cc.projects);
   // 选中的排最前；搜索怎么算对得上、怎么排名次在 filterScopeProjects
   const projects = filterScopeProjects(
     [
-      ...realProjects.filter((project) => value.includes(project.path)),
-      ...realProjects.filter((project) => !value.includes(project.path)),
+      ...cc.projects.filter((project) => value.includes(project.path)),
+      ...cc.projects.filter((project) => !value.includes(project.path)),
     ],
     query,
   );

@@ -18,17 +18,12 @@ pub(crate) const UNUSABLE_NOT_INSTALLED: &str = "not_installed";
 pub(crate) const UNUSABLE_CLI_TRANSPORT: &str = "cli_transport";
 
 /// 可用项目：路径、名单里的名字，以及下拉框里显示的名字（同名时带上级目录，
-/// 保证不重复，见 [`disambiguated_display_names`]）。`test_leftover` 是「测试留下的」标记
-///（v0.10.3 需求4，认法在 [`crate::project::is_test_leftover_project`]，两边同一把尺）：
-/// 候选照常全量返回（方案校验、看板胶囊都靠它），只有**材料侧**（发起页范围搜索、出方案
-/// 材料的可用项目）按这个标记滤。
+/// 保证不重复，见 [`disambiguated_display_names`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CommandCenterProject {
     pub path: String,
     pub name: String,
     pub display_name: String,
-    /// 测试留下的项目（自动化测试与场景包的一次性项目）：材料侧过滤的标记。
-    pub test_leftover: bool,
 }
 
 /// 智能体（全部列出，S6）：`usable` 为假的不能给任务用，`unusable_reason` 说明
@@ -145,16 +140,13 @@ fn list_projects(registry: &crate::agent::AgentRegistry) -> Vec<CommandCenterPro
         .into_iter()
         .zip(entries)
         .zip(display_names)
-        .map(|((project, (name, _)), display_name)| {
-            let path = project.path.to_string_lossy().into_owned();
-            let test_leftover = crate::project::is_test_leftover_project(&project.name, &path);
-            CommandCenterProject {
-                path,
+        .map(
+            |((project, (name, _)), display_name)| CommandCenterProject {
+                path: project.path.to_string_lossy().into_owned(),
                 name,
                 display_name,
-                test_leftover,
-            }
-        })
+            },
+        )
         .collect()
 }
 
@@ -410,28 +402,17 @@ mod tests {
         assert_eq!(names, ["test（D:/work/test）", "test（D:/work/test）（2）"]);
     }
 
-    /// 候选在线上的形状（前端按这几个字段取值）：`test_leftover` 是材料侧过滤的标记（v0.10.3 需求4）。
+    /// 候选在线上的形状（前端按这几个字段取值）。
     #[test]
     fn candidate_shapes_on_the_wire() {
         let project = CommandCenterProject {
             path: "D:/work/test".into(),
             name: "test".into(),
             display_name: "test（work）".into(),
-            test_leftover: false,
         };
         assert_eq!(
             serde_json::to_value(&project).unwrap(),
-            serde_json::json!({ "path": "D:/work/test", "name": "test", "display_name": "test（work）", "test_leftover": false })
-        );
-        let leftover = CommandCenterProject {
-            path: "C:/Users/u/.jishu-hub-e2e-projects/e2e-wt-1--367510".into(),
-            name: "e2e-wt-1--367510".into(),
-            display_name: "e2e-wt-1--367510".into(),
-            test_leftover: true,
-        };
-        assert_eq!(
-            serde_json::to_value(&leftover).unwrap()["test_leftover"],
-            serde_json::json!(true)
+            serde_json::json!({ "path": "D:/work/test", "name": "test", "display_name": "test（work）" })
         );
     }
 
