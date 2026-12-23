@@ -2070,8 +2070,10 @@ export function ChatPage({
       />
       )}
 
-      {/* Right: Chat area。`data-chat-column`：会话区域（消息 + 输入框）的边界——输入框上方方案胶囊的面板按它定高度的上限 */}
-      <div className="relative flex-1 flex flex-col min-w-0 bg-background" data-chat-column="">
+      {/* Right: Chat area。`data-chat-column`：会话区域（消息 + 输入框）的边界——输入框上方方案胶囊的面板按它定高度的上限。
+          `data-session-dock-scope`：停靠面板让位范围标记（面板层找这个标记把停靠占宽写上来）——声明在消息列与输入框列的
+          共同祖先上，两列读同一份让位宽度才同宽对齐（消息滚动容器消费它收 padding、输入框外壳消费它让 margin）。 */}
+      <div className="relative flex-1 flex flex-col min-w-0 bg-background" data-chat-column="" data-session-dock-scope="">
         {/* v0.9.2 需求1 P4 + v0.9.4 需求7 测试期（用户裁决）：贴边挂件宿主
             定位于「标题以下会话区」（top 避开标题栏、上下留固定间隔）——
             导航条在该区间居中，不顶格。 */}
@@ -2334,8 +2336,11 @@ export function ChatPage({
           <div
             className={showStartComposer
             ? "relative flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"
-            : // B2-3 补：右边让出消息区滚动条占的那一条（--classic-scrollbar-w，悬浮滚动条的机器上是 0），输入区和消息列同宽
-              "relative shrink-0 mr-[var(--classic-scrollbar-w,0px)]"
+            : // 右边让出：消息区滚动条占的那条（--classic-scrollbar-w，悬浮滚动条的机器上是 0）+ 停靠面板占的宽度
+              //（--jishu-panel-dock-*，面板层写在 data-session-dock-scope 上、消息列的 padding 消费的是同一份）——
+              // 两列的居中盒底数一致，同一个 max(820px,70%) 才同宽对齐；此前只让滚动条那条，停靠右缘时消息列让了、
+              // 输入列没让，两列错位（需求13 批次02 反馈）
+              "relative shrink-0 ml-[var(--jishu-panel-dock-left,0px)] mr-[calc(var(--jishu-panel-dock-right,0px)+var(--classic-scrollbar-w,0px))]"
           }>
             {/* 输入框正上方、居中的悬浮位（v0.10.2 需求15 批次03：主会话的方案胶囊）：浮在消息区上、
                 不挤占它。本身不接指针（里头的东西自己接），免得挡住底下消息的点击。 */}

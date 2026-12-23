@@ -417,12 +417,20 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
 
   // v0.9.8 需求15-F3：dock 面板避让——左/右缘停靠面板是覆盖式（absolute
   // 贴边全高），长消息行会钻到面板底下。
-  // 把当前 dock 占用宽度写到父容器 CSS 变量，消息滚动容器据此收缩
-  // padding（chat-page 消费）；收起/卸载归零恢复。
+  // 把当前 dock 占用宽度写到 CSS 变量，消费侧据此让位（chat-page 消息列
+  // 收 padding）；收起/卸载归零恢复。
+  // v0.10.3 需求13 批次02（用户反馈「停靠时会话区错位」）：变量的落点从
+  // 面板层直接父级改为带 data-session-dock-scope 标记的最近祖先——会话页
+  // 给会话列（消息 + 输入框的共同祖先）声明这个标记，输入框外壳和消息
+  // 滚动容器读同一份让位宽度，两列的居中盒底数一致才同宽对齐。此前只写
+  // 父级，输入框外壳在作用域外也没消费，停靠右缘时消息列让了、输入列没
+  // 让，两列错位。未带标记的嵌入方回落父级（原行为）。
   const dockRightOpen = panels.some((p) => !p.hidden && p.slot === "right");
   const dockLeftOpen = panels.some((p) => !p.hidden && p.slot === "left");
   useEffect(() => {
-    const host = layerRef.current?.parentElement;
+    const layer = layerRef.current;
+    if (!layer) return;
+    const host = layer.closest<HTMLElement>("[data-session-dock-scope]") ?? layer.parentElement;
     if (!host) return;
     host.style.setProperty(
       "--jishu-panel-dock-right",
@@ -432,6 +440,13 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       "--jishu-panel-dock-left",
       dockLeftOpen ? `${EDGE_PANEL_WIDTH}px` : "0px",
     );
+    // 面板停靠状态变化（日志四处规矩「状态变化」）：从什么变成什么。effect
+    // 只在开/关翻转时跑，不逐帧刷屏。
+    devLog("panel", `停靠让位更新：右缘 ${dockRightOpen ? EDGE_PANEL_WIDTH : 0}px、左缘 ${dockLeftOpen ? EDGE_PANEL_WIDTH : 0}px`, {
+      右缘让位: dockRightOpen,
+      左缘让位: dockLeftOpen,
+      action: "dock-avoid",
+    });
     return () => {
       host.style.setProperty("--jishu-panel-dock-right", "0px");
       host.style.setProperty("--jishu-panel-dock-left", "0px");
