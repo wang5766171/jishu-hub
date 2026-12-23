@@ -24,7 +24,9 @@ import {
   appendCommandCenterStep,
   archiveCommandCenterTasks,
   cancelCommandCenterTask,
+  createCommandCenterGroup,
   createCommandCenterTask,
+  deleteCommandCenterGroup,
   deleteCommandCenterTask,
   fetchCommandCenterAgents,
   fetchCommandCenterProjects,
@@ -34,13 +36,17 @@ import {
   getCommandCenterStepForSession,
   holdCommandCenterStep,
   insertCommandCenterStep,
-  startCommandCenterTaskFromConversation,
-  interruptCommandCenterStep,
+  listCommandCenterGroups,
   listCommandCenterTasks,
   moveCommandCenterStep,
   releaseCommandCenterStep,
   removeCommandCenterStep,
   replanCommandCenterTask,
+  renameCommandCenterGroup,
+  renameCommandCenterTask,
+  setCommandCenterTaskGroup,
+  startCommandCenterTaskFromConversation,
+  interruptCommandCenterStep,
   retryCommandCenterPlan,
   retryCommandCenterStep,
   setCommandCenterStepAgent,
@@ -49,7 +55,7 @@ import {
   startCommandCenterTask,
   updateCommandCenterStep,
 } from "./api";
-import { groupTasks, projectLabelOf } from "./labels";
+import { groupTasksWithUserGroups, projectLabelOf } from "./labels";
 import { useCommandCenterEvents } from "./use-command-center-events";
 import type {
   AnswerValue,
@@ -60,6 +66,7 @@ import type {
   SessionTaskInfo,
   StepInfo,
   TaskDetail,
+  TaskGroupInfo,
   TaskListItem,
   Tier,
 } from "./types";
@@ -86,6 +93,11 @@ export interface CommandCenterState {
   tasks: TaskListItem[];
   listLoading: boolean;
   listError: string | null;
+  /**
+   * 自己建的任务分组，按建的先后排（v0.10.3 需求19）：列表最上面的分组节、右键「加入分组」
+   * 子菜单、「上限 5 个」的判定都按这一份画。读不出当空（清单照常出，分组节没有）。
+   */
+  groups: TaskGroupInfo[];
 
   // ── 选中的任务 ──
   /** 「正在看什么」只有这一处决定：选中的任务。v0.10.0 公司实测反馈第 5 条：此前表单开关是页面自己的状态、靠
@@ -137,7 +149,21 @@ export interface CommandCenterState {
    * 失败时抛出后端给的那句话。
    */
   archiveTasks(taskIds: string[], archived: boolean): Promise<void>;
+  // ── 任务分组（v0.10.3 需求19）──
+  /**
+   * 建一个分组（右键「加入分组」→「新建分组…」）。后端口径：空白存不了、超 40 截断；建满 5 个
+   * 报带 `GROUP_LIMIT:` 前缀的错（菜单在满的时候本来就灰掉了，这里是最后一道）。失败时抛出。
+   */
+  createTaskGroup(name: string): Promise<TaskGroupInfo>;
+  /** 改分组名（分组标题条右键「重命名分组」）。失败时抛出后端给的那句话。 */
+  renameTaskGroup(groupId: string, name: string): Promise<void>;
+  /** 删除分组（分组标题条右键「删除分组」）：不删任务，里面的任务回到普通列表。失败时抛出。 */
+  deleteTaskGroup(groupId: string): Promise<void>;
+  /** 把任务放进 / 挪到 / 移出分组：`groupId` 给 null = 移出分组。失败时抛出后端给的那句话。 */
+  setTaskGroup(taskId: string, groupId: string | null): Promise<void>;
   replanTask(taskId: string, instruction: string): Promise<void>;
+  /** 右键「重命名」（v0.10.3 需求20）：改任务的名字；后端只写名字这一列，成功后重查（各处显示跟着变）。 */
+  renameTask(taskId: string, title: string): Promise<void>;
   /**
    * 安排下一批（任务批次）：只能对走完的任务（已完成 / 需要处理 / 已取消）调用；和重新分派
    * 一样等到分派者把方案出完才返回，失败时抛出后端给的那句话。
@@ -202,10 +228,16 @@ export class PartialDeleteError extends Error {
 
 /**
  * 删掉一个任务后该选中谁：按列表的分组顺序，原位置后面最近的那一个；后面没有了就前面最近的那一个。
- * `before` 是删除前的列表（含被删的那个），`removedId` 是被删的。
+ * `before` 是删除前的列表（含被删的那个），`removedId` 是被删的。自己建的分组节排在最前面
+ * （v0.10.3 需求19），删除后的相邻位也按这份顺序算。
  */
-export function pickNeighborTask(before: readonly TaskListItem[], removedId: string): TaskListItem | null {
-  const ordered = groupTasks(before).flatMap((group) => group.tasks);
+export function pickNeighborTask(
+  before: readonly TaskListItem[],
+  groups: readonly TaskGroupInfo[],
+  removedId: string,
+): TaskListItem | null {
+  const { userSections, statusGroups } = groupTasksWithUserGroups(before, groups);
+  const ordered = [...userSections.flatMap((section) => section.tasks), ...statusGroups.flatMap((group) => group.tasks)];
   const others = ordered.filter((task) => task.id !== removedId);
   const rank = Math.max(ordered.findIndex((task) => task.id === removedId), 0);
   return others[rank] ?? others[rank - 1] ?? null;
@@ -225,6 +257,8 @@ export function pickMostRecentTask(tasks: readonly TaskListItem[]): TaskListItem
 
 export function useCommandCenterState(options: UseCommandCenterStateOptions = {}): CommandCenterState {
   const [tasks, setTasks] = useState<TaskListItem[]>([]);
+  // 自己建的任务分组（v0.10.3 需求19）：跟任务清单同一路重查；读不出当空（分组节没有，不拖垮页面）。
+  const [groups, setGroups] = useState<TaskGroupInfo[]>([]);
   // 最新列表的同步读法（删除任务后算「下一个选中谁」时要读它）。
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
@@ -256,9 +290,16 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   const refreshTasks = useCallback(async (): Promise<TaskListItem[]> => {
     const run = ++listRunRef.current;
     try {
-      const rows = await listCommandCenterTasks();
+      const [rows, groupRows] = await Promise.all([
+        listCommandCenterTasks(),
+        listCommandCenterGroups().catch((e: unknown) => {
+          logFailure("list_groups", e);
+          return [] as TaskGroupInfo[];
+        }),
+      ]);
       if (run !== listRunRef.current) return [];
       setTasks(rows);
+      setGroups(groupRows);
       setListError(null);
       return rows;
     } catch (e) {
@@ -480,9 +521,11 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     const wasSelected = selectedNow !== null && gone.has(selectedNow);
     // 改选也走 `showTask`：换了一个任务就落回它的会话页签，和点列表换任务是同一条规矩。
     // 相邻的那个按「其余被删的已经不在、被删的选中那个还在原位」的那份清单找——落在它原来位置的后一个，没有就前一个。
+    // 分组节排在最前面（需求19），相邻位按这份顺序算；groups 走闭包（回调依赖里有它）。
     const next = wasSelected
       ? pickNeighborTask(
           before.filter((task) => !gone.has(task.id) || task.id === selectedNow),
+          groups,
           selectedNow,
         )
       : null;
@@ -496,7 +539,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     // 只重查列表：变更事件随后带被删任务的 id 到达时，选中的已是别的任务（或没有），不会去读它。
     await refreshTasks();
     if (failed.length > 0) throw new PartialDeleteError(failed.length, taskIds.length);
-  }, [refreshTasks, showTask]);
+  }, [refreshTasks, showTask, groups]);
 
   const deleteTask = useCallback((taskId: string) => deleteTasks([taskId]), [deleteTasks]);
 
@@ -506,10 +549,64 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     await afterChange(null);
   }, [afterChange]);
 
+  // ── 任务分组（v0.10.3 需求19）：建 / 改名 / 删除都是分组节和子菜单的事，任务进出分组连带
+  // 角标数字；统一按「全部可能变了」重查，后端命令改完本来就发一次「有变化，重读」，这里
+  // 先重查一拍让界面立刻跟上。 ──
+  const createTaskGroup = useCallback(async (name: string) => {
+    const group = await createCommandCenterGroup(name);
+    devLog("panel", `[task-list]「新建分组」建了分组 ${group.id}「${group.name}」`, {
+      groupId: group.id,
+      name: group.name,
+    });
+    await afterChange(null);
+    return group;
+  }, [afterChange]);
+
+  const renameTaskGroup = useCallback(
+    async (groupId: string, name: string) => {
+      const group = await renameCommandCenterGroup(groupId, name);
+      devLog("panel", `[task-list]「重命名分组」${groupId}改成「${group.name}」`, { groupId, name: group.name });
+      await afterChange(null);
+    },
+    [afterChange],
+  );
+
+  const deleteTaskGroup = useCallback(
+    async (groupId: string) => {
+      await deleteCommandCenterGroup(groupId);
+      devLog("panel", `[task-list]「删除分组」${groupId}：里面的任务回到普通列表`, { groupId });
+      await afterChange(null);
+    },
+    [afterChange],
+  );
+
+  const setTaskGroup = useCallback(
+    async (taskId: string, groupId: string | null) => {
+      await setCommandCenterTaskGroup(taskId, groupId);
+      devLog("panel", `[task-list]「加入分组」任务 ${taskId} 的分组 → ${groupId ?? "（移出）"}`, {
+        taskId,
+        groupId,
+      });
+      await afterChange(null);
+    },
+    [afterChange],
+  );
+
   const replanTask = useCallback(async (taskId: string, instruction: string) => {
     await replanCommandCenterTask(taskId, instruction);
     await afterChange(taskId);
   }, [afterChange]);
+
+  /** 右键「重命名」（v0.10.3 需求20）：改任务的名字。后端只写名字这一列（状态变化的整行
+   *  覆盖不再碰它），改完重查——清单、详情、托盘上显示的名字跟着变。 */
+  const renameTask = useCallback(
+    async (taskId: string, title: string) => {
+      const task = await renameCommandCenterTask(taskId, title);
+      devLog("panel", `[task-list]「重命名」任务改名：${taskId}「${task.title}」`, { taskId, title: task.title });
+      await afterChange(taskId);
+    },
+    [afterChange],
+  );
 
   const addBatch = useCallback(async (taskId: string, instruction: string) => {
     await addCommandCenterBatch(taskId, instruction);
@@ -612,6 +709,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     tasks,
     listLoading,
     listError,
+    groups,
     selectedTaskId,
     selectTask: showTask,
     closeCreateForm,
@@ -626,7 +724,12 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     deleteTask,
     deleteTasks,
     archiveTasks,
+    createTaskGroup,
+    renameTaskGroup,
+    deleteTaskGroup,
+    setTaskGroup,
     replanTask,
+    renameTask,
     addBatch,
     setTier,
     interruptStep,

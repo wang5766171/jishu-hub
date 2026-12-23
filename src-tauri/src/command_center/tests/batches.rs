@@ -145,11 +145,13 @@ fn schema_v2_upgrades_in_place_and_backfills_the_first_batch() {
              ALTER TABLE steps DROP COLUMN worktree_group;
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
+             DROP TABLE IF EXISTS task_groups;
+             ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    assert_eq!(SCHEMA_VERSION, 11, "当前程序支持的是 v11");
+    assert_eq!(SCHEMA_VERSION, 12, "当前程序支持的是 v12");
 
     let store = Store::open(&path).unwrap();
     let conn = Connection::open(&path).unwrap();
@@ -1141,6 +1143,8 @@ fn schema_v3_upgrades_in_place_and_old_tasks_are_not_auto_run() {
              ALTER TABLE steps DROP COLUMN worktree_group;
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
+             DROP TABLE IF EXISTS task_groups;
+             ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 3;",
         )
         .unwrap();
@@ -1206,6 +1210,8 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
              ALTER TABLE steps DROP COLUMN worktree_group;
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
+             DROP TABLE IF EXISTS task_groups;
+             ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 4;",
         )
         .unwrap();

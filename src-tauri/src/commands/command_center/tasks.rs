@@ -11,7 +11,7 @@ use super::candidates::{candidates, UNUSABLE_NOT_INSTALLED};
 use super::{blocking, service, CommandCenterState};
 use crate::command_center::{
     AnswerValue, CreateTaskRequest, ExecutionSettingsView, ExecutorMode, KnownProject,
-    PlanRevisionSummary, PlanSnapshotStep, Task, TaskDetail, TaskListItem, Tier,
+    PlanRevisionSummary, PlanSnapshotStep, Task, TaskDetail, TaskGroupInfo, TaskListItem, Tier,
 };
 
 /// 用户在处理面板里对「执行者询问」的答复（命令入参形状，见前端 `AnswerValue`）。
@@ -346,6 +346,94 @@ pub(crate) async fn archive_set_tasks(
     Ok(changed)
 }
 
+/// 改任务的名字（v0.10.3 需求20）：右键「重命名」的后端。只写名字这一列（`title`，见
+/// `Store::set_task_title`），不被任务状态变化时的整行覆盖冲回；改完发一次「有变化，重读」
+/// （任务清单、托盘提示跟着刷新）。名字先在 service 层过口径（空白存不了、超 40 截断），
+/// 返回改完的任务。
+#[tauri::command]
+pub(crate) async fn command_center_rename_task(
+    app: tauri::AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+    title: String,
+) -> Result<Task, String> {
+    let service = service(&cc)?;
+    let task = service.rename_task(&task_id, &title).await?;
+    super::notify_all_changed(&app);
+    Ok(task)
+}
+
+/// 全部分组，按建的先后排（v0.10.3 需求19）：任务列表最上面的分组节、右键「加入分组」子菜单
+/// 都按这一份画。读不出当空（和清单读不出同理，别拖垮页面）。
+#[tauri::command]
+pub(crate) async fn command_center_list_groups(
+    cc: tauri::State<'_, CommandCenterState>,
+) -> Result<Vec<TaskGroupInfo>, String> {
+    let service = service(&cc)?;
+    blocking(move || service.task_groups()).await
+}
+
+/// 建一个分组（v0.10.3 需求19，右键「加入分组」→「新建分组…」的后端）。名字先在 service 层过口径
+/// （空白存不了、超 40 截断）；建满 5 个再建报带 `GROUP_LIMIT:` 前缀的错，界面把「新建分组…」灰掉
+/// 写着原因。改完发一次「有变化，重读」（列表最上面的分组节跟着刷新）。
+#[tauri::command]
+pub(crate) async fn command_center_create_group(
+    app: tauri::AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    name: String,
+) -> Result<TaskGroupInfo, String> {
+    let service = service(&cc)?;
+    let group = service.create_task_group(&name).await?;
+    super::notify_all_changed(&app);
+    Ok(group)
+}
+
+/// 改分组名（v0.10.3 需求19，分组标题条右键「重命名分组」的后端）。改完发一次「有变化，重读」。
+#[tauri::command]
+pub(crate) async fn command_center_rename_group(
+    app: tauri::AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    group_id: String,
+    name: String,
+) -> Result<TaskGroupInfo, String> {
+    let service = service(&cc)?;
+    let group = service.rename_task_group(&group_id, &name).await?;
+    super::notify_all_changed(&app);
+    Ok(group)
+}
+
+/// 删除分组（v0.10.3 需求19，分组标题条右键「删除分组」的后端）：**不删任务**——里面任务的分组列
+/// 清空，任务回到普通列表。改完发一次「有变化，重读」。
+#[tauri::command]
+pub(crate) async fn command_center_delete_group(
+    app: tauri::AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    group_id: String,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service.delete_task_group(&group_id).await?;
+    super::notify_all_changed(&app);
+    Ok(())
+}
+
+/// 把任务放进 / 挪到 / 移出分组（v0.10.3 需求19，右键「加入分组」子菜单、「移出分组」的后端）。
+/// `group_id` 不给 = 移出分组。一个任务只在一个分组里：挪就是改这一列。改完发一次
+/// 「有变化，重读」（任务挪进哪个分组节、角标数字跟着变）。
+#[tauri::command]
+pub(crate) async fn command_center_set_task_group(
+    app: tauri::AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    task_id: String,
+    group_id: Option<String>,
+) -> Result<(), String> {
+    let service = service(&cc)?;
+    service
+        .set_task_group(&task_id, group_id.as_deref())
+        .await?;
+    super::notify_all_changed(&app);
+    Ok(())
+}
+
 /// 「需要你处理」的任务 id，最近有动静的在前（角标点进来跳到第一个）。
 #[tauri::command]
 pub(crate) async fn command_center_attention_tasks(
@@ -490,9 +578,11 @@ mod tests {
         assert!(flat.get("task").is_none() && flat.get("counters").is_none());
         // 任务的 24 个字段（v0.10.1 需求4 起「执行者方式」、v0.10.2 需求15 起「当前是第几版方案」、
         // 批次02 起「上次的调整没有成功」、需求16 起「Worktree 模式 + 集成分支」）
-        // + 4 个计数 + 项目路径 + 批次数（任务批次）+ 归档了没有（v0.10.1 需求11）。
-        assert_eq!(flat.len(), 31);
+        // + 4 个计数 + 项目路径 + 批次数（任务批次）+ 归档了没有（v0.10.1 需求11）
+        // + 在哪个自己建的分组里（v0.10.3 需求19）。
+        assert_eq!(flat.len(), 32);
         assert_eq!(flat.get("archived").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(flat.get("group_id"), Some(&serde_json::Value::Null));
         assert_eq!(flat.get("auto_run").and_then(|v| v.as_bool()), Some(false));
         assert_eq!(
             flat.get("executor_mode").and_then(|v| v.as_str()),

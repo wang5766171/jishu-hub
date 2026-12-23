@@ -152,6 +152,21 @@ impl Store {
         Ok(written > 0)
     }
 
+    /// 改任务的名字（v0.10.3 需求20）：只写 `title` 这一列（`updated_at` 跟着动），碰不到别的列。
+    /// 名字从此只由两个定向写点改（这条、和首版方案落地的条件写 [`super::store::Store::apply_plan`]），
+    /// 整行覆盖（[`update_task_row`]）不再碰它。任何状态的任务都能改（名字只是元数据，已结束的
+    /// 也能改）；任务不在了返回 `false`。
+    pub fn set_task_title(&self, task_id: &str, title: &str, now: i64) -> Result<bool, String> {
+        let conn = self.connect()?;
+        let written = conn
+            .execute(
+                "UPDATE tasks SET title = ?2, updated_at = ?3 WHERE id = ?1",
+                params![task_id, title, now],
+            )
+            .map_err(db_err)?;
+        Ok(written > 0)
+    }
+
     /// 往任务的可用项目清单里加几项（方案里自动登记的目录，见 register_new_projects）：已有的（按归一化
     /// 路径比）不重复加；只动这一列。任务不在了报「没有找到」。读、合并、写回在同一个拿写锁的
     /// 事务里（评审遗留第 16 条）：两个任务同时登记时，后到的等锁、读到的是先到的写完之后的
@@ -344,6 +359,16 @@ impl Store {
 
 /// 取消时一个未到终态的步骤落下来的样子（安排下一批封存上一批时也用它，见
 /// `batches.rs`）。
+/// 任务名字的口径（v0.10.3 需求20）：首尾空白剪掉；剪完是空的报错（空名字、只有空格的名字
+/// 存不了）；超过 40 个字截到 40——上限与建任务时一致（确认88）。
+pub fn sanitize_task_title(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("名字不能是空的，写点什么再保存".to_string());
+    }
+    Ok(super::model::truncate_chars(trimmed, 40))
+}
+
 pub(super) fn cancelled_step(step: &Step, now: i64) -> Step {
     let mut next = step.clone();
     next.status = StepStatus::Cancelled;
@@ -414,11 +439,12 @@ pub(super) fn insert_task_row(
 /// 任务此刻的状态（任务批次：批次在它还是最新批次期间跟着任务走，之后冻结；这里是唯一的
 /// 写点）。任务不在了就什么都不写，返回 `false`——没有 upsert：删掉的任务不会被写回来（D1）。
 ///
-/// 不写审批档、分派者会话号、方案确认过没有、当前修订号这四列：它们只由定向写点改（`set_task_tier`、
-/// `set_task_dispatcher_session`、`set_plan_confirmed`、方案落地时随修订行一起写，见 `plan_revisions.rs`）。
-/// 这里的 `task` 多半是更早读出来的——方案落地用的就发起
+/// 不写审批档、分派者会话号、方案确认过没有、当前修订号这四列，也**不写名字**：它们只由定向写点改
+/// （`set_task_tier`、`set_task_dispatcher_session`、`set_plan_confirmed`、方案落地时随修订行一起写，见
+/// `plan_revisions.rs`；名字只由改名命令（`set_task_title`）和首版方案落地的条件写（`apply_plan`）改，
+/// v0.10.3 需求20）。这里的 `task` 多半是更早读出来的——方案落地用的就发起
 /// 分派之前读的那一份——照着它整行写回去，会把这期间人改的审批档写回旧的、把刚落盘的会话号
-/// 写回空。人在会话页里给分派者发话、重启后打开它的会话，都按会话号那一列认会话
+/// 写回空、把人刚改的新名字写回旧名。人在会话页里给分派者发话、重启后打开它的会话，都按会话号那一列认会话
 /// （v0.10.0 装包后第二轮补修）。
 ///
 /// 「已归档」同理不照着手里的任务写（它不在 [`Task`] 里，只在库里）。只有一处会动它（v0.10.1 需求11，
@@ -428,17 +454,18 @@ pub(super) fn insert_task_row(
 pub(super) fn update_task_row(conn: &Connection, task: &Task) -> Result<bool, String> {
     let written = conn
         .execute(
-            "UPDATE tasks SET title = ?2, goal = ?3, acceptance = ?4, project_scope = ?5, \
-             status = ?6, dispatcher_agent_id = ?7, dispatcher_provider = ?8, \
-             dispatcher_model = ?9, executor_agent_id = ?10, \
-             plan_summary = ?11, created_at = ?12, updated_at = ?13, finished_at = ?14, \
-             auto_run = ?15, executor_provider = ?16, executor_model = ?17, executor_mode = ?18, \
-             archived = CASE WHEN ?6 = 'attention' AND status <> 'attention' \
+            // 名字（title）不在整行覆盖里（v0.10.3 需求20）：手里这份多半是旧快照，照着写会把
+            // 人改过的新名字冲回旧名——它只由 `set_task_title` 和首版方案落地的条件写改。
+            "UPDATE tasks SET goal = ?2, acceptance = ?3, project_scope = ?4, \
+             status = ?5, dispatcher_agent_id = ?6, dispatcher_provider = ?7, \
+             dispatcher_model = ?8, executor_agent_id = ?9, \
+             plan_summary = ?10, created_at = ?11, updated_at = ?12, finished_at = ?13, \
+             auto_run = ?14, executor_provider = ?15, executor_model = ?16, executor_mode = ?17, \
+             archived = CASE WHEN ?5 = 'attention' AND status <> 'attention' \
                              THEN 0 ELSE archived END \
              WHERE id = ?1",
             params![
                 task.id,
-                task.title,
                 task.goal,
                 task.acceptance,
                 to_json(&task.project_scope),

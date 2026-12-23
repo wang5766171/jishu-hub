@@ -62,7 +62,8 @@ fn nothing_but_insert_can_create_a_task_row() {
                 &[event.clone()],
                 &[],
                 None,
-                &[TaskStatus::Dispatching]
+                &[TaskStatus::Dispatching],
+                None,
             )
             .unwrap(),
         None
@@ -122,7 +123,8 @@ fn plan_landing_is_a_compare_and_set_on_dispatching() {
                     &[event(id)],
                     &[],
                     None,
-                    &[TaskStatus::Dispatching]
+                    &[TaskStatus::Dispatching],
+                    None,
                 )
                 .unwrap(),
             None,
@@ -149,6 +151,7 @@ fn plan_landing_is_a_compare_and_set_on_dispatching() {
             &[],
             None,
             &[TaskStatus::Dispatching],
+            None,
         )
         .unwrap()
         .expect("还在分派中的任务照常落地");
@@ -189,6 +192,7 @@ fn plan_landing_from_a_pending_conversation_task_is_also_compare_and_set() {
             &[],
             None,
             &[TaskStatus::Pending],
+            None,
         )
         .unwrap()
         .expect("还没有方案的任务接对话里交来的方案");
@@ -212,6 +216,7 @@ fn plan_landing_from_a_pending_conversation_task_is_also_compare_and_set() {
                 &[],
                 None,
                 &[TaskStatus::Pending],
+                None,
             )
             .unwrap(),
         None,
@@ -236,6 +241,7 @@ fn plan_landing_from_a_pending_conversation_task_is_also_compare_and_set() {
                 &[],
                 None,
                 &[TaskStatus::Pending],
+                None,
             )
             .unwrap(),
         None,
@@ -281,10 +287,9 @@ fn task_transitions_only_happen_from_the_expected_state() {
         .expect("状态对得上就写");
     assert_eq!(written.kind, "plan_confirmed");
     let after = store.get_task("t1").unwrap();
-    assert_eq!(
-        (after.status.as_str(), after.title.as_str()),
-        ("confirming", "改")
-    );
+    // 状态照写；名字不在整行覆盖里（v0.10.3 需求20），手里的 next.title 是「改」，库里还是旧名。
+    assert_eq!(after.status.as_str(), "confirming");
+    assert_eq!(after.title, "任务 t1", "整行覆盖不碰名字（需求20）");
     assert_eq!(store.list_events("t1", None).unwrap().len(), 1);
 }
 

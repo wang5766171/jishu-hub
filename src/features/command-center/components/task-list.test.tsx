@@ -10,10 +10,26 @@ import i18n from "@/i18n";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import { TaskList } from "./task-list";
 import { makeTask } from "../__fixtures__/test-data";
-import type { TaskListItem } from "../types";
+import type { TaskGroupInfo, TaskListItem } from "../types";
 
 vi.mock("@/hooks/use-invoke", () => ({
   invokeCommand: vi.fn(async () => null),
+}));
+
+// 需求18：开窗与主会话信息各是一份替身，原样交回给用例去数调用。其余 api 导出保留原样（本文件
+// 的用例不碰它们，摊开保留是为了不牵动模块图里别处的加载期引用）。
+const { getLeadSessionStub, openFloatingSessionStub } = vi.hoisted(() => ({
+  getLeadSessionStub: vi.fn(),
+  openFloatingSessionStub: vi.fn(),
+}));
+vi.mock("../api", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getLeadSession: getLeadSessionStub,
+}));
+vi.mock("@/lib/floating-window", () => ({
+  openFloatingSession: openFloatingSessionStub,
+  closeFloatingSession: vi.fn(),
+  isFloatingOpen: vi.fn(() => false),
 }));
 
 function rowOf(overrides: Partial<TaskListItem>): TaskListItem {
@@ -436,6 +452,450 @@ describe("任务列表右键菜单 · 需求16：每一项都带图标", () => {
       const items = [...document.querySelectorAll("[role='menu'] [role='menuitem']")];
       expect(items).toHaveLength(4);
       for (const item of items) expectIconed(item);
+    } finally {
+      await i18n.changeLanguage("zh");
+    }
+  });
+});
+
+/**
+ * 需求18 · 任务列表右键「悬浮窗口」：点了开任务主会话的悬浮窗（同一个任务只开一个、再点聚焦由
+ * openFloatingSession 自己管，这里数调用与入参）；主会话还没建出来时这一项灰掉、旁边写「会话还没开始」；
+ * 归档了的任务照样能悬浮；多选态不加这一项。开窗要的四样（会话号、会话名、智能体、项目）从
+ * `command_center_lead_session` 来，窗口名用任务标题——与指挥台「会话」页签里悬浮主会话的同一口径。
+ */
+describe("任务列表右键「悬浮窗口」——需求18", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("zh");
+    getLeadSessionStub.mockReset();
+    openFloatingSessionStub.mockClear();
+  });
+
+  it("主会话已建出来：这一项可点（带图标、合需求16 的规矩），点了问主会话信息、开悬浮窗——会话号、任务名、智能体、目录、任务号都带对", async () => {
+    getLeadSessionStub.mockResolvedValue({
+      task_id: "t-live",
+      session_id: "sess-lead-1234",
+      project_path: "D:\\hub\\command-center\\dispatcher",
+      project_encoded: "hub-dispatcher",
+      agent_id: "jishu-self",
+    });
+    renderArchiveList([
+      rowOf({ id: "t-live", title: "进行中的任务", status: "active", dispatcher_session_id: "sess-lead-1234" }),
+    ]);
+    fireEvent.contextMenu(row("进行中的任务"), { button: 2, clientX: 10, clientY: 10 });
+    const item = menuItem("悬浮窗口");
+    expect(item).not.toHaveAttribute("aria-disabled");
+    // 需求16 的图标规矩：lucide 图标在前、h-3.5 w-3.5 mr-2
+    const icon = item.querySelector("svg");
+    expect(icon).not.toBeNull();
+    expect(icon).toHaveClass("h-3.5", "w-3.5", "mr-2");
+    fireEvent.click(item);
+    await waitFor(() =>
+      expect(openFloatingSessionStub).toHaveBeenCalledWith(
+        "sess-lead-1234",
+        "进行中的任务",
+        "jishu-self",
+        "hub-dispatcher",
+        undefined,
+        "t-live",
+      ),
+    );
+    expect(getLeadSessionStub).toHaveBeenCalledWith("t-live");
+  });
+
+  it("主会话还没建出来（会话号为空）：这一项灰掉、旁边写「会话还没开始」，点了不开窗也不问", () => {
+    renderArchiveList([rowOf({ id: "t-new", title: "刚发起的任务", status: "active", dispatcher_session_id: null })]);
+    fireEvent.contextMenu(row("刚发起的任务"), { button: 2, clientX: 10, clientY: 10 });
+    const item = menuItem(/^悬浮窗口/);
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveClass("opacity-50");
+    expect(item).toHaveTextContent("会话还没开始");
+    fireEvent.click(item);
+    expect(getLeadSessionStub).not.toHaveBeenCalled();
+    expect(openFloatingSessionStub).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+
+  it("会话号还是临时号（pending-）：也算「还没开始」，同样灰掉（与后端 is_transient_session_id 同一条规则）", () => {
+    renderArchiveList([
+      rowOf({ id: "t-pending", title: "临时号的任务", status: "active", dispatcher_session_id: "pending-abc" }),
+    ]);
+    fireEvent.contextMenu(row("临时号的任务"), { button: 2, clientX: 10, clientY: 10 });
+    const item = menuItem(/^悬浮窗口/);
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent("会话还没开始");
+    fireEvent.click(item);
+    expect(getLeadSessionStub).not.toHaveBeenCalled();
+    expect(openFloatingSessionStub).not.toHaveBeenCalled();
+  });
+
+  it("点了、但权威值说会话还没落下来（行数据滞后一拍）：不开窗，把原因浮到列表顶上", async () => {
+    getLeadSessionStub.mockResolvedValue({
+      task_id: "t-live",
+      session_id: null,
+      project_path: "",
+      project_encoded: "",
+      agent_id: "jishu-self",
+    });
+    renderArchiveList([
+      rowOf({ id: "t-live", title: "进行中的任务", status: "active", dispatcher_session_id: "sess-lead" }),
+    ]);
+    rightClick("进行中的任务");
+    fireEvent.click(menuItem("悬浮窗口"));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(screen.getByText("会话还没开始")).toBeInTheDocument();
+    expect(openFloatingSessionStub).not.toHaveBeenCalled();
+  });
+
+  it("归档了的任务照样能悬浮；问主会话信息出了错，原因浮到列表顶上", async () => {
+    getLeadSessionStub.mockRejectedValue(new Error("档案库被占用"));
+    renderArchiveList([
+      rowOf({ id: "t-arch", title: "归档的任务", status: "done", archived: true, dispatcher_session_id: "sess-arch" }),
+    ]);
+    fireEvent.click(archivedHeader());
+    rightClick("归档的任务");
+    expect(menuItem("悬浮窗口")).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(menuItem("悬浮窗口"));
+    await screen.findByText("档案库被占用");
+    expect(openFloatingSessionStub).not.toHaveBeenCalled();
+  });
+
+  it("多选态的右键菜单里没有「悬浮窗口」（一次悬浮几个没有意义）", () => {
+    renderArchiveList([
+      rowOf({ id: "t-live", title: "进行中的任务", status: "active", dispatcher_session_id: "sess-1" }),
+    ]);
+    enterMulti("进行中的任务");
+    rightClick("进行中的任务");
+    expect(screen.queryByRole("menuitem", { name: /悬浮窗口/ })).toBeNull();
+  });
+
+  it("英文界面下同样：菜单项与灰态原因都是英文", async () => {
+    renderArchiveList([rowOf({ id: "t-new", title: "Fresh task", status: "active", dispatcher_session_id: null })]);
+    await i18n.changeLanguage("en");
+    fireEvent.contextMenu(row("Fresh task"), { button: 2, clientX: 10, clientY: 10 });
+    const item = screen.getByRole("menuitem", { name: /Floating Window/ });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent("Session not started yet");
+    await i18n.changeLanguage("zh");
+  });
+});
+
+/**
+ * 任务列表右键「重命名」——需求20：菜单里多一项（带图标，照需求16 的规矩），点了名字原地
+ * 变成输入框：回车保存、Esc 取消、点别处也算保存、空名存不了、超过 40 个字截到 40。
+ * 改名命令是数据层的一个函数（替身），这里数调用；「列表里显示新名字」按数据层重查回来的
+ * 清单重渲染后核对（真实链路：命令成功 → afterChange 重查 → 行显示新名）。
+ */
+function renderRenameList(tasks: TaskListItem[]) {
+  const renameTask = vi.fn(async (_taskId: string, _title: string) => {});
+  const state = { ...stateOf(tasks), renameTask } as unknown as CommandCenterState;
+  const view = render(
+    <CommandCenterContext.Provider value={state}>
+      <TaskList />
+    </CommandCenterContext.Provider>,
+  );
+  const rerenderWith = (next: TaskListItem[]) =>
+    view.rerender(
+      <CommandCenterContext.Provider value={{ ...state, tasks: next } as unknown as CommandCenterState}>
+        <TaskList />
+      </CommandCenterContext.Provider>,
+    );
+  return { renameTask, rerenderWith };
+}
+
+const renameItem = () => screen.getByRole("menuitem", { name: /重命名/ });
+/** 右键 →「重命名」→ 行内的输入框。 */
+async function openEditor(title: string) {
+  rightClick(title);
+  fireEvent.click(renameItem());
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  const box = screen.getByRole("textbox") as HTMLInputElement;
+  expect(box).toHaveValue(title);
+  return box;
+}
+
+describe("任务列表右键「重命名」——需求20", () => {
+  it("菜单里有「重命名」这一项，带图标（照需求16 的规矩：lucide 图标在前、h-3.5 w-3.5 mr-2）；多选态没有这一项", () => {
+    renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    // 先验多选态（这一项没有；一次改几个没有意义），退出多选后再验单项菜单与图标。
+    enterMulti("要改名的任务");
+    rightClick("要改名的任务");
+    expect(screen.queryByRole("menuitem", { name: /重命名/ })).toBeNull();
+    // 菜单开着时行被 aria-hidden：先把菜单关掉（Esc），再退出多选。
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    fireEvent.keyDown(row("要改名的任务"), { key: "Escape" });
+    rightClick("要改名的任务");
+    const item = renameItem();
+    const icon = item.querySelector("svg");
+    expect(icon).not.toBeNull();
+    expect(icon).toHaveClass("h-3.5", "w-3.5", "mr-2");
+  });
+
+  it("输入新名字回车：调改名命令；数据层重查回来后列表行显示新名字", async () => {
+    const original = [rowOf({ id: "t1", title: "要改名的任务", status: "active" })];
+    const { renameTask, rerenderWith } = renderRenameList(original);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "支架" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(renameTask).toHaveBeenCalledWith("t1", "支架"));
+    // 数据层重查回来的清单（替身模拟）：行的标题、悬浮提示都是新名字。
+    rerenderWith([rowOf({ id: "t1", title: "支架", status: "active" })]);
+    expect(row("支架")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("Esc 取消：不调命令，名字不变", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "改了一半" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(renameTask).not.toHaveBeenCalled();
+    expect(row("要改名的任务")).toBeInTheDocument();
+  });
+
+  it("点别处（失焦）：也算保存", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "点了别处" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(renameTask).toHaveBeenCalledWith("t1", "点了别处"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("空名字、只有空格的名字存不了：回车不关编辑框，失焦恢复原名，都不调命令", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "   " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(renameTask).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    fireEvent.blur(box);
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(renameTask).not.toHaveBeenCalled();
+    expect(row("要改名的任务")).toBeInTheDocument();
+  });
+
+  it("超过 40 个字：提交时截到 40（后端还会再截一道）", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "字".repeat(50) } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(renameTask).toHaveBeenCalled());
+    // 与建任务同一条口径：39 个字 + 省略号（后端 truncate_chars）。
+    expect(renameTask.mock.calls[0][1]).toBe("字".repeat(39) + "…");
+  });
+
+  it("英文界面下同样：这一项叫 Rename", () => {
+    renderRenameList([rowOf({ id: "t1", title: "Fresh task", status: "active" })]);
+    return i18n.changeLanguage("en").then(() => {
+      fireEvent.contextMenu(row("Fresh task"), { button: 2, clientX: 10, clientY: 10 });
+      expect(screen.getByRole("menuitem", { name: /Rename/ })).toBeInTheDocument();
+      return i18n.changeLanguage("zh");
+    });
+  });
+});
+
+/**
+ * 任务列表右键「加入分组」与列表最上面的分组节——需求19。分组存档案库（后端命令替身在数据层
+ * 用例里验过），这里验界面：子菜单（列已有的分组 +「新建分组…」弹起名框、满了灰掉）、移出分组、
+ * 分组节在最上面按建的先后排（空分组也显示、标题条收起展开、显示名字和任务数）、标题条右键
+ * 改名（行内）与删除（确认框写明任务不会删）、归档优先、搜索搜得到分组里的任务、英文界面。
+ */
+function renderGroupList(tasks: TaskListItem[], groups: TaskGroupInfo[], query = "") {
+  const setTaskGroup = vi.fn(async (_taskId: string, _groupId: string | null) => {});
+  const createTaskGroup = vi.fn(
+    async (name: string) => ({ id: `group-new-${groups.length + 1}`, name, created_at: 1000 + groups.length + 1 }),
+  );
+  const renameTaskGroup = vi.fn(async (_groupId: string, _name: string) => {});
+  const deleteTaskGroup = vi.fn(async (_groupId: string) => {});
+  const state = { ...stateOf(tasks), groups, setTaskGroup, createTaskGroup, renameTaskGroup, deleteTaskGroup } as unknown as CommandCenterState;
+  const view = render(
+    <CommandCenterContext.Provider value={state}>
+      <TaskList query={query} />
+    </CommandCenterContext.Provider>,
+  );
+  const rerenderWith = (nextQuery = query) =>
+    view.rerender(
+      <CommandCenterContext.Provider value={state}>
+        <TaskList query={nextQuery} />
+      </CommandCenterContext.Provider>,
+    );
+  return { setTaskGroup, createTaskGroup, renameTaskGroup, deleteTaskGroup, rerenderWith };
+}
+
+const groupOf = (id: string, name: string, created_at: number): TaskGroupInfo => ({ id, name, created_at });
+/** 清单里的分组节，按画出来的先后（自己建的分组节在前，状态分组在后）。 */
+const allSections = () => Array.from(document.querySelectorAll<HTMLElement>("[data-task-group]"));
+const addGroupTrigger = () => screen.getByRole("menuitem", { name: /^加入分组/ });
+/** 右键 →「加入分组」▸ 展开子菜单，等子菜单（第二个菜单层）出现。jsdom 里悬停的指针方向
+ * 逻辑推不动 Radix 的展开，用回车键展开（键盘那一路，OPEN_KEYS 同款）。 */
+async function openGroupSubmenu(title: string) {
+  rightClick(title);
+  const trigger = addGroupTrigger();
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowRight" });
+  await waitFor(() => expect(screen.getAllByRole("menu").length).toBeGreaterThan(1));
+}
+
+describe("任务列表右键「加入分组」——需求19", () => {
+  const groups = [groupOf("g1", "常看", 1), groupOf("g2", "后建的", 2)];
+
+  it("子菜单列已有的分组 +「新建分组…」：选已有的把任务放进那个分组；「新建分组…」弹起名框，回车建完这个任务就进那个分组", async () => {
+    const { setTaskGroup, createTaskGroup } = renderGroupList(
+      [rowOf({ id: "t1", title: "要分组的任务", status: "active" })],
+      groups,
+    );
+    await openGroupSubmenu("要分组的任务");
+    // 子菜单里是已有的分组（照档案库给的先后）+「新建分组…」。
+    expect(screen.getAllByRole("menuitem", { name: "常看" })[0]).toBeInTheDocument();
+    expect(screen.getAllByRole("menuitem", { name: "后建的" })[0]).toBeInTheDocument();
+    // 没进分组的任务没有「移出分组」——移无可移。
+    expect(screen.queryByRole("menuitem", { name: /^移出分组/ })).toBeNull();
+    fireEvent.click(screen.getAllByRole("menuitem", { name: "常看" })[0]);
+    await waitFor(() => expect(setTaskGroup).toHaveBeenCalledWith("t1", "g1"));
+
+    // 「新建分组…」：弹起名框，回车建分组；建完这个任务就进那个分组。
+    await openGroupSubmenu("要分组的任务");
+    fireEvent.click(screen.getAllByRole("menuitem", { name: "新建分组…" })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "新建分组" });
+    expect(dialog).toBeInTheDocument();
+    const box = screen.getByRole("textbox", { name: "分组的新名字" }) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "下一个" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(createTaskGroup).toHaveBeenCalledWith("下一个"));
+    await waitFor(() => expect(setTaskGroup).toHaveBeenCalledWith("t1", "group-new-3"));
+  });
+
+  it("已在分组里的：菜单里有「移出分组」，点了回到普通列表；再选别的分组就是挪过去（一个任务只在一个分组里）", async () => {
+    const { setTaskGroup } = renderGroupList(
+      [rowOf({ id: "t1", title: "在分组里的任务", status: "active", group_id: "g1" })],
+      groups,
+    );
+    await openGroupSubmenu("在分组里的任务");
+    expect(screen.getByRole("menuitem", { name: /^移出分组/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^移出分组/ }));
+    await waitFor(() => expect(setTaskGroup).toHaveBeenCalledWith("t1", null));
+
+    await openGroupSubmenu("在分组里的任务");
+    fireEvent.click(screen.getAllByRole("menuitem", { name: "后建的" })[0]);
+    await waitFor(() => expect(setTaskGroup).toHaveBeenCalledWith("t1", "g2"));
+  });
+
+  it("建满 5 个：子菜单里「新建分组…」灰掉，写着「最多 5 个分组」", async () => {
+    const five = [1, 2, 3, 4, 5].map((n) => groupOf(`g${n}`, `第${n}组`, n));
+    renderGroupList([rowOf({ id: "t1", title: "要分组的任务", status: "active" })], five);
+    await openGroupSubmenu("要分组的任务");
+    const item = screen.getAllByRole("menuitem", { name: /最多 5 个分组/ })[0];
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    // 灰掉的点了不动（不弹起名框）。
+    fireEvent.click(item);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getAllByRole("menuitem", { name: /最多 5 个分组/ })[0]).toBeInTheDocument();
+  });
+});
+
+describe("列表最上面的分组节——需求19", () => {
+  const groups = [groupOf("g1", "先建的", 1), groupOf("g2", "空着的", 2)];
+
+  it("分组节在最上面、按建的先后排；标题条显示名字和任务数；空分组也显示；能收起展开", () => {
+    renderGroupList(
+      [
+        rowOf({ id: "t1", title: "分组里的任务", status: "active", group_id: "g1" }),
+        rowOf({ id: "t2", title: "没分组的任务", status: "attention" }),
+      ],
+      groups,
+    );
+    const sections = allSections();
+    expect(sections.map((node) => node.getAttribute("data-task-group"))).toEqual(["g1", "g2", "attention"]);
+    // 空分组照常显示（确认83，不然没法往里加）；计数是它此刻的任务数。
+    expect(sections[1]).toHaveTextContent("空着的");
+    expect(sections[1]).toHaveTextContent("(0)");
+    expect(sections[0]).toHaveTextContent("先建的");
+    expect(sections[0]).toHaveTextContent("(1)");
+    // 收起展开：点标题条把「先建的」收起，任务行没了，再点回来。
+    fireEvent.click(screen.getByRole("button", { name: /先建的/ }));
+    expect(screen.queryByRole("button", { name: /分组里的任务/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /先建的/ }));
+    expect(screen.getByRole("button", { name: /分组里的任务/ })).toBeInTheDocument();
+  });
+
+  it("归档优先：分组里的任务归档后只出现在「已归档」里、不占分组的位置（分组节计数变 0）", () => {
+    renderGroupList(
+      [
+        rowOf({ id: "t1", title: "分组里的任务", status: "active", group_id: "g1", archived: true }),
+        rowOf({ id: "t2", title: "没分组的任务", status: "attention" }),
+      ],
+      groups,
+    );
+    const sections = allSections();
+    expect(sections[0]).toHaveTextContent("(0)");
+    expect(screen.queryByRole("button", { name: /分组里的任务/ })).toBeNull();
+    // 已归档在最后（默认收起）；展开后归档的任务在那里（取消归档后数据没动过，它自己回分组）。
+    expect(sections[sections.length - 1].getAttribute("data-task-group")).toBe("archived");
+    fireEvent.click(screen.getByRole("button", { name: /已归档/ }));
+    expect(screen.getByRole("button", { name: /分组里的任务/ })).toBeInTheDocument();
+  });
+
+  it("搜索搜得到分组里的任务（照常落在它的分组节里）；没命中任务的分组条不跟着出现", () => {
+    const { rerenderWith } = renderGroupList(
+      [
+        rowOf({ id: "t1", title: "分组里的验证码任务", status: "active", group_id: "g1" }),
+        // goal 与别的任务错开：搜索的匹配面是标题 / 目标 / 涉及项目，别让默认的 goal 混进来。
+        rowOf({ id: "t2", title: "别的任务", goal: "写文档", status: "active", group_id: "g2" }),
+      ],
+      groups,
+    );
+    // 不搜索：两个分组节都在（两个任务都在分组里，状态分组那层没有行）。
+    expect(allSections().map((node) => node.getAttribute("data-task-group"))).toEqual(["g1", "g2"]);
+    // 搜「验证码」：命中的照常在「先建的」节里；「空着的」节没有命中任务，不出现。
+    rerenderWith("验证码");
+    expect(allSections().map((node) => node.getAttribute("data-task-group"))).toEqual(["g1"]);
+    expect(screen.getByRole("button", { name: /分组里的验证码任务/ })).toBeInTheDocument();
+  });
+
+  it("分组标题条右键：能改名（行内编辑，回车保存）能删除（确认框写明任务不会删；不删任务）", async () => {
+    const { renameTaskGroup, deleteTaskGroup } = renderGroupList(
+      [rowOf({ id: "t1", title: "分组里的任务", status: "active", group_id: "g1" })],
+      groups,
+    );
+    fireEvent.contextMenu(screen.getByRole("button", { name: /先建的/ }), { button: 2 });
+    expect(screen.getByRole("menuitem", { name: /重命名分组/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /重命名分组/ }));
+    const box = screen.getByRole("textbox", { name: "分组的新名字" }) as HTMLInputElement;
+    expect(box).toHaveValue("先建的");
+    fireEvent.change(box, { target: { value: "要紧的" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(renameTaskGroup).toHaveBeenCalledWith("g1", "要紧的"));
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: /要紧的|先建的/ }), { button: 2 });
+    fireEvent.click(screen.getByRole("menuitem", { name: /删除分组/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("任务不会删");
+    expect(dialog).toHaveTextContent("回到普通列表");
+    fireEvent.click(screen.getByRole("button", { name: "删除分组" }));
+    await waitFor(() => expect(deleteTaskGroup).toHaveBeenCalledWith("g1"));
+  });
+
+  it("英文界面下同样：菜单项与标题条动作是英文", async () => {
+    renderGroupList(
+      [rowOf({ id: "t1", title: "grouped task", status: "active", group_id: "g1" })],
+      [groupOf("g1", "watched", 1)],
+    );
+    await i18n.changeLanguage("en");
+    try {
+      // 标题条右键：改 / 删两项是英文。先关掉这个菜单，再开下一个。
+      fireEvent.contextMenu(screen.getByRole("button", { name: /watched/ }), { button: 2 });
+      expect(screen.getByRole("menuitem", { name: /Rename group/ })).toBeInTheDocument();
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      // 行的右键：「加入分组」子菜单展开后是 New group…。
+      fireEvent.contextMenu(screen.getByRole("button", { name: /grouped task/ }), { button: 2 });
+      expect(screen.getByRole("menuitem", { name: /^Add to group/ })).toBeInTheDocument();
+      const trigger = screen.getByRole("menuitem", { name: /^Add to group/ });
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: "ArrowRight" });
+      await waitFor(() => expect(screen.getAllByRole("menu").length).toBeGreaterThan(1));
+      expect(screen.getAllByRole("menuitem", { name: "New group…" }).length).toBeGreaterThan(0);
     } finally {
       await i18n.changeLanguage("zh");
     }

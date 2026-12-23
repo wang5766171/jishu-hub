@@ -63,6 +63,9 @@ function CommandCenterView({
   useEffect(() => {
     if (focusTaskId !== null) selectTask(focusTaskId);
     if (focusView === "board") setViewMode("board");
+    // v0.10.3 需求18：带着「会话」页签的请求（悬浮窗「恢复」；页面开着、正停在看板时也会来）——拉回会话页。
+    // 不带页签的请求仍不动页签：刚进来本来就是默认的会话页。
+    else if (focusView === "chat") setViewMode("chat");
     if (focusNewTask) startFromConversation();
     // 只在导航请求变化时跑。
     // eslint-disable-next-line react-hooks/exhaustive-deps

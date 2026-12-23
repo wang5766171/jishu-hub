@@ -17,6 +17,7 @@ import type {
   RequestState,
   StepStatus,
   TaskBatch,
+  TaskGroupInfo,
   TaskListItem,
   TaskStatus,
   Tier,
@@ -209,6 +210,54 @@ export function groupTasks(
     groups.push({ group, tasks: [...list].sort((a, b) => b.created_at - a.created_at) });
   }
   return groups;
+}
+
+// ── 自己建的任务分组（v0.10.3 需求19）─────────────────────────────
+
+/** 分组数上限（你定的：最多添加 5 个分组）。建满以后「新建分组…」灰掉；后端在创建命令里再拦一道。 */
+export const TASK_GROUP_LIMIT = 5;
+
+/** 自己建的分组节：档案库里的一个分组 + 当下落在它里面的（没归档的）任务。 */
+export interface UserTaskGroupSection {
+  group: TaskGroupInfo;
+  tasks: TaskListItem[];
+}
+
+/**
+ * 有分组的任务收进它们自己的分组节（在列表最上面，按建的先后从上到下排），其余照旧走状态分组：
+ *
+ * - **归档优先**（确认84）：归档了的任务只出现在「已归档」里、不占分组的位置——它不进分组节，
+ *   照旧被 [`taskGroupOf`] 收进「已归档」；取消归档后数据没动过，它自己回到分组里。
+ * - **空分组也显示**（确认83，不然没法往里加）；`hideEmpty`（搜索时）不给——搜索是找任务，
+ *   没有命中任务的分组条不跟着出现，命中的照常落在它的分组节里。
+ * - 分组节里组内照旧新的在前（确认86；组内拖动排序第一批不做）。
+ */
+export function groupTasksWithUserGroups(
+  tasks: readonly TaskListItem[],
+  groups: readonly TaskGroupInfo[],
+  options: { hideEmpty?: boolean } = {},
+): { userSections: UserTaskGroupSection[]; statusGroups: Array<{ group: TaskGroup; tasks: TaskListItem[] }> } {
+  // 分组不在了（后端删除了、清单还没刷新到）的任务不丢：当没进分组处理。
+  const known = new Set(groups.map((group) => group.id));
+  const byGroup = new Map<string, TaskListItem[]>();
+  const rest: TaskListItem[] = [];
+  for (const task of tasks) {
+    const groupId = task.group_id;
+    if (groupId != null && known.has(groupId) && task.archived !== true) {
+      const list = byGroup.get(groupId);
+      if (list) list.push(task);
+      else byGroup.set(groupId, [task]);
+    } else {
+      rest.push(task);
+    }
+  }
+  const userSections: UserTaskGroupSection[] = [];
+  for (const group of groups) {
+    const list = [...(byGroup.get(group.id) ?? [])].sort((a, b) => b.created_at - a.created_at);
+    if (list.length === 0 && options.hideEmpty) continue;
+    userSections.push({ group, tasks: list });
+  }
+  return { userSections, statusGroups: groupTasks(rest) };
 }
 
 /**

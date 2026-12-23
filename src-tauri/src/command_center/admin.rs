@@ -134,13 +134,15 @@ impl CommandCenterService {
     }
 
     /// 任务列表：任务、汇总计数、涉及的项目路径（R4-bis）、批次数（任务批次）、归档了没有
-    /// （v0.10.1 需求11：归档的任务照常列出来，由界面收进「已归档」一组）。
+    /// （v0.10.1 需求11：归档的任务照常列出来，由界面收进「已归档」一组）、在哪个自己建的分组里
+    /// （v0.10.3 需求19：界面据此把有分组的任务收进列表最上面的分组节）。
     pub fn task_list_items(&self) -> Result<Vec<TaskListItem>, String> {
         let tasks = self.store.list_tasks()?;
         let counters = self.store.task_counters()?;
         let paths = self.store.task_project_paths()?;
         let batches = self.store.batch_counts()?;
         let archived = self.store.archived_task_ids()?;
+        let groups = self.store.task_group_ids()?;
         Ok(tasks
             .into_iter()
             .map(|task| {
@@ -153,6 +155,7 @@ impl CommandCenterService {
                     batches.get(&id).copied().unwrap_or(0),
                 )
                 .archived(archived)
+                .in_group(groups.get(&id).cloned())
             })
             .collect())
     }

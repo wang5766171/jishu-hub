@@ -59,7 +59,8 @@ import { InstallGuideHost, setInstallGuideActions, takePendingNavigateConfig } f
 // v0.10.0 需求2：任务指挥台——与项目、常规会话并列的顶级区域。入口在会话侧栏（带字、带角标；
 // v0.10.0 用户实测反馈轮裁决：标题栏不再设单独的入口）；会话页的侧边任务面板经同一导航事件
 // 跳回指挥台（可带要聚焦的任务）。
-import { type CommandCenterFocus, onCommandCenterNav, onStepSessionNav } from "@/lib/command-center-nav";
+import { type CommandCenterFocus, openCommandCenter, onCommandCenterNav, onStepSessionNav } from "@/lib/command-center-nav";
+import { applyFloatingRestore, type FloatingRestoreDetail } from "@/lib/floating-restore";
 import { openCommandCenterAtAttention } from "@/features/command-center/attention-jump";
 import { useOpenStepSession } from "@/features/command-center/use-open-step-session";
 // v0.10.0 评审 R4-bis ②：「上次打开的项目」唯一的写入点——只在人自己挑项目的地方调。
@@ -371,24 +372,38 @@ function AppContent() {
   useEffect(() => {
     let cancelled = false;
     let unlistenFn: (() => void) | null = null;
-    listen<{ sessionId: string; agentId: string; projectEncoded: string }>("floating-restore", async (event) => {
+    listen<FloatingRestoreDetail>("floating-restore", (event) => {
       if (cancelled) return;
-      const { sessionId, agentId, projectEncoded } = event.payload;
-      // v0.7.0：会话作用域切换（浮动窗口恢复属于会话场景）
-      if (agentId && agentId !== chatAgentId) {
-        setChatAgent(agentId);
-      }
-      // Switch project if needed
-      if (projectEncoded) {
-        const targetProject = projects?.find(p => p.encoded_name === projectEncoded);
-        if (targetProject) {
-          // 临时切换（去看那个会话）：不写「上次打开的项目」（评审 R4-bis ②）。
-          setCurrentProject(targetProject);
-        }
-      }
-      setCurrentPage("chat");
-      // Use setTimeout to ensure project/agent switch effects run first
-      setTimeout(() => jumpToSession(sessionId, false), 100);
+      // v0.7.0：普通会话的悬浮窗恢复——切智能体、切项目（清单里才有）、跳到那条会话。
+      // v0.10.3 需求18：任务列表开出的主会话悬浮窗带任务号——恢复改回指挥台这个任务、「会话」页
+      //（主会话不在常规会话列表里，走老路回不到它）。
+      const landed = applyFloatingRestore(event.payload, {
+        goToCommandCenterTask: (taskId) => openCommandCenter(taskId, "chat"),
+        goToSession: ({ sessionId, agentId, projectEncoded }) => {
+          // 会话作用域切换（浮动窗口恢复属于会话场景）
+          if (agentId && agentId !== chatAgentId) {
+            setChatAgent(agentId);
+          }
+          // Switch project if needed
+          if (projectEncoded) {
+            const targetProject = projects?.find(p => p.encoded_name === projectEncoded);
+            if (targetProject) {
+              // 临时切换（去看那个会话）：不写「上次打开的项目」（评审 R4-bis ②）。
+              setCurrentProject(targetProject);
+            }
+          }
+          setCurrentPage("chat");
+          // Use setTimeout to ensure project/agent switch effects run first
+          setTimeout(() => jumpToSession(sessionId, false), 100);
+        },
+      });
+      devLog(
+        "session",
+        landed === "command"
+          ? `[floating-restore] 主会话悬浮窗恢复 → 指挥台「会话」页（任务 ${event.payload.taskId}）`
+          : "[floating-restore] 悬浮窗恢复 → 常规会话页",
+        { sessionId: event.payload.sessionId, taskId: event.payload.taskId ?? null },
+      );
       // Focus main window
       getCurrentWindow().setFocus().catch((e) => { devLog("ipc", "IPC failed:", e); });
     }).then((fn) => {

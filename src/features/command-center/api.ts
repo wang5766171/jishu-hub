@@ -29,6 +29,7 @@ import type {
   StepInfo,
   StepToolCalls,
   TaskDetail,
+  TaskGroupInfo,
   TaskListItem,
   Tier,
 } from "./types";
@@ -157,6 +158,11 @@ export function cancelCommandCenterTask(taskId: string): Promise<void> {
   return invokeCommand<void>("command_center_cancel_task", { taskId });
 }
 
+/** 改任务的名字（v0.10.3 需求20，右键「重命名」）：只写名字这一列，返回改完的任务。 */
+export function renameCommandCenterTask(taskId: string, title: string): Promise<CommandCenterTask> {
+  return invokeCommand<CommandCenterTask>("command_center_rename_task", { taskId, title });
+}
+
 /** 确认分派方案：之后才开始执行（方案待确认的状态下才可用）。 */
 export function startCommandCenterTask(taskId: string): Promise<CommandCenterTask> {
   return invokeCommand<CommandCenterTask>("command_center_start_task", { taskId });
@@ -170,6 +176,33 @@ export function deleteCommandCenterTask(taskId: string): Promise<void> {
 /** 归档 / 取消归档一批任务（v0.10.1 需求11）：只是清单上的一个标记，不影响任务自己；返回这次改了几条。 */
 export function archiveCommandCenterTasks(taskIds: string[], archived: boolean): Promise<number> {
   return invokeCommand<number>("archive_set_tasks", { taskIds, archived });
+}
+
+// ── 任务分组（v0.10.3 需求19）───────────────────────────────────────
+
+/** 全部分组，按建的先后排（列表最上面的分组节、右键「加入分组」子菜单都按这一份画）。 */
+export function listCommandCenterGroups(): Promise<TaskGroupInfo[]> {
+  return invokeCommand<TaskGroupInfo[]>("command_center_list_groups");
+}
+
+/** 建一个分组：名字先过口径（空白存不了、超 40 截断），建满 5 个后端报带 GROUP_LIMIT: 前缀的错。 */
+export function createCommandCenterGroup(name: string): Promise<TaskGroupInfo> {
+  return invokeCommand<TaskGroupInfo>("command_center_create_group", { name });
+}
+
+/** 改分组名（分组标题条右键「重命名分组」）。 */
+export function renameCommandCenterGroup(groupId: string, name: string): Promise<TaskGroupInfo> {
+  return invokeCommand<TaskGroupInfo>("command_center_rename_group", { groupId, name });
+}
+
+/** 删除分组（分组标题条右键「删除分组」）：不删任务，里面的任务回到普通列表。 */
+export function deleteCommandCenterGroup(groupId: string): Promise<void> {
+  return invokeCommand<void>("command_center_delete_group", { groupId });
+}
+
+/** 把任务放进 / 挪到 / 移出分组：`groupId` 给 null = 移出分组（一个任务只在一个分组里，挪就是改这一列）。 */
+export function setCommandCenterTaskGroup(taskId: string, groupId: string | null): Promise<void> {
+  return invokeCommand<void>("command_center_set_task_group", { taskId, groupId });
 }
 
 export function replanCommandCenterTask(taskId: string, instruction: string): Promise<void> {

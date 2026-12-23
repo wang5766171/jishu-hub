@@ -658,6 +658,18 @@ describe("CommandCenterPage", () => {
     expect(document.querySelector('[data-task-view="board"]')).toBeNull();
   });
 
+  it("需求18：带着「会话」页签的请求（悬浮窗恢复）进指挥台——停在会话页；页面开着停在看板时再来一次，也拉回会话页", async () => {
+    installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": makeDetail() } });
+    const { rerender } = renderPage({ focusTask: { taskId: "task-1", key: 1, view: "board" } });
+    await waitFor(() => expect(document.querySelector('[data-task-id="task-1"][data-task-view="board"]')).not.toBeNull());
+    // 页面开着、正停在看板：任务主会话的悬浮窗点了「恢复」（view: "chat" 的请求）——
+    // 拉回会话页签，选中的还是这个任务（确认79：停在「会话」页）。
+    rerender(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 2, view: "chat" }} />);
+    await waitFor(() => expect(document.querySelector('[data-task-id="task-1"][data-task-view="chat"]')).not.toBeNull());
+    expect(getViewMode()).toBe("chat");
+    expect(document.querySelector('[data-task-view="board"]')).toBeNull();
+  });
+
   it("任务详情分块：要做成什么 / 验收标准在主体；设置（项目范围 / 审批方式 / 分派模型 / 执行智能体）收在同一块，动态跟在它后面", async () => {
     installBackend(invokeMock, { tasks: [makeTask()], details: { "task-1": allStatusesDetail() } });
     const { container } = renderPage({ focusTask: { taskId: "task-1", key: 1 } });

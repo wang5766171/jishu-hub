@@ -19,10 +19,42 @@ use super::store::{
     db_err, query_one, refresh_task_status, row_step, row_task, update_step_row, Store, STEP_COLS,
     TASK_COLS,
 };
-use super::task_state::immediate;
+use super::task_state::{immediate, sanitize_task_title};
 use super::{prompts, CommandCenterService};
 
 impl CommandCenterService {
+    /// 改任务的名字（v0.10.3 需求20，右键「重命名」的后端）：名字先过 [`sanitize_task_title`]
+    /// （空白存不了、超 40 截断），然后只写名字这一列（[`Store::set_task_title`]），不被任务
+    /// 状态变化时的整行覆盖冲回。返回改完的任务；任务不在了报一句给人看的原因。
+    pub async fn rename_task(
+        self: &Arc<Self>,
+        task_id: &str,
+        raw_title: &str,
+    ) -> Result<Task, String> {
+        let title = sanitize_task_title(raw_title)?;
+        let now = self.now();
+        let wanted = task_id.to_string();
+        let renamed = self
+            .db(move |s| {
+                let old = s.get_task(&wanted)?;
+                s.set_task_title(&wanted, &title, now)?;
+                Ok((old, title))
+            })
+            .await?;
+        let (task, new_title) = renamed;
+        // 状态变化（名字从什么变成什么）：带着任务号，和清单、托盘的刷新事件对得上号。
+        log::info!(
+            "[command-center] 任务改名 {}：「{}」→「{}」",
+            task.id,
+            task.title,
+            new_title
+        );
+        let mut task = task;
+        task.title = new_title;
+        task.updated_at = now;
+        Ok(task)
+    }
+
     /// 取消任务：中止执行中的回合（尽力而为），未到终态的步骤全部转「已取消」，
     /// 未完结的请求作废。之后这个任务的会话不再归指挥台管。
     pub async fn cancel_task(self: &Arc<Self>, task_id: &str) -> Result<(), String> {
