@@ -201,6 +201,10 @@ export const BUILTIN_TO_OUTSIDE: DirectionRule = {
       "往来卡片（v0.10.3 需求2 前半）：同上——内核里只放描述符，内容件在指挥台自己的特性目录",
     "features/session-kernel/plugins/builtin/dialog-memory.tsx -> features/memory/dialog-memory-panel.tsx":
       "对话记忆面板：内容件在记忆特性目录（同上，登记存量）",
+    "features/session-kernel/plugins/builtin/todo-board-subagent.tsx -> components/sessions/message-view.tsx":
+      "待办面板的子代理过程视图（v0.10.3 需求13 批次03）：确认61 定的「用常规会话页那套消息的画法、不自画一套」——渲染器就是页面目录的 MessageView 本体，不是另画的一套；按既有先例登记存量，整改时若把 MessageView 搬进内核可引用的位置一并删掉这一条",
+    "features/session-kernel/plugins/builtin/todo-board-subagent.tsx -> types/index.ts":
+      "同上那条的配套纯类型：子会话正文用 get_session_messages 同形的 Message[]（后端 session::Message 的序列化形状），面板把它原样交给 MessageView；纯类型，不担值引用",
   },
 };
 
