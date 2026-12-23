@@ -2760,6 +2760,7 @@
         "review": "复核步骤",
         "decide": "审核请求",
         "relay": "转述与转达",
+          "ask": "向你确认",
         "batch": "安排批次",
         "handle": "处置状况"
       }
@@ -2779,6 +2780,7 @@
       "empty": "暂无动态"
     },
     "step": {
+      "lastInteraction": "最近一条往来",
       "position": "步骤 {{n}}",
       "project": "项目",
       "noProject": "未指定项目",

@@ -282,21 +282,9 @@ fn parse_decision() {
 }
 
 #[test]
-fn parse_escalation_and_relay() {
-    let e = prompts::parse_escalation(
-        "转述如下：{\"summary\": \"执行者想知道可否删除旧表\", \"suggestion\": \"deny\", \"reason\": \"数据不可再生\"}",
-    )
-    .unwrap();
-    assert_eq!(e.summary, "执行者想知道可否删除旧表");
-    assert_eq!(e.suggestion.as_str(), "deny");
-    assert_eq!(e.reason, "数据不可再生");
-    // 建议不是四种写法也照样收下，当成自由答复。
-    let e =
-        prompts::parse_escalation(r#"{"summary": "s", "suggestion": "让它先备份再删"}"#).unwrap();
-    assert_eq!(e.suggestion.as_str(), "text:让它先备份再删");
-    assert!(prompts::parse_escalation(r#"{"summary": "  ", "suggestion": "approve"}"#).is_none());
-    assert!(prompts::parse_escalation("没有 json").is_none());
-
+fn parse_relay_still_works() {
+    // v0.10.3 需求2 后半：转述（parse_escalation）随「转你走主智能体出卡」的改法退役，
+    // 用户答复的转达（parse_relay）保留。
     assert_eq!(
         prompts::parse_relay(r#"{"reply": " 用户同意，先备份再删 "}"#).unwrap(),
         "用户同意，先备份再删"
@@ -386,6 +374,7 @@ fn approval(
             view,
             risk,
             user_answer: answer,
+            high_risk_category: "",
         },
     )
 }
@@ -535,8 +524,9 @@ fn review_and_approval_prompts_carry_the_request() {
     assert!(decide.contains("b — 方案乙"));
     assert!(decide.contains("\"decision\""));
     let escalate = approval(prompts::ApprovalKind::Escalate, &task, &step, &view, "", "");
-    assert!(escalate.contains("\"summary\""));
-    assert!(escalate.contains("\"suggestion\""));
+    // v0.10.3 需求2 后半：不再转述（summary/suggestion 退役）——出提问卡带建议，回决定。
+    assert!(escalate.contains("提问工具"));
+    assert!(escalate.contains("\"decision\""));
     let relay = approval(
         prompts::ApprovalKind::Relay,
         &task,

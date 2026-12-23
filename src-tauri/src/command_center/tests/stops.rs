@@ -452,24 +452,26 @@ async fn an_awaiting_answer_note_resolves_when_the_user_answers() {
     );
     h.tick_now().await;
     h.await_dispatcher(2).await;
-    h.dispatcher_reply(
-        2,
-        r#"{"summary": "执行者想知道登录用哪种令牌", "suggestion": "option:b", "reason": "乙更稳妥"}"#,
-    )
-    .await;
+    // v0.10.3 需求2 后半：转你那一刻就写「等你答复」的说明（提问卡挂着的整段期间都在）；
+    // 建议不再单独写——它在主智能体自己出的卡上。
     let note = note_of(&h, &task, "干活").expect("等你答复要有说明");
     assert_eq!(
         (note.kind, note.by),
         (StopKind::AwaitingAnswer, StopBy::Lead)
     );
     assert!(note.text.contains("需要你答复"));
-    assert!(note.suggestion.as_deref().unwrap().contains("方案乙"));
 
     let id = h.request(0).id;
     h.svc
         .answer_request(&id, AnswerValue::Option("b".into()))
         .await
         .unwrap();
+    // 挂着的提问卡随后回话收场（答复已记过，引擎侧不再处理）。
+    let ask_key = h.dispatcher_key(2).await;
+    h.push(
+        &ask_key,
+        vec![text_event(r#"{"decision": "option:b"}"#), complete_event()],
+    );
     h.settle().await;
     assert_eq!(note_of(&h, &task, "干活"), None, "答复落地：说明解决");
     assert_eq!(h.step(&task.id, "干活").attention, Attention::None);

@@ -47,7 +47,7 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
     await openCommandCenterAtAttention();
     off();
     expect(invokeMock.mock.calls.map((call) => call[0])).toEqual(["command_center_attention_tasks"]);
-    expect(seen).toEqual([{ taskId: "task-9" }]);
+    expect(seen).toEqual([{ taskId: "task-9", view: "chat" }]);
   });
 
   it("没有需要你处理的任务、这次运行也没看过任务 → 不带任务打开（页面落到最近有动静的那个）", async () => {
@@ -55,7 +55,7 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
     const { seen, off } = listenNav();
     await openCommandCenterAtAttention();
     off();
-    expect(seen).toEqual([{}]);
+    expect(seen).toEqual([{ view: "chat" }]);
   });
 
   it("没有需要你处理的任务、但这次运行里看过某个任务 → 带着它打开（用户：「默认进入最近的一个任务中」）", async () => {
@@ -64,7 +64,7 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
     const { seen, off } = listenNav();
     await openCommandCenterAtAttention();
     off();
-    expect(seen).toEqual([{ taskId: "task-4" }]);
+    expect(seen).toEqual([{ taskId: "task-4", view: "chat" }]);
   });
 
   it("需要你处理的优先于上次看过的（用户答「甲」）", async () => {
@@ -73,7 +73,7 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
     const { seen, off } = listenNav();
     await openCommandCenterAtAttention();
     off();
-    expect(seen).toEqual([{ taskId: "task-9" }]);
+    expect(seen).toEqual([{ taskId: "task-9", view: "chat" }]);
   });
 
   it("停在新建任务页离开的、没有需要你处理的任务 → 不带任务、带着「落在新建任务页」打开", async () => {
@@ -83,7 +83,7 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
     const { seen, off } = listenNav();
     await openCommandCenterAtAttention();
     off();
-    expect(seen).toEqual([{ newTask: true }]);
+    expect(seen).toEqual([{ newTask: true, view: "chat" }]);
   });
 
   it("停在新建任务页离开的、又有需要你处理的任务 → 照旧落需要处理的那一个", async () => {
@@ -92,7 +92,7 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
     const { seen, off } = listenNav();
     await openCommandCenterAtAttention();
     off();
-    expect(seen).toEqual([{ taskId: "task-9" }]);
+    expect(seen).toEqual([{ taskId: "task-9", view: "chat" }]);
   });
 
   it("查不到（命令失败）→ 照样打开，不带任务，不抛出", async () => {
@@ -102,7 +102,7 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
     const { seen, off } = listenNav();
     await expect(openCommandCenterAtAttention()).resolves.toBeUndefined();
     off();
-    expect(seen).toEqual([{}]);
+    expect(seen).toEqual([{ view: "chat" }]);
   });
 
   it("返回里混着空串 / 非字符串 → 只认非空的字符串 id", async () => {
@@ -110,7 +110,7 @@ describe("入口跳转：需要你处理的优先，没有落上次看过的，�
     const { seen, off } = listenNav();
     await openCommandCenterAtAttention();
     off();
-    expect(seen).toEqual([{ taskId: "task-7" }]);
+    expect(seen).toEqual([{ taskId: "task-7", view: "chat" }]);
   });
 
   it("openCommandCenter() 不带参数时不带任务", () => {

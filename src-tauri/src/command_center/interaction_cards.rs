@@ -35,6 +35,9 @@ struct CardEntry<'a> {
     detail: &'a str,
     summary: &'a str,
     content: &'a str,
+    /// 这一条属于哪一步（显示序号）；没有步骤的往来不写。看板步骤卡取「最近一条往来」用。
+    #[serde(rename = "stepNo", skip_serializing_if = "Option::is_none")]
+    step_no: Option<i64>,
     /// 调度动作族的结果状态（受理中 / 成了 / 没成）；没有结果的往来为空。
     #[serde(rename = "resultState", skip_serializing_if = "Option::is_none")]
     result_state: Option<&'static str>,
@@ -179,6 +182,7 @@ fn card_message(entries: &[&Interaction]) -> Message {
                 detail: &entry.detail,
                 summary: &entry.summary,
                 content: &entry.content,
+                step_no: entry.step_no,
                 result_state: entry.result.as_ref().map(|r| match r.state {
                     InteractionResultState::Pending => "pending",
                     InteractionResultState::Ok => "ok",
@@ -205,6 +209,62 @@ fn card_message(entries: &[&Interaction]) -> Message {
         model: None,
         origin: None,
     }
+}
+
+/// 一张卡片的 JSON 值（看板动态 / 步骤卡用；与会话里的卡片同一份数据、同一种形状，
+/// 前端同一个卡片组件画）。合组规则同 [`interaction_card_messages`]。
+pub(crate) fn card_docs(interactions: &[Interaction]) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let mut run: Vec<&Interaction> = Vec::new();
+    let flush = |run: &mut Vec<&Interaction>, out: &mut Vec<serde_json::Value>| {
+        if run.is_empty() {
+            return;
+        }
+        let direction = run[0].direction;
+        let kind = run[0].kind;
+        let doc = CardDoc {
+            v: 1,
+            direction: direction.as_str(),
+            kind: kind.as_str(),
+            title: card_title(direction, kind, run),
+            entries: run
+                .iter()
+                .map(|entry| CardEntry {
+                    id: entry.id,
+                    at: entry.at,
+                    detail: &entry.detail,
+                    summary: &entry.summary,
+                    content: &entry.content,
+                    step_no: entry.step_no,
+                    result_state: entry.result.as_ref().map(|r| match r.state {
+                        InteractionResultState::Pending => "pending",
+                        InteractionResultState::Ok => "ok",
+                        InteractionResultState::Failed => "failed",
+                    }),
+                    result_note: entry
+                        .result
+                        .as_ref()
+                        .filter(|r| !r.note.is_empty())
+                        .map(|r| r.note.as_str()),
+                })
+                .collect(),
+        };
+        out.push(serde_json::to_value(&doc).unwrap_or(serde_json::Value::Null));
+        run.clear();
+    };
+    for record in interactions {
+        let same = run
+            .first()
+            .is_some_and(|head| head.direction == record.direction && head.kind == record.kind);
+        if same {
+            run.push(record);
+        } else {
+            flush(&mut run, &mut out);
+            run.push(record);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
 }
 
 /// 往来记录 → 卡片消息：按落库先后走一遍，方向和类型都一样的**相邻**记录合成一组。

@@ -86,7 +86,7 @@ describe("任务导航面板内容件", () => {
     rememberViewedTask("task-4");
     render(<CommandCenterStepPanelBody ctx={makeCtx("sess-plain")} />);
     fireEvent.click(await screen.findByRole("button", { name: "打开指挥台" }));
-    await waitFor(() => expect(seen).toEqual([{ taskId: "task-4" }]));
+    await waitFor(() => expect(seen).toEqual([{ taskId: "task-4", view: "chat" }]));
     off();
     rememberViewedTask(null);
   });

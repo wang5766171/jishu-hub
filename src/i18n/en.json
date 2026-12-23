@@ -2771,6 +2771,7 @@
         "review": "Review step",
         "decide": "Decide request",
         "relay": "Relay",
+          "ask": "Ask you",
         "batch": "Plan batch",
         "handle": "Handle a stuck step"
       }
@@ -2790,6 +2791,7 @@
       "empty": "No activity yet"
     },
     "step": {
+      "lastInteraction": "Latest exchange",
       "position": "Step {{n}}",
       "project": "Project",
       "noProject": "No project",

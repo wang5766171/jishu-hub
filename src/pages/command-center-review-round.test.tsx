@@ -17,7 +17,6 @@ import { closePickers, openPicker, pickerTrigger, pickerValue } from "@/features
 import type { BackendData } from "@/features/command-center/__fixtures__/mock-backend";
 import {
   makeDetail,
-  makeProgress,
   makeRequest,
   makeStep,
   makeTask,
@@ -47,7 +46,6 @@ vi.mock("@/pages/chat-page", async () => {
 });
 
 const CONFIRM = "再点一次确认";
-const MINUTE = 60_000;
 
 type PageProps = ComponentProps<typeof CommandCenterPage>;
 
@@ -213,266 +211,37 @@ describe("R1 方案确认门", () => {
   });
 });
 
-describe("R5 全托管分两类", () => {
-  const highRisk = (): RequestRecord =>
-    makeRequest({
-      kind: "approval",
-      tier: "full_auto",
-      state: "escalated",
-      risk: "high",
-      escalated_reason: "high_risk",
-      dispatcher_summary: null,
-      dispatcher_suggestion: null,
-      dispatcher_reason: null,
-      payload: { tool: "rm", summary: "删除 dist 目录", approval_kind: "shell" },
-    });
-  const withAttention = (request: RequestRecord): TaskDetail =>
-    detailOf(
-      makeTask({ status: "attention", attention_steps: 1 }),
-      [makeStep({ attention: "manual_review" })],
-      { open_requests: [request] },
-    );
-
-  async function openPanel(request: RequestRecord) {
-    installBackend(invokeMock, {
-      tasks: [makeTask({ status: "attention", attention_steps: 1 })],
-      details: { "task-1": withAttention(request) },
-    });
-    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
-    const panel = await screen.findByRole("complementary", { name: "需要你处理" });
-    return { panel, card: within(panel).getByText(/需要你确认|执行者询问/).closest("li") as HTMLElement };
-  }
-
-  it("高风险操作卡：标题、说明、执行者的原话（工具 + 说明）、同意 / 不同意；没有建议、选项、自由填写", async () => {
-    const { panel, card } = await openPanel(highRisk());
-
-    expect(within(card).getByText("高风险操作，需要你确认")).toBeInTheDocument();
-    expect(within(card).getByText("全托管下这类操作不会自动放行")).toBeInTheDocument();
-    expect(within(card).getByText("rm：删除 dist 目录")).toBeInTheDocument();
-    expect(within(panel).queryByText("执行者询问")).toBeNull();
-    expect(within(card).queryByRole("textbox")).toBeNull();
-    expect(within(card).queryByText(/^分派者建议：/)).toBeNull();
-    expect(within(card).queryByText("查看执行者原话")).toBeNull();
-    // 同意 → approve。
-    fireEvent.click(within(card).getByRole("button", { name: "同意" }));
-    await waitFor(() =>
-      expect(argsOf(invokeMock, "command_center_answer_request")).toEqual([
-        { requestId: "req-1", answer: { kind: "approve" } },
-      ]),
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("高风险操作卡：不同意 → deny", async () => {
-    const { card } = await openPanel(highRisk());
-    fireEvent.click(within(card).getByRole("button", { name: "不同意" }));
-    await waitFor(() =>
-      expect(argsOf(invokeMock, "command_center_answer_request")).toEqual([
-        { requestId: "req-1", answer: { kind: "deny" } },
-      ]),
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("人工审核下遇到高风险操作：照常经分派者转述，卡上标出「高风险」", async () => {
-    const { card } = await openPanel(
+describe("「需要你处理」面板去掉后（v0.10.3 需求2 后半）", () => {
+  it("等答复的请求与卡住的步骤都不再出面板：没有「需要你处理」这一栏，答复工卡由主智能体在主会话里出", async () => {
+    const highRisk = (): RequestRecord =>
       makeRequest({
         kind: "approval",
-        tier: "manual_review",
+        tier: "full_auto",
+        state: "escalated",
         risk: "high",
-        escalated_reason: null,
-        dispatcher_summary: "执行者想删除 dist 目录，是否允许？",
-        payload: { tool: "rm", summary: "删除 dist 目录" },
-      }),
-    );
-    expect(within(card).getByText("执行者询问")).toBeInTheDocument();
-    expect(within(card).getByText("高风险")).toBeInTheDocument();
-    expect(within(card).getByText("执行者想删除 dist 目录，是否允许？")).toBeInTheDocument();
-    expect(within(card).queryByText("高风险操作，需要你确认")).toBeNull();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-});
-
-describe("R2 人工审核卡", () => {
-  const QUESTION = "要不要顺带把日志也换成新接口";
-
-  function escalated(overrides: Partial<RequestRecord> = {}): RequestRecord {
-    return makeRequest({
-      state: "escalated",
-      tier: "manual_review",
-      dispatcher_summary: `执行者问：${QUESTION}？`,
-      dispatcher_suggestion: "approve",
-      dispatcher_reason: "依赖版本已锁定，改动范围小",
-      payload: {
-        prompt: QUESTION,
-        options: [
-          { id: "yes", label: "顺带改日志", description: "日志另开一个任务" },
-          { id: "no", label: "只改登录页" },
-        ],
-        allow_multiple: false,
-        allow_custom_text: true,
-      },
-      ...overrides,
-    });
-  }
-
-  async function openCard(request: RequestRecord) {
+        escalated_reason: "high_risk",
+        dispatcher_summary: null,
+        dispatcher_suggestion: null,
+        dispatcher_reason: null,
+        payload: { tool: "rm", summary: "删除 dist 目录", approval_kind: "shell" },
+      });
     installBackend(invokeMock, {
       tasks: [makeTask({ status: "attention", attention_steps: 1 })],
       details: {
-        "task-1": detailOf(makeTask({ status: "attention", attention_steps: 1 }), [makeStep({ attention: "manual_review" })], {
-          open_requests: [request],
+        "task-1": detailOf(makeTask({ status: "attention", attention_steps: 1 }), [makeStep({ attention: "manual_review", status: "blocked", stop_note: { kind: "awaiting_answer", text: "全托管下这属于高风险操作，已交给主会话向你确认", suggestion: null, by: "system", at: Date.now() } })], {
+          open_requests: [highRisk()],
         }),
       },
     });
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
-    const panel = await screen.findByRole("complementary", { name: "需要你处理" });
-    return { panel, card: within(panel).getByText("执行者询问").closest("li") as HTMLElement };
-  }
-
-  it("建议后面跟着理由；正文仍是分派者的转述", async () => {
-    const { card } = await openCard(escalated());
-    expect(within(card).getByText(`执行者问：${QUESTION}？`)).toBeInTheDocument();
-    const line = card.querySelector("[data-suggestion-line]") as HTMLElement;
-    expect(line.textContent).toContain("分派者建议：同意");
-    expect(line.textContent).toContain("——依赖版本已锁定，改动范围小");
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("没有理由时建议行只有建议", async () => {
-    const { card } = await openCard(escalated({ dispatcher_reason: null }));
-    const line = card.querySelector("[data-suggestion-line]") as HTMLElement;
-    expect(line.textContent).toBe("分派者建议：同意");
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("「查看执行者原话」展开后显示执行者的问题与选项；答复流程不变", async () => {
-    const { card } = await openCard(escalated());
-    const details = card.querySelector("details") as HTMLDetailsElement;
-    expect(within(details).getByText("查看执行者原话")).toBeInTheDocument();
-    expect(details.open).toBe(false);
-
-    openDetails(details);
-    expect(details.open).toBe(true);
-    expect(within(details).getByText(QUESTION)).toBeInTheDocument();
-    expect(within(details).getByText(/顺带改日志/)).toBeInTheDocument();
-    expect(within(details).getByText(/只改登录页/)).toBeInTheDocument();
-    // 原话里的选项文字与上面的选项按钮各算各的：选项按钮仍在，答复照旧。
-    fireEvent.click(within(card).getByRole("button", { name: /^顺带改日志/ }));
-    await waitFor(() =>
-      expect(argsOf(invokeMock, "command_center_answer_request")).toEqual([
-        { requestId: "req-1", answer: { kind: "option", value: "yes" } },
-      ]),
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("审批类请求的原话：工具 + 说明", async () => {
-    const { card } = await openCard(
-      escalated({
-        kind: "approval",
-        dispatcher_suggestion: null,
-        payload: { tool: "rm", summary: "删除 dist 目录" },
-      }),
-    );
-    const details = card.querySelector("details") as HTMLDetailsElement;
-    openDetails(details);
-    expect(within(details).getByText("rm：删除 dist 目录")).toBeInTheDocument();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-});
-
-describe("R3 疑似卡住卡", () => {
-  async function openStuck(step: Partial<CommandCenterStep>) {
-    const onOpenSession = vi.fn();
-    const stuck = makeStep({
-      id: "task-1-s2",
-      position: 2,
-      status: "running",
-      attention: "stuck",
-      suspected_stuck: true,
-      last_progress_at: Date.now() - 12 * MINUTE,
-      ...step,
-    });
-    installBackend(invokeMock, {
-      tasks: [makeTask({ status: "attention", attention_steps: 1 })],
-      details: {
-        "task-1": detailOf(
-          makeTask({ status: "attention", attention_steps: 1 }),
-          [makeStep({ id: "task-1-s1", attention: "none" }), stuck],
-        ),
-      },
-    });
-    render(
-      <CommandCenterPage onBack={vi.fn()} onOpenSession={onOpenSession} focusTask={{ taskId: "task-1", key: 1 }} />,
-    );
-    const panel = await screen.findByRole("complementary", { name: "需要你处理" });
-    const card = panel.querySelector('li[data-attention-kind="stuck"]') as HTMLElement;
-    return { card, onOpenSession };
-  }
-
-  it("卡上有最近进展（相对时间 + 文字）、「查看会话」、打断、推进", async () => {
-    const { card, onOpenSession } = await openStuck({
-      recent_progress: [
-        makeProgress({ at: Date.now() - 5 * MINUTE - 2_000, kind: "tool_start", text: "运行测试" }),
-        makeProgress({ at: Date.now() - 3 * MINUTE - 2_000, kind: "text", text: "测试还差两个用例" }),
-      ],
-    });
-    expect(within(card).getByText("最近进展")).toBeInTheDocument();
-    expect(within(card).getByText("5 分钟前")).toBeInTheDocument();
-    expect(within(card).getByText("运行测试")).toBeInTheDocument();
-    expect(within(card).getByText("3 分钟前")).toBeInTheDocument();
-    expect(within(card).getByText("测试还差两个用例")).toBeInTheDocument();
-
-    const view = within(card).getByRole("button", { name: "查看会话" });
-    fireEvent.click(view);
-    expect(onOpenSession).toHaveBeenCalledWith("D:\\work\\jishu-hub", "sess-1", "jishu-self");
-    expect(within(card).getByRole("button", { name: "打断" })).toBeInTheDocument();
-    expect(within(card).getByRole("button", { name: "推进" })).toBeInTheDocument();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("还没有可显示的进展时说明一句；「查看会话」与「打断」「推进」照旧", async () => {
-    const { card } = await openStuck({ recent_progress: [] });
-    expect(within(card).getByText("最近进展")).toBeInTheDocument();
-    expect(within(card).getByText("还没有可显示的进展")).toBeInTheDocument();
-    expect(within(card).getByRole("button", { name: "查看会话" })).toBeInTheDocument();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  });
-
-  it("受阻 / 失败的卡不显示「查看会话」（只有疑似卡住的卡给）", async () => {
-    installBackend(invokeMock, {
-      tasks: [makeTask({ status: "attention", attention_steps: 1 })],
-      details: {
-        "task-1": detailOf(makeTask({ status: "attention", attention_steps: 1 }), [
-          makeStep({ id: "s-blk", status: "blocked", attention: "blocked", error: "需要你决定用哪个库" }),
-        ]),
-      },
-    });
-    render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
-    const panel = await screen.findByRole("complementary", { name: "需要你处理" });
-    expect(within(panel).queryByRole("button", { name: "查看会话" })).toBeNull();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await screen.findByRole("button", { name: "新建任务" });
+    await showBoard("task-1");
+    // 面板整个不在；同意 / 不同意这类答复控件在主会话的提问卡上（由主智能体出）。
+    expect(screen.queryByRole("complementary", { name: "需要你处理" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "同意" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "不同意" })).toBeNull();
+    // 停下的说明留在看板步骤卡上（面板去掉后「为什么停」由它承载）。
+    expect(document.querySelector("[data-step-stop-note]")).not.toBeNull();
   });
 });
 
@@ -894,17 +663,14 @@ describe("S8 项目的显示名", () => {
     });
   });
 
-  it("任务详情的项目范围、步骤卡片、处理面板都写显示名", async () => {
+  it("任务详情的项目范围、步骤卡片都写显示名", async () => {
     const task = makeTask({ status: "attention", attention_steps: 1, project_scope: ["D:\\work\\test"] });
     await openSelected(task, detailOf(task, [makeStep({ project_path: "D:\\demo\\test", attention: "stuck", suspected_stuck: true })], { open_requests: [] }), { projects });
     // 项目范围。
     expect(screen.getByText("test（work）")).toHaveAttribute("title", "D:\\work\\test");
     // 步骤卡片。
     expect(screen.getByText("项目：test（demo）")).toHaveAttribute("title", "D:\\demo\\test");
-    // 处理面板里的卡。
-    const panel = screen.getByRole("complementary", { name: "需要你处理" });
-    expect(within(panel).getByText(/test（demo）/)).toBeInTheDocument();
-    expect(within(panel).queryByText(/· test$/)).toBeNull();
+    // 「需要你处理」面板已去掉（v0.10.3 需求2 后半），显示名的面板断言一并退役。
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });

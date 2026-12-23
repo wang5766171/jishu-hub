@@ -3,6 +3,7 @@
 
 use super::support::*;
 use crate::command_center::approval::{auto_decision, resolve_action, ResolveAction};
+use crate::command_center::interactions::InteractionDirection;
 use crate::command_center::launcher::{InteractionValue, RequestMeta};
 use crate::command_center::model::*;
 
@@ -236,61 +237,36 @@ async fn manual_review_escalates_then_the_user_answer_goes_straight_through() {
     );
     h.tick_now().await;
     h.await_dispatcher(2).await;
-    assert!(h.dispatcher_prompts()[1].contains("需要由用户决定"));
-    h.dispatcher_reply(
-        2,
-        r#"{"summary": "执行者想知道登录用哪种令牌", "suggestion": "option:b", "reason": "乙更稳妥"}"#,
-    )
-    .await;
-
-    let open = h.store.list_open_requests(Some(&task.id)).unwrap();
-    assert_eq!(open.len(), 1);
-    assert_eq!(open[0].state, "escalated");
-    assert_eq!(
-        open[0].payload,
-        serde_json::json!({
-            "prompt": "用哪个方案？",
-            "options": [{"id": "a", "label": "方案甲"}, {"id": "b", "label": "方案乙"}],
-            "allow_multiple": false,
-            "allow_custom_text": true,
-        }),
-        "界面按这份规范形状渲染选项按钮"
-    );
-    assert_eq!(
-        open[0].dispatcher_summary.as_deref(),
-        Some("执行者想知道登录用哪种令牌")
-    );
-    assert_eq!(open[0].dispatcher_suggestion.as_deref(), Some("option:b"));
-    assert_eq!(open[0].tier, Tier::ManualReview);
-    assert!(
-        h.launcher.interactions().is_empty(),
-        "用户答复之前执行者在等"
-    );
+    // v0.10.3 需求2 后半：考卷让主智能体用提问工具出卡（带建议），拿到答复回决定。
+    let prompt = h.dispatcher_prompts()[1].clone();
+    assert!(prompt.contains("提问工具"), "考卷教它用提问工具：{prompt}");
+    assert!(prompt.contains("decision"), "回决定格式：{prompt}");
+    // 出卡等你的时候（回答还没来）请求已经标「已转给你」：角标与停下说明已在。
+    assert_eq!(h.request(0).state, "escalated");
     assert_eq!(h.step(&task.id, "干活").attention, Attention::ManualReview);
     assert_eq!(h.task(&task.id).status, TaskStatus::Attention);
-    assert_eq!(h.svc.attention_count().unwrap(), 1);
-    assert!(h.has_event(
-        "执行者有询问，需要你答复：执行者想知道登录用哪种令牌（分派者建议：选择「方案乙」；分派者的理由：乙更稳妥）"
-    ));
-
-    // 用户选了某个选项：直接送达，不再绕分派者一圈。
-    let id = h.request(0).id;
-    let dispatcher_calls = h.dispatcher_calls();
-    h.svc
-        .answer_request(&id, AnswerValue::Option("b".into()))
-        .await
-        .unwrap();
+    assert!(h.has_event("执行者有询问，需要你答复"));
+    // 主智能体出卡、用户选了方案乙：决定直接记、转达执行者。
+    h.dispatcher_reply(2, r#"{"decision": "option:b"}"#).await;
     h.settle().await;
+
+    let open = h.store.list_open_requests(Some(&task.id)).unwrap();
+    assert!(
+        open.is_empty(),
+        "已到终态，不再挂在「需要你处理」里：{:?}",
+        open
+    );
+    let rec = h.request(0);
+    assert_eq!(rec.state, "resolved");
+    assert_eq!(rec.dispatcher_suggestion.as_deref(), Some("option:b"));
+    assert_eq!(rec.final_answer.as_deref(), Some("选择「方案乙」"));
+    assert_eq!(rec.tier, Tier::ManualReview);
     assert_eq!(
         h.launcher.interactions(),
         vec![(key, "q-1".to_string(), InteractionValue::Option("b".into()))]
     );
-    assert_eq!(h.dispatcher_calls(), dispatcher_calls);
     assert!(h.has_event("你已答复执行者的请求：选择「方案乙」，正在转达"));
     assert!(h.has_event("已把答复转达执行者"));
-    let rec = h.store.get_request(&id).unwrap();
-    assert_eq!(rec.state, "resolved");
-    assert_eq!(rec.final_answer.as_deref(), Some("选择「方案乙」"));
     let after = h.step(&task.id, "干活");
     assert_eq!(after.attention, Attention::None, "答复后摘掉「需你答复」");
     assert_eq!(h.task(&task.id).status, TaskStatus::Active);
@@ -298,9 +274,20 @@ async fn manual_review_escalates_then_the_user_answer_goes_straight_through() {
         kinds(&h.svc.dispatcher_transcript(&task.id).unwrap()),
         vec!["dispatch", "relay"]
     );
+    // 转达卡在往来记录里（后半：主会话与看板读同一份）。
+    let relayed = h
+        .store
+        .list_interactions(&task.id)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.detail == "relay")
+        .expect("转达卡要落库");
+    assert_eq!(relayed.direction, InteractionDirection::ToExecutor);
+    assert_eq!(relayed.content, "选择「方案乙」");
     let _ = step;
 
     // 已经答复过的不能再答。
+    let id = rec.id;
     let err = h
         .svc
         .answer_request(&id, AnswerValue::Deny)
@@ -572,54 +559,74 @@ async fn set_tier_applies_only_to_requests_arriving_afterwards() {
     h.push(&key, vec![approval_event("req-1")]);
     h.tick_now().await;
     h.dispatcher_key(2).await;
-    h.dispatcher_reply(
-        2,
-        r#"{"summary": "想跑测试", "suggestion": "approve", "reason": "安全"}"#,
-    )
-    .await;
+    // 主智能体出卡、用户答了：按到达时的档位（人工审核）走完。
+    h.dispatcher_reply(2, r#"{"decision": "approve"}"#).await;
+    h.settle().await;
+    let first = h.request(0);
+    assert_eq!(first.state, "resolved");
+    assert_eq!(first.tier, Tier::ManualReview, "请求记着到达时的档位");
 
     let changed = h.svc.set_tier(&task.id, Tier::FullAuto).unwrap();
     assert_eq!(changed.tier, Tier::FullAuto);
     assert_eq!(h.task(&task.id).tier, Tier::FullAuto);
     assert!(h.has_event("审批档已从「人工审核」改为「全托管」，对之后到达的执行者请求生效"));
 
-    // 新请求按新档位立刻放行；旧请求仍在等用户。
+    // 新请求按新档位立刻放行。
     h.push(&key, vec![approval_event("req-2")]);
     h.tick().await;
     assert_eq!(
         h.launcher.approvals(),
-        vec![(key.clone(), "req-2".to_string(), true)]
-    );
-    let (first, second) = (h.request(0), h.request(1));
-    assert_eq!(first.state, "escalated");
-    assert_eq!(first.tier, Tier::ManualReview, "请求记着到达时的档位");
-    assert_eq!(second.state, "resolved");
-    assert_eq!(second.tier, Tier::FullAuto);
-
-    // 旧请求仍按人工审核的链路转达。
-    let calls = h.dispatcher_calls();
-    h.svc
-        .answer_request(&first.id, AnswerValue::Text("可以，先备份".into()))
-        .await
-        .unwrap();
-    h.await_dispatcher(calls + 1).await;
-    h.dispatcher_reply(calls + 1, r#"{"reply": "可以，先备份"}"#)
-        .await;
-    let mut approved = h.launcher.approvals();
-    approved.sort();
-    assert_eq!(
-        approved,
         vec![
-            (key.clone(), "req-1".to_string(), false),
+            (key.clone(), "req-1".to_string(), true),
             (key, "req-2".to_string(), true)
         ]
     );
+    let second = h.request(1);
+    assert_eq!(second.state, "resolved");
+    assert_eq!(second.tier, Tier::FullAuto);
 
     // 改成一样的档位：什么都不做。
     let same = h.svc.set_tier(&task.id, Tier::FullAuto).unwrap();
     assert_eq!(same.tier, Tier::FullAuto);
     assert!(h.svc.set_tier("no-such-task", Tier::FullAuto).is_err());
     let _ = step;
+}
+
+/// v0.10.3 需求2 后半：全托管下的高风险不再绕过主智能体直接等你——它出提问卡问你
+/// （带建议），你的答复走同一条送达路径转达执行者。
+#[tokio::test]
+async fn full_auto_high_risk_goes_through_the_lead_ask() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![high_risk_approval_event("hr-1")]);
+    h.tick_now().await;
+    h.await_dispatcher(2).await;
+    // 考卷是「问你」那一轮，带高风险说明；请求此刻已标「已转给你」。
+    let prompt = h.dispatcher_prompts()[1].clone();
+    assert!(prompt.contains("高风险"), "考卷带高风险说明：{prompt}");
+    assert!(prompt.contains("提问工具"));
+    let rec = h.request(0);
+    assert_eq!(rec.state, "escalated");
+    assert_eq!(rec.risk, "high");
+    assert_eq!(rec.escalated_reason.as_deref(), Some("high_risk"));
+    assert!(h.has_event("全托管下这属于高风险操作"));
+    assert!(h.has_event("已交给主会话向你确认"));
+    // 主智能体出卡、用户不同意：拒绝送达执行者。
+    h.dispatcher_reply(2, r#"{"decision": "deny", "reply": "删目录太危险"}"#)
+        .await;
+    h.settle().await;
+    assert_eq!(
+        h.launcher.approvals(),
+        vec![(key, "hr-1".to_string(), false)]
+    );
+    let after = h.request(0);
+    assert_eq!(after.state, "resolved");
+    assert_eq!(after.final_answer.as_deref(), Some("拒绝"));
+    assert!(h.has_event("你已答复执行者的请求：拒绝，正在转达"));
+    assert_eq!(
+        kinds(&h.svc.dispatcher_transcript(&task.id).unwrap()),
+        vec!["dispatch", "ask"]
+    );
 }
 
 #[tokio::test]

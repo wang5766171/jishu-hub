@@ -61,7 +61,15 @@ export type EscalatedReason = "high_risk";
 /** 分派者被引擎请过的那一轮的种类。`batch` = 安排下一批（任务批次）；
  * `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。
  * 人在常规会话页里和分派者说话不是这里的一种轮次——那是会话里的普通消息。 */
-export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch" | "handle";
+export type DispatcherTurnKind =
+  | "dispatch"
+  | "replan"
+  | "review"
+  | "decide"
+  | "relay"
+  | "ask"
+  | "batch"
+  | "handle";
 
 /**
  * 任务的一个批次（任务批次）：任务里的一轮安排——人对这一批的要求 + 分派者据此拆出的步骤。
@@ -333,6 +341,30 @@ export interface RequestRecord {
   resolved_at: number | null;
 }
 
+/** 往来卡片 JSON 里的一条往来（后端 interaction_cards.rs 的 CardEntry，camelCase）。 */
+export interface InteractionCardEntry {
+  id?: number;
+  at?: number;
+  detail?: string;
+  summary?: string;
+  content?: string;
+  /** 这一条属于哪一步（显示序号）；没有步骤的往来不写。 */
+  stepNo?: number;
+  /** 调度动作族的结果状态（pending / ok / failed）；没有结果的往来不写。 */
+  resultState?: string;
+  resultNote?: string;
+}
+
+/** 一张往来卡片（后端 interaction_cards.rs 的 CardDoc；会话里的卡片同一形状）。 */
+export interface InteractionCardDoc {
+  v?: number;
+  direction?: string;
+  kind?: string;
+  /** 折叠时的一行（后端合成好的中文）。 */
+  title?: string;
+  entries?: InteractionCardEntry[];
+}
+
 export interface TaskDetail {
   task: CommandCenterTask;
   steps: CommandCenterStep[];
@@ -341,6 +373,8 @@ export interface TaskDetail {
   open_requests: RequestRecord[];
   /** 这个任务的批次，按批次号升序（任务批次）。 */
   batches: TaskBatch[];
+  /** 往来卡片（v0.10.3 需求2 后半）：与会话里同一份数据合成的卡片 JSON，按落库先后。 */
+  interaction_cards: InteractionCardDoc[];
 }
 
 /** 分派者对话里的一轮（只读）。 */

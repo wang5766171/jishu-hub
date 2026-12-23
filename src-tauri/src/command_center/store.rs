@@ -197,6 +197,14 @@ impl Store {
                     at: events[idx].at,
                 });
         }
+        // 往来卡片（v0.10.3 需求2 后半）：同一事务里读往来记录，按「相邻同向同类」合成卡片
+        // JSON（与会话里的卡片同一份数据、同一种形状）。
+        let interaction_cards = match &task {
+            Some(task) => super::interactions::interactions_in_tx(&tx, &task.id)
+                .map(|rows| super::interaction_cards::card_docs(&rows))
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
         tx.commit().map_err(db_err)?;
         Ok(task.map(|task| {
             for step in steps.iter_mut() {
@@ -212,6 +220,7 @@ impl Store {
                 events,
                 open_requests,
                 batches,
+                interaction_cards,
             }
         }))
     }

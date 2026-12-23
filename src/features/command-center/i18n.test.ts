@@ -83,10 +83,6 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.step.retry": "重试",
   "commandCenter.step.skip": "跳过",
   "commandCenter.attention.title": "需要你处理",
-  "commandCenter.attention.request": "执行者询问",
-  "commandCenter.attention.approve": "同意",
-  "commandCenter.attention.deny": "不同意",
-  "commandCenter.attention.answer": "答复",
   "commandCenter.stepSessionPanel.openBoard": "进入任务看板",
   "commandCenter.timeline.title": "动态",
   // v0.10.2 需求15：直接调整方案与「已暂缓」的入口（自动化按这些名字找）。

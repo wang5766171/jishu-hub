@@ -795,6 +795,10 @@ pub struct TaskDetail {
     pub open_requests: Vec<RequestRecord>,
     /// 这个任务的批次，按批次号升序（v0.10.0 任务批次（原「需求3」）；类型在 `batches.rs`）。
     pub batches: Vec<super::batches::Batch>,
+    /// 往来卡片（v0.10.3 需求2 后半，看板上的往来）：与会话里同一份数据合成的卡片 JSON，
+    /// 按落库先后。任务动态按时间合并它们；步骤卡取「最近一条往来」也读这里。
+    #[serde(default)]
+    pub interaction_cards: Vec<serde_json::Value>,
 }
 
 /// 步骤的简要状态（侧边任务面板用）。
@@ -1170,8 +1174,10 @@ impl DispatcherTurn {
     pub const REVIEW: &'static str = "review";
     /// 智能审核：裁决执行者的请求。
     pub const DECIDE: &'static str = "decide";
-    /// 人工审核：把执行者的请求转述给用户 / 把用户的答复转达执行者。
+    /// 人工审核：把执行者的请求带给用户（主智能体出提问卡） / 把用户的答复转达执行者。
     pub const RELAY: &'static str = "relay";
+    /// 全托管高风险：把高风险操作带给用户确认（主智能体出提问卡；v0.10.3 需求2 后半）。
+    pub const ASK: &'static str = "ask";
     /// 安排下一批（v0.10.0 任务批次（原「需求3」））：请分派者按人对这一批的要求出方案。
     pub const BATCH: &'static str = "batch";
     /// 处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么办。

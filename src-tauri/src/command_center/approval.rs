@@ -5,32 +5,31 @@
 //!
 //! | 档 | 谁拍板 | 流程 |
 //! | --- | --- | --- |
-//! | 全托管 | 没有人；**高风险操作除外** | 普通操作立刻答复：审批放行；提问选推荐选项（标签含 `(Recommended)` 者，否则第一项）；没有选项就回「请按你的建议自行决定」。高风险操作（见 `risk.rs`）转给用户确认，不经分派者 |
+//! | 全托管 | 没有人；**高风险操作除外** | 普通操作立刻答复：审批放行；提问选推荐选项（标签含 `(Recommended)` 者，否则第一项）；没有选项就回「请按你的建议自行决定」。高风险操作经主智能体出提问卡问你（带建议），你的答复再转达执行者 |
 //! | 智能审核 | 分派者 | 请分派者裁决（`approve` / `deny` / `option:<id>` / `text:<内容>`），按裁决答复执行者 |
-//! | 人工审核 | 用户（经分派者转述、转达） | 分派者先把请求转述给用户并附建议 → 用户在处理面板答复 → 引擎答复执行者 |
+//! | 人工审核 | 用户（经分派者出卡问、答后转达） | 分派者用提问工具出提问卡问你（带它的建议）→ 你答了 → 引擎按你的答复转达执行者 |
 //!
 //! 请求记录的状态：
 //!
 //! ```text
 //! held（已接管）─全托管─▶ auto ───────────────────────────▶ resolved
 //!      │─智能审核─▶ decided ─────────────────────────────▶ resolved
-//!      └─人工审核─▶ escalated ─用户答复─▶ answered ──────▶ resolved
+//!      └─人工审核─▶ escalated（提问卡挂着你没答）─答了─▶ answered ─────▶ resolved
 //! 任何一步分派者连续 3 次给不出可用结果，或答复连续 10 次送不到执行者 ─▶ failed
 //! ```
 //!
-//! `failed` 的请求步骤标「需你答复」，用户仍可直接答复（`answer_request`）。
-//! 等用户答复期间（escalated）步骤同样标「需你答复」，这样任务会出现在处理
-//! 面板与角标里；答复后摘除。改审批档只对之后到达的请求生效（档位记在每条
-//! 请求上）。正等着答复的步骤不看护（停下来等答复是正常的）。
+//! `failed` 的请求步骤标「需你答复」，仍然可以直接答复（`answer_request`）；等用户答卡期间
+//! （escalated）步骤同样标「需你答复」，任务出现在「需要你处理」的角标里；答复后摘除。
+//! 改审批档只对之后到达的请求生效（档位记在每条请求上）。正等着答复的步骤不看护
+//! （停下来等答复是正常的）。
 //!
 //! 答复一律经 `TurnLauncher::resolve_approval` / `resolve_interaction`（与界面
 //! 答复同一条运行时路径）。分派者的话怎么用：
 //! - 智能审核：裁决本身就是答复；分派者给执行者的「一句话」只记进时间线。
-//! - 人工审核：用户选了同意 / 不同意 / 某选项 → 直接用用户的答复，不等分派者
-//!   （省掉一轮分派者调用，执行者不必多等）；用户自由填写 → 分派者把答复
-//!   转达成一句执行者能照做的话：提问请求直接以这句话作答；审批请求没法
-//!   附带条件，于是「拒绝 + 把这句话作为后续消息发进会话」。分派者转述
-//!   失败时退回用户的原话，不让用户的决定卡在分派者身上。
+//! - 人工审核 / 全托管高风险：你的答复就是决定（选了同意 / 不同意 / 某选项 → 直接用你的
+//!   答复；自由填写 → 提问请求直接以这句话作答；审批请求没法附带条件，于是「拒绝 +
+//!   把这句话作为后续消息发进会话」）。`answer_request` 仍在（`failed` 之后的直接答复），
+//!   主会话出卡那一路的答复走同一条送达路径。
 
 use std::sync::Arc;
 
@@ -567,7 +566,8 @@ impl CommandCenterService {
     fn route_request(self: &Arc<Self>, rec: &RequestRecord) {
         match rec.tier {
             Tier::FullAuto => {
-                // R5 乙：高风险操作不放行，转给用户确认（不经分派者）。
+                // R5 乙：高风险操作不放行，转给用户确认。v0.10.3 需求2 后半起经主智能体：
+                // 它出提问卡问你（带建议），你的答复再转达执行者。
                 if rec.risk == RISK_HIGH {
                     let category = self
                         .request_meta(&rec.id)
@@ -581,7 +581,7 @@ impl CommandCenterService {
                         next.step_id.as_deref(),
                         HIGH_RISK_EVENT,
                         format!(
-                            "全托管下这属于高风险操作（{category}），已转给你确认：{}",
+                            "全托管下这属于高风险操作（{category}），已交给主会话向你确认：{}",
                             request_subject(&next)
                         ),
                         request_data(&next),
@@ -618,7 +618,20 @@ impl CommandCenterService {
         }
     }
 
-    /// 全托管下的高风险请求：留在处理面板等人答复（R5 乙）。
+    /// 等主会话带话的请求（Escalated）接着再问一轮：上一轮的引擎侧失败了（回话认不出 /
+    /// 进程死了）或者应用重启把内存态清了。正在问的（含正在等用户答卡的）被 in-flight
+    /// 占位挡住，不会重复问。人工审核走转你，全托管高风险走高风险转你。
+    fn route_escalated(self: &Arc<Self>, rec: &RequestRecord) {
+        let id = rec.id.clone();
+        if rec.tier == Tier::ManualReview {
+            self.spawn_job(self.clone().escalate_request(id));
+        } else {
+            self.spawn_job(self.clone().ask_high_risk(id));
+        }
+    }
+
+    /// 全托管下的高风险请求：先落「已转给你」（角标 / 停下说明在等用户时就已经在了），
+    /// 再请主智能体出提问卡问你，拿到答复走转达（v0.10.3 需求2 后半）。
     async fn escalate_high_risk(self: Arc<Self>, rec: RequestRecord, event: NewEvent) {
         let category = self
             .request_meta(&rec.id)
@@ -626,6 +639,7 @@ impl CommandCenterService {
             .unwrap_or("高风险操作")
             .to_string();
         let stop_step_id = rec.step_id.clone();
+        let id = rec.id.clone();
         if let Err(e) = self
             .close_request(
                 rec,
@@ -638,18 +652,40 @@ impl CommandCenterService {
             self.record_error(format!("高风险请求没能转给用户：{e}"));
             return;
         }
-        // 「停下的说明」：全托管下的高风险操作停下来等你确认（02 的 17.1）。
+        // 「停下的说明」：全托管下的高风险操作停下来等你确认。
         if let Some(step_id) = stop_step_id {
             if let Ok((step, _)) = self.db(move |s| s.get_step_with_task(&step_id)).await {
                 self.write_stop(
                     &step,
                     StopKind::AwaitingAnswer,
-                    format!("全托管下这属于高风险操作（{category}），已转给你确认"),
+                    format!("全托管下这属于高风险操作（{category}），已交给主会话向你确认"),
                     None,
                     StopBy::System,
                 )
                 .await;
             }
+        }
+        // 接着就请主智能体出提问卡问你（带建议），拿到答复走转达。
+        self.ask_high_risk(id).await;
+    }
+
+    /// 全托管高风险的「问你」那一轮（占位重试计数与转你同闸）。
+    async fn ask_high_risk(self: Arc<Self>, id: String) {
+        let Some(attempt) = self.claim_dispatch(&id) else {
+            return;
+        };
+        let asked = self.ask_inner(&id, true).await;
+        self.release_request(&id);
+        match asked {
+            Ok(true) => {
+                let me = Arc::clone(&self);
+                let rid = id.clone();
+                self.spawn_job(async move {
+                    me.resolve_request(&rid, None).await;
+                });
+            }
+            Ok(false) => {}
+            Err(e) => self.dispatcher_gave_up(&id, attempt, e).await,
         }
     }
 
@@ -783,75 +819,152 @@ impl CommandCenterService {
         let Some(attempt) = self.claim_dispatch(&id) else {
             return;
         };
-        let escalated = self.escalate_inner(&id).await;
+        let escalated = self.ask_inner(&id, false).await;
         self.release_request(&id);
-        if let Err(e) = escalated {
-            self.dispatcher_gave_up(&id, attempt, e).await;
+        match escalated {
+            Ok(true) => {
+                let me = Arc::clone(&self);
+                let rid = id.clone();
+                self.spawn_job(async move {
+                    me.resolve_request(&rid, None).await;
+                });
+            }
+            Ok(false) => {}
+            Err(e) => self.dispatcher_gave_up(&id, attempt, e).await,
         }
     }
 
-    async fn escalate_inner(&self, id: &str) -> Result<bool, String> {
+    /// 「把事带给你」的那一轮（人工审核的请求与全托管的高风险同一条路，v0.10.3 需求2 后半）：
+    /// ① 首次先把请求标成「已转给你」（Escalated + 步骤「需你答复」+ 停下说明）——提问卡挂着
+    /// 等你的时候，角标与说明要已经在了；② 请主智能体出提问卡问你（带它的建议），拿到你的
+    /// 答复（决定格式）记成已答复、走转达。引擎侧失败由调用方按重试计数处置。
+    async fn ask_inner(self: &Arc<Self>, id: &str, high_risk: bool) -> Result<bool, String> {
         let rec = self.load_request(id).await?;
-        if rec.state != RequestState::Held.as_str() {
+        if !matches!(
+            RequestState::parse(&rec.state),
+            Some(RequestState::Held) | Some(RequestState::Escalated)
+        ) {
             return Ok(false);
         }
         let (task, step) = self.load_request_context(&rec).await?;
         let meta = self.request_meta(id);
         let view = view_of(&rec.kind, &meta, &meta.raw_payload);
-        let prompt =
-            prompts::approval_prompt_of(ApprovalKind::Escalate, &task, &step, &view, "", "");
-        let text = self
-            .ask_dispatcher(&task, DispatcherTurn::RELAY, Some(&step.id), prompt)
-            .await?;
-        let escalation =
-            prompts::parse_escalation(&text).ok_or_else(|| "分派者的转述无法识别".to_string())?;
-        let suggestion = decision_label(&escalation.suggestion, &meta);
-        let reason = if escalation.reason.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "；分派者的理由：{}",
-                truncate_chars(&escalation.reason, 200)
+        // ① 首次先落「已转给你」；重试（已是 Escalated）不再重复写事件。
+        if rec.state == RequestState::Held.as_str() {
+            let subject = request_subject(&rec);
+            let mut marked = rec.clone();
+            marked.state = RequestState::Escalated.as_str().to_string();
+            let event = NewEvent::new(
+                &marked.task_id,
+                marked.step_id.as_deref(),
+                if high_risk {
+                    HIGH_RISK_EVENT
+                } else {
+                    "request_escalated"
+                },
+                if high_risk {
+                    format!(
+                        "全托管下这属于高风险操作（{}），已交给主会话向你确认：{subject}",
+                        meta.risk_category.unwrap_or("高风险操作")
+                    )
+                } else {
+                    format!("执行者有询问，需要你答复：{subject}（主会话正把它带给你）")
+                },
+                request_data(&marked),
+                self.now(),
+            );
+            self.close_request(
+                marked,
+                RequestState::Escalated,
+                Some(StepFlag::SetManualReview),
+                event,
             )
+            .await?;
+            let stop_text = if high_risk {
+                format!(
+                    "全托管下这属于高风险操作（{}），已交给主会话向你确认：{subject}",
+                    meta.risk_category.unwrap_or("高风险操作")
+                )
+            } else {
+                format!("执行者有询问，需要你答复：{subject}")
+            };
+            self.write_stop(
+                &step,
+                StopKind::AwaitingAnswer,
+                stop_text,
+                None,
+                StopBy::Lead,
+            )
+            .await;
+        }
+        // ② 主智能体出提问卡问你；拿到你的答复（决定格式）记成已答复、走转达。
+        let prompt = prompts::approval_prompt_of_with_risk(
+            ApprovalKind::Escalate,
+            &task,
+            &step,
+            &view,
+            "",
+            "",
+            if high_risk {
+                meta.risk_category.unwrap_or("高风险操作")
+            } else {
+                ""
+            },
+        );
+        let kind = if high_risk {
+            DispatcherTurn::ASK
+        } else {
+            DispatcherTurn::RELAY
         };
+        let text = self
+            .ask_dispatcher(&task, kind, Some(&step.id), prompt)
+            .await?;
+        let parsed =
+            prompts::parse_decision(&text).ok_or_else(|| "主智能体没能给出你的答复".to_string())?;
+        self.record_user_answer(&rec, &parsed.decision, &meta)
+            .await?;
+        Ok(true)
+    }
+
+    /// 「问你」的轮次拿到了答复：记成已答复（照 [`Self::answer_request`] 的记法）。送达由调用方
+    /// 在释放分派者占位之后另起（同一把 in-flight 占位，不能在问的那轮里同步送）。
+    async fn record_user_answer(
+        &self,
+        rec: &RequestRecord,
+        decision: &Decision,
+        meta: &RequestMeta,
+    ) -> Result<(), String> {
+        let text = decision_label(decision, meta);
         let mut next = rec.clone();
-        next.state = RequestState::Escalated.as_str().to_string();
-        next.dispatcher_summary = Some(escalation.summary.clone());
-        next.dispatcher_suggestion = Some(escalation.suggestion.as_str().to_string());
-        // R2：分派者为什么这样建议——记在请求上，卡片直接显示。
-        next.dispatcher_reason = (!escalation.reason.trim().is_empty())
-            .then(|| truncate_chars(escalation.reason.trim(), 400));
+        next.state = RequestState::Answered.as_str().to_string();
+        next.dispatcher_suggestion = Some(decision.as_str().to_string());
+        next.final_answer = Some(text.clone());
         let event = NewEvent::new(
             &next.task_id,
             next.step_id.as_deref(),
-            "request_escalated",
-            format!(
-                "执行者有询问，需要你答复：{}（分派者建议：{suggestion}{reason}）",
-                escalation.summary
-            ),
+            "request_answered",
+            format!("你已答复执行者的请求：{text}，正在转达"),
             request_data(&next),
             self.now(),
         );
         self.close_request(
             next,
-            RequestState::Escalated,
-            Some(StepFlag::SetManualReview),
+            RequestState::Answered,
+            Some(StepFlag::ClearManualReview),
             event,
         )
         .await?;
-        // 「停下的说明」：分派者转述过、建议也用它给的（02 的 17.1：主会话看过的那一行）。
-        self.write_stop(
-            &step,
-            StopKind::AwaitingAnswer,
-            format!(
-                "执行者有询问，需要你答复：{}（分派者建议：{suggestion}{reason}）",
-                escalation.summary
-            ),
-            Some(suggestion),
-            StopBy::Lead,
-        )
-        .await;
-        Ok(true)
+        Ok(())
+    }
+
+    /// 最近一次「问用户」的轮次里，主会话有没有出过提问卡（等到了人）：人工审核档的处置
+    /// 据此区分「问过了、用户答了」（动作照执行）与「没问 / 没人答」（只记建议）。
+    pub(crate) fn lead_ask_user_answered(&self, task_id: &str) -> bool {
+        self.lock_rt()
+            .ask_user_answered
+            .get(task_id)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// 分派者没给出可用结果：不到上限就等下一次巡检再试，到上限转人工。
@@ -861,19 +974,23 @@ impl CommandCenterService {
             return;
         };
         if attempt < MAX_REQUEST_TRIES {
+            let escalated = RequestState::parse(&rec.state) == Some(RequestState::Escalated);
+            let retry_word = if escalated {
+                "主会话没能把这件事带给你"
+            } else {
+                "分派者暂时没能处理执行者的请求"
+            };
             let event = NewEvent::new(
                 &rec.task_id,
                 rec.step_id.as_deref(),
                 "request_retry",
-                format!(
-                    "分派者暂时没能处理执行者的请求（第 {attempt}/{MAX_REQUEST_TRIES} 次）：{err}，稍后会再试"
-                ),
+                format!("{retry_word}（第 {attempt}/{MAX_REQUEST_TRIES} 次）：{err}，稍后会再试"),
                 request_data(&rec),
                 self.now(),
             );
-            let _ = self
-                .close_request(rec, RequestState::Held, None, event)
-                .await;
+            // 状态原样留着：Held 的下一次巡检重新路由；Escalated 的由 route_escalated 接着问。
+            let state = RequestState::parse(&rec.state).unwrap_or(RequestState::Held);
+            let _ = self.close_request(rec, state, None, event).await;
             return;
         }
         let event = NewEvent::new(
@@ -921,6 +1038,14 @@ impl CommandCenterService {
                 Some(RequestState::Held) => {
                     if self.request_is_idle(&rec.id, true) {
                         self.route_request(&rec);
+                    }
+                }
+                // v0.10.3 需求2 后半：等主会话带话的请求（Escalated），上一轮引擎侧失败或
+                // 重启把内存态清了的，巡检接着再问一轮；正在问的（含正等用户答卡的）被
+                // in-flight 占位挡住，不会重复问。
+                Some(RequestState::Escalated) if rec.tier != Tier::SmartReview => {
+                    if self.request_is_idle(&rec.id, true) {
+                        self.route_escalated(&rec);
                     }
                 }
                 Some(RequestState::Auto | RequestState::Decided | RequestState::Answered) => {

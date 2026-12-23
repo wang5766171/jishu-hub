@@ -138,6 +138,7 @@ export const makeDetail = (overrides: Partial<TaskDetail> = {}): TaskDetail => (
   events: [makeEvent()],
   open_requests: [],
   batches: [makeBatch()],
+  interaction_cards: [],
   ...overrides,
 });
 

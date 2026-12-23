@@ -21,6 +21,8 @@
 {{history_lines}}{{/has_history}}{{#has_dependents}}注意：还等着这一步的步骤有{{dependents}}——这一步走不通的话它们也没法开始；要调整方案时一并考虑。
 {{/has_dependents}}{{since_seen}}
 
+【把事带到用户面前】必须用户定的事：先用你的提问工具问用户（带上你的建议）；用户答了就按答复选动作回给我，引擎照做；问不了或没人答才选 escalate。
+
 【你可以选的处置】（只输出其中一个对象；instruction 是给执行者 / 重新分派用的具体要求，reason 是给人看的一句理由）
 {{#can_wait}}{"action": "wait", "instruction": "", "reason": "为什么判断它还在正常进行"}
 {{/can_wait}}{{#can_instruct}}{"action": "instruct", "instruction": "给执行者的一句话：告诉它该怎么做、缺的信息是什么", "reason": "为什么补这一句就能继续"}
@@ -36,6 +38,7 @@
 - 这一步的自动处置次数已经用完，这是最后一次：之后它再出状况就要交给用户了，所以这次不能再选 wait，必须给出真正的处置。
 - {{rule_interrupt}}
 - {{rule_instruct}}
+- {{rule_ask}}
 - {{rule_escalate}}
 {{/rules_stuck_last}}{{#rules_stuck}}
 
@@ -44,11 +47,16 @@
 - {{rule_interrupt}}
 - {{rule_instruct}}
 - 这一步依赖的东西确实没了：选 escalate 说明情况（疑似卡住不能调整方案）。
-- 拿不准就别选 wait；{{rule_escalate}}
+- 拿不准就别选 wait；{{rule_ask}}；{{rule_escalate}}
 {{/rules_stuck}}{{#rules_other}}
 
 【判定规则】
 - {{rule_instruct}}
 - 这一步依赖的东西确实没了：选 replan。
+- {{rule_ask}}
 - {{rule_escalate}}
-{{/rules_other}}{{corrective_tail}}
+{{/rules_other}}{{#manual_review}}
+
+【这个任务要用户亲自审核】
+你的处置不会自动执行。先用你的提问工具把情况和你的建议用提问卡带给用户；用户答了，就按答复选动作回给我（等同用户亲自处置）；它没答或你没问，就照常给出你的建议动作，引擎只记建议。
+{{/manual_review}}{{corrective_tail}}

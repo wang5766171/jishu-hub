@@ -1,0 +1,149 @@
+/**
+ * 积木：后半——「问」的工具接提问卡、面板去掉与落点、看板上的往来——LA-1 ~ LA-5。
+ *
+ * - LA-1 人工审核问你（要模型）：人工审核任务里执行者提一个带选项的问题 → 主会话输入框上方出
+ *   提问卡（带主智能体的建议）→ 在卡上答 → 对话流跟着「给 X 发送了一条消息」的转达卡 → 执行者
+ *   收到答复；全程不离开「会话」页签。
+ * - LA-2 全托管高风险问你（要模型）：全托管任务里执行者做一个高风险操作 → 主会话出提问卡
+ *   （带高风险说明与建议）→ 答同意 → 转达卡 → 执行者继续。
+ * - LA-3 受阻全过程在会话页（要模型）：某一步受阻 → 主智能体在主会话里问你 → 你答一句 →
+ *   它转达 → 任务继续；全过程不离开「会话」页签。
+ * - LA-4 面板去掉与落点（不要模型）：有等你的事时「需要你处理」右侧栏面板不再出现；看板右上角
+ *   的角标亮、带条数；点角标直接落到那个任务的主会话页签。
+ * - LA-5 看板上的往来（不要模型）：步骤卡上有「最近一条往来」（折叠行 + 展开）；任务动态里
+ *   往来卡片按时间排在事件之间（与主会话同一份数据）；系统自己的事折小字。
+ *
+ * 数据：LA-4 / LA-5 用档案里现成的任务（跑过真实任务、有往来记录的都有；合用的没有时如实跳过
+ * 并写明怎么造）。LA-1 ~ LA-3 要模型（一律 flash，真实路径）：建对应审批档的真实任务、让执行者
+ * 到达「该你答」的时刻，随集中测试跑（scripts/e2e/README.md 的 command-live 同款建法）。
+ *
+ * 判据以 DOM 为准：角标 data-board-hub-attention / 条数 data-board-hub-attention-count；
+ * 主会话提问卡 data-interaction-composer；转达卡 / 往来卡 data-interaction-card +
+ * data-interaction-title / 展开 data-interaction-expand；步骤卡往来行 data-step-interaction；
+ * 动态行 [data-task-timeline] li；任务主会话页签 [data-task-view="chat"]。
+ */
+import { expect } from "../lib-pw.mjs";
+import { Skip } from "../kit.mjs";
+import { boardView, listTasks, selectTask } from "./command-center.mjs";
+
+/** 打开一个任务并停在「看板」页签（selectTask 默认落看板）。 */
+async function openTaskBoard(ctx, id) {
+  await selectTask(ctx, id);
+  await boardView(ctx, id).waitFor({ state: "visible", timeout: 8000 });
+  return boardView(ctx, id);
+}
+
+/** 全程留在「会话」页签的判据：整个用例结束时任务视图还是 chat（没切去看板 / 没开右侧栏面板）。 */
+async function expectStillOnChat(ctx, id) {
+  await expect(ctx.page.locator(`[data-task-view="chat"][data-task-id="${id}"]`)).toBeVisible();
+  await expect(ctx.page.locator('[data-right-sidebar][data-command-center-sidebar="attention"]')).toHaveCount(0);
+}
+
+export const leadAskCases = [
+  {
+    id: "LA-1",
+    name: "人工审核：主智能体出提问卡问你（带建议），答了转达执行者，全程在「会话」页",
+    feature: "「问」的工具接提问卡",
+    steps: "建一个人工审核的真实任务（flash），让执行者提一个带选项的问题 → 核主会话输入框上方出提问卡（data-interaction-composer），问题写得清楚、带主智能体的建议 → 在卡上选一项提交 → 核对话流里出现「给 X 发送了一条消息」的往来卡（data-interaction-card）→ 打开执行者那一步的会话核对它收到答复 → 全程没切过页签",
+    expect: "提问卡在主会话输入框上方（不跳去别的页面）；带建议；答后转达卡按往来记录落卡；执行者收到答复；全程 data-task-view=\"chat\"、右侧栏没有「需要你处理」面板",
+    needs: "model",
+    // 只写未跑的占位（要模型的真实路径用例随集中测试跑）：跑到这里如实跳过、写明怎么造数。
+    run: async (_ctx) => {
+      throw new Skip(
+        "要模型的真实路径用例：建人工审核真实任务（flash）、让执行者提带选项的问题，主会话里答卡核转达，随集中测试跑（scripts/e2e/README.md 的 command-live 同款建法）",
+      );
+    },
+  },
+  {
+    id: "LA-2",
+    name: "全托管高风险：主智能体出提问卡问你（带高风险说明），答后继续",
+    feature: "「问」的工具接提问卡",
+    steps: "建一个全托管的真实任务（flash），给它一步会触发高风险操作的指令（如删一个目录）→ 核主会话出提问卡、卡片文案带高风险类别与说明、带建议 → 答同意 → 核执行者继续往下做、对话流里有转达卡",
+    expect: "全托管下高风险不再自动放行、也不再有「不经分派者直接转你」的独立卡——由主智能体出提问卡问你（带高风险说明与建议）；答后按既有送达路径继续；执行者收到的话不变",
+    needs: "model",
+    run: async (_ctx) => {
+      throw new Skip(
+        "要模型的真实路径用例：建全托管真实任务（flash）、触发高风险操作（删目录命令），主会话里答卡核继续，随集中测试跑",
+      );
+    },
+  },
+  {
+    id: "LA-3",
+    name: "受阻全过程在「会话」页：问你 → 答 → 转达 → 任务继续",
+    feature: "「问」的工具接提问卡",
+    steps: "建一个真实任务（flash），让某一步受阻（缺一个只有用户有的口令）→ 核主智能体在主会话里出提问卡问你 → 在卡上答（把口令告诉它）→ 核它把答复转达执行者（转达卡 + 执行者接着做）→ 核任务继续、这一步最终完成",
+    expect: "受阻 → 问 → 答 → 转达 → 继续，全过程不离开「会话」页签（验收 8·核心）；人工审核档的处置动作（用户答了才执行）与受阻默认不问人（非人工审核档由主智能体自己处置）的口径都在这条真机走查里对一遍",
+    needs: "model",
+    run: async (_ctx) => {
+      throw new Skip(
+        "要模型的真实路径用例：建真实任务（flash）、让一步受阻（缺口令），主会话里答卡核任务继续，随集中测试跑（三档审批各走一轮的后半走查在此一并记）",
+      );
+    },
+  },
+  {
+    id: "LA-4",
+    name: "面板去掉与落点：无面板、角标亮、点角标落主会话",
+    feature: "右侧栏「需要你处理」面板去掉",
+    steps: "挑一个档案里停在「需要你处理」的任务（有受阻 / 需答复步骤的；没有就先跳过）→ 打开它的看板 → 核右侧栏没有「需要你处理」面板（data-command-center-sidebar=\"attention\" 不存在）→ 核 BoardHub 上角标亮（data-board-hub-attention）且带条数 → 点角标 → 核页签落到这个任务的主会话（data-task-view=\"chat\"）、任务选中不变",
+    expect: "右侧栏没有「需要你处理」面板；角标亮着带条数；点角标直接落到那个任务的主会话（不占右侧栏、开着别的面板也不被顶掉）；三条直连路（看板按钮、执行者会话打字、换人重做）仍在看板步骤卡 / 步骤会话里",
+    needs: "none",
+    // 判别线：面板还在 / 角标不亮 / 点角标不落主会话 —— 会红
+    run: async (ctx) => {
+      const tasks = await listTasks(ctx);
+      const task = tasks[0];
+      if (!task) {
+        throw new Skip("档案里没有任务（跑 command-live 建真实任务，再来）");
+      }
+      await openTaskBoard(ctx, task.id);
+      // 面板整个去掉：右侧栏没有 attention 住户。
+      await expect(
+        ctx.page.locator('[data-right-sidebar][data-command-center-sidebar="attention"]'),
+      ).toHaveCount(0);
+      const badge = ctx.page.locator("[data-board-hub-attention]").first();
+      if (!(await badge.count())) {
+        throw new Skip("这个任务此刻没有等你的事（角标不亮）——挑一个停在「需要你处理」的任务，或跑 LA-3 的造数再来");
+      }
+      await expect(badge.locator("[data-board-hub-attention-count]")).not.toBeEmpty();
+      await badge.click();
+      await expect(ctx.page.locator(`[data-task-view="chat"][data-task-id="${task.id}"]`)).toBeVisible({ timeout: 8000 });
+      await expectStillOnChat(ctx, task.id);
+    },
+  },
+  {
+    id: "LA-5",
+    name: "看板上的往来：步骤卡「最近一条往来」、任务动态同一套卡片按时间排",
+    feature: "看板上的往来",
+    steps: "挑一个档案里有往来记录的任务 → 打开它的看板 → 核步骤卡上「最近一条往来」那行（data-step-interaction：折叠行是后端合成的那一句、点开看内容）→ 核任务动态（data-task-timeline）里往来卡片（data-interaction-card）按时刻排在事件之间 → 展开一张核内容与主会话里的同一条一致 → 核系统自己的事（时间线事件）照旧折小字",
+    expect: "步骤卡与任务动态读的都是和主会话同一份记录（同一份数据、同一个卡片组件）；「看板」「会话」仍是两个页签，各自都看得到往来；动态区随内容拉长（前半 LI-3 已盖）",
+    needs: "none",
+    // 判别线：步骤卡没有往来行 / 动态里没有卡片 / 动态卡片与主会话对不上 —— 会红
+    run: async (ctx) => {
+      const tasks = await listTasks(ctx);
+      const task = tasks[0];
+      if (!task) {
+        throw new Skip("档案里没有任务（跑 command-live 建真实任务，再来）");
+      }
+      const board = await openTaskBoard(ctx, task.id);
+      const stepInteraction = board.locator("[data-step-interaction]").first();
+      const timeline = board.locator("[data-task-timeline]");
+      const timelineCard = timeline.locator("[data-interaction-card]").first();
+      if (!(await stepInteraction.count()) && !(await timelineCard.count())) {
+        throw new Skip("这个任务还没有往来记录（跑一个真实任务让它派活 / 复核过，再来）");
+      }
+      // 步骤卡：折叠行 + 展开钮（有往来行时）。
+      if (await stepInteraction.count()) {
+        await expect(stepInteraction.locator("[data-interaction-title]")).not.toBeEmpty();
+        await expect(stepInteraction.getByText(/最近一条往来|Latest exchange/)).toBeVisible();
+        const expand = stepInteraction.locator("[data-interaction-expand]").first();
+        await expand.click();
+        await expect(stepInteraction.locator("[data-interaction-entries]")).toBeVisible();
+      }
+      // 任务动态：往来卡片按时间排在事件之间（有卡片时），事件照旧小字。
+      if (await timelineCard.count()) {
+        await expect(timelineCard.locator("[data-interaction-title]").first()).not.toBeEmpty();
+        const rows = timeline.locator("li");
+        await expect(rows.first()).toBeVisible();
+      }
+    },
+  },
+];

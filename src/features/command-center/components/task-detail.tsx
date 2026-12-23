@@ -59,6 +59,8 @@ import { LeadConversation } from "./lead-conversation";
 import { TaskArtifactsSection } from "./task-artifacts-section";
 import { setViewMode, useViewMode } from "../command-center-view";
 import { Timeline } from "./timeline";
+import { PlanFailedCard } from "./plan-failed-card";
+import { planFailureOf } from "../executor-mode";
 import { TwoStepButton } from "./two-step-button";
 
 /** 一栏时的先后（设置块排在「要做成什么」后面）；两栏时左栏自成一组，顺序归零。 */
@@ -300,6 +302,12 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
         >
         {header}
 
+        {/* 出方案没拿到（超时 / 连续几次都没拿到 / 你点了停止）：原来收在「需要你处理」面板里，
+            v0.10.3 需求2 后半面板去掉后挂到看板详情列顶部（重试 / 调整方案 / 取消都在）。 */}
+        {!confirming && !ended && planFailureOf(detail) !== null && (
+          <PlanFailedCard reason={planFailureOf(detail) ?? ""} />
+        )}
+
         {!confirming && replanOpen && !ended && (
           <div className="flex items-center gap-1.5">
             <Input
@@ -404,6 +412,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                         task={task}
                         allSteps={steps}
                         events={events}
+                        interactionCards={detail.interaction_cards}
                         latest={group.no === latestShownBatchNo}
                         onOpenSession={onOpenSession}
                         open={!closedNos.has(group.no)}
@@ -486,7 +495,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
               </div>
             </div>
           </aside>
-          <Timeline events={events} className={`order-5 flex-1 ${NARROW_ORDER_RESET}`} />
+          <Timeline events={events} interactionCards={detail.interaction_cards} className={`order-5 flex-1 ${NARROW_ORDER_RESET}`} />
           </div>
         </div>
       </div>

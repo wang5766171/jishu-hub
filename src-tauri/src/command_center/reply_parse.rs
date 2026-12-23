@@ -260,37 +260,6 @@ pub fn parse_decision(text: &str) -> Option<ParsedDecision> {
     })
 }
 
-/// 分派者转述给用户的问题与建议。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Escalation {
-    pub summary: String,
-    pub suggestion: Decision,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct EscalationDoc {
-    #[serde(default)]
-    summary: String,
-    #[serde(default)]
-    suggestion: String,
-    #[serde(default)]
-    reason: String,
-}
-
-pub fn parse_escalation(text: &str) -> Option<Escalation> {
-    let doc: EscalationDoc = parse_json(text)?;
-    let summary = doc.summary.trim();
-    if summary.is_empty() {
-        return None;
-    }
-    Some(Escalation {
-        summary: summary.to_string(),
-        suggestion: Decision::lenient(&doc.suggestion),
-        reason: doc.reason.trim().to_string(),
-    })
-}
-
 #[derive(Debug, Clone, Default, Deserialize)]
 struct RelayDoc {
     #[serde(default)]

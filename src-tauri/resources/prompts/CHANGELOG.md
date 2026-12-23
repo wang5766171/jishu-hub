@@ -10,6 +10,11 @@
 
 ## 台账
 
+- 2026-12-24 v0.10.3 需求2 后半（「问」的工具接提问卡）：task-escalate v3（不再「转述 + 放处理面板」
+  ——主智能体自己用提问工具出卡、带建议，拿到用户答复后回 `decision` 决定格式；新增裁剪片段
+  `{{#high_risk}}`（全托管高风险说明 + `{{category}}`），高风险同卷）；task-handle v4（加「把事带到
+  用户面前」的问人规矩与人工审核档说明片段 `{{#manual_review}}`）；新增 task-rule-ask v1
+  （判定规则·先问用户，三种情形各引用一次）。
 - 2026-09-30 v1 全量建立（mcp-hint / image-dispatch / tool-header / exec-contract）
   ——话术自 chat.rs / tool_plugin.rs / orchestrator execute.rs 代码内迁出，内容
   逐字不变（exec-contract 同格式换标：[JISHU-PROMT:开始/结束] 配对块前缀 →
@@ -304,9 +309,9 @@
 | task-replan | 5 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案）。v5（2026-12-23，需求3 第 2 件）：depends_on 也认任务里已有步骤的序号 / 方案 id / 完整 id（调整规则 5、当前方案行带「第 N 步」）；调整规则 3 同步新口径——在跑且内容变了的停下重来、停着的归位重派 |
 | task-batch | 4 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批） |
 | task-review | 3 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步）。v3（2026-12-23，需求3 第 3 件）：「受阻」口径改「这一步停下来、由分派者处置」；结论可带可选的 release 数组（复核轮的放行出口） |
-| task-handle | 3 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}` | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
+| task-handle | 4 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`、`{{rule_ask}}`（v4）；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}`、`{{#manual_review}}`（v4） | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
 | task-decide | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}`、`{{choice_values}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
-| task-escalate | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{choice_values}}` | 同上（分派者·转述给用户） |
+| task-escalate | 3 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{choice_values}}`；裁剪片段 `{{#high_risk}}`（v3，含 `{{category}}`） | 同上（分派者·把请求带给用户：主智能体自己出提问卡，用户答复后回决定；全托管高风险同卷） |
 | task-reasons | 2 | `{{id}}`、`{{name}}`；沿用族占位符 `{{target_label}}` / `{{source_label}}` / `{{raw}}` / `{{position}}` / `{{target_project}}` / `{{source_project}}` / `{{target_agent}}` / `{{source_agent}}` / `{{status}}` / `{{a}}` / `{{b}}`；裁剪片段 `{{#project_locked}}` / `{{#project_open}}` 与沿用族十二个（session_cycle / session_kept_no_session / session_new_step / session_no_position / session_unknown / inherit_no_session / inherit_project / inherit_agent / inherit_running / inherit_status / session_same_no_deps） | command_center::prompts::reason_project_not_listed 与 reason_session（方案校验退回与人直接调整的原因） |
 | task-long-session | 1 | （无） | command_center::prompts::long_session_hint_seg（考卷步骤行的「太长」提示，v0.10.3 需求10） |
 | task-choice-values | 1 | （无；正文不带换行收尾——拼在整卷的行里） | command_center::prompts::approval_prompt（裁决 / 转述两份考卷共用的四个选项值） |
@@ -335,6 +340,7 @@
 | task-stopped-report | 1 | `{{step_position}}`、`{{step_title}}`、`{{stop_text}}`；裁剪片段 `{{#has_suggestion}}` | command_center::completion::stopped_report_message（停下等人时 hub 替用户转告的引子 + 说明要求；话术包 `<JISHU-TASK-STOPPED-REPORT>` 标记对） |
 | task-rule-interrupt | 1 | （无；单行，不带换行收尾） | command_center::handle::handle_prompt（判定规则·打断，两种疑似卡住的情形各引用一次） |
 | task-rule-escalate | 1 | （无；单行，不带换行收尾） | 同上（判定规则·交给人，三种情形各引用一次） |
+| task-rule-ask | 1 | （无；单行，不带换行收尾） | 同上（判定规则·先问用户，三种情形各引用一次） |
 | task-rule-instruct | 1 | 裁剪片段 `{{#can_hear}}`（单行，不带换行收尾） | 同上（判定规则·补一句话） |
 | task-executor-reply | 1 | `{{executor_reply}}`；裁剪片段 `{{#empty_output}}`、`{{#has_output}}`（不带换行收尾） | 同上（【出了什么事】里执行者最后的回复，受阻 / 失败各引用一次） |
 > image-dispatch 的自定义话术（识图路由插件 `session.image-dispatch` 配置）为
