@@ -107,6 +107,7 @@ import { ChatSidebar } from "./chat-sidebar";
 import { sessionListArgs } from "./session-list-args";
 import { useSessionSelection, type ReloadSessionMessages } from "./use-session-selection";
 import { useRememberedNavigation } from "./use-remembered-navigation";
+import { useDeferredSessionOpen } from "./use-deferred-session-open";
 import { LEAVE_NEW } from "@/components/titlebar/use-project-tabs";
 import { useChatScroll } from "./use-chat-scroll";
 // v0.10.1 需求6：跨智能体会话共享——在原会话上切换智能体；别家智能体做过的那几段折叠成组、
@@ -633,7 +634,7 @@ export function ChatPage({
   // Single hook for current project's sessions
   const [listRefreshKey, setListRefreshKey] = useState(0);
   const sessionListArgsValue = projectId && activeId ? sessionListArgs(activeId, projectId, includeLeadSessions) : undefined;
-  const { data: sessions, loading: sessionsLoading, setData: setSessions, refetch: refetchSessions, loadedArgsKey: sessionsLoadedArgsKey } = useInvoke<Session[]>(
+  const { data: sessions, loading: sessionsLoading, error: sessionsError, setData: setSessions, refetch: refetchSessions, loadedArgsKey: sessionsLoadedArgsKey } = useInvoke<Session[]>(
     projectId && activeId ? "list_sessions" : "",
     sessionListArgsValue,
     activeId + "_" + listRefreshKey,
@@ -643,6 +644,9 @@ export function ChatPage({
   );
   // 手里的清单是不是「现在这个项目」读回来的（换项目那一会儿挂着的还是上一个项目的；见 use-remembered-navigation）。
   const sessionListIsCurrent = sessionListArgsValue !== undefined && sessionsLoadedArgsKey === JSON.stringify(sessionListArgsValue);
+  // 需求5 ②：这次清单读取落定了没有——读成（上面）或读失败（error 非空；不再等，免得
+  // 读取失败的项目永远打不开跳转带来的会话）都算落定。读成之前正文不开（先列表、后正文）。
+  const sessionListSettled = sessionListIsCurrent || sessionsError !== null;
   // Ref mirror for use inside the mount-only stream listener closure.
   const sessionsRef = useRef<Session[] | null>(null);
   sessionsRef.current = sessions ?? null;
@@ -844,16 +848,23 @@ export function ChatPage({
     setOptimisticSessions([]);
     // 需求9 补充2：同 [projectId] effect——缓存保留直出（见上）。
     newSessionStreamIdsRef.current.clear();
-    setListRefreshKey(Date.now());
+    // 需求5 ③：不再在这里手动 bump listRefreshKey 多触发一次重读——切项目 /
+    // 切智能体时清单的入参（encodedName / agentId）已经变了，useInvoke 自己会读一次；
+    // 此前这里的 refreshKey 重拉是同一份参数的第二遍（界面用的是后一遍，前一遍白读）。
+    // 手动刷新按钮走 handleRefresh 里的 refetchSessions + refreshKey，不在这里。
     refetchNames(true).catch((e) => devLog("session", "refetch session names failed:", e));
   }, [activeId, projectId, refetchNames]);
 
   // Navigate to a specific session (triggered by floating window restore)
-  useEffect(() => {
-    if (navigateToSession) {
-      handleSelectSessionRef.current(navigateToSession);
-    }
-  }, [navigateToSession]);
+  // 需求5 ②（先列表、后正文）：跳转指令不再当场打开——等「现在这个项目」的清单落定
+  // 再开（见 use-deferred-session-open）；挂起、指令撤掉、等待期人去了别处都在钩子里。
+  useDeferredSessionOpen({
+    target: navigateToSession ?? null,
+    listIsCurrent: sessionListIsCurrent,
+    listSettled: sessionListSettled,
+    selectedSessionRef,
+    openSession: (sessionId) => handleSelectSessionRef.current(sessionId),
+  });
 
   const handleRefresh = async () => {
     const newKey = await onRefresh();
