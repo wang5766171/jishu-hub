@@ -107,6 +107,8 @@ pub(crate) struct TrackedInfo {
     pub outcome: Option<TurnOutcome>,
     /// 已排定自动重试。
     pub retrying: bool,
+    /// 这一轮此刻有没有在跑的工具 / 命令（需求3 第 4 件-⑥：看护分清还在跑与卡死）。
+    pub in_tool: bool,
 }
 
 /// 一个待处理的回合结束。
@@ -397,7 +399,14 @@ fn schedule_task(
             let idle_since = info
                 .map(|i| i.last_event_at)
                 .unwrap_or_else(|| step.last_progress_at.unwrap_or(step.updated_at));
-            match caretaker::inspect(&step, idle_since, now, settings.stuck_threshold_secs) {
+            let in_tool = info.is_some_and(|i| i.in_tool);
+            match caretaker::inspect(
+                &step,
+                idle_since,
+                now,
+                settings.stuck_threshold_secs,
+                in_tool,
+            ) {
                 CaretakerAction::Flag { idle_secs } => {
                     plan.events.push(step_event(
                         &step,
@@ -1225,6 +1234,56 @@ impl CommandCenterService {
                     .await;
                 self.review_step(&step, &task, &outcome).await
             }
+            TurnEnd::Error | TurnEnd::Handled if outcome.abort_requested => {
+                // 引擎自己要求的中止（人打断 / 跳过 / 取消 / 新方案不再保留），收场却以出错
+                // 到达——运行时把被中止的一轮报成出错，打断与出错撞在同一个收场里
+                //（v0.10.3 需求3 第 4 件-⑦，12-20 夜「打断之后被标成失败：未知原因」的根）。
+                // 这一轮是「被打断了」，不是「执行中途出错」：状态归停住，不自动重试（重试
+                // 等于把人刚停掉的东西又拉起来），不请主会话；时间线由发起方写，这里只落状态。
+                let now = self.now();
+                log::info!(
+                    "[command-center] {}被要求中止的那一轮以出错收场：按停住收口，不当失败（需求3 第 4 件-⑦）",
+                    step.label()
+                );
+                let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), None).await {
+                    self.untrack_step(&step.id);
+                }
+            }
+            TurnEnd::Error | TurnEnd::Handled
+                if outcome
+                    .external_abort
+                    .as_ref()
+                    .is_some_and(|abort| abort.by == super::launcher::AbortSource::User) =>
+            {
+                // 人停的（步骤会话页点了停止）以出错收场到达：同样是停住，不标失败、不重试。
+                let now = self.now();
+                let event = step_event(
+                    &step,
+                    "step_interrupted",
+                    format!(
+                        "{}被打断了（你在会话里点了停止），已有产出保留，可推进或重试",
+                        step.label()
+                    ),
+                    now,
+                );
+                let next = settled_step(&step, StepStatus::Interrupted, Attention::None, now);
+                if let Ok((true, _)) = self.commit_step(&next, lease.as_deref(), Some(event)).await
+                {
+                    self.untrack_step(&step.id);
+                    self.write_stop(
+                        &step,
+                        StopKind::UserStop,
+                        format!(
+                            "{}停下来了：你在这一步的会话里点了停止。已经做到的部分都还在",
+                            step.label()
+                        ),
+                        Some("要继续，点「推进」或「重试」".to_string()),
+                        StopBy::User,
+                    )
+                    .await;
+                }
+            }
             TurnEnd::Error => self.recover_from_error(&step, &outcome, false).await,
             TurnEnd::Handled => self.recover_from_error(&step, &outcome, true).await,
             TurnEnd::Aborted => {
@@ -1254,7 +1313,7 @@ impl CommandCenterService {
                             &step,
                             "step_interrupted",
                             format!(
-                                "已打断{}（你在会话里点了停止），已有产出保留，可推进或重试",
+                                "{}被打断了（你在会话里点了停止），已有产出保留，可推进或重试",
                                 step.label()
                             ),
                             now,
@@ -1494,8 +1553,11 @@ impl CommandCenterService {
                         ..
                     }) => {
                         declined = true;
-                        // 不复核：按执行者自己给的结果收场（工具上报或明文标记）。
+                        // 不复核：按执行者自己给的结果收场（工具上报或明文标记）。顺带的放行照常做。
                         let note = "（分派者没有复核这一步，按执行者自己的说明判定）";
+                        if let Some(v) = prompts::parse_verdict(&text) {
+                            self.release_paused_steps(task, step, &v).await;
+                        }
                         if self
                             .settle_by_executor_marker(step, outcome, note, true)
                             .await
@@ -1509,6 +1571,8 @@ impl CommandCenterService {
                         );
                     }
                     Some(v) => {
+                        // 结论里顺带的「放出来」（需求3 第 3 件，乙方向）先做，再落结论本身。
+                        self.release_paused_steps(task, step, &v).await;
                         verdict = Ok(v);
                         break;
                     }
@@ -1540,6 +1604,111 @@ impl CommandCenterService {
                     ))
                     .await;
                 self.apply_executor_marker(step, outcome).await;
+            }
+        }
+    }
+
+    /// 复核结论里顺带的「放出来」（v0.10.3 需求3 第 3 件，乙方向）：复核轮终于有一个不改
+    /// 方案的小动作口——主智能体说「我来放行」从此有兑现的路。暂缓中的步骤放回排队中
+    /// （轮到它照常派）；放不成的（没有这步 / 不是暂缓 / 放失败）照实记时间线，不影响
+    /// 结论本身。往来照既有的时间线记，不另起一套。
+    async fn release_paused_steps(
+        self: &Arc<Self>,
+        task: &Task,
+        step: &Step,
+        verdict: &super::reply_parse::Verdict,
+    ) {
+        if verdict.release.is_empty() {
+            return;
+        }
+        let task_id = task.id.clone();
+        let steps = self
+            .db(move |s| s.list_steps(&task_id))
+            .await
+            .unwrap_or_default();
+        for wanted in &verdict.release {
+            let Some(target) = super::lead_actions::find_step(&steps, wanted) else {
+                let _ = self
+                    .push_event(NewEvent::new(
+                        &task.id,
+                        None,
+                        "release_refused",
+                        format!("复核时想放行「{wanted}」，但这个任务里没有这一步，没有动"),
+                        None,
+                        self.now(),
+                    ))
+                    .await;
+                continue;
+            };
+            if target.status != StepStatus::Paused {
+                let _ = self
+                    .push_event(NewEvent::new(
+                        &task.id,
+                        Some(&target.id),
+                        "release_refused",
+                        format!(
+                            "复核时想放行{}，但它不是「已暂缓」（现在是「{}」），没有动",
+                            target.label(),
+                            target.status.label()
+                        ),
+                        None,
+                        self.now(),
+                    ))
+                    .await;
+                continue;
+            }
+            let step_id = target.id.clone();
+            // 落库与发事件同一步，不再包一层巡检（收场处理在巡检的循环里，这里再 tick 是重入；
+            // 放出来的步骤外层巡检下一轮自然接手）。与 `release_step` 同一落库与事件。
+            let now = self.now();
+            let wanted = step_id.clone();
+            match self.db(move |s| s.release_step(&wanted, now)).await {
+                Ok(Some(landed)) => {
+                    self.emit_all(&landed.events);
+                    log::info!(
+                        "[command-center] 复核{}时放行了{}：停住中的步骤回到排队中（需求3 第 3 件）",
+                        step.label(),
+                        landed.step.label()
+                    );
+                    let _ = self
+                        .push_event(NewEvent::new(
+                            &task.id,
+                            Some(&landed.step.id),
+                            "step_released_by_review",
+                            format!(
+                                "复核{}时把{}放了出来，回到排队中（轮到它照常派）",
+                                step.label(),
+                                landed.step.label()
+                            ),
+                            None,
+                            now,
+                        ))
+                        .await;
+                }
+                Ok(None) => {
+                    let _ = self
+                        .push_event(NewEvent::new(
+                            &task.id,
+                            Some(&step_id),
+                            "release_refused",
+                            format!("复核时想放行{}，但这一步已经不在了，没有动", target.label()),
+                            None,
+                            now,
+                        ))
+                        .await;
+                }
+                Err(e) => {
+                    let _ = self
+                        .push_event(NewEvent::new(
+                            &task.id,
+                            Some(&step_id),
+                            "release_refused",
+                            format!("复核时想放行{}，但没有放成：{}", target.label(), e),
+                            None,
+                            now,
+                        ))
+                        .await;
+                }
             }
         }
     }

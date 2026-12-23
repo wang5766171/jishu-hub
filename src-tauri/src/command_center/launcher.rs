@@ -200,6 +200,9 @@ pub(super) struct TurnTracker {
     pub events_seen: u32,
     /// 回合还没开始时人就要打断（S5）：记在这里，回合一有动静就把中止送过去。
     pub abort_pending: bool,
+    /// 本轮开始还没配对结束的工具调用数（v0.10.3 需求3 第 4 件-⑥）：看护据此分清
+    /// 「命令还在跑」（长而正常的静默，对齐常规时长的线）与「卡死」。
+    pub tools_open: u32,
     /// 最近进展（R3）：最多 [`MAX_PROGRESS_SNIPPETS`] 条，旧的在前。只有执行者会话维护。
     pub progress: Vec<ProgressSnippet>,
 }
@@ -247,6 +250,7 @@ impl TurnTracker {
             end_handled: false,
             events_seen: 0,
             abort_pending: false,
+            tools_open: 0,
             progress: Vec::new(),
         }
     }
@@ -499,12 +503,14 @@ impl Tracked {
             TapEvent::ToolStart { name } => {
                 turn.last_tool = Some(name.clone());
                 turn.had_output = true;
+                turn.tools_open += 1;
                 if show_progress {
                     turn.push_progress(ProgressSnippet::TOOL_START, name, now);
                 }
                 progress(turn);
             }
             TapEvent::ToolEnd { name } => {
+                turn.tools_open = turn.tools_open.saturating_sub(1);
                 if show_progress {
                     turn.push_progress(ProgressSnippet::TOOL_END, name, now);
                 }

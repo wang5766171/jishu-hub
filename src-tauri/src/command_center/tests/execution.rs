@@ -739,7 +739,7 @@ async fn interrupt_aborts_the_turn_and_keeps_the_step_resumable() {
     );
     assert!(after.lease_token.is_none() && after.finished_at.is_none());
     assert_eq!(h.launcher.aborts(), vec![key.clone()]);
-    assert!(h.has_event("已打断步骤 1「干活」，已有产出保留，可推进或重试"));
+    assert!(h.has_event("步骤 1「干活」被打断了，已有产出保留，可推进或重试"));
     assert_eq!(
         h.task(&task.id).status,
         TaskStatus::Attention,
@@ -796,7 +796,7 @@ async fn abort_from_outside_marks_the_step_interrupted() {
     let step = h.step(&task.id, "干活");
     assert_eq!(step.status, StepStatus::Interrupted);
     assert_eq!(step.attention, Attention::None, "人停的不标注意");
-    assert!(h.has_event("已打断步骤 1「干活」（你在会话里点了停止），已有产出保留，可推进或重试"));
+    assert!(h.has_event("步骤 1「干活」被打断了（你在会话里点了停止），已有产出保留，可推进或重试"));
     assert!(h.launcher.aborts().is_empty(), "引擎自己没有发起中止");
     assert!(h.handle_sends().is_empty(), "人停的不请主会话处置");
 }
@@ -1850,4 +1850,85 @@ async fn user_speech_on_a_shared_session_belongs_to_the_latest_step() {
         StepStatus::Completed,
         "第 1 步的记录不动"
     );
+}
+
+/// 需求3 第 3 件（乙方向，验收 5'）：复核轮里允许交「放出来」这类不改方案的小动作——
+/// 结论对象带一个可选的 release 数组（写步骤序号 / id），引擎把暂缓中的步骤放回排队中。
+/// 12-20 夜「等它完成我来放行」的承诺从此有兑现的路。
+#[tokio::test]
+async fn a_review_verdict_can_release_paused_steps() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 第二步已暂缓：等第 1 步复核完再放出来。
+    let s2 = h
+        .svc
+        .append_step(
+            &task.id,
+            &crate::command_center::step_edits::NewStepContent {
+                title: "打包".into(),
+                instruction: "执行：打包".into(),
+                project: PROJECT_A.into(),
+                agent_id: None,
+                provider: None,
+                model: None,
+                session_from: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let paused = h.svc.hold_step(&s2.id).await.unwrap();
+    assert_eq!(paused.status, StepStatus::Paused);
+
+    let n = finish_turn(&h, &key, "干完了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(
+        n,
+        r#"{"verdict": "done", "note": "做得不错", "release": ["2"]}"#,
+    )
+    .await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    // 放行兑现了：第 2 步回到排队中（带时间线一句），不再永远挂着「已暂缓」。
+    let released = h.step(&task.id, "打包");
+    assert_eq!(released.status, StepStatus::Queued);
+    assert!(h.has_event("放了出来"), "{}", h.texts().join(" | "));
+}
+
+/// 需求3 第 4 件-⑦（验收 8）：引擎自己要求的中止（人打断）以出错收场到达时——
+/// 这一步是「停住」不是「失败」，不再记「执行中途出错：未知原因」。
+/// 12-20 夜：打断之后步骤被标成「失败：未知原因」，下游被「上游失败」挡住。
+#[tokio::test]
+async fn an_engine_requested_abort_arriving_as_an_error_stops_not_fails() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 引擎自己要求了中止（人打断 / 跳过 / 取消那一刻已标记），收场却以出错到达
+    //（运行时把被中止的一轮报成出错）——打断与出错撞在同一个收场里。
+    h.push(&key, vec![text_event("做了一半")]);
+    h.svc.mark_abort_requested(&key);
+    fail_turn(&h, &key, "上下文太长");
+    h.tick().await;
+    let stopped = h.step(&task.id, "干活");
+    assert_eq!(
+        stopped.status,
+        StepStatus::Interrupted,
+        "打断是「停住」，不是「执行中途出错」"
+    );
+    assert_eq!(stopped.error, None, "不写「未知原因」式的错误");
+    assert_eq!(stopped.attention, Attention::None);
+    assert!(!h.has_event("执行中途出错"), "{}", h.texts().join(" | "));
+    assert!(h.handle_sends().is_empty(), "不请主会话处置");
+}
+
+/// 人停的（会话页点了停止）以出错收场到达：同样是「停住」，不标「失败」。
+#[tokio::test]
+async fn a_user_stop_arriving_as_an_error_stops_not_fails() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    h.push(&key, vec![text_event("做了一半")]);
+    h.svc.note_user_abort(&key);
+    fail_turn(&h, &key, "上下文太长");
+    h.tick().await;
+    let stopped = h.step(&task.id, "干活");
+    assert_eq!(stopped.status, StepStatus::Interrupted);
+    assert!(!h.has_event("已标记为失败"), "{}", h.texts().join(" | "));
 }

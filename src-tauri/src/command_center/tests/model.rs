@@ -56,7 +56,7 @@ fn step_status_names_and_terminality() {
         (StepStatus::Running, "running", "执行中", false, false),
         (StepStatus::Completed, "completed", "已完成", true, false),
         (StepStatus::Failed, "failed", "失败", true, true),
-        (StepStatus::Interrupted, "interrupted", "已打断", true, true),
+        (StepStatus::Interrupted, "interrupted", "停住", true, true),
         (StepStatus::Blocked, "blocked", "受阻", true, false),
         (StepStatus::Skipped, "skipped", "已跳过", true, true),
         (StepStatus::Cancelled, "cancelled", "已取消", true, true),

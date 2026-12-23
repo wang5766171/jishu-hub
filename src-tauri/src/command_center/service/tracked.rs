@@ -239,6 +239,7 @@ impl CommandCenterService {
                         tracked.turn.end_handled = false;
                         tracked.turn.abort_requested = false;
                         tracked.turn.external_abort = None;
+                        tracked.turn.tools_open = 0;
                         if tracked.turn.last_event_at < now {
                             tracked.turn.last_event_at = now;
                         }
@@ -540,6 +541,7 @@ impl CommandCenterService {
                     last_event_at: turn.last_event_at,
                     outcome,
                     retrying: rt.retrying.contains(step_id),
+                    in_tool: turn.tools_open > 0,
                 },
             );
         }

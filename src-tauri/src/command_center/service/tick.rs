@@ -31,7 +31,7 @@ impl CommandCenterService {
             .await?;
         if !interrupted.is_empty() {
             log::info!(
-                "[startup] 任务指挥台恢复：{} 个执行中的步骤被重启打断，已标「已打断」等人处理",
+                "[startup] 任务指挥台恢复：{} 个执行中的步骤被重启打断，已标「停住」等人处理",
                 interrupted.len()
             );
         }

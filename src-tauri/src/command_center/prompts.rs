@@ -487,7 +487,8 @@ fn current_plan_lines(current: &[Step], mode: ExecutorMode, default_executor: &s
                 }
             };
             format!(
-                "{}「{}」 状态：{}；项目：{}{turns_note}{}{}\n",
+                "第 {} 步 {}「{}」 状态：{}；项目：{}{turns_note}{}{}\n",
+                step.position,
                 step.id,
                 step.title,
                 step.status.label(),

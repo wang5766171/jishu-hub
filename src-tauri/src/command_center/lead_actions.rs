@@ -631,11 +631,10 @@ fn default_project(task: &Task, steps: &[Step], after_step: &Option<String>) -> 
         .unwrap_or_default()
 }
 
-/// 分派者写的「第几步」的找法（和 `instruct` 同一条：id、序号、id 的号尾）。
+/// 分派者写的「第几步」的找法（和 `instruct` 同一条：id、序号、id 尾巴）：统一走
+/// `reply_parse::resolve_step_ref`（v0.10.3 需求3 第 2 件），撞名加过 ~n 后缀的也认。
 pub(crate) fn find_step<'a>(steps: &'a [Step], wanted: &str) -> Option<&'a Step> {
-    steps.iter().find(|s| {
-        s.id == wanted || s.position.to_string() == wanted || s.id.ends_with(&format!("-{wanted}"))
-    })
+    super::reply_parse::resolve_step_ref(steps, "", wanted)
 }
 
 impl Store {

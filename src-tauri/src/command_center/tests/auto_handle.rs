@@ -551,13 +551,20 @@ fn stuck_threshold_60(h: &Harness) {
         .unwrap();
 }
 
-/// 执行者发了一条命令之后就不动了（卡住的真实样子：最近有进展，然后没完没了地等结果）。
+/// 执行者发了一条命令、命令跑完之后就不动了（执行者静默不动的真实样子：最近有进展，
+/// 然后没完没了地等）。需求3 第 4 件-⑥起：还在跑命令的轮次用 30 分钟的静默线（常规时长
+/// 内不打扰），所以这里把工具关上——测的是「命令完了、执行者却不出声」的老路。
 fn ran_a_command(h: &Harness, key: &str) {
     h.push(
         key,
-        vec![TapEvent::ToolStart {
-            name: "bash".into(),
-        }],
+        vec![
+            TapEvent::ToolStart {
+                name: "bash".into(),
+            },
+            TapEvent::ToolEnd {
+                name: "bash".into(),
+            },
+        ],
     );
 }
 
@@ -1281,4 +1288,37 @@ async fn a_settlement_of_a_superseded_round_is_discarded() {
         .await;
     until(|| h.has_event("被系统中止：原因没有报上来")).await;
     h.settle().await;
+}
+
+/// 需求3 第 4 件-⑥（验收 7）：长而正常的命令在跑（整库测试、打包这类，静默过了配置
+/// 阈值但在常规时长内）时，看护不标「疑似卡住」、不请主智能体；命令关了之后再静默超
+/// 阈值，照旧报。
+#[tokio::test]
+async fn a_running_command_is_not_flagged_within_the_regular_duration() {
+    let h = Harness::new();
+    stuck_threshold_60(&h);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 命令开着没关，静默 2 分钟（过了 60 秒阈值，在常规时长内）：不标、不请处置。
+    h.push(
+        &key,
+        vec![TapEvent::ToolStart {
+            name: "bash".into(),
+        }],
+    );
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    let step = step_of(&h, &task);
+    assert!(!step.suspected_stuck, "还在跑命令的不标疑似卡住");
+    assert!(h.handle_sends().is_empty(), "不打扰主智能体");
+
+    // 命令关了（跑完了），再静默 2 分钟：照旧标（真在等结果不动的照旧要人看）。
+    h.push(
+        &key,
+        vec![TapEvent::ToolEnd {
+            name: "bash".into(),
+        }],
+    );
+    h.clock.advance_secs(120);
+    h.tick_now().await;
+    until(|| step_of(&h, &task).suspected_stuck).await;
 }

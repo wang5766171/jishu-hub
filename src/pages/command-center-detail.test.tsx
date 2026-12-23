@@ -225,7 +225,7 @@ describe("任务详情：步骤动作", () => {
     expect(await within(el).findByRole("alert")).toHaveTextContent("没能把这句话送到执行者：会话已结束");
   });
 
-  it("已打断 / 受阻 / 失败的步骤：推进 + 重试 + 跳过（两段式），没有打断", async () => {
+  it("停住 / 受阻 / 失败的步骤：推进 + 重试 + 跳过（两段式），没有打断", async () => {
     const { card } = await openDetail([
       makeStep({ id: "s-int", position: 1, status: "interrupted", session_id: "sess-old" }),
       makeStep({ id: "s-blk", position: 2, status: "blocked", error: "需要你决定用哪个库", session_id: null }),

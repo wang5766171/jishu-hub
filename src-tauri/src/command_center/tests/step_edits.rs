@@ -1108,3 +1108,56 @@ async fn a_blank_instruction_step_is_never_dispatched() {
     let started = h.step(&task.id, &cloned.title);
     assert_eq!(started.status, StepStatus::Running);
 }
+
+/// 需求3 第 2 件（验收 3）：改依赖按步骤序号（含新加的）、方案 id、id 尾巴写都能认出
+/// 对应的行——不再回「依赖的步骤不存在」（12-20 夜主智能体猜了 4 次的事）。
+#[tokio::test]
+async fn dependencies_can_be_written_as_positions_or_plan_ids() {
+    let h = Harness::new();
+    let task = queued_task(&h).await;
+    let s1 = h.step(&task.id, "写接口");
+    let s2 = h.step(&task.id, "写测试");
+    // 序号写法：deps = ["1"]。
+    let landed = h
+        .svc
+        .update_step(
+            &s2.id,
+            StepEditPatch {
+                depends_on: Some(vec!["1".into()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(landed.depends_on, vec![s1.id.clone()], "序号落库成真实 id");
+    // 方案 id 写法：deps = ["s1"]。
+    let landed = h
+        .svc
+        .update_step(
+            &s2.id,
+            StepEditPatch {
+                depends_on: Some(vec!["s1".into()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        landed.depends_on,
+        vec![s1.id.clone()],
+        "方案 id 落库成真实 id"
+    );
+    // 认不出的写法照旧退回。
+    let refusal = h
+        .svc
+        .update_step(
+            &s2.id,
+            StepEditPatch {
+                depends_on: Some(vec!["s99".into()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("不存在"), "{refusal}");
+}

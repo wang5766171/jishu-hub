@@ -685,7 +685,10 @@ impl CommandCenterService {
     /// - **已完成的步骤保持不变**；
     /// - **还没开始的步骤**（排队中 / 就绪）被新方案整体替换：新方案里沿用原
     ///   id 的，内容按新方案改写；没再出现的，删除；新 id，新增；
-    /// - **正在执行 / 已打断 / 失败 / 受阻的步骤**原样保留，除非新方案里不再有
+    /// - **正在执行 / 已打断 / 失败 / 受阻的步骤**：逐步对比（v0.10.3 需求3）——内容
+    ///   没变的原样保留继续跑（换了 id 也按内容认得出）；在跑且内容变了的停下重来；受阻 /
+    ///   停住仍在方案里的重派回排队中；不再需要的标记为跳过。除非新方案里不再有
+    ///   （rules 与考卷同一套，见 `plan_build::merge_replan`）。
     ///   它的 id——那就标记为跳过（执行中的先中止，名下未完结的请求作废）；
     /// - 旧步骤的位置不动，新步骤接在现有最大序号后面（留下的旧步骤在前）；依赖
     ///   按 id 对应。
@@ -744,6 +747,8 @@ impl CommandCenterService {
             stored: next,
             redone,
             skipped_running,
+            redispatch: _,
+            abort_running,
             skipped_ids,
             ..
         } = landing;
@@ -760,8 +765,9 @@ impl CommandCenterService {
             self.register_redo_handoffs(&next, &redone, &reason).await;
         }
         drop(_hold_tick);
-        // 先落盘再起副作用：新方案不再保留的执行中步骤，现在才中止。
-        for step_id in &skipped_running {
+        // 先落盘再起副作用：新方案不再保留的、和内容变了的在跑步骤，现在才中止
+        //（前者标跳过，后者带新内容回排队中重派）。
+        for step_id in skipped_running.iter().chain(abort_running.iter()) {
             if let Some(key) = self.tracked_key_for_step(step_id) {
                 self.mark_abort_requested(&key);
                 let _ = self.launcher.abort(key).await;

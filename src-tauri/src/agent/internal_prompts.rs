@@ -323,7 +323,9 @@ pub const PROMPT_TASK_WORKTREE: VersionedPrompt = VersionedPrompt {
 /// `{{#plain_format}}`（输出格式样例二选一：开了 Worktree 模式的任务带 `worktree` 字段）。
 pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     id: "task-replan",
-    version: 4,
+    // v5（v0.10.3 需求3 第 2 件）：depends_on 也认任务里已有步骤的显示序号 / 方案 id /
+    // 完整 id（【当前方案】的步骤行带上了序号），调整规则同步。
+    version: 5,
     body: include_str!("../../resources/prompts/task-replan.md"),
 };
 
@@ -341,7 +343,10 @@ pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
 /// （执行者这一轮没有任何文字回复时的兜底句）。
 pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
     id: "task-review",
-    version: 2,
+    // v3（v0.10.3 需求3 第 3 件）：「受阻」的口径改为「这一步停下来、由分派者处置」
+    // （不再写成「必须由用户决定」；非人工审核档不指向问人）；结论可带可选的 release
+    // 数组（复核轮的放行出口，乙方向）。
+    version: 3,
     body: include_str!("../../resources/prompts/task-review.md"),
 };
 
@@ -445,7 +450,9 @@ pub const PROMPT_TASK_STOPPED_REPORT: VersionedPrompt = VersionedPrompt {
 /// `{{#tier_manual}}`（审核档三选一）、`{{#in_worktree}}`（这一步在自己的树里执行时的工作地点段）。
 pub const PROMPT_TASK_EXECUTOR: VersionedPrompt = VersionedPrompt {
     id: "task-executor",
-    version: 3,
+    // v4（v0.10.3 需求3 第 4 件）：【执行要求】加防呆规矩——长命令带超时或日志落盘、
+    // 测试用跑完就退出的方式、提交带说明；不再靠主智能体在处置里现教。
+    version: 4,
     body: include_str!("../../resources/prompts/task-executor.md"),
 };
 

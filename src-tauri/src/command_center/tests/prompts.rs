@@ -233,6 +233,19 @@ fn parse_verdict() {
     );
     assert!(prompts::parse_verdict(r#"{"verdict": "maybe"}"#).is_none());
     assert!(prompts::parse_verdict("不是 json").is_none());
+    // 需求3 第 3 件（乙方向）：复核结论可以带 release（要放出来的步骤序号 / id）；
+    // 没带就是空。
+    let with_release =
+        prompts::parse_verdict(r#"{"verdict": "done", "note": "好了", "release": ["2", "s3"]}"#)
+            .unwrap();
+    assert_eq!(
+        with_release.release,
+        vec!["2".to_string(), "s3".to_string()]
+    );
+    assert!(prompts::parse_verdict(r#"{"verdict": "done"}"#)
+        .unwrap()
+        .release
+        .is_empty());
 }
 
 /// 一页纸批注第 4 条（用户：「改成分派者智能体自行决定是否需要复核，给他足够的自由度，不用过多
@@ -1062,4 +1075,58 @@ fn session_chains_check_cycles_and_the_ultimate_source() {
     );
     let reason = check_with(vec![ran_step()], &cross).unwrap_err();
     assert!(reason.contains("不是同一个项目"), "{reason}");
+}
+
+/// 需求3 第 2 件（验收 3 / 4）：校验方案时 depends_on 除本方案的 id 外，也认任务里已有
+/// 步骤的写法——显示序号、方案 id、完整 id、id 尾巴（撞名加过 ~n 的也认），都落到那一步的
+/// 方案 id 上（落地时引擎按它换算回真实步骤号）。
+#[test]
+fn validate_plan_resolves_dependencies_written_against_existing_steps() {
+    let with = |id: &str, position: u32, batch_no: u32, status: StepStatus| -> Step {
+        let mut step = Step::new(
+            id.into(),
+            "t",
+            position,
+            format!("步骤{id}"),
+            "做".into(),
+            PROJECT_A.into(),
+            vec![],
+            None,
+            1,
+        );
+        step.batch_no = batch_no;
+        step.status = status;
+        step
+    };
+    let existing = vec![
+        with("t-s5", 5, 1, StepStatus::Completed),
+        with("t-b2-s6", 6, 2, StepStatus::Queued),
+        with("t-s7~1", 7, 1, StepStatus::Queued),
+    ];
+    let ctx = ctx_with_steps(existing);
+    let text = format!(
+        "方案如下：\n{}\n以上。",
+        plan_text(&[
+            ("s1", PROJECT_A, &["5"]),
+            ("s2", PROJECT_A, &["s6"]),
+            ("s3", PROJECT_A, &["s7", "t-b2-s6"]),
+        ])
+    );
+    let parsed = prompts::parse_plan(&text).unwrap();
+    let plan = prompts::validate_plan(&parsed, &ctx, false).unwrap();
+    assert_eq!(plan[0].depends_on, vec!["s5".to_string()], "序号 → 方案 id");
+    assert_eq!(plan[1].depends_on, vec!["s6".to_string()], "方案 id 照旧");
+    assert_eq!(
+        plan[2].depends_on,
+        vec!["s7".to_string(), "s6".to_string()],
+        "id 尾巴（带 ~n 的剥掉再认）与完整 id 都落到方案 id"
+    );
+    // 认不出的写法照旧退回。
+    let bad = format!(
+        "方案如下：\n{}\n以上。",
+        plan_text(&[("s1", PROJECT_A, &["99"])])
+    );
+    let reason =
+        prompts::validate_plan(&prompts::parse_plan(&bad).unwrap(), &ctx, false).unwrap_err();
+    assert!(reason.contains("不存在"), "{reason}");
 }
