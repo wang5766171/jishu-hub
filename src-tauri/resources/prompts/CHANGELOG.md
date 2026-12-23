@@ -311,7 +311,7 @@
 | task-long-session | 1 | （无） | command_center::prompts::long_session_hint_seg（考卷步骤行的「太长」提示，v0.10.3 需求10） |
 | task-choice-values | 1 | （无；正文不带换行收尾——拼在整卷的行里） | command_center::prompts::approval_prompt（裁决 / 转述两份考卷共用的四个选项值） |
 | task-relay | 1 | `{{json_only}}`、`{{step}}`、`{{request}}`、`{{user_answer}}` | 同上（分派者·转达给执行者） |
-| task-executor | 3 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{tier_handoff}}`、`{{completion}}`、`{{worktree_path}}`/`{{worktree_branch}}`/`{{integration_branch}}`（v0.10.2 需求16 的工作地点前缀）；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_review}}`、`{{#in_worktree}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板） |
+| task-executor | 4 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{tier_handoff}}`、`{{completion}}`、`{{worktree_path}}`/`{{worktree_branch}}`/`{{integration_branch}}`（v0.10.2 需求16 的工作地点前缀）；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_review}}`、`{{#in_worktree}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板）。v4（2026-12-23，需求3 第 4 件）：【执行要求】加防呆规矩——长命令带超时或日志落盘、测试用跑完就退出的方式、提交带说明 |
 | task-prior | 1 | （无；正文以换行收尾，后面的批次 / 步骤数据行由代码按档案拼） | command_center::batch_prompts::prior_context（给执行者的【前情】首句） |
 | task-step | 1 | `{{title}}`、`{{instruction}}`（两行数据，截断在代码里做） | command_center::prompts::step_seg（三档审批考卷共用的「正在执行的步骤」块） |
 | task-rework | 1 | `{{title}}`、`{{note}}`、`{{rework_instruction}}`、`{{reminder}}`；裁剪片段 `{{#has_note}}` | command_center::prompts::executor_turn_prompt（执行者·返工） |
