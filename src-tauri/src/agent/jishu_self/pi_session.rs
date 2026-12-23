@@ -39,11 +39,22 @@ pub(crate) fn list_pi_sessions(encoded_name: &str) -> Result<Vec<crate::session:
         return Ok(Vec::new());
     }
 
+    // v0.10.3 需求5 ⑤：读列表复用已有的解析结果（确认34）——每个文件先问解析缓存
+    //（mtime/size 未变直接用缓存那份），没命中才全文解析。切回刚看过的项目时，
+    // 列表不再把几百个会话文件重新解析一遍。
+    let started = std::time::Instant::now();
     let mut sessions = Vec::new();
+    let mut files = 0usize;
+    let mut cache_hits = 0usize;
     for entry in fs::read_dir(&session_dir).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
         if path.extension().map(|ext| ext == "jsonl").unwrap_or(false) {
-            if let Some(mut session) = load_pi_session(&path) {
+            files += 1;
+            let hit = session_parse_cache_peek_hit(&path);
+            if let Some(mut session) = load_pi_session_cached(&path) {
+                if hit {
+                    cache_hits += 1;
+                }
                 session.last_active = file_modified_utc(&path);
                 sessions.push(session);
             }
@@ -51,6 +62,12 @@ pub(crate) fn list_pi_sessions(encoded_name: &str) -> Result<Vec<crate::session:
     }
 
     sessions.sort_by_key(|s| std::cmp::Reverse(s.last_active));
+    // 时序锚点（应用日志要带阶段起止与耗时）：读列表带文件数 / 缓存命中数 / 耗时（量数脚本按这一行对数）。
+    log::info!(
+        "[pi-session] list_sessions project={encoded_name} files={files} cache_hits={cache_hits} parsed={} took={}ms",
+        files - cache_hits,
+        started.elapsed().as_millis()
+    );
     Ok(sessions)
 }
 
@@ -106,10 +123,14 @@ pub(crate) fn delete_pi_session_in_dir(session_dir: &Path, session_id: &str) -> 
 /// 仍要付全量解析。此处按 (mtime, size) 缓存解析结果——文件未变直接返回
 /// 克隆（克隆成本远低于解析）。容量粗上限，超限整体清空（简单且足够——
 /// 缓存价值集中在「反复切换的少数会话」）。
+///
+/// v0.10.3 需求5 ⑤：缓存从「只存消息」扩成「存整份解析结果」（Session，含
+/// 标题 / 起始时间——读列表要用的就是这些），读列表与读正文共用同一份缓存：
+/// 打开过的会话在列表里不再重解析，列过一遍的项目再切回时正文也不再重解析。
 struct ParseCacheEntry {
     mtime: std::time::SystemTime,
     size: u64,
-    messages: Vec<crate::session::Message>,
+    session: crate::session::Session,
 }
 
 fn parse_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, ParseCacheEntry>> {
@@ -119,22 +140,38 @@ fn parse_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf,
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// 命中缓存（文件 mtime/size 未变）→ 返回克隆；未命中返回 None。
-fn session_parse_cache_get(path: &Path) -> Option<Vec<crate::session::Message>> {
+/// 文件的 (mtime, size) 与缓存条目一致（即「读它会命中缓存」）——只探测，不克隆。
+/// 读列表用它计缓存命中数（日志 / 量数用）；命中数是计数，不是读取路径本身。
+fn session_parse_cache_peek_hit(path: &Path) -> bool {
+    let Some(meta) = fs::metadata(path).ok() else {
+        return false;
+    };
+    let Ok(mtime) = meta.modified() else {
+        return false;
+    };
+    let size = meta.len();
+    let cache = parse_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .get(path)
+        .is_some_and(|entry| entry.mtime == mtime && entry.size == size)
+}
+
+/// 命中缓存（文件 mtime/size 未变）→ 返回整份解析结果的克隆；未命中返回 None。
+fn session_parse_cache_get(path: &Path) -> Option<crate::session::Session> {
     let meta = fs::metadata(path).ok()?;
     let mtime = meta.modified().ok()?;
     let size = meta.len();
     let cache = parse_cache().lock().unwrap_or_else(|e| e.into_inner());
     let entry = cache.get(path)?;
     if entry.mtime == mtime && entry.size == size {
-        Some(entry.messages.clone())
+        Some(entry.session.clone())
     } else {
         None
     }
 }
 
 /// 写入缓存（超上限整体清空）。
-fn session_parse_cache_put(path: &Path, messages: Vec<crate::session::Message>) {
+fn session_parse_cache_put(path: &Path, session: crate::session::Session) {
     let Ok(meta) = fs::metadata(path) else { return };
     let Ok(mtime) = meta.modified() else { return };
     let size = meta.len();
@@ -147,9 +184,21 @@ fn session_parse_cache_put(path: &Path, messages: Vec<crate::session::Message>) 
         ParseCacheEntry {
             mtime,
             size,
-            messages,
+            session,
         },
     );
+}
+
+/// 读一份会话文件，解析结果走缓存（mtime/size 未变直接用缓存那份）——
+/// 读列表与读正文共用这一个入口（v0.10.3 需求5 ⑤）。缓存里存的是「纯解析结果」
+/// （含 sidecar 交互并入、提示判定，不含 pending 对账——那份每次照跑）。
+fn load_pi_session_cached(path: &Path) -> Option<crate::session::Session> {
+    if let Some(cached) = session_parse_cache_get(path) {
+        return Some(cached);
+    }
+    let session = load_pi_session(path)?;
+    session_parse_cache_put(path, session.clone());
+    Some(session)
 }
 
 /// 这个会话自己的记录文件在哪（v0.10.1 需求6，D16 乙：切换智能体时把路径告诉接手的智能体）。
@@ -186,25 +235,24 @@ pub(crate) fn load_pi_session_messages(
     // (the value of `{"type":"session","id":"…"}`), NOT the
     // filename. Pi writes each session as
     // `<utc-timestamp>_<session-id>.jsonl`, and the GUI lists
-    // sessions using the inner `session.id` (the short one), so we
-    // have to scan the directory to find the file whose `session`
-    // line matches the requested id.
+    // sessions using the inner `session.id` (the short one).
     let project_path = crate::project::decode_project_path(encoded_name);
     let session_dir = pi_session_dir(&project_path)?;
-    if !session_dir.is_dir() {
-        return Err(format!("Pi session not found: {session_id}"));
-    }
-    for entry in fs::read_dir(&session_dir).map_err(|e| e.to_string())? {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        if path.extension().map(|ext| ext == "jsonl").unwrap_or(false) {
-            if let Some(session) = load_pi_session(&path) {
-                if session.id == session_id {
-                    return Ok(session_messages_with_pending(session_id, &path, session));
-                }
-            }
-        }
-    }
-    Err(format!("Pi session not found: {session_id}"))
+    // v0.10.3 需求5 ④：不再逐个全文解析直到会话号对上——先按文件名后缀 + 首行
+    // 会话头定位（每个文件只读一行，`find_pi_session_file_in_dir` 本来就有，
+    // 读正文此前没用它），找到再读那一个文件（解析结果走缓存，⑤）。
+    let started = std::time::Instant::now();
+    let path = find_pi_session_file_in_dir(&session_dir, session_id)
+        .ok_or_else(|| format!("Pi session not found: {session_id}"))?;
+    let session = load_pi_session_cached(&path)
+        .ok_or_else(|| format!("Pi session not found: {session_id}"))?;
+    // 时序锚点（应用日志要带阶段起止与耗时）：读正文带定位结果与耗时（量数脚本按这一行对数）。
+    log::info!(
+        "[pi-session] load_messages sid={session_id} file={} took={}ms",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+        started.elapsed().as_millis()
+    );
+    Ok(session_messages_with_pending(session_id, &path, session))
 }
 
 /// 会话文件 → 界面消息列表：解析结果（缓存命中则复用）+ 账本里仍未送达的
@@ -219,10 +267,14 @@ pub(crate) fn session_messages_with_pending(
     // 全量重解析，直接用缓存消息（切标签秒回）。注意：缓存的是**纯 JSONL
     // 解析结果**（不含 F3 pending 并入条目——pending 对账每次照跑，避免 ack
     // 后缓存残留）。
-    let mut messages = match session_parse_cache_get(path) {
-        Some(cached) => cached,
-        None => {
-            session_parse_cache_put(path, session.messages.clone());
+    // v0.10.3 需求5 ⑤：调用方喂进来的 session 已是「缓存或刚解析」的最新一份
+    //（生产路径走 load_pi_session_cached：命中时它就是缓存那份的克隆）——
+    // 这里不再查一遍缓存（多克隆一整份），按「文件在不在缓存里」分流：
+    // 在 → 善用调用方那份；不在 → 先存再取。直接喂解析结果的调用方（测试等）同形。
+    let mut messages = match session_parse_cache_peek_hit(path) {
+        true => session.messages,
+        false => {
+            session_parse_cache_put(path, session.clone());
             session.messages
         }
     };
@@ -2468,6 +2520,174 @@ mod session_file_location_tests {
         assert_eq!(
             find_pi_session_file_in_dir(&dir.path().join("missing"), id),
             None
+        );
+    }
+}
+
+/// v0.10.3 需求5：读列表 / 读正文的读取提速（③④⑤ 的机制面）。
+#[cfg(test)]
+mod read_speed_tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    fn write_session_file(dir: &Path, id: &str, first_question: &str) -> PathBuf {
+        let path = dir.join(format!("2026-12-24T00-00-00-000Z_{id}.jsonl"));
+        fs::write(
+            &path,
+            serde_json::json!({
+                "type": "session", "version": 3, "id": id,
+                "timestamp": "2026-12-24T00:00:00.000Z", "cwd": "D:\\Work\\r5-demo"
+            })
+            .to_string()
+                + "\n"
+                + &serde_json::json!({
+                    "type": "message_start", "id": "u1", "parentId": null,
+                    "timestamp": "2026-12-24T00:00:01.000Z",
+                    "message": { "role": "user", "content": first_question, "timestamp": 1 }
+                })
+                .to_string()
+                + "\n",
+        )
+        .unwrap();
+        path
+    }
+
+    /// ⑤ 读列表复用已有的解析结果：文件 mtime/size 都没变（缓存契约内「文件未变」）时，
+    /// 第二遍列表直接用缓存里的解析结果，不再重新解析——改写文件内容但把 mtime 拨回去，
+    /// 列表给出的还是缓存里那份的标题。修前列表每次都全文解析，这条会红。
+    #[test]
+    fn list_sessions_reuses_parsed_results_within_the_cache_contract() {
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        crate::agent::jishu_self::paths::assert_writes_stay_in_temp_home(_home.path());
+        let project = r"D:\Work\r5-list-cache";
+        let encoded = crate::project::encode_project_path(project);
+        let dir = pi_session_dir(project).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let id = "rrrrrrrr-5000-7000-8000-000000000051";
+        let path = write_session_file(&dir, &id, "第一问");
+
+        let first = list_pi_sessions(&encoded).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].display_name.as_deref(), Some("第一问"));
+
+        // 原地改写：内容换成「第二问」（同为三个汉字、字节数相同），mtime 拨回原值——
+        // 缓存按 (mtime, size) 认「文件未变」，此时列表必须还认缓存里那份。
+        let original_meta = fs::metadata(&path).unwrap();
+        let original_mtime: SystemTime = original_meta.modified().unwrap();
+        write_session_file(&dir, &id, "第二问");
+        {
+            let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            f.set_times(std::fs::FileTimes::new().set_modified(original_mtime))
+                .unwrap();
+        }
+        assert_eq!(
+            fs::metadata(&path).unwrap().len(),
+            original_meta.len(),
+            "前置：改写后字节数不变"
+        );
+
+        let second = list_pi_sessions(&encoded).unwrap();
+        assert_eq!(
+            second[0].display_name.as_deref(),
+            Some("第一问"),
+            "mtime/size 未变时列表要复用解析缓存，不再重新解析"
+        );
+    }
+
+    /// 缓存契约的另一面：文件真的变了（mtime 变了），列表必须给出新内容——不许拿旧缓存。
+    #[test]
+    fn list_sessions_reparses_when_the_file_really_changed() {
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let project = r"D:\Work\r5-list-invalidate";
+        let encoded = crate::project::encode_project_path(project);
+        let dir = pi_session_dir(project).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let id = "rrrrrrrr-5000-7000-8000-000000000052";
+        write_session_file(&dir, &id, "第一问");
+        assert_eq!(
+            list_pi_sessions(&encoded).unwrap()[0]
+                .display_name
+                .as_deref(),
+            Some("第一问")
+        );
+
+        // 真改：新标题 + 新消息，mtime 自然变新
+        let path = dir.join(format!("2026-12-24T00-00-00-000Z_{id}.jsonl"));
+        fs::write(
+            &path,
+            serde_json::json!({
+                "type": "session", "version": 3, "id": id,
+                "timestamp": "2026-12-24T00:00:00.000Z", "cwd": "D:\\Work\\r5-list-invalidate"
+            })
+            .to_string()
+                + "\n" + &serde_json::json!({
+                "type": "message_start", "id": "u1", "parentId": null,
+                "timestamp": "2026-12-24T00:00:01.000Z",
+                "message": { "role": "user", "content": "改过之后的问法长了一截", "timestamp": 2 }
+            })
+            .to_string() + "\n",
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let third = list_pi_sessions(&encoded).unwrap();
+        assert_eq!(
+            third[0].display_name.as_deref(),
+            Some("改过之后的问法长了一截")
+        );
+    }
+
+    /// ④ 读正文在「一串长得像的文件」里找对那一个：名字后缀像但会话头是别的会话的不算，
+    /// 返回的是真目标的消息。定位改法（只读第一行）不能改坏这个行为。
+    #[test]
+    fn load_messages_finds_the_right_session_among_look_alikes() {
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
+        let project = r"D:\Work\r5-locate";
+        let encoded = crate::project::encode_project_path(project);
+        let dir = pi_session_dir(project).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let target = "rrrrrrrr-5000-7000-8000-000000000053";
+        let other = "ffffffff-5000-7000-8000-000000000054";
+        // 名字后缀像目标、会话头是别的会话（排在字母序前面）
+        let look_alike = dir.join(format!("2026-12-23T00-00-00-000Z_{target}.jsonl"));
+        fs::write(
+            &look_alike,
+            serde_json::json!({ "type": "session", "id": other, "cwd": project }).to_string()
+                + "\n",
+        )
+        .unwrap();
+        let real = write_session_file(&dir, &target, "真目标的问题");
+        assert!(real
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(&format!("_{target}.jsonl")));
+
+        let messages = load_pi_session_messages(&target, &encoded).unwrap();
+        assert_eq!(messages.len(), 1);
+        let crate::session::ContentBlock::Text { text, .. } = &messages[0].content[0] else {
+            panic!("应是文本消息");
+        };
+        assert_eq!(text, "真目标的问题");
+        // 真的不在：报「找不到」而不是 panic
+        assert!(load_pi_session_messages("no-such-id", &encoded).is_err());
+    }
+
+    /// ④ 定位不再逐个全文解析：读正文的函数体里先用第一行会话头定位（`find_pi_session_file_in_dir`），
+    /// 不再对目录里每个文件跑全文解析。读源码钉住（照 commands/sessions.rs 守卫的写法）。
+    #[test]
+    fn load_messages_locates_by_first_line_not_by_full_scan() {
+        // 文件是 CRLF 行尾：先归一再切，函数体才能真正被「列 0 的右括号」框住（否则会切到文件尾，
+        // 把下面的测试模块也切进来，守卫就假绿了）。
+        let src = include_str!("pi_session.rs").replace("\r\n", "\n");
+        let signature = ["pub(crate) fn load_", "pi_session_messages("].concat();
+        let head = src
+            .split(&signature)
+            .nth(1)
+            .expect("load_pi_session_messages 必须能找到");
+        let body = head.split("\n}\n").next().expect("找到函数体");
+        assert!(
+            body.contains("find_pi_session_file_in_dir"),
+            "读正文先用第一行会话头定位，不再逐个全文解析：{body}"
         );
     }
 }
