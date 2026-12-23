@@ -1531,3 +1531,50 @@ async fn a_replan_can_leave_unchanged_steps_as_bare_ids() {
     assert_eq!(doc.id, old("写文档").id, "改写的步骤还是原来那一行");
     assert_eq!(doc.title, "部署说明");
 }
+
+/// 需求3（验收 9 × 验收 1 的组合钉）：在跑的步骤在新方案里只写 id（简写）——展开出来
+/// 和行上一字不差，认成同一步原样保留继续跑，不被标跳过、不拆掉重建、不发第二份指令。
+#[tokio::test]
+async fn a_running_step_left_as_a_bare_id_keeps_running() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(
+        &task.id,
+        &plan(&[
+            ("s1", "长活", PROJECT_A, &[]),
+            ("s2", "另一件", PROJECT_A, &[]),
+        ]),
+    )
+    .await;
+    h.tick().await;
+    let running = h.step(&task.id, "长活");
+    assert_eq!(running.status, StepStatus::Running);
+    assert_eq!(h.executor_sends().len(), 2);
+
+    let replan = spawn_replan(&h, &task.id, "s2 的标题改一下");
+    h.await_dispatcher(2).await;
+    // s1 在跑，只写 id；s2 写全（改标题）。
+    h.dispatcher_reply(
+        2,
+        &format!(
+            r#"{{"title": "登录", "steps": [
+                {{"id": "s1"}},
+                {{"id": "s2", "title": "另一件改", "instruction": "执行：另一件", "project": "{PROJECT_A}", "depends_on": []}}
+            ]}}"#
+        ),
+    )
+    .await;
+    replan.await.unwrap().unwrap();
+    h.settle().await;
+
+    let kept = h.step(&task.id, "长活");
+    assert_eq!(kept.id, running.id, "行还是这一行");
+    assert_eq!(kept.status, StepStatus::Running, "还在跑，没有被拆掉重来");
+    assert_eq!(kept.session_id, running.session_id, "会话跟着步骤走");
+    assert!(
+        !h.has_event("新方案不再包含这些步骤"),
+        "在跑且内容没变的不标跳过：{}",
+        h.texts().join(" | ")
+    );
+    assert_eq!(h.executor_sends().len(), 2, "没有第二份指令");
+}
