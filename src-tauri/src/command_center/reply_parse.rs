@@ -492,12 +492,36 @@ pub fn validate_plan(
         .map(|a| a.trim().to_string())
         .filter(|a| !a.is_empty())
         .collect();
-    let edges: Vec<(String, Vec<String>)> = doc
-        .steps
-        .iter()
-        .zip(&ids)
-        .map(|(step, id)| (id.clone(), step.depends_on.clone()))
-        .collect();
+    // 依赖解析（v0.10.3 需求3 第 2 件）：本方案里的 id 之外，也认任务里已有步骤的写法——
+    // 显示序号、方案 id、完整 id、id 尾巴，都落到那一步的方案 id 上（落地时引擎按它
+    // 换算回真实步骤号）。被引用的已有步骤作为没有依赖的节点补进边表，存在性检查与
+    // 环检测在同一个空间里做。
+    let mut edges: Vec<(String, Vec<String>)> = Vec::with_capacity(doc.steps.len());
+    let mut outside: Vec<String> = Vec::new();
+    for (step, id) in doc.steps.iter().zip(&ids) {
+        let mut deps: Vec<String> = Vec::with_capacity(step.depends_on.len());
+        for dep in &step.depends_on {
+            let dep = dep.trim();
+            if ids.iter().any(|known| known == dep) {
+                deps.push(dep.to_string());
+                continue;
+            }
+            let found = resolve_step_ref(ctx.steps, ctx.task_id, dep)
+                .ok_or_else(|| format!("步骤「{id}」依赖的步骤「{dep}」不存在"))?;
+            let plan_id = plan_id_of(found, ctx.task_id).unwrap_or(found.id.as_str());
+            if !deps.iter().any(|known| known == plan_id) {
+                deps.push(plan_id.to_string());
+            }
+            if !ids.contains(&plan_id.to_string()) && !outside.iter().any(|known| known == plan_id)
+            {
+                outside.push(plan_id.to_string());
+            }
+        }
+        edges.push((id.clone(), deps));
+    }
+    for id in &outside {
+        edges.push((id.clone(), Vec::new()));
+    }
     let deps = checked_deps(&edges)?;
     let mut out = Vec::with_capacity(doc.steps.len());
     for ((step, id), deps) in doc.steps.iter().zip(&ids).zip(deps) {
@@ -781,6 +805,37 @@ fn render_session_reason(kind: SessionReason, fills: &[(&str, &str)]) -> String 
 /// 依赖那一套的校验与整理（v0.10.2 需求15 抽出来共用，02 第 3 节：直接调整和整份方案同一套规则）：
 /// `edges` 是每一步的 (id, 依赖)。依赖必须指向 `edges` 里存在的另一条 id、不能依赖自己、不能成环；
 /// 重复的去掉。返回按输入顺序整理好的依赖；出错点名是哪一步、为什么。
+/// 按写法认任务里的一步（v0.10.3 需求3 第 2 件）：完整 id、显示序号、方案 id、id 尾巴都认。
+/// 依赖、沿用会话、调度动作写哪一种都能对上同一行——12-20 夜「序号、批内编号、内部编号
+/// 都说不存在」的事不再发生。`task_id` 给空串时方案 id 那一臂按 id 尾巴兜底。
+pub fn resolve_step_ref<'a>(steps: &'a [Step], task_id: &str, wanted: &str) -> Option<&'a Step> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    steps
+        .iter()
+        .find(|s| s.id == wanted)
+        .or_else(|| steps.iter().find(|s| s.position.to_string() == wanted))
+        .or_else(|| {
+            (!task_id.is_empty())
+                .then(|| {
+                    steps
+                        .iter()
+                        .find(|s| plan_id_of(s, task_id) == Some(wanted))
+                })
+                .flatten()
+        })
+        // 撞名加过 ~n 后缀的 id：按剥掉后缀的方案 id 认尾巴。
+        .or_else(|| {
+            steps.iter().find(|s| {
+                s.id.split('~')
+                    .next()
+                    .is_some_and(|base| base.ends_with(&format!("-{wanted}")))
+            })
+        })
+}
+
 pub fn checked_deps(edges: &[(String, Vec<String>)]) -> Result<Vec<Vec<String>>, String> {
     let known = |id: &str| edges.iter().any(|(known, _)| known == id);
     let mut out = Vec::with_capacity(edges.len());

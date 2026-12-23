@@ -323,7 +323,9 @@ pub const PROMPT_TASK_WORKTREE: VersionedPrompt = VersionedPrompt {
 /// `{{#plain_format}}`（输出格式样例二选一：开了 Worktree 模式的任务带 `worktree` 字段）。
 pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     id: "task-replan",
-    version: 4,
+    // v5（v0.10.3 需求3 第 2 件）：depends_on 也认任务里已有步骤的显示序号 / 方案 id /
+    // 完整 id（【当前方案】的步骤行带上了序号），调整规则同步。
+    version: 5,
     body: include_str!("../../resources/prompts/task-replan.md"),
 };
 

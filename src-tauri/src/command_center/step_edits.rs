@@ -546,7 +546,16 @@ impl Store {
             next.model = model;
         }
         if let Some(deps) = &patch.depends_on {
-            next.depends_on = deps.clone();
+            // 依赖写法（v0.10.3 需求3 第 2 件）：序号、方案 id、id 尾巴都认，落库成真实 id；
+            // 认不出的原样留着，让下面的校验以同一句「不存在」退回。
+            next.depends_on = deps
+                .iter()
+                .map(|dep| {
+                    super::reply_parse::resolve_step_ref(&before, &task.id, dep)
+                        .map(|found| found.id.clone())
+                        .unwrap_or_else(|| dep.clone())
+                })
+                .collect();
         }
         // 会话一栏（v0.10.3 需求10，验收 7）：`Some(None)` = 改回新会话；`Some(Some(引用))` = 沿用那一步。
         // 树跟着会话走（还没备树——可编辑的步骤都没开跑，路径必为空）。
