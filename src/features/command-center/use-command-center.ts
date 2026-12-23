@@ -70,6 +70,7 @@ import type {
   TaskListItem,
   Tier,
 } from "./types";
+import { cloneCommandCenterStep } from "./api";
 import type { StepContentInput, UpdateStepInput } from "./api";
 
 export interface UseCommandCenterStateOptions {
@@ -192,6 +193,8 @@ export interface CommandCenterState {
    * `provider` / `model` 给 null = 清掉。
    */
   updateStep(stepId: string, input: UpdateStepInput): Promise<void>;
+  /** 从这一步克隆出一步（v0.10.3 需求10）。 */
+  cloneStep(stepId: string): Promise<void>;
   /** 直接调整：上移 / 下移 / 挪到某一步后面。 */
   moveStep(stepId: string, direction: "up" | "down" | "to", targetStepId?: string): Promise<void>;
   /** 直接调整：删一步（原来依赖它的步骤改成依赖「它自己的依赖」）。 */
@@ -680,6 +683,13 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     await releaseCommandCenterStep(stepId);
     await afterChange(null);
   }, [afterChange]);
+  const cloneStep = useCallback(
+    async (stepId: string) => {
+      await cloneCommandCenterStep(stepId);
+      await afterChange(null);
+    },
+    [afterChange],
+  );
   const retryPlan = useCallback(async (taskId: string) => {
     await retryCommandCenterPlan(taskId);
     await afterChange(taskId);
@@ -740,6 +750,7 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     appendStep,
     insertStep,
     updateStep,
+    cloneStep,
     moveStep,
     removeStep,
     holdStep,

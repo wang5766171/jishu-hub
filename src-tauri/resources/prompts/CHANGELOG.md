@@ -267,6 +267,8 @@
   task-dispatch / task-replan 不另升版（引用公共段，正文未动）。
 - 2026-12-21 v0.10.2 需求15 批次13（启动时不自动重跑）task-notes v2 → v3：去掉 `{{#restart_session}}` / `{{#restart_fresh}}` 两个裁剪片段——应用重启后不再自动重新执行步骤，标「已打断」等人推进 / 重试（用户 2026-12-21：「启动没完成的任务、失败的任务不要重新执行了，只是用红点标记下就行，需要人去手动触发」）；其余四种情形的正文未动。
 - 2026-12-23 v0.10.3 需求10（步骤沿用会话）task-notes v3 → v4：加 `{{#inherit}}` 裁剪片段——沿用会话的步骤第一轮的附注「这个会话之前做的是第 {{prev_position}} 步「{{prev_title}}」，已经停了。现在是新的一步「{{title}}」，接着前面往下做：前面确认过的东西不用重新查」（占位符 {{prev_position}} / {{prev_title}} / {{title}}，填充方 command_center::prompts::inherit_note_seg）；其余情形的正文未动。
+- 2026-12-23 v0.10.3 需求10（步骤沿用会话）task-reasons v1 → v2：加沿用会话这一族的十二个片段（session_cycle / session_kept_no_session / session_new_step / session_no_position / session_unknown 五句是方案里 session 写法与解析的问题；inherit_no_session / inherit_project / inherit_agent / inherit_running / inherit_status 五句是确认45 的条件各一句；session_same_no_deps 是同批两步共用一个会话却没有先后依赖），占位符 {{target_label}} / {{source_label}} / {{raw}} / {{position}} / {{target_project}} / {{source_project}} / {{target_agent}} / {{source_agent}} / {{status}} / {{a}} / {{b}}；方案校验退回与人直接调整共用同一份措辞（command_center::prompts::reason_session），原有两个项目片段的正文未动。同日新增 task-long-session v1（考卷步骤行的「太长」提示一句，确认44 的数超线才添，提示不强制）。
+
 
 ## 各话术占位符
 
@@ -305,7 +307,8 @@
 | task-handle | 3 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}` | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
 | task-decide | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}`、`{{choice_values}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
 | task-escalate | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{choice_values}}` | 同上（分派者·转述给用户） |
-| task-reasons | 1 | `{{id}}`、`{{name}}`；裁剪片段 `{{#project_locked}}` / `{{#project_open}}` | command_center::prompts::reason_project_not_listed（方案校验没过时回给分派者的原因，填进考卷的纠正说明） |
+| task-reasons | 2 | `{{id}}`、`{{name}}`；沿用族占位符 `{{target_label}}` / `{{source_label}}` / `{{raw}}` / `{{position}}` / `{{target_project}}` / `{{source_project}}` / `{{target_agent}}` / `{{source_agent}}` / `{{status}}` / `{{a}}` / `{{b}}`；裁剪片段 `{{#project_locked}}` / `{{#project_open}}` 与沿用族十二个（session_cycle / session_kept_no_session / session_new_step / session_no_position / session_unknown / inherit_no_session / inherit_project / inherit_agent / inherit_running / inherit_status / session_same_no_deps） | command_center::prompts::reason_project_not_listed 与 reason_session（方案校验退回与人直接调整的原因） |
+| task-long-session | 1 | （无） | command_center::prompts::long_session_hint_seg（考卷步骤行的「太长」提示，v0.10.3 需求10） |
 | task-choice-values | 1 | （无；正文不带换行收尾——拼在整卷的行里） | command_center::prompts::approval_prompt（裁决 / 转述两份考卷共用的四个选项值） |
 | task-relay | 1 | `{{json_only}}`、`{{step}}`、`{{request}}`、`{{user_answer}}` | 同上（分派者·转达给执行者） |
 | task-executor | 3 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{tier_handoff}}`、`{{completion}}`、`{{worktree_path}}`/`{{worktree_branch}}`/`{{integration_branch}}`（v0.10.2 需求16 的工作地点前缀）；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_review}}`、`{{#in_worktree}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板） |

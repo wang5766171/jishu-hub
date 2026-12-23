@@ -53,7 +53,10 @@ fn step_line(step: &Step, max_chars: usize) -> String {
         let turns = step.attempt + step.rework_rounds;
         extra.push_str(&format!("，已跑 {turns} 轮"));
         if turns >= LONG_SESSION_TURNS {
-            extra.push_str("；这个会话很长，建议新开会话");
+            extra.push_str(&format!(
+                "；{}",
+                crate::command_center::prompts::long_session_hint_seg()
+            ));
         }
     }
     let mut out = format!(

@@ -383,13 +383,29 @@ pub const PROMPT_TASK_CHOICE_VALUES: VersionedPrompt = VersionedPrompt {
     body: include_str!("../../resources/prompts/task-choice-values.md"),
 };
 
-/// 公共段：方案校验没过时回给分派者的原因——步骤写的项目不在可用项目清单里。占位符 `{{id}}`、
-/// `{{name}}`；裁剪片段 `{{#project_locked}}`（任务限定了项目范围）/ `{{#project_open}}`（没限定）。
-/// 填进考卷的纠正说明（`{{reason}}`），所以也是话术。
+/// 公共段：方案校验没过时回给分派者（人直接调整时报给用户）的原因。占位符 `{{id}}`、`{{name}}`；
+/// 裁剪片段 `{{#project_locked}}`（任务限定了项目范围）/ `{{#project_open}}`（没限定）。
+/// v0.10.3 需求10 起加沿用会话这一族的十二个片段（占位符 `{{target_label}}`、`{{source_label}}`、
+/// `{{raw}}`、`{{position}}`、`{{target_project}}`、`{{source_project}}`、`{{target_agent}}`、
+/// `{{source_agent}}`、`{{status}}`、`{{a}}`、`{{b}}`）：`{{#session_cycle}}`（沿用链成环）、
+/// `{{#session_kept_no_session}}` / `{{#session_new_step}}`（要沿用的本方案步骤没有会话——已有步骤
+/// 没开跑过 / 新步骤）、`{{#session_no_position}}`（序号在任务里不存在）、`{{#session_unknown}}`
+/// （session 写法认不出）、`{{#inherit_no_session}}` / `{{#inherit_project}}` / `{{#inherit_agent}}` /
+/// `{{#inherit_running}}` / `{{#inherit_status}}`（确认45 的五个条件各一句）、`{{#session_same_no_deps}}`
+/// （同一批两步共用一个会话却没有先后依赖）。填进考卷的纠正说明（`{{reason}}`），所以也是话术。
 pub const PROMPT_TASK_REASONS: VersionedPrompt = VersionedPrompt {
     id: "task-reasons",
-    version: 1,
+    version: 2,
     body: include_str!("../../resources/prompts/task-reasons.md"),
+};
+
+/// 考卷里步骤行的「太长」提示（v0.10.3 需求10，确认44）：一个步骤的会话轮数过了超长线，在
+/// 「已跑 N 轮」后面添这一句——提示不强制，照常允许沿用。无占位符、无裁剪片段，单行不带尾换行
+/// （超长线在 `command_center::batch_prompts::LONG_SESSION_TURNS`）。
+pub const PROMPT_TASK_LONG_SESSION: VersionedPrompt = VersionedPrompt {
+    id: "task-long-session",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-long-session.md"),
 };
 
 /// 分派者·把用户的答复转达给执行者。占位符 `{{json_only}}`、`{{step}}`、`{{request}}`、
@@ -766,6 +782,7 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_SINCE_SEEN,
         &PROMPT_TASK_CHOICE_VALUES,
         &PROMPT_TASK_REASONS,
+        &PROMPT_TASK_LONG_SESSION,
         &PROMPT_TASK_RULE_INTERRUPT,
         &PROMPT_TASK_RULE_ESCALATE,
         &PROMPT_TASK_RULE_INSTRUCT,

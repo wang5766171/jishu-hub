@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use super::engine::settled_step;
 use super::model::*;
 use super::prompts::PlannedStep;
+use super::prompts::{reason_session, SessionReason};
 use super::reply_parse::{self, plan_id_of, SessionPlan};
 use super::store::Store;
 
@@ -208,9 +209,9 @@ pub(super) fn check_session_dependencies(
                 continue;
             }
             if !reaches(&a.id, &b.id) && !reaches(&b.id, &a.id) {
-                return Err(format!(
-                    "步骤「{}」和「{}」沿用的是同一个会话，但它们之间没有先后依赖：同一个会话同一时间只能有一轮，给它们加上依赖（或让其中一个新开会话）",
-                    a.id, b.id
+                return Err(reason_session(
+                    SessionReason::SessionSameNoDeps,
+                    &[("a", a.id.as_str()), ("b", b.id.as_str())],
                 ));
             }
         }

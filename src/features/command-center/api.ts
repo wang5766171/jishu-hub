@@ -282,6 +282,8 @@ export interface StepContentInput {
   agentId?: string | null;
   provider?: string | null;
   model?: string | null;
+  /** 沿用谁的会话（v0.10.3 需求10）：被沿用那一步的步骤 id；不给 / null = 新会话。 */
+  sessionFrom?: string | null;
 }
 
 /** 在最后追加一步（`afterStepIds` 不给 = 依赖当前所有「后面没有别的步骤依赖它」的步骤）。 */
@@ -298,6 +300,7 @@ export function appendCommandCenterStep(
     agentId: input.agentId ?? null,
     provider: input.provider ?? null,
     model: input.model ?? null,
+    session: input.sessionFrom ?? null,
     afterStepIds,
   });
 }
@@ -317,10 +320,11 @@ export function insertCommandCenterStep(
     agentId: input.agentId ?? null,
     provider: input.provider ?? null,
     model: input.model ?? null,
+    session: input.sessionFrom ?? null,
   });
 }
 
-/** 改一步的入参：没给（undefined）的字段不改；`agentId` 给 null = 改回任务默认执行者；`provider` / `model` 给 null = 清掉。 */
+/** 改一步的入参：没给（undefined）的字段不改；`agentId` 给 null = 改回任务默认执行者；`provider` / `model` 给 null = 清掉；`session` 给 null = 改回新会话，给步骤 id = 沿用那一步的会话（v0.10.3 需求10）。 */
 export interface UpdateStepInput {
   title?: string;
   instruction?: string;
@@ -330,6 +334,8 @@ export interface UpdateStepInput {
   model?: string | null;
   /** 依赖的步骤 id（全部完成后本步骤才会开始）；不给 = 不改。 */
   dependsOn?: string[];
+  /** 会话一栏（v0.10.3 需求10）：不给 = 不改；null = 新会话；步骤 id = 沿用那一步。 */
+  session?: string | null;
 }
 
 /** 改一步还没开跑的内容（标题 / 本步内容 / 项目 / 执行者与模型 / 依赖）。 */
@@ -343,7 +349,14 @@ export function updateCommandCenterStep(stepId: string, input: UpdateStepInput):
     provider: input.provider,
     model: input.model,
     dependsOn: input.dependsOn,
+    session: input.session,
   });
+}
+
+/** 从这一步克隆出一步（v0.10.3 需求10，确认49）：项目、执行者、工作树、会话四样带过来，
+ *  标题加「（续）」，指令空着等写。返回克隆出来的新步骤。 */
+export function cloneCommandCenterStep(stepId: string): Promise<CommandCenterStep> {
+  return invokeCommand<CommandCenterStep>("command_center_clone_step", { stepId });
 }
 
 /** 上移 / 下移 / 挪到某一步后面。 */

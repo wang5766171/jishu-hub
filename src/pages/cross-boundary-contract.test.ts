@@ -483,6 +483,8 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       // v0.10.0 评审轮：入口跳转落到第一个需要你处理的任务（R4 ②）。
       "command_center_attention_tasks",
       "command_center_cancel_task",
+      // v0.10.3 需求10：从这一步克隆出一步（项目、执行者、工作树、会话带过来，指令空）。
+      "command_center_clone_step",
       // v0.10.3 需求19：任务分组——建分组（上限后端再拦）、删除分组（不删任务）。
       "command_center_create_group",
       "command_center_create_task",

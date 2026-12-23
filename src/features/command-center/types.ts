@@ -270,6 +270,8 @@ export interface CommandCenterStep {
   worktree_group: string | null;
   /** 租约归属的实例（一个步骤一个执行者；界面不读，列出只为与后端字段集对齐）。 */
   lease_owner: string | null;
+  /** 沿用了谁的会话（v0.10.3 需求10）：被沿用那一步的步骤 id；null = 自己的新会话。 */
+  session_from: string | null;
 }
 
 /** 时间线上的一条记录；`text` 是直接给用户看的一句话。 */

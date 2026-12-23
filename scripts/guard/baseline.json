@@ -48,7 +48,10 @@
     "file-size": {
       "sigs": [
         "src-tauri/src/commands/packages.rs::",
-        "src/features/command-center/use-command-center.test.tsx::"
+        "src/features/command-center/use-command-center.test.tsx::",
+        "src-tauri/src/command_center/tests/prompts.rs::",
+        "src-tauri/src/command_center/tests/step_edits.rs::",
+        "src-tauri/src/command_center/prompts.rs::"
       ]
     },
     "localstorage-usage": {
@@ -766,7 +769,12 @@
         "src-tauri/src/window_lifecycle.rs::log::error!(\"[window] 退出确认请求发不出去，这次退出取消: {e}\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 没有应用图标，托盘图标换不了\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 读不到「需要你处理」的任务，托盘提示没改：{e}\");",
-        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");"
+        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");",
+        "src-tauri/src/command_center/engine.rs::\"[command-center] {}沿用第 {} 步「{}」的会话 {}（第一轮接着做）\",",
+        "src-tauri/src/command_center/plan_build.rs::\"沿用第 {} 步「{}」的会话（同一条会话往下记，第 {} 步的记录不动）\",",
+        "src-tauri/src/command_center/step_edits.rs::\"从第 {} 步「{}」克隆出一步「{}」（会话与树带着，指令待写）\",",
+        "src-tauri/src/command_center/step_edits.rs::\"任务里没有第 {position} 步，不能沿用它的会话。它现在有：{}\",",
+        "src-tauri/src/command_center/step_edits.rs::\"任务里没有「{raw}」这一步，不能沿用它的会话。它现在有：{}\","
       ]
     },
     "e2e-palette-selector": {

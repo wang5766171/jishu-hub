@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::model::*;
+use super::prompts::{reason_session, SessionReason};
 
 // ── JSON 提取与解析 ──────────────────────────────────────────────────────
 
@@ -574,7 +575,7 @@ fn resolve_session(
         .steps
         .iter()
         .find(|s| s.id == source_id)
-        .ok_or_else(|| format!("{target_label}沿用的步骤不在任务里（内部错误：{source_id}）"))?;
+        .ok_or_else(|| format!("{target_label}沿用的来源不在任务里（{source_id}）"))?;
     let agent = effective_agent(step.agent.as_deref(), ctx.default_executor);
     validate_session_source(
         source,
@@ -599,8 +600,12 @@ fn resolve_source_ref(
     // 本方案里的步骤：顺着它的 session 往下找（链）。
     if let Some(index) = ids.iter().position(|known| known == raw) {
         if resolving.iter().any(|seen| seen == raw) {
-            return Err(format!(
-                "{target_label}的 session「{raw}」形成了循环（A 沿用 B、B 又沿用 A），改成一个写真正的源头"
+            let id = target_label
+                .trim_start_matches("步骤「")
+                .trim_end_matches("」");
+            return Err(render_session_reason(
+                SessionReason::SessionCycle,
+                &[("id", id), ("raw", raw)],
             ));
         }
         resolving.push(raw.to_string());
@@ -629,11 +634,15 @@ fn resolve_source_ref(
                             .filter(|s| !s.is_empty())
                             .filter(|s| !crate::agent::command_config::is_transient_session_id(s));
                         resumable.map(|_| row.id.clone()).ok_or_else(|| {
-                            format!("{target_label}要沿用的步骤「{raw}」还没有会话（还没开跑过一轮），不能被沿用")
+                            render_session_reason(
+                                SessionReason::SessionKeptNoSession,
+                                &[("target_label", target_label), ("raw", raw)],
+                            )
                         })
                     }
-                    None => Err(format!(
-                        "{target_label}要沿用的步骤「{raw}」是新步骤，还没有自己的会话，不能被沿用"
+                    None => Err(render_session_reason(
+                        SessionReason::SessionNewStep,
+                        &[("target_label", target_label), ("raw", raw)],
                     )),
                 }
             }
@@ -648,13 +657,21 @@ fn resolve_source_ref(
             .iter()
             .find(|s| s.position == position)
             .ok_or_else(|| {
-                format!("{target_label}写的 session「{raw}」：任务里没有第 {position} 步")
+                render_session_reason(
+                    SessionReason::SessionNoPosition,
+                    &[
+                        ("target_label", target_label),
+                        ("raw", raw),
+                        ("position", position.to_string().as_str()),
+                    ],
+                )
             })?;
         return Ok(row.id.clone());
     }
     // 方案 id 也对不上、序号也不是：写法认不出，整份退回。
-    Err(format!(
-        "{target_label}的 session「{raw}」认不出：写那一步的序号（如 3）、本方案里存在的步骤 id（如 \"s2\"）或 \"new\""
+    Err(render_session_reason(
+        SessionReason::SessionUnknown,
+        &[("target_label", target_label), ("raw", raw)],
     ))
 }
 
@@ -690,15 +707,23 @@ pub fn validate_session_source(
         .filter(|s| !s.is_empty())
         .filter(|s| !crate::agent::command_config::is_transient_session_id(s));
     let Some(_) = resumable else {
-        return Err(format!(
-            "{target_label}要沿用的{source_label}还没有会话（还没开跑过一轮），不能沿用"
+        return Err(render_session_reason(
+            SessionReason::InheritNoSession,
+            &[
+                ("target_label", target_label),
+                ("source_label", source_label.as_str()),
+            ],
         ));
     };
     if normalize_path(&source.project_path) != normalize_path(target_project) {
-        return Err(format!(
-            "{target_label}（项目：{}）和要沿用的{source_label}（项目：{}）不是同一个项目，不能沿用它的会话",
-            target_project.trim(),
-            source.project_path
+        return Err(render_session_reason(
+            SessionReason::InheritProject,
+            &[
+                ("target_label", target_label),
+                ("source_label", source_label.as_str()),
+                ("target_project", target_project.trim()),
+                ("source_project", source.project_path.as_str()),
+            ],
         ));
     }
     fn clean(value: Option<&str>) -> Option<&str> {
@@ -712,10 +737,14 @@ pub fn validate_session_source(
                 .map(|agent| agent.to_string())
                 .unwrap_or_else(|| "默认执行者".to_string())
         };
-        return Err(format!(
-            "{target_label}（执行者：{}）和要沿用的{source_label}（执行者：{}）不是同一个执行者，不能沿用它的会话",
-            name(target),
-            name(source_agent)
+        return Err(render_session_reason(
+            SessionReason::InheritAgent,
+            &[
+                ("target_label", target_label),
+                ("source_label", source_label.as_str()),
+                ("target_agent", name(target).as_str()),
+                ("source_agent", name(source_agent).as_str()),
+            ],
         ));
     }
     match source.status {
@@ -724,16 +753,29 @@ pub fn validate_session_source(
         | StepStatus::Interrupted
         | StepStatus::Blocked
         | StepStatus::Skipped => Ok(()),
-        StepStatus::Running => Err(format!(
-            "{target_label}要沿用的{source_label}还在跑，等它停下来才能开始"
+        StepStatus::Running => Err(render_session_reason(
+            SessionReason::InheritRunning,
+            &[
+                ("target_label", target_label),
+                ("source_label", source_label.as_str()),
+            ],
         )),
         StepStatus::Queued | StepStatus::Ready | StepStatus::Paused | StepStatus::Cancelled => {
-            Err(format!(
-                "{target_label}要沿用的{source_label}现在是「{}」，不能沿用它的会话",
-                source.status.label()
+            Err(render_session_reason(
+                SessionReason::InheritStatus,
+                &[
+                    ("target_label", target_label),
+                    ("source_label", source_label.as_str()),
+                    ("status", source.status.label()),
+                ],
             ))
         }
     }
+}
+
+/// [`reason_session`] 的转出（校验这块只管拼占位符，话术渲染住在 `prompts`）。
+fn render_session_reason(kind: SessionReason, fills: &[(&str, &str)]) -> String {
+    reason_session(kind, fills)
 }
 
 /// 依赖那一套的校验与整理（v0.10.2 需求15 抽出来共用，02 第 3 节：直接调整和整份方案同一套规则）：
