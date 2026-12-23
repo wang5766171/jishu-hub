@@ -233,6 +233,19 @@ fn parse_verdict() {
     );
     assert!(prompts::parse_verdict(r#"{"verdict": "maybe"}"#).is_none());
     assert!(prompts::parse_verdict("不是 json").is_none());
+    // 需求3 第 3 件（乙方向）：复核结论可以带 release（要放出来的步骤序号 / id）；
+    // 没带就是空。
+    let with_release =
+        prompts::parse_verdict(r#"{"verdict": "done", "note": "好了", "release": ["2", "s3"]}"#)
+            .unwrap();
+    assert_eq!(
+        with_release.release,
+        vec!["2".to_string(), "s3".to_string()]
+    );
+    assert!(prompts::parse_verdict(r#"{"verdict": "done"}"#)
+        .unwrap()
+        .release
+        .is_empty());
 }
 
 /// 一页纸批注第 4 条（用户：「改成分派者智能体自行决定是否需要复核，给他足够的自由度，不用过多

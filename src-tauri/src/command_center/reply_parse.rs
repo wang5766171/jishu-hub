@@ -193,6 +193,9 @@ pub struct Verdict {
     pub note: String,
     pub rework_instruction: String,
     pub question: String,
+    /// 复核结论里顺带要放出来的步骤（v0.10.3 需求3 第 3 件，乙方向）：写序号 / id；
+    /// 引擎把暂缓中的它们放回排队中。不改方案的小动作，复核轮唯一的调度口。
+    pub release: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -205,6 +208,8 @@ struct VerdictDoc {
     rework_instruction: String,
     #[serde(default)]
     question: String,
+    #[serde(default)]
+    release: Vec<String>,
 }
 
 pub fn parse_verdict(text: &str) -> Option<Verdict> {
@@ -221,6 +226,12 @@ pub fn parse_verdict(text: &str) -> Option<Verdict> {
         note: doc.note.trim().to_string(),
         rework_instruction: doc.rework_instruction.trim().to_string(),
         question: doc.question.trim().to_string(),
+        release: doc
+            .release
+            .into_iter()
+            .map(|ref_| ref_.trim().to_string())
+            .filter(|ref_| !ref_.is_empty())
+            .collect(),
     })
 }
 

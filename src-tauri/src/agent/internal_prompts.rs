@@ -343,7 +343,10 @@ pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
 /// （执行者这一轮没有任何文字回复时的兜底句）。
 pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
     id: "task-review",
-    version: 2,
+    // v3（v0.10.3 需求3 第 3 件）：「受阻」的口径改为「这一步停下来、由分派者处置」
+    // （不再写成「必须由用户决定」；非人工审核档不指向问人）；结论可带可选的 release
+    // 数组（复核轮的放行出口，乙方向）。
+    version: 3,
     body: include_str!("../../resources/prompts/task-review.md"),
 };
 

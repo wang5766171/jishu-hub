@@ -1851,3 +1851,45 @@ async fn user_speech_on_a_shared_session_belongs_to_the_latest_step() {
         "第 1 步的记录不动"
     );
 }
+
+/// 需求3 第 3 件（乙方向，验收 5'）：复核轮里允许交「放出来」这类不改方案的小动作——
+/// 结论对象带一个可选的 release 数组（写步骤序号 / id），引擎把暂缓中的步骤放回排队中。
+/// 12-20 夜「等它完成我来放行」的承诺从此有兑现的路。
+#[tokio::test]
+async fn a_review_verdict_can_release_paused_steps() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    // 第二步已暂缓：等第 1 步复核完再放出来。
+    let s2 = h
+        .svc
+        .append_step(
+            &task.id,
+            &crate::command_center::step_edits::NewStepContent {
+                title: "打包".into(),
+                instruction: "执行：打包".into(),
+                project: PROJECT_A.into(),
+                agent_id: None,
+                provider: None,
+                model: None,
+                session_from: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let paused = h.svc.hold_step(&s2.id).await.unwrap();
+    assert_eq!(paused.status, StepStatus::Paused);
+
+    let n = finish_turn(&h, &key, "干完了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(
+        n,
+        r#"{"verdict": "done", "note": "做得不错", "release": ["2"]}"#,
+    )
+    .await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    // 放行兑现了：第 2 步回到排队中（带时间线一句），不再永远挂着「已暂缓」。
+    let released = h.step(&task.id, "打包");
+    assert_eq!(released.status, StepStatus::Queued);
+    assert!(h.has_event("放了出来"), "{}", h.texts().join(" | "));
+}
