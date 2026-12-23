@@ -1,5 +1,6 @@
 import { useAgent } from "@/agents";
 import { AgentSwitcher } from "@/agents";
+import { AgentTagsStrip } from "@/agents/agent-tags-strip";
 import { getAdapterConfigPage } from "@/agents/config-pages";
 import type { AgentConfigSection } from "@/types";
 
@@ -33,6 +34,8 @@ export function ConfigPage({
   const AdapterPage = getAdapterConfigPage(configSurface.kind);
   return (
     <div className="flex h-full flex-col">
+      {/* 智能体标签（v0.10.3 需求1）：所有适配器形态共用这一块，主智能体贴的标签在这里看得到、能加改删。 */}
+      <AgentTagsStrip agentId={activeId} />
       <div className="min-h-0 flex-1">
         <AdapterPage
           configSurface={configSurface}

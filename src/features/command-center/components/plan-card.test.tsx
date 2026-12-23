@@ -548,18 +548,19 @@ describe("方案卡的身体（PlanCardBody，胶囊展开的面板里画的就�
     view.unmount();
   });
 
-  it("F2 统一执行者的任务没有这两栏；方案待确认时不给「…」（这一格是选执行者的地界），有「开始执行」", () => {
+  it("F2 每个任务都有两栏；方案待确认时不给「…」（这一格是选执行者的地界），有「开始执行」（v0.10.3 需求1：不再按方式分支）", () => {
     const steps = [
       makeStep({ id: "task-1-q", position: 1, title: "排队中的一步", status: "queued", session_id: null }),
     ];
     const view = mountBody({ steps, status: "confirming", task: makeTask({ id: "task-1", status: "confirming", plan_revision: 2 }) });
     const section = screen.getByRole("region", { name: "调整后的方案" });
-    expect(section.querySelector("[data-plan-card-executor-picker]")).toBeNull();
+    // 统一档案的任务也有执行者下拉（不再不多显示）。
+    expect(section.querySelector("[data-plan-card-executor-picker]")).not.toBeNull();
     expect(section.querySelector("[data-step-more]")).toBeNull();
     expect(screen.getByRole("button", { name: "开始执行" })).toBeInTheDocument();
     view.unmount();
 
-    // 分步指定、待确认：每张卡的两栏可以改，同样不给「…」。
+    // 旧档案的分步指定、待确认：每张卡的两栏可以改，同样不给「…」。
     const perStep = mountBody({
       steps,
       status: "confirming",

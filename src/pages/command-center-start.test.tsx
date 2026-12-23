@@ -72,7 +72,6 @@ const DEFAULTS = {
   executorProvider: "zhipu",
   executorModel: "glm-5.3",
   // 发起页固定统一执行者（v0.10.1 需求4）：要分步指定走看板页签的新建任务表单。
-  executorMode: "unified",
   worktreeMode: false,
   autoRun: false,
   firstMessage: "给登录页加验证码",
@@ -837,7 +836,7 @@ describe("页签切换 ⇄ 新建表单（第八轮反馈第 4 条）", () => {
     expect(argsOf(invokeMock, "command_center_get_task")).toEqual([]);
   });
 
-  it("B01-发起页的草稿 发起页选了审批档、关掉直接执行、选分步、勾两个项目范围：切「看板」再切回「会话」四项都还在，点任务行离开再回来也一样", async () => {
+  it("B01-发起页的草稿 发起页选了审批档、关掉直接执行、勾两个项目范围：切「看板」再切回「会话」三项都还在，点任务行离开再回来也一样", async () => {
     setPluginConfigForTest({ autoRunDefault: true }, COMMAND_CENTER_PLUGIN_ID);
     const A = makeTask({ id: "task-1", title: "任务甲", updated_at: 20 });
     // 任务清单先空着（有任务就会自动选中、主区换任务视图）；后半段再把任务放出来。
@@ -859,30 +858,25 @@ describe("页签切换 ⇄ 新建表单（第八轮反馈第 4 条）", () => {
     fireEvent.click(scopeTrigger());
     fireEvent.click(await screen.findByRole("option", { name: "alpha" }));
     fireEvent.click(await screen.findByRole("option", { name: "beta" }));
-    // 直接执行：默认跟着设置（勾着），点一下关掉（人动过、值是关）；执行者方式 → 分步
+    // 直接执行：默认跟着设置（勾着），点一下关掉（人动过、值是关）——执行者方式没了，没有东西再拦它
     fireEvent.click(execChip());
-    const mode = await screen.findByRole("radiogroup", { name: "执行者方式" });
     const auto = screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
     expect(auto.checked).toBe(true);
     fireEvent.click(auto);
-    fireEvent.click(within(mode).getByRole("radio", { name: "分步指定执行者" }));
-    // 切「看板」再切回「会话」：四项都在
+    // 切「看板」再切回「会话」：三项都在
     fireEvent.click(screen.getByRole("tab", { name: "看板" }));
     fireEvent.click(screen.getByRole("tab", { name: "会话" }));
     await screen.findByRole("textbox", { name: START_INPUT_NAME });
     expect(screen.getByTitle("审批方式")).toHaveTextContent(tierLabel("manual_review"));
     expect(scopeTrigger()).toHaveAttribute("data-value", "D:\\work\\alpha|D:\\work\\beta");
     fireEvent.click(execChip());
-    const mode2 = await screen.findByRole("radiogroup", { name: "执行者方式" });
-    expect(within(mode2).getByRole("radio", { name: "分步指定执行者" })).toHaveAttribute("aria-checked", "true");
-    // 分步下勾选框禁用；切回统一执行者，「关掉」这个值从草稿带出来了（没跟着设置重新勾上）
+    // 「关掉」这个值从草稿带出来了（没跟着设置重新勾上）；勾选框也不再禁用（执行者方式退休）。
     const auto2 = screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
-    expect(auto2.disabled).toBe(true);
-    fireEvent.click(within(mode2).getByRole("radio", { name: "统一执行者" }));
     expect(auto2.checked).toBe(false);
+    expect(auto2.disabled).toBe(false);
     await settle();
     // 离开指挥台再回来（整页卸载重挂）；回来时清单里有了任务甲、自动选中（主区换任务视图，发起页卸载）；
-    // 点「新建任务」回发起页：四项还在。
+    // 点「新建任务」回发起页：三项还在。
     exposeTask = true;
     first.unmount();
     renderPage({ agents: ["jishu-self"] });
@@ -1007,7 +1001,7 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
   const scopeTrigger = () => document.querySelector("[data-command-center-start] [data-picker='scope']") as HTMLElement;
   const scopeLabel = () => document.querySelector("[data-command-center-start] [data-composer-footer-item='scope']")?.textContent ?? "";
 
-  it("EX-G1 审批方式右边紧跟一枚「执行设置」，没动过就写「执行设置」；点开是执行者方式、执行者、方案出来后直接开始执行", async () => {
+  it("EX-G1 审批方式右边紧跟一枚「执行设置」，没动过就写「执行设置」；点开是执行者、方案出来后直接开始执行（执行者方式退休，v0.10.3 需求1）", async () => {
     backend();
     renderPage({ agents: ["jishu-self"] });
     await ready();
@@ -1016,13 +1010,14 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
     expect(tierChip.compareDocumentPosition(execChip()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(execChip()!.textContent).toBe("执行设置");
     fireEvent.click(execChip()!);
-    const mode = await screen.findByRole("radiogroup", { name: "执行者方式" });
-    expect(within(mode).getByRole("radio", { name: "统一执行者" })).toHaveAttribute("aria-checked", "true");
-    expect(document.querySelector("[data-role-picker='executor']")).not.toBeNull();
+    // 弹层里没有执行者方式那一组了；执行者选择和「直接开始执行」还在。
+    await waitFor(() => expect(document.querySelector("[data-role-picker='executor']")).not.toBeNull());
+    expect(screen.queryByRole("radiogroup", { name: "执行者方式" })).toBeNull();
+    expect(screen.queryByText("分步指定执行者")).toBeNull();
     expect(screen.getByRole("checkbox", { name: "方案出来后直接开始执行" })).not.toBeChecked();
   });
 
-  it("B01-按钮恒显示 没动过 / 选了分步 / 勾了直接执行 / 手动关掉直接执行：按钮上的字都是「执行设置」，不带后缀也不带记号", async () => {
+  it("B01-按钮恒显示 没动过 / 勾了直接执行 / 手动关掉直接执行：按钮上的字都是「执行设置」，不带后缀也不带记号", async () => {
     backend();
     renderPage({ agents: ["jishu-self", "claude_code"] });
     await ready();
@@ -1034,15 +1029,9 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
     const baseClass = classOf();
     expect(labelOf()).toBe("执行设置");
     expect(ariaOf()).toBe("执行设置");
-    // 选了分步
+    // 勾「直接开始执行」再手动关掉
     fireEvent.click(chipEl());
-    const mode = await screen.findByRole("radiogroup", { name: "执行者方式" });
-    fireEvent.click(within(mode).getByRole("radio", { name: "分步指定执行者" }));
-    expect(labelOf()).toBe("执行设置");
-    expect(ariaOf()).toBe("执行设置");
-    // 切回统一执行者，勾「直接开始执行」再手动关掉（以前勾上带记号、关掉不带，例外也一起消失）
-    fireEvent.click(within(mode).getByRole("radio", { name: "统一执行者" }));
-    const auto = screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
+    const auto = await screen.findByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
     fireEvent.click(auto);
     expect(auto.checked).toBe(true);
     expect(labelOf()).toBe("执行设置");
@@ -1051,25 +1040,24 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
     expect(auto.checked).toBe(false);
     expect(labelOf()).toBe("执行设置");
     expect(ariaOf()).toBe("执行设置");
-    // 记号也没有：四种情形下按钮的样式一个样（以前动过会换更亮的字色）
+    // 记号也没有：几种情形下按钮的样式一个样
     expect(classOf()).toBe(baseClass);
     await settle();
   });
 
-  it("EX-G2 选「分步指定执行者」：按钮恒写「执行设置」，「直接开始执行」勾不了，发起时下发的就是分步", async () => {
+  it("EX-G2 「直接开始执行」可以勾、发起时原样下发（执行者方式退休，v0.10.3 需求1）", async () => {
     backend();
     renderPage({ agents: ["jishu-self"] });
     await ready();
     fireEvent.click(execChip()!);
-    const mode = await screen.findByRole("radiogroup", { name: "执行者方式" });
-    fireEvent.click(within(mode).getByRole("radio", { name: "分步指定执行者" }));
+    const auto = await screen.findByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
+    expect(auto.disabled).toBe(false);
+    expect(document.querySelector("[data-start-auto-run-off]")).toBeNull();
+    fireEvent.click(auto);
     expect(execChip()!.textContent).toBe("执行设置");
-    const auto = screen.getByRole("checkbox", { name: "方案出来后直接开始执行" }) as HTMLInputElement;
-    expect(auto.disabled).toBe(true);
-    expect(document.querySelector("[data-start-auto-run-off]")).not.toBeNull();
     await typeAndSend("给登录页加验证码");
     await waitFor(() => expect(startArgs()).toHaveLength(1));
-    expect(startArgs()[0]).toEqual({ ...DEFAULTS, executorMode: "per_step", autoRun: false });
+    expect(startArgs()[0]).toEqual({ ...DEFAULTS, autoRun: true });
     await settle();
   });
 
@@ -1146,8 +1134,7 @@ describe("执行设置与项目范围多选（会话模式对齐看板）", () =
       const visible = () => execChip()!.querySelector("[data-execution-settings-label]")?.textContent ?? "";
       expect(execChip()!.getAttribute("aria-label")).toBe(visible());
       fireEvent.click(execChip()!);
-      const mode = await screen.findByRole("radiogroup");
-      fireEvent.click(within(mode).getAllByRole("radio")[1]);
+      await screen.findByRole("checkbox", { name: "Start right away once the plan is ready" });
       expect(visible()).toBe("Execution settings");
       expect(execChip()!.getAttribute("aria-label")).toBe(visible());
       await settle();

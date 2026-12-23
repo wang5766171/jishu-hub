@@ -471,6 +471,11 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       // v0.10.0 任务批次（原「需求3」）：任务走完后带着前面的结果再安排一轮（任务批次）。
       "command_center_add_batch",
       "command_center_advance_step",
+      // v0.10.3 需求1：智能体标签——列表、加、改、删（管理页用，改动进数据集台账）。
+      "command_center_agent_tag_add",
+      "command_center_agent_tag_delete",
+      "command_center_agent_tag_rename",
+      "command_center_agent_tags",
       "command_center_agents",
       "command_center_answer_request",
       // v0.10.2 需求15 批次01：直接调整方案——在最后追加一步（不经过主智能体，点下去就完成）。

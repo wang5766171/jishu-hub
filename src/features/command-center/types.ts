@@ -280,6 +280,9 @@ export interface CommandCenterStep {
   lease_owner: string | null;
   /** 沿用了谁的会话（v0.10.3 需求10）：被沿用那一步的步骤 id；null = 自己的新会话。 */
   session_from: string | null;
+  /** 这一步担的角色（v0.10.3 需求1）：主智能体在方案里写的（「代码审核」这类）；null = 没写。
+   * 界面暂不显示它，列出为与后端字段集对齐。 */
+  role_tag: string | null;
 }
 
 /** 时间线上的一条记录；`text` 是直接给用户看的一句话。 */
@@ -503,10 +506,8 @@ export interface CreateTaskInput {
   /** 定格的执行模型；为 null = 跟随聊天页的激活模型。 */
   executorProvider: string | null;
   executorModel: string | null;
-  /** 方案出来直接开始执行、不等人确认（缺省不勾）。分步指定的任务必须为 false。 */
+  /** 方案出来直接开始执行、不等人确认（缺省跟着设置走，确认29 的默认值不动）。 */
   autoRun: boolean;
-  /** 执行者方式（v0.10.1 需求4）：统一（缺省）/ 分步指定。 */
-  executorMode: ExecutorMode;
   /** Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行（缺省不勾）。 */
   worktreeMode: boolean;
 }

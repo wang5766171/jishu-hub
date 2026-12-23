@@ -296,7 +296,6 @@ describe("新建任务表单", () => {
     executorProvider: "zhipu",
     executorModel: "glm-5.3",
     // 表单默认统一执行者（v0.10.1 需求4）；选「分步指定执行者」的用例见 command-center-executor-mode.test.tsx。
-    executorMode: "unified",
     worktreeMode: false,
     autoRun: false,
     // 「出方案改成一段」：表单按界面语言整理成的一段话，随建任务请求传给后端。

@@ -74,7 +74,6 @@ function createTaskArgs(input: CreateTaskInput) {
     executorProvider: input.executorProvider,
     executorModel: input.executorModel,
     autoRun: input.autoRun,
-    executorMode: input.executorMode,
     worktreeMode: input.worktreeMode,
   };
 }
@@ -129,6 +128,36 @@ export function lastLeadWorkspaceValue(): LeadWorkspace | null {
 
 export function getCommandCenterTask(taskId: string): Promise<TaskDetail> {
   return invokeCommand<TaskDetail>("command_center_get_task", { taskId });
+}
+
+// ── 智能体标签（v0.10.3 需求1）────────────────────────────────────────
+
+/** 智能体身上的一个标签（智能体管理页读的那一行）。 */
+export interface CommandCenterAgentTag {
+  agent_id: string;
+  tag: string;
+  created_at: number;
+  updated_at: number;
+}
+
+/** 全部标签（旧的在前）；管理页按智能体分组画。 */
+export function listCommandCenterAgentTags(): Promise<CommandCenterAgentTag[]> {
+  return invokeCommand<CommandCenterAgentTag[]>("command_center_agent_tags");
+}
+
+/** 给智能体加一个标签。已经带着同名的 → false（沿用已有的，不重复起）。 */
+export function addCommandCenterAgentTag(agentId: string, tag: string): Promise<boolean> {
+  return invokeCommand<boolean>("command_center_agent_tag_add", { agentId, tag });
+}
+
+/** 给智能体的一个标签改名。 */
+export function renameCommandCenterAgentTag(agentId: string, oldTag: string, newTag: string): Promise<void> {
+  return invokeCommand<void>("command_center_agent_tag_rename", { agentId, old: oldTag, new: newTag });
+}
+
+/** 删掉智能体的一个标签。本来就没有 → false。 */
+export function deleteCommandCenterAgentTag(agentId: string, tag: string): Promise<boolean> {
+  return invokeCommand<boolean>("command_center_agent_tag_delete", { agentId, tag });
 }
 
 /** 档案被谁占着（v0.10.2 需求16）：另一个机枢进程活着时返回它的实例号，指挥台顶部提示用；没被占 → null。 */

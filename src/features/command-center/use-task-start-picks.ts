@@ -29,7 +29,7 @@ import { usePluginConfig } from "@/features/session-kernel/plugins/config-plane"
 import { isUsableAgent, pickDefaultAgent } from "./labels";
 import { readLastSelection, writeLastSelection } from "./last-selection";
 import { readCreateTaskDraft, writeCreateTaskDraft, type CreateTaskDraft } from "./create-task-draft";
-import type { CreateTaskInput, ExecutorMode, Tier } from "./types";
+import type { CreateTaskInput, Tier } from "./types";
 import { useAgentModels } from "./use-agent-models";
 import { useCommandCenter } from "./use-command-center";
 import { defaultTierOf, splitModelValue } from "./components/create-task-form";
@@ -50,9 +50,6 @@ export function useTaskStartPicks(): {
   /** 项目范围（可多选，和新建任务表单一样）；空数组 = 不限项目。 */
   scope: string[];
   setScope: (paths: string[]) => void;
-  /** 执行者方式（统一 / 分步）：人没动之前是「统一执行者」。 */
-  executorMode: ExecutorMode;
-  setExecutorMode: (mode: ExecutorMode) => void;
   /** 执行者（智能体）和它的模型候选：没选之前按表单的默认规则带出。 */
   executorAgentId: string | null;
   setExecutorAgentId: (id: string | null) => void;
@@ -60,7 +57,7 @@ export function useTaskStartPicks(): {
   /** 「方案出来后直接开始执行」人动过没有（null = 没动，跟着设置走）。 */
   autoRunPicked: boolean | null;
   setAutoRun: (on: boolean) => void;
-  /** 这一刻下发用的值：分步指定的任务恒为否。 */
+  /** 这一刻下发用的值。 */
   autoRun: boolean;
   /** Worktree 模式（v0.10.2 需求16）：每一步在自己的工作树里执行；人没动之前不勾。 */
   worktreeMode: boolean;
@@ -85,21 +82,17 @@ export function useTaskStartPicks(): {
   const dispatcherModels = useAgentModels(dispatcherAgentId, last?.dispatcher.modelValue ?? "");
   const executorModels = useAgentModels(executorAgentId, last?.executor.modelValue ?? "");
   // 看板表单的草稿（v0.10.2 需求2 第 2 件）：发起页和看板的新建任务表单是同一件「新建任务」的两个门，
-  // 默认值和记忆用同一套——表单把人动过的审批档 / 直接执行 / 执行者方式记在草稿里（没动过的是空值），
+  // 默认值和记忆用同一套——表单把人动过的审批档 / 直接执行记在草稿里（没动过的是空值），
   // 项目范围没有「动过」标记、两边始终同一份清单。发起页挂上时从草稿带出，人改了就写回去；
   // 草稿里表单打的字（目标、验收标准）、展开状态和分派者 / 执行者 / 模型不碰，原样留着。
   const [saved] = useState(() => readCreateTaskDraft());
   // 审批档：人没动之前跟着设置走（null = 还没动，草稿里动过就带出来），动过以人为准。
   const [tierPicked, setTierState] = useState<Tier | null>(saved?.tier ?? null);
   const tier = tierPicked ?? defaultTierOf(commandCenterConfig.defaultTier as string);
-  // 执行者方式：人没动之前是「统一执行者」，动过以人为准。
-  const [executorModePicked, setExecutorModeState] = useState<ExecutorMode | null>(saved?.executorMode ?? null);
-  const executorMode: ExecutorMode = executorModePicked ?? "unified";
-  const perStep = executorMode === "per_step";
-  // 「方案出来后直接开始执行」：人没动之前跟着设置走；分步指定的任务要先为每一步选执行者，这一项对它不成立——
-  // 禁用、按没勾下发；切回统一执行者时恢复人原来勾的样子（和新建任务表单同一条规矩）。
+  // 「方案出来后直接开始执行」：人没动之前跟着设置走（v0.10.3 需求1：执行者方式退休了，
+  // 没有别的东西再拦它；默认值还是设置里那一项，确认29）。
   const [autoRunPicked, setAutoRunState] = useState<boolean | null>(saved?.autoRun ?? null);
-  const autoRun = !perStep && (autoRunPicked ?? commandCenterConfig.autoRunDefault === true);
+  const autoRun = autoRunPicked ?? commandCenterConfig.autoRunDefault === true;
   // Worktree 模式（v0.10.2 需求16）：人没动之前不勾，动过以人为准。
   const [worktreePicked, setWorktreeState] = useState<boolean | null>(saved?.worktree ?? null);
   const worktreeMode = worktreePicked ?? false;
@@ -119,7 +112,6 @@ export function useTaskStartPicks(): {
       executorAgentId: null,
       autoRun: null,
       worktree: null,
-      executorMode: null,
       dispatcherModelValue: "",
       executorModelValue: "",
       ...(current ?? null),
@@ -137,13 +129,6 @@ export function useTaskStartPicks(): {
     (paths: string[]) => {
       setScopeState(paths);
       persistPicks({ scope: paths });
-    },
-    [persistPicks],
-  );
-  const setExecutorMode = useCallback(
-    (mode: ExecutorMode) => {
-      setExecutorModeState(mode);
-      persistPicks({ executorMode: mode });
     },
     [persistPicks],
   );
@@ -184,7 +169,6 @@ export function useTaskStartPicks(): {
       executorAgentId,
       executorProvider: executor.provider,
       executorModel: executor.model,
-      executorMode,
       autoRun,
       worktreeMode,
     };
@@ -192,7 +176,6 @@ export function useTaskStartPicks(): {
     ready,
     scope,
     tier,
-    executorMode,
     autoRun,
     worktreeMode,
     dispatcherAgentId,
@@ -219,8 +202,6 @@ export function useTaskStartPicks(): {
     setTier,
     scope,
     setScope,
-    executorMode,
-    setExecutorMode,
     executorAgentId,
     setExecutorAgentId,
     executorModels,

@@ -109,8 +109,8 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
       ? t("commandCenter.detail.scopeUnlimited")
       : paths.map((path) => cc.projectLabel(path) ?? path).join("、");
   // 六项各自的两份写法（快照还没有时不比）：有一项不一样就算「后来改过」。
+  // v0.10.3 需求1：执行者方式退休了，面板不再列它（旧任务行上还存着方式，不显示）。
   const nowTexts = {
-    mode: t(task.executor_mode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified"),
     executor: `${executorName} · ${executorModel}`,
     autoRun: t(task.auto_run ? "commandCenter.taskSettings.autoRunOn" : "commandCenter.taskSettings.autoRunOff"),
     scope: scopeText(task.project_scope),
@@ -121,7 +121,6 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
     started === null || started === undefined
       ? null
       : {
-          mode: t(started.executor_mode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified"),
           executor:
             startedExecutorName !== null
               ? `${startedExecutorName} · ${startedExecutorModelLabel ?? t("commandCenter.detail.executorModelFollowsGlobal")}`
@@ -159,14 +158,6 @@ export function TaskSettingsChip({ task }: { task: CommandCenterTask }) {
       </PopoverTrigger>
       <PopoverContent align="start" side="top" className="w-80 p-3" data-task-settings-popover="">
         <div className="flex flex-col gap-3">
-          <Section title={t("commandCenter.stepExecutors.mode")}>
-            {line(
-              t(task.executor_mode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified"),
-              started
-                ? t(started.executor_mode === "per_step" ? "commandCenter.stepExecutors.modePerStep" : "commandCenter.stepExecutors.modeUnified")
-                : null,
-            )}
-          </Section>
           <Section title={t("commandCenter.taskSettings.defaultExecutor")}>
             {line(
               `${executorName} · ${executorModel}`,

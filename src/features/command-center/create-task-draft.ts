@@ -9,7 +9,7 @@
  * 只记人动过的：分派者 / 执行者 / 两个模型按规则带出来的默认值不记（记了的话，下次打开表单一看「已经有选的了」
  * 就不再跟「上次选的」——只是进过一次看板，表单就被定住了）。
  */
-import type { ExecutorMode, Tier } from "./types";
+import type { Tier } from "./types";
 
 export interface CreateTaskDraft {
   goal: string;
@@ -25,8 +25,6 @@ export interface CreateTaskDraft {
   autoRun: boolean | null;
   /** 人动过的「Worktree 模式」（v0.10.2 需求16）；null = 还没动（不勾）。 */
   worktree: boolean | null;
-  /** 人动过的执行者方式（v0.10.1 需求4）；null = 还没动（统一执行者）。 */
-  executorMode: ExecutorMode | null;
   /** 人亲手选的模型（「服务商/模型名」）；空串 = 没选过（按规则带）。 */
   dispatcherModelValue: string;
   executorModelValue: string;
