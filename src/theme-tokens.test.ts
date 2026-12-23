@@ -115,9 +115,6 @@ const NEW_TOKENS = [
   "--sidebar-primary-radius",
   /* 标题栏一排的高（v0.10.1 需求1 B2-2 窗框融合，消费方在 components/titlebar）：经 h-(--titlebar-h) 使用；值是长度 */
   "--titlebar-h",
-  /* 设置类页面的内容区最大宽度（v0.10.3 需求17，确认73，消费方在各设置页根容器）：
-     经 max-w-(--settings-content-max-w) 使用；值是长度，不随主题变（几何，不是颜色） */
-  "--settings-content-max-w",
   /* 主题契约 v2 新增的语义变量（v0.10.1 需求1 D-1）：强调色的 ink 角色、状态色的 fill / ink、输入区与代码块的底。
      单源在 src/features/theme/contract.ts；守卫在 contract.test.ts（契约变量在三个基座里都有定义） */
   "--color-primary-ink",

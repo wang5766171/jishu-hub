@@ -1046,7 +1046,7 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
   const visibleUserPresets = userPresets ?? [];
 
   return (
-    <div className="max-w-(--settings-content-max-w) space-y-6">
+    <div className="space-y-6">
       {/* v0.10.3 需求17：区块标题行共用件——「新建模板 / 存为模板」紧跟页头描述，不再两端对齐 */}
       <SectionHeaderRow
         align="start"

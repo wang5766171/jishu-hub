@@ -130,7 +130,7 @@ export function RecommendPage({ projects }: { projects?: Project[] } = {}) {
   }
 
   return (
-    <div className="max-w-(--settings-content-max-w) space-y-6 p-6" data-recommend-page="">
+    <div className="space-y-6 p-6" data-recommend-page="">
       <div className="flex items-center gap-2">
         <Sparkles className="h-4 w-4 text-[var(--icon-theme)]" />
         <h3 className="text-base font-semibold">{t("equip.cfgTitle", "插件推荐")}</h3>

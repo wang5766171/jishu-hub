@@ -44,7 +44,7 @@ export function TypographyPage() {
   };
 
   return (
-    <div className="max-w-(--settings-content-max-w) space-y-10 p-6" data-typography-page="">
+    <div className="space-y-10 p-6" data-typography-page="">
       <div>
         {/* 页面标题：和外观页同一档（比二级标题再大一档） */}
         <h2 className="text-lg font-semibold">{t("typography.title")}</h2>

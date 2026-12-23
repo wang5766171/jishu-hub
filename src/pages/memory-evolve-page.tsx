@@ -62,7 +62,7 @@ export function MemoryEvolvePage({ projects = null, projectMetas = null, refetch
 
   return (
     // p-6：和管理页其它子页同一档页边距（内容区自己不给内边距）；这一页的两个页签共用这个根容器
-    <div className="flex h-full min-h-0 max-w-(--settings-content-max-w) flex-col gap-4 p-6" data-memory-evolve-page>
+    <div className="flex h-full min-h-0 flex-col gap-4 p-6" data-memory-evolve-page>
       <div
         className="inline-flex w-fit rounded-lg border border-l2 bg-fill p-0.5"
         role="tablist"

@@ -194,7 +194,7 @@ export function MemoryInstructionPage() {
   const chars = draft.length;
 
   return (
-    <div className="flex h-full min-h-0 max-w-(--settings-content-max-w) flex-col gap-4 p-6" data-memory-instruction-page="">
+    <div className="flex h-full min-h-0 flex-col gap-4 p-6" data-memory-instruction-page="">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">{t("memory.instructionTitle")}</h2>
         <div className="flex flex-wrap items-center gap-3">

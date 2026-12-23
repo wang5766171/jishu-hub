@@ -374,7 +374,7 @@ export function AppearancePage() {
   };
 
   return (
-    <div className="max-w-(--settings-content-max-w) space-y-10 p-6">
+    <div className="space-y-10 p-6">
       <div>
         {/* 页面标题比二级标题再大一档（18 对 16 像素） */}
         <h2 className="text-lg font-semibold">{t("manage.menuAppearance")}</h2>
