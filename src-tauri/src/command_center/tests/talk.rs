@@ -3289,7 +3289,7 @@ fn the_pending_talk_block_carries_the_plan_materials() {
     }
     // 任务限定了项目范围：`agent` 能填谁得列出来。校验对清单外的 id 不报错、悄悄换回默认执行者，
     // 主智能体拿不到 id 就只能猜——用户点名换执行者的那一步会悄悄换了人。
-    let mut scoped_for_agents = sample_task("t-per-step", TaskStatus::Pending);
+    let scoped_for_agents = sample_task("t-per-step", TaskStatus::Pending);
     for handoff in [LeadHandoff::Tool, LeadHandoff::Text] {
         let block = talk_context_block_with(
             &scoped_for_agents,

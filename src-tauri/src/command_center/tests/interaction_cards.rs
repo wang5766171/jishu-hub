@@ -10,7 +10,6 @@ use crate::command_center::interactions::{
     Interaction, InteractionDirection, InteractionKind, InteractionResult, InteractionResultState,
 };
 use crate::command_center::model::*;
-use crate::command_center::store::Store;
 use crate::session::{ContentBlock, Message};
 
 fn record(
