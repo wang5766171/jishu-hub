@@ -69,3 +69,44 @@ describe("动态区：去 256 像素上限", () => {
     expect(container).toHaveTextContent("步骤 3 已完成");
   });
 });
+
+// ── v0.10.3 需求2 后半：看板上的往来——任务动态用主会话同一种卡片按时间排 ──
+
+describe("动态里的往来卡片（v0.10.3 需求2 后半）", () => {
+  const card = (at: number, title: string) => ({
+    v: 1,
+    direction: "to_executor",
+    kind: "message",
+    title,
+    entries: [{ id: at, at, detail: "dispatch", summary: title, content: `内容 ${at}` }],
+  });
+
+  it("往来卡片按时刻插进事件之间；卡片是主会话同一种（折叠行 + 展开钮），事件照旧小字", () => {
+    const { container } = render(
+      <Timeline
+        events={[
+          makeEvent({ seq: 1, at: 1000, kind: "step_started", text: "步骤 1 开始执行" }),
+          makeEvent({ seq: 2, at: 3000, kind: "step_completed", text: "步骤 1 已完成" }),
+        ]}
+        interactionCards={[card(2000, "给 codex 发送了一条消息（第 1 步）")]}
+      />,
+    );
+    const items = [...container.querySelectorAll("li")];
+    expect(items).toHaveLength(3);
+    expect(items[0].textContent).toContain("步骤 1 开始执行");
+    expect(items[1].querySelector("[data-interaction-card]")).not.toBeNull();
+    expect(items[1].querySelector("[data-interaction-title]")).toHaveTextContent("给 codex 发送了一条消息（第 1 步）");
+    expect(items[1].querySelector("[data-interaction-expand]")).not.toBeNull();
+    expect(items[2].textContent).toContain("步骤 1 已完成");
+    // 事件行照旧是小字（系统自己的事折小字）。
+    expect(items[0].className).toContain("text-xs");
+  });
+
+  it("没有往来卡片时动态与从前一样（只有事件行）", () => {
+    const { container } = render(
+      <Timeline events={[makeEvent({ seq: 1, kind: "step_started", text: "步骤 1 开始执行" })]} />,
+    );
+    expect(container.querySelectorAll("li")).toHaveLength(1);
+    expect(container.querySelector("[data-interaction-card]")).toBeNull();
+  });
+});

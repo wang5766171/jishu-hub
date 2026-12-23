@@ -412,6 +412,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                         task={task}
                         allSteps={steps}
                         events={events}
+                        interactionCards={detail.interaction_cards}
                         latest={group.no === latestShownBatchNo}
                         onOpenSession={onOpenSession}
                         open={!closedNos.has(group.no)}
@@ -494,7 +495,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
               </div>
             </div>
           </aside>
-          <Timeline events={events} className={`order-5 flex-1 ${NARROW_ORDER_RESET}`} />
+          <Timeline events={events} interactionCards={detail.interaction_cards} className={`order-5 flex-1 ${NARROW_ORDER_RESET}`} />
           </div>
         </div>
       </div>

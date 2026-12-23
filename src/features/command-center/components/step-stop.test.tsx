@@ -5,7 +5,7 @@
  * - 「需要你处理」面板里的步骤卡：主会话请你定的（by = lead）写进「分派者的判断」（带建议），
  *   你停的 / 系统停的写「为什么停」那两行。
  */
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 
@@ -180,5 +180,63 @@ describe("看板步骤卡读「停下的说明」（v0.10.3 需求2 后半：「
     expect(noteEl).toHaveTextContent("为什么停：你打断了这一步。（你操作的）");
     expect(noteEl).toHaveTextContent("建议：重试");
     expect(container).not.toHaveTextContent("退出码 1");
+  });
+});
+
+// ── v0.10.3 需求2 后半：步骤卡的「最近一条往来」 ─────────────────────────
+
+describe("步骤卡的「最近一条往来」（v0.10.3 需求2 后半）", () => {
+  const cardFor = (stepNo: number, at: number, title: string) => ({
+    v: 1,
+    direction: "to_executor",
+    kind: "message",
+    title,
+    entries: [{ id: at, at, detail: "dispatch", summary: title, content: `内容 ${at}`, stepNo }],
+  });
+
+  function renderWithStep(detail: TaskDetail, cards: unknown[]) {
+    return render(
+      <CommandCenterContext.Provider value={stateOf({ ...detail, interaction_cards: cards } as TaskDetail)}>
+        <StepCard
+          step={detail.steps[0]}
+          executorAgentId="jishu-self"
+          task={makeTask()}
+          events={detail.events}
+          interactionCards={cards as never}
+        />
+      </CommandCenterContext.Provider>,
+    );
+  }
+
+  it("条目带这一步序号的卡片出「最近一条往来」：折叠行是后端合成的那一句，点开看内容", () => {
+    const step = makeStep({ id: "s-int", position: 2 });
+    const { container } = renderWithStep(
+      makeDetail({ task: makeTask(), steps: [step] }),
+      [cardFor(2, 200, "给 codex 发送了一条消息（第 2 步）")],
+    );
+    const block = container.querySelector("[data-step-interaction=\"s-int\"]") as HTMLElement;
+    expect(block).not.toBeNull();
+    expect(block.textContent).toContain("最近一条往来");
+    expect(block.querySelector("[data-interaction-title]")).toHaveTextContent("给 codex 发送了一条消息（第 2 步）");
+    fireEvent.click(block.querySelector("[data-interaction-expand]") as HTMLElement);
+    expect(block.querySelector("[data-interaction-entries]")).toHaveTextContent("内容 200");
+  });
+
+  it("多张带这一步的卡取落库最晚的一张；别人的步骤卡不出这一行", () => {
+    const step = makeStep({ id: "s-int", position: 2 });
+    const { container } = renderWithStep(
+      makeDetail({ task: makeTask(), steps: [step] }),
+      [cardFor(2, 200, "旧的"), cardFor(2, 500, "新的"), cardFor(3, 900, "别步的")],
+    );
+    const block = container.querySelector("[data-step-interaction=\"s-int\"]") as HTMLElement;
+    expect(block.querySelector("[data-interaction-title]")).toHaveTextContent("新的");
+    expect(block).not.toHaveTextContent("别步的");
+
+    const other = makeStep({ id: "s-other", position: 7 });
+    const { container: c2 } = renderWithStep(
+      makeDetail({ task: makeTask(), steps: [other] }),
+      [cardFor(2, 200, "给 codex 发送了一条消息（第 2 步）")],
+    );
+    expect(c2.querySelector("[data-step-interaction=\"s-other\"]")).toBeNull();
   });
 });

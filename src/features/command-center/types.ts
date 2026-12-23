@@ -341,6 +341,30 @@ export interface RequestRecord {
   resolved_at: number | null;
 }
 
+/** 往来卡片 JSON 里的一条往来（后端 interaction_cards.rs 的 CardEntry，camelCase）。 */
+export interface InteractionCardEntry {
+  id?: number;
+  at?: number;
+  detail?: string;
+  summary?: string;
+  content?: string;
+  /** 这一条属于哪一步（显示序号）；没有步骤的往来不写。 */
+  stepNo?: number;
+  /** 调度动作族的结果状态（pending / ok / failed）；没有结果的往来不写。 */
+  resultState?: string;
+  resultNote?: string;
+}
+
+/** 一张往来卡片（后端 interaction_cards.rs 的 CardDoc；会话里的卡片同一形状）。 */
+export interface InteractionCardDoc {
+  v?: number;
+  direction?: string;
+  kind?: string;
+  /** 折叠时的一行（后端合成好的中文）。 */
+  title?: string;
+  entries?: InteractionCardEntry[];
+}
+
 export interface TaskDetail {
   task: CommandCenterTask;
   steps: CommandCenterStep[];
@@ -350,7 +374,7 @@ export interface TaskDetail {
   /** 这个任务的批次，按批次号升序（任务批次）。 */
   batches: TaskBatch[];
   /** 往来卡片（v0.10.3 需求2 后半）：与会话里同一份数据合成的卡片 JSON，按落库先后。 */
-  interaction_cards: Array<Record<string, unknown>>;
+  interaction_cards: InteractionCardDoc[];
 }
 
 /** 分派者对话里的一轮（只读）。 */

@@ -2780,6 +2780,7 @@
       "empty": "暂无动态"
     },
     "step": {
+      "lastInteraction": "最近一条往来",
       "position": "步骤 {{n}}",
       "project": "项目",
       "noProject": "未指定项目",

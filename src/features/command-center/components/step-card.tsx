@@ -21,11 +21,12 @@ import { useAgentLabel } from "../use-agent-label";
 import { useCommandCenter } from "../use-command-center";
 import { useModelLabel } from "../use-model-label";
 import { useNow } from "../use-now";
-import type { CommandCenterStep, CommandCenterTask, TaskEvent } from "../types";
+import type { CommandCenterStep, CommandCenterTask, InteractionCardDoc, TaskEvent } from "../types";
 import { RecentProgress } from "./recent-progress";
 import { StepAdjustMenu } from "./step-adjust";
 import { StepEditor } from "./step-editor";
 import { StepActivityDetails, StepStopNote } from "./step-stop";
+import { InteractionCard } from "./interaction-card";
 import { AttentionBadge, StepStatusBadge } from "./status-badge";
 import { StepActions, type OpenSessionFn } from "./step-actions";
 // v0.10.1 需求6：换过执行者的步骤有执行历史（第几次、谁做的、查看会话）。
@@ -50,6 +51,28 @@ export interface StepCardProps {
   executorPicker?: ReactNode;
   /** 任务的全部时间线（v0.10.2 需求15 批次02）：给了才有「这一步的动态」那一块（按步骤过滤）。 */
   events?: readonly TaskEvent[];
+  /**
+   * 任务的往来卡片（v0.10.3 需求2 后半，看板上的往来）：给了才有「最近一条往来」那一行——
+   * 条目带这一步序号的卡片里落库最晚的一张；与会话里同一份数据、同一个卡片组件。
+   */
+  interactionCards?: readonly InteractionCardDoc[];
+}
+
+/** 这一步的「最近一条往来」：条目带这一步显示序号的卡片里落库最晚的一张；没有则 null。 */
+export function latestInteractionOf(
+  cards: readonly InteractionCardDoc[] | undefined,
+  step: CommandCenterStep,
+): InteractionCardDoc | null {
+  let latest: InteractionCardDoc | null = null;
+  let latestAt = -1;
+  for (const card of cards ?? []) {
+    const at = card.entries?.[0]?.at ?? 0;
+    if (card.entries?.some((entry) => entry.stepNo === step.position) && at >= latestAt) {
+      latest = card;
+      latestAt = at;
+    }
+  }
+  return latest;
 }
 
 /** 「…」里开了哪一张小表单（编辑这一步 / 在它后面插入一步）；null = 没开。 */
@@ -78,6 +101,7 @@ export function StepCard({
   locked = false,
   executorPicker,
   events,
+  interactionCards,
 }: StepCardProps) {
   const { t } = useTranslation();
   const cc = useCommandCenter();
@@ -207,6 +231,18 @@ export function StepCard({
         </p>
       )}
       {stopNote !== null && <StepStopNote note={stopNote} />}
+      {/* 最近一条往来（v0.10.3 需求2 后半）：主智能体和执行者的往来，看板上是同一份记录的另一种看法；
+          折叠行是后端合成好的那一句，点开看内容（与主会话里同一个卡片组件）。 */}
+      {interactionCards !== undefined &&
+        (() => {
+          const latest = latestInteractionOf(interactionCards, step);
+          return latest !== null ? (
+            <div className="mt-2 min-w-0" data-step-interaction={step.id}>
+              <p className="text-2xs font-medium text-muted-foreground">{t("commandCenter.step.lastInteraction")}</p>
+              <InteractionCard code={JSON.stringify(latest)} />
+            </div>
+          ) : null;
+        })()}
       {events !== undefined && <StepActivityDetails events={events} stepId={step.id} />}
       {/* 复核摘要最多两行（D27 甲）：摘要里常带着一长串项目路径，三步的任务因为
           它要滚屏。出错的说明照旧三行。全文在 title 里，悬浮看。 */}

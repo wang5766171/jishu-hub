@@ -2791,6 +2791,7 @@
       "empty": "No activity yet"
     },
     "step": {
+      "lastInteraction": "Latest exchange",
       "position": "Step {{n}}",
       "project": "Project",
       "noProject": "No project",
