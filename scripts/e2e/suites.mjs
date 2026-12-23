@@ -152,6 +152,8 @@ import { taskRenameCases } from "./blocks/task-rename.mjs";
 import { taskGroupCases } from "./blocks/task-group.mjs";
 // 悬浮窗跟主题走、那一行显示正在输出的内容（暗色开窗、切主题跟变、英文；FT-4/5 要模型，只写未跑）
 import { floatingThemeCases } from "./blocks/floating-theme.mjs";
+// 长会话滚动到底与导航条定位（R8-01 ~ R8-07，先写未跑；都不需要模型，用已有长会话）
+import { longScrollCases } from "./blocks/long-scroll.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -209,6 +211,11 @@ export const SUITES = {
     name: "任务指挥台·真实路径",
     desc: "真实路径：CM-1~CM-12 每块经界面建真实任务、让模型真的执行（占模型用量，每块 10~25 分钟）；目标是一次性项目，用真实命令 jishu-cli chat send 登记（要已构建的 jishu-cli，临时目录在 <home>/.jishu-hub-e2e-projects）；CM-3~CM-5 会切换访问权限档位（用例内调回）；CM-6 会把「疑似卡住」阈值调到 1 分钟（用例内调回）。任务批次 BM-1~BM-2：做完一批再安排一批 / 取消之后接着做（各要两轮分派与执行，占模型用量）。CC-16：步骤一开始执行，看板上的「进入会话」随即出现（flash；建一个只跑一条约 3 分钟命令的任务，量完经界面取消）；同一条里顺带核对步骤会话面板上的看板图标钮点了落在看板",
     cases: [...commandCenterModelCases, ...commandCenterReviewModelCases, ...commandCenterBatchModelCases, ...commandCenterCleanupCases],
+  },
+  "long-scroll": {
+    name: "长会话滚动到底与导航条定位（先写未跑）",
+    desc: "长会话的三条路修对后的用户可见结果（R8-01 ~ R8-07，都不需要模型）：点导航条最上面几根那一轮提问顶对齐视口顶（≤2px）、「滚到底」按钮与导航条最底下那根都到真底（缝隙 ≤24px）、到底后停 2.5s 仍在底（贴底跟随开着；新内容跟着走的动态段由前端单测盖、真实路径要模型随集中测试）、停在很早的位置亮条就是所在轮、搜索跳转不回归、切走切回落点不变（±2px）、滚动帧率量数（改后数字在本实例量；改前基线在已装的 2026-12-23-01 包上用同一条脚本量，集中测试对账）。用已有长会话（按会话文件行数挑最长的，≥250 行才算「长」），没有合用的如实跳过并写明造数办法（多发几十轮要模型，开发期不跑）",
+    cases: longScrollCases,
   },
   "task-float": {
     name: "任务列表右键悬浮窗口",
