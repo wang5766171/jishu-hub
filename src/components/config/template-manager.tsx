@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
 import { Button } from "@/components/ui/button";
+import { SectionHeaderRow } from "@/components/ui/section-header-row";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -1045,24 +1046,30 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
   const visibleUserPresets = userPresets ?? [];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <p className="text-sm text-muted-foreground">{t("config.templateDesc")}</p>
-          <p className="text-xs text-muted-foreground">
-            {t("config.templateAgentScope", { agent: activeAgentName })}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
-            <Plus className="h-4 w-4" />
-            {t("config.newTemplate")}
-          </Button>
-          <Button size="sm" onClick={() => setSaveOpen(true)}>
-            {t("config.saveAsTemplate")}
-          </Button>
-        </div>
-      </div>
+    <div className="max-w-(--settings-content-max-w) space-y-6">
+      {/* v0.10.3 需求17：区块标题行共用件——「新建模板 / 存为模板」紧跟页头描述，不再两端对齐 */}
+      <SectionHeaderRow
+        align="start"
+        heading={
+          <div className="space-y-1">
+            <p className="text-sm text-muted-foreground">{t("config.templateDesc")}</p>
+            <p className="text-xs text-muted-foreground">
+              {t("config.templateAgentScope", { agent: activeAgentName })}
+            </p>
+          </div>
+        }
+        actions={
+          <>
+            <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
+              <Plus className="h-4 w-4" />
+              {t("config.newTemplate")}
+            </Button>
+            <Button size="sm" onClick={() => setSaveOpen(true)}>
+              {t("config.saveAsTemplate")}
+            </Button>
+          </>
+        }
+      />
 
       {applyError && (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-(--state-err-ink)">

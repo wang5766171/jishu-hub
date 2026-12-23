@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Brain, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { SectionHeaderRow } from "@/components/ui/section-header-row";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
 import { errorText, memoryDelete } from "./api";
@@ -214,17 +215,21 @@ export function MemoryManager({
   const countKnown = status === "ready" || entries.length > 0;
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col gap-4", layout === "stack" ? "gap-3 p-3" : "p-6")} data-memory-manager={scope}>
-      <header className="flex items-center justify-between gap-3">
-        {title ? <h2 className="text-xl font-semibold">{title}</h2> : <span />}
-        <div className="flex items-center gap-2">
-          <Button size="sm" onClick={startCreate}>
-            <Plus className="h-3.5 w-3.5" />
-            {t("memory.add")}
-          </Button>
-          {actions}
-        </div>
-      </header>
+    <div className={cn("flex h-full min-h-0 max-w-(--settings-content-max-w) flex-col gap-4", layout === "stack" ? "gap-3 p-3" : "p-6")} data-memory-manager={scope}>
+      {/* v0.10.3 需求17：区块标题行共用件——「新增」等操作紧跟标题，不再两端对齐（行尾不放东西） */}
+      <SectionHeaderRow
+        className="mb-0"
+        heading={title ? <h2 className="text-xl font-semibold">{title}</h2> : <span />}
+        actions={
+          <>
+            <Button size="sm" onClick={startCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              {t("memory.add")}
+            </Button>
+            {actions}
+          </>
+        }
+      />
 
       {checkNotice ? (
         <InlineNotice tone="info" onDismiss={clearCheckNotice} data-testid="memory-check-notice">

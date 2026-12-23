@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { SectionHeaderRow } from "@/components/ui/section-header-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { devLog } from "@/lib/dev-log";
@@ -96,12 +97,15 @@ export function ProjectInstructionsPanel({ agentId, projectPath }: ProjectInstru
 
   return (
     <div className="space-y-3" data-project-instructions="">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="text-sm font-medium">{t("memory.projectInstructionsTitle")}</h3>
-          <p className="text-xs text-muted-foreground">{t("memory.projectInstructionsHint")}</p>
-        </div>
-      </div>
+      {/* v0.10.3 需求17：区块标题行共用件（这里没有主操作，行尾不放东西） */}
+      <SectionHeaderRow
+        heading={
+          <>
+            <h3 className="text-sm font-medium">{t("memory.projectInstructionsTitle")}</h3>
+            <p className="text-xs text-muted-foreground">{t("memory.projectInstructionsHint")}</p>
+          </>
+        }
+      />
 
       {files && files.length === 0 ? (
         <p className="rounded-lg border border-dashed border-l2 px-4 py-6 text-center text-xs text-muted-foreground">
