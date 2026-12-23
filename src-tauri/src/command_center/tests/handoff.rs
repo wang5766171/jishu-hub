@@ -375,7 +375,12 @@ async fn b01_cu_11_plan_with_redo_reruns_the_finished_step_with_the_written_agen
         "步骤的会话号不再指向 A 的会话"
     );
     let s2 = h.step(&task.id, "另一件");
-    assert_eq!(s2.status, StepStatus::Interrupted, "没标 redo 的原样保留");
+    // v0.10.3 需求3（02 §1 补充）：停住仍在方案里的按事实归位——重派回排队中，会话与执行者留着。
+    assert_eq!(
+        s2.status,
+        StepStatus::Queued,
+        "没标 redo 的停住步骤归位重派"
+    );
     assert_eq!(s2.session_id.as_deref(), Some("native-2"));
     assert_eq!(s2.agent_id, None);
 
@@ -806,4 +811,171 @@ fn shorthand_steps_expand_from_the_current_plan() {
     assert_eq!(steps[4].instruction, "", "不在方案里的简写不展开");
     assert_eq!(steps[5].title, "", "标 redo 的不算简写");
     assert!(steps[5].redo);
+}
+
+// ── v0.10.3 需求3（02 §1）：调整方案逐步对比，只动内容变了的步骤 ──────────
+
+/// 带自定义标题 / 指令的方案步骤（内容比对用例用）。
+fn planned_content(id: &str, title: &str, instruction: &str) -> PlannedStep {
+    PlannedStep {
+        id: id.to_string(),
+        title: title.to_string(),
+        instruction: instruction.to_string(),
+        ..planned(id, None, false)
+    }
+}
+
+/// 在跑的步骤，内容固定（比对基线）。
+fn running_step(id: &str, title: &str, instruction: &str) -> Step {
+    let mut step = existing(id, StepStatus::Running, None, Some("native-1"));
+    step.title = title.to_string();
+    step.instruction = instruction.to_string();
+    step
+}
+
+/// 第 1 件（验收 1）：正在执行、内容没变的步骤，新方案里换了 id 也认得出是同一步——
+/// 原样保留继续跑，不再「标跳过 + 拆掉重建」（12-20 夜的事故）。
+#[test]
+fn replan_keeps_running_steps_whose_content_is_unchanged_even_under_new_ids() {
+    let now = BASE_MS;
+    let running = running_step("t1-s7", "集成各步产出", "把各步的提交合进集成分支");
+    let steps = vec![
+        existing("t1-s1", StepStatus::Completed, None, None),
+        running,
+    ];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    // 新方案把这一步写成了 s10：内容与在跑的那一步一字不差。
+    let plan = vec![
+        planned_content("s1", "步骤 s1", "做"),
+        planned_content("s10", "集成各步产出", "把各步的提交合进集成分支"),
+    ];
+    let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 5, now);
+    assert!(
+        merged.skipped.is_empty() && merged.skipped_running.is_empty(),
+        "在跑且内容没变的步骤不标跳过、不中止：{:?}",
+        merged.skipped
+    );
+    assert!(merged.insert.is_empty(), "不拆掉重建：{:?}", merged.insert);
+    assert!(
+        merged.update.is_empty(),
+        "内容没变就原地不动：{:?}",
+        merged.update
+    );
+}
+
+/// 第 1 件（验收 1 后半）：正在执行的步骤内容变了的才停下来重来——行还是这一行，
+/// 带新内容回到排队中，中止名单里记着它（落地后引擎去中止那一轮）。
+#[test]
+fn replan_stops_and_redoes_running_steps_whose_content_changed() {
+    let now = BASE_MS;
+    let mut running = running_step("t1-s7", "集成各步产出", "把各步的提交合进集成分支");
+    running.attempt = 1;
+    running.started_at = Some(now);
+    let steps = vec![
+        existing("t1-s1", StepStatus::Completed, None, None),
+        running,
+    ];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let plan = vec![
+        planned_content("s1", "步骤 s1", "做"),
+        planned_content("s7", "集成各步产出", "合并后跑一遍整库测试再收尾"),
+    ];
+    let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 5, now);
+    assert!(
+        merged.skipped.is_empty(),
+        "内容变了的不是跳过：{:?}",
+        merged.skipped
+    );
+    assert!(
+        merged.abort_running.iter().any(|id| id == "t1-s7"),
+        "在跑且内容变了的要中止那一轮：{:?}",
+        merged.abort_running
+    );
+    let redone = merged
+        .redispatch
+        .iter()
+        .find(|step| step.id == "t1-s7")
+        .expect("这一行还在");
+    assert_eq!(redone.status, StepStatus::Queued, "带新内容回排队中");
+    assert_eq!(redone.instruction, "合并后跑一遍整库测试再收尾");
+    assert_eq!(redone.attempt, 0, "重来就是新一轮：尝试次数清零");
+    assert_eq!(
+        redone.session_id.as_deref(),
+        Some("native-1"),
+        "会话跟着步骤走"
+    );
+}
+
+/// 02 §1 补充（12-23）：处置有了结论之后受阻 / 停住的步骤必须有终态去向——
+/// 调整方案落地时按事实归位：仍在方案里的重派回排队中，不再被永远挂着「受阻 / 停住」。
+#[test]
+fn replan_redispatches_blocked_and_interrupted_steps_kept_in_the_plan() {
+    let now = BASE_MS;
+    let mut blocked = existing("t1-s3", StepStatus::Blocked, None, None);
+    blocked.attention = Attention::Blocked;
+    let mut interrupted = existing("t1-s4", StepStatus::Interrupted, None, None);
+    interrupted.instruction = "旧指令".to_string();
+    let steps = vec![blocked, interrupted];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let plan = vec![
+        planned_content("s3", "步骤 s3", "做"),
+        planned_content("s4", "步骤 s4", "照新的口径重做"),
+    ];
+    let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 5, now);
+    let s3 = merged
+        .redispatch
+        .iter()
+        .find(|step| step.id == "t1-s3")
+        .expect("受阻仍在方案里 → 重派");
+    assert_eq!(s3.status, StepStatus::Queued, "受阻的归位是重派回排队中");
+    assert_eq!(s3.attention, Attention::None);
+    let s4 = merged
+        .redispatch
+        .iter()
+        .find(|step| step.id == "t1-s4")
+        .expect("停住的仍在方案里 → 重派");
+    assert_eq!(s4.status, StepStatus::Queued);
+    assert_eq!(s4.instruction, "照新的口径重做", "带新内容重派");
+    assert!(merged.skipped.is_empty(), "{:?}", merged.skipped);
+}
+
+/// 已暂缓的步骤不再被新方案包含：跳过（原来会被留在「已暂缓」永远没人清）。
+#[test]
+fn replan_skips_paused_steps_that_the_plan_drops() {
+    let now = BASE_MS;
+    let steps = vec![existing("t1-s9", StepStatus::Paused, None, None)];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let plan = vec![planned_content("s1", "步骤 s1", "做")];
+    let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 5, now);
+    assert!(
+        merged.skipped.iter().any(|step| step.id == "t1-s9"),
+        "不做的暂缓步骤按跳过收口：{:?}",
+        merged.skipped
+    );
+}
+
+/// 补话跟着步骤走（验收 2）：新方案换了 id、内容没变的步骤认成同一步——人指定过的
+/// 执行者、沿用的会话都留在这一行上，不因重建而丢。
+#[test]
+fn replan_adopts_rows_with_their_manual_executor_and_session() {
+    let now = BASE_MS;
+    let mut queued = existing("t1-s2", StepStatus::Queued, Some(B), Some("native-2"));
+    queued.title = "写部署文档".to_string();
+    queued.instruction = "按模板写".to_string();
+    let steps = vec![queued];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let mut plan = planned_content("s9", "写部署文档", "按模板写");
+    plan.agent_id = None;
+    let merged = merge_replan("t1", &steps, &[plan], &steps, &ids, 5, now);
+    assert!(
+        merged.insert.is_empty(),
+        "认成同一步，不新插：{:?}",
+        merged.insert
+    );
+    assert!(merged.delete.is_empty(), "旧行不删：{:?}", merged.delete);
+    assert!(
+        merged.update.is_empty(),
+        "内容没变不用改写：{:?}",
+        merged.update
+    );
 }

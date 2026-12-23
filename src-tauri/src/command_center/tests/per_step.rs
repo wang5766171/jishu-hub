@@ -1048,23 +1048,25 @@ async fn a_step_that_started_while_the_lead_was_replanning_is_kept_as_it_runs() 
     .await;
     replan.await.unwrap().unwrap();
     h.settle().await;
-    // 「排队中」还在跑：还是原来那一行，标题没被换掉，也没有再为它发一份指令。
-    let running = h
+    // v0.10.3 需求3（02 §1）：在跑且内容变了的停下来重来——行还是这一行、标题换成新的，
+    // 旧的那轮被中止，巡检带着新内容重新派。
+    let redone = h
         .steps(&task.id)
         .into_iter()
         .find(|step| step.id == waiting.id)
-        .expect("执行中的步骤还在，没被删掉重插");
+        .expect("行还是这一行");
     assert_eq!(
-        (running.status, running.title.as_str()),
-        (StepStatus::Running, "排队中")
+        (redone.status, redone.title.as_str()),
+        (StepStatus::Queued, "排队中改")
     );
-    assert_eq!(h.executor_sends().len(), 3, "没有第二份指令");
-    assert_eq!(h.steps(&task.id).len(), 3);
     assert!(
-        h.has_event("这些步骤已经在执行或已经停下，新方案里对它们的改动没有采用"),
+        h.has_event("这些步骤正在执行、新方案改了它们的内容，已停下、带着新内容重来"),
         "{}",
         h.texts().join(" | ")
     );
+    h.tick().await;
+    until(|| h.executor_sends().len() == 4).await;
+    assert_eq!(h.steps(&task.id).len(), 3);
     assert_eq!(h.svc.last_tick_error(), None);
 }
 
