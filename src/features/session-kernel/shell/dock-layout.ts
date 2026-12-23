@@ -47,7 +47,11 @@ export interface SessionLayoutState {
 // v0.10.0 用户实测反馈轮：v4——任务步骤面板的默认槽位由贴边停靠（right）改为悬浮。
 // v3 时期面板一展开就按旧默认写入 right 记录，记录优先于声明，不改版本号它会一直
 // 贴边停靠、把会话消息挤左移。同 v3 的口径升版清除（面板位置记忆重建）。
-const STORAGE_KEY = "jishu-hub.session-layout.v4";
+// v0.10.3 需求13（确认58）：v5——待办面板的默认槽位由悬浮改为停靠右缘。
+// v4 时期待办面板一展开就按旧默认写入 float 记录，记录优先于声明，不改版本号
+// 它永远悬浮在右上角，「默认停在右边侧边栏」落不了地。同前升版清除
+// （面板位置记忆重建；用户拖出去的偏好可重新拖出或经管理面行为键设置）。
+const STORAGE_KEY = "jishu-hub.session-layout.v5";
 
 /** 浮动窗口尺寸保护。 */
 export const FLOAT_MIN_W = 280;

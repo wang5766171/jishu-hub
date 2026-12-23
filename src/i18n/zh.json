@@ -1954,7 +1954,9 @@
       "agents": "{{n}} 个子代理执行中",
       "empty": "暂无待办——让智能体「创建几条待办并跟踪执行」",
       "batchDone": "已完成批次 · {{n}} 条",
-      "batchCurrent": "当前批次"
+      "batchCurrent": "当前批次",
+      "groupActive": "正在进行",
+      "groupDone": "已完成 · {{n}} 条"
     },
     "toolResult": {
       "notTable": "非表格 JSON（需含 columns + rows）",

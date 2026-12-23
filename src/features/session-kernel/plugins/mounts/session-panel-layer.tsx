@@ -229,6 +229,18 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   // tool_use 块（call id 增量）匹配声明（tool 名 + inputContains 字段）→
   // showPanel（幂等）。首轮消息（历史回放）只记 seen 不触发；程序化通道
   // （CustomEvent）保留供插件运行时逻辑使用。
+  // v0.10.3 需求13（修「不自动弹开」）：「已见调用」与「首拍
+  // 只记不弹」原先记在 effect 局部变量——effect 依赖 [enabled, ctx]，而
+  // ctx 随每条消息更新重建（chat-page 的 useMemo 依赖 ctxMessages），重建
+  // 即重头再来：刚到的 create 在重订阅的首次回放里被当成历史记掉，之后的
+  // 发布再见不到新 id，于是一次也不弹。修法不改判定规则，只把两样记忆挂到
+  // 组件级 ref 跨重挂保留：重挂回放里「没见过的新调用」照常触发；历史仍
+  // 不弹。ref 不按会话重置是有意的——切回旧会话时回放全在 seen 里，旧会话
+  // 的待办不会把面板重新弹开。
+  const autoOpenSeenRef = useRef<{ seen: Set<string>; started: boolean }>({
+    seen: new Set(),
+    started: false,
+  });
   useEffect(() => {
     const declares: Array<{ pluginId: string; tool: string; inputContains?: Record<string, string> }> = [];
     for (const plugin of listSessionPlugins()) {
@@ -240,15 +252,17 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       }
     }
     if (declares.length === 0) return;
-    const seenCalls = new Set<string>();
-    let firstBatch = true;
+    const seen = autoOpenSeenRef.current.seen;
     return ctx.subscribe.messages((msgs) => {
+      const first = !autoOpenSeenRef.current.started;
+      let replayed = 0;
       for (const msg of msgs) {
         for (const block of msg.blocks) {
           if (block.type !== "tool_use" || !block.id) continue;
-          if (seenCalls.has(block.id)) continue;
-          seenCalls.add(block.id);
-          if (firstBatch) continue;
+          if (seen.has(block.id)) continue;
+          seen.add(block.id);
+          if (first) continue;
+          replayed++;
           for (const d of declares) {
             if (block.text !== d.tool) continue;
             if (d.inputContains) {
@@ -258,13 +272,33 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
               );
               if (!match) continue;
             }
-            devLog("panel", `自动打开（工具触发）：${d.pluginId}`, { id: d.pluginId, tool: d.tool, action: "auto-open" });
+            devLog("panel", `自动打开（工具触发）：${d.pluginId}`, {
+              id: d.pluginId,
+              tool: d.tool,
+              callId: block.id,
+              action: "auto-open",
+            });
             showPanelStableRef.current(d.pluginId, "auto");
             break;
           }
         }
       }
-      firstBatch = false;
+      if (first) {
+        autoOpenSeenRef.current.started = true;
+        devLog("panel", "自动打开监测启动：首拍回放只记不弹", {
+          plugins: declares.map((d) => d.pluginId),
+          历史调用数: seen.size,
+          action: "auto-open-start",
+        });
+      } else if (replayed > 0) {
+        // 重挂回放里混进了没见过的新调用——旧代码正是在这一拍把它们吞掉
+        // （缺陷现场），修后照常触发；这里留下分支决策的凭据。
+        devLog("panel", "自动打开监测重挂：回放补记新调用并照常判定", {
+          新见调用数: replayed,
+          已见总数: seen.size,
+          action: "auto-open-replay",
+        });
+      }
     });
   }, [enabled, ctx]);
 
@@ -294,20 +328,29 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       if (layerRef.current?.contains(target)) return;
       setLayout((prev) => {
         // 需求13 五轮（用户裁决）：非最大化点击外部 = 缩小——float 悬浮窗
-        // 缩为胶囊（hidden+collapsed，与手动缩小同形态）；停靠槽维持原
-        // 裸隐藏（无胶囊语义）。最大化不在此路径（isWindowMaximized 早退）。
+        // 缩为胶囊（hidden+collapsed，与手动缩小同形态）。
+        // v0.10.3 需求13：停靠槽豁免——侧边栏是「停住的」，点外面不缩成
+        // 胶囊也不收起；只有 float 悬浮窗照旧缩小（悬浮形态不变）。
         const hasVisible = Object.values(prev.panels).some((p) => !p.hidden);
         if (!hasVisible) return prev;
         const next = { ...prev, panels: { ...prev.panels } };
         const shrunk: string[] = [];
+        const dockedKept: string[] = [];
         for (const [id, panel] of Object.entries(next.panels)) {
           if (panel.hidden) continue;
-          // 需求13 六轮：统一缩小为胶囊（用户口径——非最大化点外部与手动
-          // 缩小同形态，不分槽位）。
+          if (panel.slot !== "float") {
+            dockedKept.push(id);
+            continue;
+          }
           next.panels[id] = { ...panel, hidden: true, collapsed: true };
           shrunk.push(id);
         }
-        devLog("panel", "点击外部：面板缩小/隐藏", { shrunk });
+        if (shrunk.length === 0) return prev;
+        devLog("panel", "点击外部：悬浮面板缩小为胶囊（停靠面板不受影响）", {
+          shrunk,
+          停靠保留: dockedKept,
+          action: "outside-collapse",
+        });
         return next;
       });
     };

@@ -1965,7 +1965,9 @@
       "agents": "{{n}} subagent(s) running",
       "empty": "No todos yet — ask the agent to add some and track them",
       "batchDone": "Finished batch · {{n}} items",
-      "batchCurrent": "Current batch"
+      "batchCurrent": "Current batch",
+      "groupActive": "In progress",
+      "groupDone": "Done · {{n}} items"
     },
     "toolResult": {
       "notTable": "Not a table (JSON needs columns + rows)",
