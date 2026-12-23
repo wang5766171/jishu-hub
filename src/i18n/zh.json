@@ -253,6 +253,7 @@
     "defaultWorkspaceBadge": "默认",
     "title": "会话",
     "user": "用户",
+    "hubDropped": "机枢",
     "steered": "已引导",
     "steerSend": "引导",
     "viewFullMessage": "查看完整消息",
@@ -2762,6 +2763,16 @@
         "batch": "安排批次",
         "handle": "处置状况"
       }
+    },
+    "interactionCard": {
+      "name": "往来卡片",
+      "description": "往来卡片：主智能体和执行者的每一次往来（派活、反馈、裁决、调度动作…）按方向和类型归成卡片，默认折叠、点开看内容",
+      "expand": "展开",
+      "collapse": "收起",
+      "resultOk": "结果：{{note}}",
+      "resultOkPlain": "已做成",
+      "resultFailed": "没有做成：{{note}}",
+      "resultPending": "已受理，等结果…"
     },
     "timeline": {
       "title": "动态",

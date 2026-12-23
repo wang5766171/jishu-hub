@@ -703,6 +703,7 @@ pub(super) fn lead_message(role: &str, text: &str) -> crate::session::Message {
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     }
 }
 

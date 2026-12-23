@@ -1,0 +1,162 @@
+/**
+ * 往来卡片（v0.10.3 需求2 前半）——主智能体和执行者的每一次往来在对话流里的样子。
+ * 会话插件 `session.command-center-interaction` 的内容件（内核里只放描述符，同方案卡片）。
+ *
+ * 接管代码块语言 `jishu-interaction`（`rust:command_center/interaction_cards.rs`）：读会话时引擎把
+ * 往来记录（方向 / 类型 / 哪一步 / 对方 / 内容全文照实）按「相邻同向同类」合成一组，写成一条只有
+ * 这种代码块的助手消息——卡片在这里画出来。
+ *
+ * - **默认折叠**：只显示折叠行（后端合成好的那一句，「给 codex 发送了 3 条消息（第 3 步）」），
+ *   灰底小字（确认19）。
+ * - **「展开 / 收起」固定在卡片右上角、字样醒目**（确认19 / 你圈的截图的教训：不再跟在正文末尾）。
+ * - 展开后每一条的行头与全文放在**限高的框里滚动**；调度动作的卡片带最终结果——成了显示结果，
+ *   没成显示原因（调度动作带结果的口径），受理中的如实写受理中。
+ */
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
+
+/** 卡片 JSON 里的一条往来（后端 `interaction_cards.rs` 的 CardEntry，camelCase 对前端）。 */
+interface CardEntry {
+  id?: number;
+  at?: number;
+  detail?: unknown;
+  summary?: unknown;
+  content?: unknown;
+  resultState?: unknown;
+  resultNote?: unknown;
+}
+
+/** 卡片 JSON（后端 `interaction_cards.rs` 的 CardDoc）。 */
+interface CardDoc {
+  v?: unknown;
+  direction?: unknown;
+  kind?: unknown;
+  title?: unknown;
+  entries?: unknown;
+}
+
+const RESULT_STATES = new Set(["pending", "ok", "failed"]);
+
+/** 解卡片 JSON；不是一张卡（认不出 direction / title）返回 null。 */
+export function parseInteractionCard(code: string): CardDoc | null {
+  try {
+    const doc = JSON.parse(code) as CardDoc;
+    if (
+      typeof doc?.direction === "string" &&
+      typeof doc?.title === "string" &&
+      Array.isArray(doc?.entries)
+    ) {
+      return doc;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** 一条往来的结果行：成了带结果一句，没成带原因，受理中如实写（调度动作带结果的口径）。 */
+function EntryResult({ state, note }: { state: string; note?: string }) {
+  const { t } = useTranslation();
+  const trimmed = (note ?? "").trim();
+  if (state === "pending") {
+    return (
+      <p data-interaction-result="pending" className="mt-0.5 text-2xs text-muted-foreground/80">
+        {t("commandCenter.interactionCard.resultPending")}
+      </p>
+    );
+  }
+  if (state === "ok") {
+    return (
+      <p
+        data-interaction-result="ok"
+        className="mt-0.5 text-2xs text-(--state-ok-ink,--success-ink)"
+      >
+        {trimmed
+          ? t("commandCenter.interactionCard.resultOk", { note: trimmed })
+          : t("commandCenter.interactionCard.resultOkPlain")}
+      </p>
+    );
+  }
+  return (
+    <p
+      data-interaction-result="failed"
+      className="mt-0.5 text-2xs text-(--state-error-ink,--destructive-ink)"
+    >
+      {t("commandCenter.interactionCard.resultFailed", { note: trimmed || "没有说明原因" })}
+    </p>
+  );
+}
+
+/** 往来卡片：折叠一行灰底小字，右上角「展开 / 收起」，展开后限高框滚动。 */
+export function InteractionCard({ code }: { code: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const doc = parseInteractionCard(code);
+  if (!doc || typeof doc.title !== "string") {
+    // 认不出的内容不画（照普通代码块显示，由外层决定）；不能画成一张空卡。
+    return null;
+  }
+  const entries = (doc.entries as CardEntry[]).filter(
+    (entry) => typeof entry?.summary === "string" || typeof entry?.content === "string",
+  );
+  return (
+    <div
+      data-interaction-card={doc.direction}
+      data-interaction-kind={doc.kind}
+      className="my-1 rounded-md border border-l2 bg-fill px-2.5 py-1.5 text-xs text-muted-foreground"
+    >
+      {/* 折叠行 + 右上角的「展开 / 收起」：固定在卡片右上角（确认19），字样醒目、好点。 */}
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 flex-1 break-words leading-snug" data-interaction-title="">
+          {doc.title}
+        </p>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            data-interaction-expand=""
+            aria-expanded={open}
+            className="shrink-0 rounded px-1 font-medium text-foreground/90 underline underline-offset-2 transition-fast hover:text-foreground"
+            onClick={() => setOpen((value) => !value)}
+          >
+            {t(open ? "commandCenter.interactionCard.collapse" : "commandCenter.interactionCard.expand")}
+          </button>
+        )}
+      </div>
+      {open && (
+        <div
+          data-interaction-entries=""
+          className="mt-1.5 max-h-60 space-y-2 overflow-y-auto border-t border-l2 pt-1.5"
+        >
+          {entries.map((entry, index) => {
+            const summary = typeof entry.summary === "string" ? entry.summary : "";
+            const content = typeof entry.content === "string" ? entry.content : "";
+            const state = typeof entry.resultState === "string" && RESULT_STATES.has(entry.resultState)
+              ? entry.resultState
+              : null;
+            const note = typeof entry.resultNote === "string" ? entry.resultNote : undefined;
+            return (
+              <div
+                key={typeof entry.id === "number" ? entry.id : index}
+                data-interaction-entry={typeof entry.detail === "string" ? entry.detail : "unknown"}
+              >
+                {summary && <p className="font-medium text-foreground/80">{summary}</p>}
+                {content && (
+                  <p className="mt-0.5 whitespace-pre-wrap break-words leading-snug">{content}</p>
+                )}
+                {state && <EntryResult state={state} note={note} />}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 判断一段代码块内容是不是往来卡片（描述符的 detect 用）。 */
+export function isInteractionCardCode(code: string): boolean {
+  return parseInteractionCard(code) !== null;
+}
+
+export const interactionCardClasses = cn;

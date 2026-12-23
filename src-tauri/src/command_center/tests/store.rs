@@ -30,6 +30,10 @@ fn open_creates_schema_and_stamps_version() {
         "step_stops",
         // v0.10.2 需求16：活实例（一个步骤一个执行者）。
         "live_instances",
+        // v0.10.3 需求19：任务分组。
+        "task_groups",
+        // v0.10.3 需求2 前半：主智能体与执行者的往来记录。
+        "interactions",
     ] {
         let n: i64 = conn
             .query_row(
@@ -148,6 +152,8 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
+
+             DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 2;",
         )
@@ -885,6 +891,8 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
+
+             DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 1;",
         )
@@ -1049,6 +1057,8 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
+
+             DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 7;",
         )
@@ -1167,6 +1177,8 @@ fn upgrading_the_archive_from_v9_backfills_plan_revisions_and_renumbers_steps() 
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
+
+             DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 9;",
         )
@@ -1322,6 +1334,8 @@ fn upgrading_the_archive_from_v10_adds_worktree_columns_and_live_instances() {
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
+
+             DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 10;",
         )
@@ -1588,6 +1602,8 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
                  ALTER TABLE steps DROP COLUMN lease_owner;
                  DROP TABLE live_instances;
                  DROP TABLE IF EXISTS task_groups;
+
+                 DROP TABLE IF EXISTS interactions;
                  ALTER TABLE tasks DROP COLUMN group_id;
                  PRAGMA user_version = 5;",
             )

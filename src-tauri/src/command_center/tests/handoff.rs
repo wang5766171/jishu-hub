@@ -32,6 +32,7 @@ fn msg(role: &str, text: &str) -> Message {
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     }
 }
 

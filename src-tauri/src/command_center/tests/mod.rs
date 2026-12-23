@@ -69,3 +69,7 @@ mod worktree;
 mod task_groups;
 // v0.10.3 需求2 并入第 6 件：「请主会话」通道的全局同时在跑上限（排队 / 依次发起）。
 mod lead_gate;
+// v0.10.3 需求2 前半：往来记录的落库与结果补写（档案库 v13 的 `interactions` 表）。
+mod interactions;
+// v0.10.3 需求2 前半：读会话时的往来卡片投影（相邻同向同类合成一组）。
+mod interaction_cards;

@@ -343,6 +343,7 @@ fn parse_export_messages(raw: &str) -> Result<Vec<crate::session::Message>, Stri
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         });
     }
 
@@ -489,6 +490,7 @@ fn read_session_messages_from_db(
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         });
     }
     Ok(messages)

@@ -208,6 +208,7 @@ mod tests {
             unsent: None,
             provider: None,
             model: None,
+            origin: None,
         }
     }
 

@@ -12,7 +12,9 @@
 //! 「当前修订号」「主会话上次看过」，给步骤表加「服务商 / 模型」，并把存量的方案记录与步骤编号
 //! 一次性整理进去；v11（v0.10.2 需求16 Worktree 模式）给任务表加「Worktree 模式」「集成分支」、给步骤表
 //! 加工作树五列、加活实例表；v12（v0.10.3 需求19 任务分组）加分组表、给任务表原地加
-//! 「属于哪个分组」一列。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
+//! 「属于哪个分组」一列。v13（v0.10.3 需求2 主智能体作为统一控制中枢，前半）加**往来记录表**
+//! `interactions`——主智能体和执行者的每一次往来（方向 / 类型 / 子类 / 哪一步 / 对方 / 内容全文 /
+//! 调度动作的最终结果）在发生的那一刻由引擎落一条，主会话的往来卡片和看板往来读的是同一份。以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移——
 //! 不 DROP、不重建（任务档案是不可再生的长期数据，重建等于清空用户档案）。每一级迁移是一个事务
 //! （语句和版本号同生同灭），做到一半失败不留半截。
 //! 单独成文件只是为了让 `store.rs` 不越过千行。
@@ -26,7 +28,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -280,6 +282,22 @@ CREATE TABLE IF NOT EXISTS task_groups (
 ALTER TABLE tasks ADD COLUMN group_id TEXT;
 ";
 
+/// v12 → v13（v0.10.3 需求2 前半）：加**往来记录表** `interactions`——主智能体和执行者的每一次往来
+/// 在发生的那一刻由引擎落一条（方向 / 类型 / 子类 / 哪一步 / 对方 / 内容全文照实），主会话的往来
+/// 卡片读它合成（`talk.rs` 的投影），看板往来（后半）读同一份。调度动作族的记录带最终结果两列
+/// （受理中 → 成了带结果一句 / 没成带原因）。纯加表，不动任何一行存量数据：存量任务没有往来
+/// 记录，卡片从升级以后的新往来开始出现（旧往来在时间线里照旧）。只追加（`INSERT`），读按任务
+/// 升序，没有更新 / 删除的路径。
+const MIGRATE_V12_TO_V13: &str = "
+CREATE TABLE IF NOT EXISTS interactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, step_id TEXT, step_no INTEGER,
+    at INTEGER NOT NULL, direction TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL,
+    counterpart TEXT, summary TEXT NOT NULL, content TEXT NOT NULL,
+    result_state TEXT, result_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_interactions_task ON interactions(task_id, id);
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -320,7 +338,7 @@ impl Store {
     /// v5 给任务表加定格的执行模型，v6 加主智能体会话的标记表并从存量任务回填，v7 给任务表加「执行者方式」，
     /// v8 给任务表加「方案确认过没有」并回填，v9 加有标记的会话表、给任务表加「已归档」，v10 加方案修订
     /// 表与停下的说明表、回填存量方案记录、重排步骤编号，v11 加任务的 Worktree 模式两列、步骤的工作树
-    /// 五列与活实例表，v12 加任务分组表与任务表上的分组列。
+    /// 五列与活实例表，v12 加任务分组表与任务表上的分组列，v13 加往来记录表。
     /// 以后加版本时在 [`MIGRATION_STEPS`] 上补一步原地迁移即可——不 DROP、不重建
     /// （任务档案是不可再生的长期数据）。
     ///
@@ -349,7 +367,7 @@ impl Store {
 }
 
 /// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级一级走到最新。
-const MIGRATION_STEPS: [(i64, &str, &str); 12] = [
+const MIGRATION_STEPS: [(i64, &str, &str); 13] = [
     (1, CREATE_V1, "初始化任务档案库失败"),
     // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。
     (2, MIGRATE_V1_TO_V2, "升级任务档案库到 v2 失败"),
@@ -374,6 +392,8 @@ const MIGRATION_STEPS: [(i64, &str, &str); 12] = [
     (11, MIGRATE_V10_TO_V11, "升级任务档案库到 v11 失败"),
     // v12（v0.10.3 需求19 任务分组）：分组表、任务表原地加「属于哪个分组」。
     (12, MIGRATE_V11_TO_V12, "升级任务档案库到 v12 失败"),
+    // v13（v0.10.3 需求2 前半）：往来记录表（主会话的往来卡片与看板往来读的同一份）。
+    (13, MIGRATE_V12_TO_V13, "升级任务档案库到 v13 失败"),
 ];
 
 /// 档案库文件在 hub 数据目录里的位置（整个程序只有这一处拼这个路径）。

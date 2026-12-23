@@ -1205,6 +1205,7 @@ fn parse_rollout_messages(path: &std::path::Path) -> Result<Vec<crate::session::
                 unsent: None,
                 provider: None,
                 model: None,
+                origin: None,
             });
             continue;
         }
@@ -1230,6 +1231,7 @@ fn parse_rollout_messages(path: &std::path::Path) -> Result<Vec<crate::session::
                 unsent: None,
                 provider: None,
                 model: None,
+                origin: None,
             });
         }
     }

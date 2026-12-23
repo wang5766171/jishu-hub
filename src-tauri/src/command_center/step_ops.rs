@@ -325,6 +325,25 @@ impl CommandCenterService {
                 sent.map_err(|e| {
                     format!("没能把这句话送到执行者：{}", truncate_chars(e.trim(), 300))
                 })?;
+                // 往来记录（v0.10.3 需求2 前半）：主会话补的话是发给执行者的话（插进在跑的那一轮也是
+                // 一次往来），落一条内容照实。
+                if source == prompts::FollowUpSource::Lead {
+                    self.log_interaction(super::interactions::NewInteraction::without_result(
+                        &step.task_id,
+                        Some(&step.id),
+                        Some(i64::from(step.position)),
+                        super::interactions::InteractionDirection::ToExecutor,
+                        super::interactions::InteractionKind::Message,
+                        "nudge",
+                        Some(&super::step_agent::agent_name_with(
+                            &*self.agent_label_probe(),
+                            &agent_id,
+                        )),
+                        &format!("补话（第 {} 步）", step.position),
+                        &truncate_chars(message, 4000),
+                    ))
+                    .await;
+                }
                 // 没有进行中的回合时这句话是作为新一轮发出的：排定的自动重试作废，
                 // 免得稍后又发一遍。
                 if !is_live {
@@ -381,6 +400,24 @@ impl CommandCenterService {
                 // 有会话的一律先走引导（见 [`Self::advance_by_steer`]）：插进正在跑的那一轮，会话空闲时
                 // 运行时把它改作一条新消息发出；只有引导送不进去、进程也不在了才作为新一轮拉起。
                 if let Some(next) = self.advance_by_steer(&step, message, now).await? {
+                    // 往来记录（v0.10.3 需求2 前半）：主会话补的话经引导送进了停着步骤的会话，落一条。
+                    if source == prompts::FollowUpSource::Lead {
+                        self.log_interaction(super::interactions::NewInteraction::without_result(
+                            &step.task_id,
+                            Some(&step.id),
+                            Some(i64::from(step.position)),
+                            super::interactions::InteractionDirection::ToExecutor,
+                            super::interactions::InteractionKind::Message,
+                            "nudge",
+                            Some(&super::step_agent::agent_name_with(
+                                &*self.agent_label_probe(),
+                                &executor_agent(&step, &task),
+                            )),
+                            &format!("补话（第 {} 步）", step.position),
+                            &truncate_chars(message, 4000),
+                        ))
+                        .await;
+                    }
                     return Ok(next);
                 }
                 let wanted = step.id.clone();
@@ -411,6 +448,24 @@ impl CommandCenterService {
                         .db(move |s| s.update_step_with_lease(&old, lease.as_deref()))
                         .await;
                     return Err(format!("没能推进：{}", truncate_chars(e.trim(), 300)));
+                }
+                // 往来记录（v0.10.3 需求2 前半）：主会话补的话作为新一轮发出，落一条内容照实。
+                if source == prompts::FollowUpSource::Lead {
+                    self.log_interaction(super::interactions::NewInteraction::without_result(
+                        &next.task_id,
+                        Some(&next.id),
+                        Some(i64::from(next.position)),
+                        super::interactions::InteractionDirection::ToExecutor,
+                        super::interactions::InteractionKind::Message,
+                        "nudge",
+                        Some(&super::step_agent::agent_name_with(
+                            &*self.agent_label_probe(),
+                            &agent_id,
+                        )),
+                        &format!("补话（第 {} 步）", next.position),
+                        &truncate_chars(message, 4000),
+                    ))
+                    .await;
                 }
                 let event = step_event(
                     &next,

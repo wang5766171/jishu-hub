@@ -965,7 +965,12 @@ function UserBubbleImpl({
     <div className="w-full flex justify-end">
       <div className={USER_BUBBLE_WRAP_CLASS}>
         <div className="flex items-center gap-2 mb-0.5 text-2xs">
-          <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
+          {/* 机枢落的话（v0.10.3 需求2 前半，01 核查 3）：hub 替人落在主会话里的（任务简报、
+           * 停下转告）不用「你」、角标写「机枢」，不让它看起来像人自己打的；气泡样式不变，
+           * 只换角标——它仍然是「落在用户气泡里的一段事实」，不是助手消息。 */}
+          <span className="font-medium text-muted-foreground" data-user-label={msg.origin === "hub" ? "hub" : "user"}>
+            {msg.origin === "hub" ? t("sessions.hubDropped") : t("sessions.user")}
+          </span>
           {onDismissUnsent && (
             // v0.9.8 需求2：pending 未落盘并入的「未送达」标识——客观描述
             // 功能状态，不交代过程。

@@ -509,6 +509,8 @@ fn upgrading_from_v8_adds_the_table_and_the_column_without_touching_existing_row
                  ALTER TABLE steps DROP COLUMN lease_owner;
                  DROP TABLE live_instances;
                  DROP TABLE IF EXISTS task_groups;
+
+                 DROP TABLE IF EXISTS interactions;
                  ALTER TABLE tasks DROP COLUMN group_id;
                  PRAGMA user_version = 8;",
             )
@@ -607,6 +609,8 @@ fn a_failed_v9_upgrade_leaves_nothing_behind_and_the_next_open_succeeds() {
              ALTER TABLE steps DROP COLUMN lease_owner;
              DROP TABLE live_instances;
              DROP TABLE IF EXISTS task_groups;
+
+             DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
              PRAGMA user_version = 8;",
         )

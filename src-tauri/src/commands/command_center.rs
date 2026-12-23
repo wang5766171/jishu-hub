@@ -424,6 +424,16 @@ pub(crate) fn adopted_plans(cc: &CommandCenterState, session_id: &str) -> Vec<se
         .unwrap_or_default()
 }
 
+/// 分派者会话对应任务的往来记录（读会话时合成往来卡片，v0.10.3 需求2 前半）。不是分派者会话 → 空。
+pub(crate) fn task_interactions(
+    cc: &CommandCenterState,
+    session_id: &str,
+) -> Vec<crate::command_center::interactions::Interaction> {
+    service(cc)
+        .map(|s| s.interactions_for_lead_session(session_id))
+        .unwrap_or_default()
+}
+
 /// v0.10.0 需求7：执行中的步骤和它所属的任务（退出保护列清单用）。
 /// 指挥台没启动 / 档案库打不开 / 查询失败 → 当作没有（不因为列不出来就拦着不让退）。
 pub(crate) async fn running_steps_for_quit(app: &AppHandle) -> Vec<(Task, Step)> {

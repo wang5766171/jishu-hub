@@ -254,6 +254,7 @@
     "defaultWorkspaceBadge": "Default",
     "title": "Sessions",
     "user": "User",
+    "hubDropped": "Hub",
     "steered": "Guided",
     "steerSend": "Guide",
     "viewFullMessage": "View full message",
@@ -2773,6 +2774,16 @@
         "batch": "Plan batch",
         "handle": "Handle a stuck step"
       }
+    },
+    "interactionCard": {
+      "name": "Interaction cards",
+      "description": "Interaction cards: every exchange between the lead agent and executors (dispatches, reports, verdicts, scheduling actions...) grouped into cards by direction and type, folded by default",
+      "expand": "Expand",
+      "collapse": "Collapse",
+      "resultOk": "Result: {{note}}",
+      "resultOkPlain": "Done",
+      "resultFailed": "Not done: {{note}}",
+      "resultPending": "Accepted, waiting for result..."
     },
     "timeline": {
       "title": "Activity",

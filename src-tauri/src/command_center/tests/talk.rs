@@ -31,6 +31,7 @@ fn text_of(text: &str, role: &str) -> Message {
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     }
 }
 
@@ -531,6 +532,7 @@ fn the_engine_turn_prompt_is_never_a_user_message_for_the_gui() {
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     };
     assert_eq!(
         engine_turn_kind(&as_message(prompt.clone())).as_deref(),
@@ -933,6 +935,7 @@ fn the_latest_plan_becomes_the_card_and_plan_turns_keep_their_thinking_and_tools
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     };
     let text_block = |text: &str| ContentBlock::Text {
         text: text.into(),
@@ -1024,10 +1027,9 @@ fn the_latest_plan_becomes_the_card_and_plan_turns_keep_their_thinking_and_tools
     assert_eq!(texts(&shown[4]), vec!["现在到哪了？"]);
     assert_eq!(texts(&shown[5]), vec!["在第 1 步。"]);
     assert_eq!(texts(&shown[6]), vec!["先只做登录页"]);
-    assert!(matches!(
-        &shown[7].content[0],
-        ContentBlock::Text { text, .. } if text == "好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"先只做登录页\"}\n```"
-    ));
+    // v0.10.3 需求2 前半：replan 的动作块不再画「主智能体的决定」小条——被往来卡片取代，
+    // 动作块从显示文字里拿掉，前后的话照留。
+    assert_eq!(texts(&shown[7]), vec!["好。"]);
     let last = texts(&shown[8]);
     assert_eq!(last.len(), 2, "思考 + 卡片：{last:?}");
     assert_eq!(last[0], "[思考]改一下");
@@ -1412,6 +1414,8 @@ fn the_action_fence_is_tidied_when_the_lead_session_is_read() {
     let not_action = "任务信息如下：\n{\"title\": \"demo\", \"steps\": 3}";
     assert_eq!(tidy_action_fence(not_action), not_action);
     // 读会话：人的那一轮里分派者的回答被理整齐，人自己那句不动。
+    // v0.10.3 需求2 前半：replan 这类动作块不再画「主智能体的决定」小条——被往来卡片
+    // 整个取代，文字路径的动作块从显示文字里拿掉，前后的话照留；plan（验收标准）照旧。
     let messages = vec![
         text_of("把方案改成两步", "user"),
         text_of(messy, "assistant"),
@@ -1421,7 +1425,7 @@ fn the_action_fence_is_tidied_when_the_lead_session_is_read() {
         ContentBlock::Text { text, .. } => text.as_str(),
         _ => "",
     };
-    assert_eq!(text_at(1), tidy_action_fence(messy));
+    assert_eq!(text_at(1), "收到，改成两步。");
     assert_eq!(text_at(0), "把方案改成两步");
 }
 
@@ -2799,9 +2803,13 @@ fn a_tool_handed_plan_gets_the_card_right_after_the_call_without_a_note() {
         first.content.iter().any(|b| matches!(b, ContentBlock::ToolUse { id, name, .. } if name == "jishu_action" && id == "call-1")),
         "交方案的那次调用不画小条，工具卡留在原处"
     );
+    // v0.10.3 需求2 前半：别的被收下的调用（instruct）不再画「主智能体的决定」小条——
+    // 被往来卡片整个取代；调用块与结果条都不给人看。
     assert!(
-        first.content.iter().any(|b| matches!(b, ContentBlock::Text { text, .. } if text.contains("```jishu-action") && text.contains("直接用示例配置"))),
-        "别的被收下的调用照旧画小条"
+        !first.content.iter().any(
+            |b| matches!(b, ContentBlock::Text { text, .. } if text.contains("```jishu-action"))
+        ),
+        "调度动作不再画小条"
     );
     assert!(
         !shown
@@ -3871,6 +3879,7 @@ fn blocks_message(role: &str, content: Vec<ContentBlock>) -> Message {
         unsent: None,
         provider: None,
         model: None,
+        origin: None,
     }
 }
 
@@ -3972,7 +3981,8 @@ fn a_tool_call_with_a_thinking_block_keeps_its_own_message_and_other_tools_are_u
         blocks_message("user", vec![tool_result("c2")]),
     ];
     let shown = hide_lead_engine_turns(messages);
-    // 用户的话、第一段话、bash 的卡、bash 的结果条、带思考的那条（调用换成了小条）；jishu_action 的结果条收走。
+    // 用户的话、第一段话、bash 的卡、bash 的结果条、带思考的那条（v0.10.3 需求2 前半：收下的
+    // instruct 调用不再换小条——被往来卡片取代，调用块不画）；jishu_action 的结果条照旧收走。
     assert_eq!(shown.len(), 5, "{shown:?}");
     assert!(
         matches!(shown[2].content[1], ContentBlock::ToolUse { ref name, .. } if name == "bash")
@@ -3981,16 +3991,10 @@ fn a_tool_call_with_a_thinking_block_keeps_its_own_message_and_other_tools_are_u
         matches!(shown[3].content[0], ContentBlock::ToolResult { ref tool_use_id, .. } if tool_use_id == "b1")
     );
     assert!(matches!(shown[4].content[0], ContentBlock::Thinking { .. }));
-    assert!(
-        only_text_of(&shown[4].content[1]).starts_with("```jishu-action\n"),
-        "带思考的消息不并进上一条"
-    );
     assert_eq!(
-        parse_lead_action(only_text_of(&shown[4].content[1])),
-        Some(TalkAction::Instruct {
-            step: "2".into(),
-            text: "用示例配置".into()
-        })
+        shown[4].content.len(),
+        1,
+        "调度动作的调用块不再画「主智能体的决定」小条"
     );
 }
 
@@ -5064,4 +5068,116 @@ fn the_rendered_exams_and_talk_block_carry_no_step_count_cap() {
         batch.contains("只安排这一批要做的步骤"),
         "【安排要求】的「只安排这一批要做的步骤」保留：{batch}"
     );
+}
+
+// ── v0.10.3 需求2 前半：「主智能体的决定」那一行被往来卡片取代──────────────
+
+/// 动作块的语言标记（`talk.rs` 的 `ACTION_BLOCK_LANGUAGE`）。
+const ACTION_LANG: &str = "jishu-action";
+
+#[test]
+fn non_plan_action_blocks_are_stripped_from_display_text() {
+    let instruct = format!(
+        "第 2 步我让它用示例配置。\n\n```{ACTION_LANG}\n{{\"type\": \"instruct\", \"step\": 2, \"text\": \"用示例配置\"}}\n```\n\n你再看看第 3 步。"
+    );
+    let stripped = crate::command_center::talk::strip_non_plan_actions(&instruct);
+    assert!(
+        !stripped.contains("jishu-action"),
+        "调度动作块整段不画（卡片取代）：{stripped}"
+    );
+    assert!(stripped.contains("第 2 步我让它用示例配置。"), "{stripped}");
+    assert!(stripped.contains("你再看看第 3 步。"), "{stripped}");
+
+    // 验收标准的 plan 动作块照旧（围栏理齐、小条画得出）。
+    let plan = format!(
+        "验收标准定好了。\n\n```{ACTION_LANG}\n{{\"type\": \"plan\", \"acceptance\": \"登录页有验证码\"}}\n```"
+    );
+    let stripped = crate::command_center::talk::strip_non_plan_actions(&plan);
+    assert!(stripped.contains("```jishu-action"), "{stripped}");
+    assert!(stripped.contains("登录页有验证码"), "{stripped}");
+}
+
+#[test]
+fn accepted_tool_calls_other_than_plan_do_not_become_notes() {
+    // 经工具交的调度动作：以前画成「主智能体的决定」小条；现在调用块与它的结果条都不给人看
+    // （往来卡片读往来记录合成）。plan 的小条照旧。
+    let call = Message {
+        role: "assistant".into(),
+        content: vec![
+            ContentBlock::Text {
+                text: "我让它跳过第 3 步。".into(),
+                tool_ids: Vec::new(),
+            },
+            ContentBlock::ToolUse {
+                id: "call-1".into(),
+                name: "jishu_action".into(),
+                input: serde_json::json!({"type": "skip", "step": 3}),
+                view: None,
+            },
+        ],
+        timestamp: None,
+        unsent: None,
+        provider: None,
+        model: None,
+        origin: None,
+    };
+    let receipt = Message {
+        role: "user".into(),
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: "call-1".into(),
+            content: serde_json::json!("已交给引擎：已跳过这一步。"),
+            is_error: false,
+            details: None,
+        }],
+        timestamp: None,
+        unsent: None,
+        provider: None,
+        model: None,
+        origin: None,
+    };
+    let kept = hide_lead_engine_turns(vec![call, receipt]);
+    assert_eq!(kept.len(), 1, "结果条收走、调用块不画，只剩分派者说的话");
+}
+
+#[test]
+fn the_full_plan_tool_call_stays_hidden_behind_the_card() {
+    // 带完整方案的 plan 调用（no_note）：卡片跟着出来，调用块不画小条——与现状一致。
+    let plan_json = r#"{"title": "登录页", "steps": [{"id": "1", "title": "搭页面", "instruction": "写个登录页", "project": "D:/work/alpha"}]}"#;
+    let messages = vec![
+        Message {
+            role: "assistant".into(),
+            content: vec![ContentBlock::ToolUse {
+                id: "call-plan".into(),
+                name: "jishu_action".into(),
+                input: serde_json::json!({"type": "plan", "acceptance": "", "title": "登录页", "steps": serde_json::from_str::<serde_json::Value>(plan_json).unwrap().get("steps").cloned().unwrap()}),
+                view: None,
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        },
+        Message {
+            role: "user".into(),
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: "call-plan".into(),
+                content: serde_json::json!("已交给引擎：方案落地了，共 1 步，已直接开始执行。"),
+                is_error: false,
+                details: None,
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        },
+    ];
+    let kept = hide_lead_engine_turns(messages);
+    let any_note = kept.iter().any(|m| {
+        m.content.iter().any(
+            |b| matches!(b, ContentBlock::Text { text, .. } if text.contains("```jishu-action")),
+        )
+    });
+    assert!(!any_note, "带完整方案的调用不画「主智能体的决定」小条");
 }
