@@ -503,11 +503,16 @@ describe("useChatScroll · 「用户动过」的口径（v0.9.8 评审修复轮 
 
   it("恢复等待期点横杠跳转：算用户动过，停手不拽回——O4-U1", () => {
     const h = mount();
-    openClamped(h);
+    // 两轮会话：点的不是最后一轮（最后一轮自 v0.10.3 需求8 走「滚到底」同一条路，
+    // 会带着自己的复核循环；这条用例验的是恢复等待循环让位，与那件事无关）
+    h.size.scrollHeight = 780;
+    h.result.current.scrollAction.current = { type: "restore", top: 300, sessionId: "s1" } satisfies ScrollAction;
+    h.rerender([message, message]);
+    expect(h.el.scrollTop).toBe(280);
     stubScrollTo(h);
     clock.now += 16; // 点击发生在恢复之后
     act(() => {
-      h.result.current.handleJumpToTurn(1);
+      h.result.current.handleJumpToTurn(0);
     });
     // 跳转之后用户又停在了别处
     h.el.scrollTop = 50;
@@ -526,6 +531,12 @@ describe("useChatScroll · 「用户动过」的口径（v0.9.8 评审修复轮 
     clock.now += 16; // 点击发生在恢复之后
     act(() => {
       h.result.current.handleScrollToBottom();
+    });
+    // 用户随后自己停在别处（真实的用户滚动带事件与时间——v0.10.3 需求8 起滚到底
+    // 还带着自己的复核循环，用户动过它同样让位）
+    clock.now += 16;
+    act(() => {
+      h.el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
     });
     h.el.scrollTop = 50;
     h.size.scrollHeight = 1000;
@@ -876,11 +887,13 @@ describe("useChatScroll · 滚动时找「当前轮次」（v0.10.1 需求1 A4�
   });
 });
 
-// ── v0.10.3 需求8：量高定位 ─────────────────────────────────────────────
-// 长会话只画最近 120 行、更早的行按 200px 占位（确认36 不动）：定位按当时的高度
-// 算一次就完，途中占位行被换成真行、落点就偏。这条用例钉「跳转落点按真实高度量」
-//（量前先把路径行排版——withRenderedRows，与搜索跳转同一套量法）。
-describe("useChatScroll · 需求8：量高定位", () => {
+// ── v0.10.3 需求8：量高定位、复核补滚、贴底跟随、亮条口径 ─────────────────────
+// 长会话只画最近 120 行、更早的行按 200px 占位（确认36 不动）：定位与滚到底按当时的
+// 高度算一次就完，途中占位行被换成真行、落点就偏。这一组用例钉四件事：
+// ① 跳转落点按真实高度量（量前先把路径行排版——withRenderedRows，与搜索跳转同一套）；
+// ② 滚完复核补滚（最多三次）；③「滚到底」（按钮 / 导航条最底下那根）复核到位后接
+// 逐帧贴底跟随（确认37）。
+describe("useChatScroll · 需求8：量高定位、复核补滚、贴底跟随", () => {
   let clock: { now: number };
 
   beforeEach(() => {
@@ -893,6 +906,17 @@ describe("useChatScroll · 需求8：量高定位", () => {
     const calls: number[] = [];
     h.el.scrollTo = ((options: ScrollToOptions) => {
       calls.push(options.top ?? h.el.scrollTop);
+    }) as typeof h.el.scrollTo;
+    return calls;
+  };
+
+  /** scrollTo 记录调用并当场落位（clamp 到可滚动范围，按浏览器的规矩）。 */
+  const recordAndLandScrollTo = (h: ReturnType<typeof mount>) => {
+    const calls: number[] = [];
+    h.el.scrollTo = ((options: ScrollToOptions) => {
+      const top = options.top ?? h.el.scrollTop;
+      calls.push(top);
+      h.el.scrollTop = Math.max(0, Math.min(top, h.el.scrollHeight - h.el.clientHeight));
     }) as typeof h.el.scrollTo;
     return calls;
   };
@@ -924,5 +948,125 @@ describe("useChatScroll · 需求8：量高定位", () => {
     expect(calls[0]).toBe(LIST_TOP + ROW_HEIGHT);
     // 量完还原：行上不残留 withRenderedRows 的临时排版标记
     expect(target.style.getPropertyValue("content-visibility")).toBe("");
+  });
+
+  it("⑤ 滚完复核补滚：smooth 没把视图送到落点，稳了再量再补；到了就收", () => {
+    const h = mountTurns(4);
+    h.rerender([message, message, message, message]);
+    makeRowOffsetByPlaceholder(h, 1);
+    const calls = recordScrollTo(h);
+    act(() => {
+      h.result.current.handleJumpToTurn(1);
+    });
+    expect(calls).toHaveLength(1); // 首滚 top = 500
+    // smooth 途中（stub 不推进）：稳定后复核量出还差 500，补一次
+    for (let i = 0; i < 4; i++) { clock.now += 16; runFrames(); }
+    expect(calls).toHaveLength(2);
+    // 这回 smooth 真的到了（手动推进模拟动画完成）：复核量出差 0，收尾不再补
+    act(() => { h.el.scrollTop = LIST_TOP + ROW_HEIGHT; });
+    for (let i = 0; i < 6; i++) { clock.now += 16; runFrames(); }
+    expect(calls).toHaveLength(2);
+    expect(frames).toHaveLength(0); // 复核循环已收尾
+  });
+
+  it("⑤ 复核最多补三次：怎么都到不了位时停手，不无限滚", () => {
+    const h = mountTurns(4);
+    h.rerender([message, message, message, message]);
+    makeRowOffsetByPlaceholder(h, 1);
+    const calls = recordScrollTo(h);
+    act(() => {
+      h.result.current.handleJumpToTurn(1);
+    });
+    for (let i = 0; i < 40; i++) { clock.now += 16; runFrames(); }
+    // 首滚 + 3 次补滚；之后帧再跑不再补
+    expect(calls).toHaveLength(4);
+    for (let i = 0; i < 10; i++) { clock.now += 16; runFrames(); }
+    expect(calls).toHaveLength(4);
+  });
+
+  it("⑤ 复核途中用户自己动了：让位停手，不跟用户抢滚动", () => {
+    const h = mountTurns(4);
+    h.rerender([message, message, message, message]);
+    makeRowOffsetByPlaceholder(h, 1);
+    const calls = recordScrollTo(h);
+    act(() => {
+      h.result.current.handleJumpToTurn(1);
+    });
+    expect(calls).toHaveLength(1);
+    // 用户随后滚了（真实的用户滚动带事件与时间）
+    clock.now += 16;
+    act(() => {
+      h.el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    });
+    for (let i = 0; i < 8; i++) { clock.now += 16; runFrames(); }
+    expect(calls).toHaveLength(1); // 没有补滚
+  });
+
+  it("⑥ 滚到底复核到位后接贴底跟随：内容再长高，视图跟着走；上翻即刻解除", () => {
+    const h = mountTurns(3);
+    recordAndLandScrollTo(h);
+    act(() => {
+      h.result.current.handleScrollToBottom();
+    });
+    expect(h.el.scrollTop).toBe(h.el.scrollHeight - h.el.clientHeight); // 首滚到位
+    for (let i = 0; i < 4; i++) { clock.now += 16; runFrames(); } // 复核：差 0，收尾并开启跟随
+    // 内容随后长高（流式回答撑高）
+    act(() => { h.size.scrollHeight = 2300; });
+    runFrames();
+    expect(h.el.scrollTop).toBe(1800); // 跟到新底
+    // 用户上翻即刻解除（与回答中自动跟到底同一条循环的同一规矩）
+    act(() => {
+      h.el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+      h.el.scrollTop = 300;
+    });
+    runFrames();
+    expect(h.el.scrollTop).toBe(300);
+  });
+
+  it("⑥ 滚到底 smooth 被途中的高度增长甩下：复核量出新文档底，补滚到位", () => {
+    const h = mountTurns(3);
+    const calls = recordAndLandScrollTo(h);
+    act(() => {
+      h.result.current.handleScrollToBottom();
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBe(1300); // 首滚按当时的文档底（1300）发
+    // smooth 途中文档长高、动画被甩在半路（停在 700）
+    act(() => {
+      h.size.scrollHeight = 2000;
+      h.el.scrollTop = 700;
+    });
+    for (let i = 0; i < 5; i++) { clock.now += 16; runFrames(); }
+    // 复核量出离新文档底还有 800，补滚到 1500
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toBe(1500);
+    // 文档又长了：复核再补（此时次数还没满），到位后收尾开启跟随，跟着走
+    act(() => { h.size.scrollHeight = 2500; });
+    for (let i = 0; i < 6; i++) { clock.now += 16; runFrames(); }
+    expect(h.el.scrollTop).toBe(2000);
+  });
+
+  it("⑥ 导航条最底下那根走「滚到底」同一条路：到文档底并接贴底跟随；非最后一轮走行定位（对照）", () => {
+    const h = mountTurns(3);
+    h.rerender([message, message, message]); // 3 轮：第 2 轮是最底下那根
+    const calls = recordAndLandScrollTo(h);
+    act(() => {
+      h.result.current.handleJumpToTurn(2); // 最底下那根
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBe(h.el.scrollHeight); // 走的是滚到底（文档底），不是行定位
+    for (let i = 0; i < 4; i++) { clock.now += 16; runFrames(); }
+    act(() => { h.size.scrollHeight = 2300; });
+    runFrames();
+    expect(h.el.scrollTop).toBe(1800); // 复核到位后贴底跟随在跟
+
+    // 对照：非最后一轮走行定位（落点 = 目标行顶对齐视口顶，不是文档底）
+    const jumpCalls = recordAndLandScrollTo(h);
+    act(() => {
+      h.result.current.handleJumpToTurn(1);
+    });
+    expect(jumpCalls).toHaveLength(1);
+    expect(jumpCalls[0]).not.toBe(h.el.scrollHeight);
+    expect(jumpCalls[0]).toBe(LIST_TOP + ROW_HEIGHT); // 行 1 顶在 500，视口停在 0 时落点就是 500
   });
 });

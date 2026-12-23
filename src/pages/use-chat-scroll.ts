@@ -12,7 +12,10 @@
  * ⑥ 需求9 补充3：滚动武装遮蔽（armScroll——指令投递到定位完成之间
  *   visibility:hidden，切换的首个可见帧即最终位置，消除多帧滚动闪）。
  * ⑦ v0.10.3 需求8：横杠跳转定位前先量真实高度（withRenderedRows，与搜索跳转同一套
- *   量法）——按 200px 占位量出的落点，等路径行排版完就偏了。
+ *   量法）——按 200px 占位量出的落点，等路径行排版完就偏了；
+ * ⑧ v0.10.3 需求8：平滑滚动结束复核补滚（verifyAndCorrect，最多三次）+「滚到底」
+ *   （按钮 / 导航条最底下那根）复核到位后接逐帧贴底跟随（与回答中自动跟到底同一条
+ *   循环 beginBottomFollow，确认37）；
  *
  * 隐式执行序警示（fix22 教训，迁移时保留原序）：scrollAction 消费 →
  * 消息加载 → 节点会话轮询回填。本 hook 只拥有滚动域；指令的「写入方」
@@ -49,6 +52,10 @@ const RESTORE_RETRY_MS = 3000;
 const ARM_INSURANCE_MS = 800;
 /** 主会话列表里带轮次序号的行——横杠导航轨的活动轮次靠它们算（v0.10.1 需求1 A4）。 */
 const TURN_ROW_SELECTOR = '[data-turn-scope="main"] [data-turn-index]';
+/** 需求8 · 复核补滚的次数上限（最多补三次）。 */
+const VERIFY_MAX_CORRECTIONS = 3;
+/** 需求8 · 复核循环的总超时：smooth 没收场、高度一直变时不再无限等。 */
+const VERIFY_GIVE_UP_MS = 3000;
 
 /** 页面上增减的这一块里有没有轮次行：它自己就是，或者里面包着。 */
 function holdsTurnRow(node: Node): boolean {
@@ -151,12 +158,16 @@ export function useChatScroll({
    * 增量都拉一次底，小幅上滚、滚思考块内层（外层不产生 scroll 事件）、rAF 与增量
    * 同帧竞争，三种情形都会被拉回。滚轮 / 触摸 / 拖滚动条向上在事件回调里同步置位，
    * 增量拉底当帧就能看到；向下滚回底部附近（onScrollWork 里按滚动方向）才清除。
+   *
+   * v0.10.3 需求8：人点「滚到底」复核到位后的收尾用 atMostPx = 1 重算（贴底跟随
+   * 循环的同一判据）——100px 死区是给流式增量防抢用的，明确意图的「到底」不被它拦
+   * 在门外（补滚到位后离底还差几十像素时，跟随循环第一帧就被它自停了）。写点仍是这一个。
    */
-  const syncAwayFromBottom = useCallback((el: HTMLElement) => {
+  const syncAwayFromBottom = useCallback((el: HTMLElement, atMostPx = 100) => {
     isAwayFromBottomRef.current =
       restorePendingRef.current
       || userScrollUpRef.current
-      || el.scrollHeight - el.scrollTop - el.clientHeight > 100;
+      || el.scrollHeight - el.scrollTop - el.clientHeight > atMostPx;
   }, []);
 
   // ── 需求9 补充3：滚动武装遮蔽 ──
@@ -209,6 +220,35 @@ export function useChatScroll({
     }
   }, []);
 
+  /**
+   * v0.10.3 需求8（确认37）：逐帧贴底跟随的启动口——回答中自动跟到底（bottom 指令
+   * 消费点）与人点的「滚到底」（按钮 / 导航条最底下那根）走**同一条循环**：rAF 逐帧、
+   * 10 秒上限、用户上翻（releaseFollow）即刻解除。
+   */
+  const beginBottomFollow = useCallback((onFirstFrame?: () => void) => {
+    if (bottomFollowTimerRef.current !== null) {
+      cancelAnimationFrame(bottomFollowTimerRef.current);
+    }
+    const t0 = Date.now();
+    let first = true;
+    const follow = () => {
+      if (!bottomFollowRef.current || isAwayFromBottomRef.current || Date.now() - t0 > 10_000) {
+        bottomFollowTimerRef.current = null;
+        return;
+      }
+      const el = messageAreaRef.current;
+      if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 1) {
+        el.scrollTop = el.scrollHeight;
+        lastScrollTopRef.current = el.scrollTop;
+      }
+      // 首轮拉底完成后解除遮蔽（先滚到当帧高度、再上屏）——bottom 指令消费点要的时序。
+      if (first) { first = false; onFirstFrame?.(); }
+      bottomFollowTimerRef.current = requestAnimationFrame(follow);
+    };
+    bottomFollowTimerRef.current = requestAnimationFrame(follow);
+    devLog("session", "贴底跟随启动（逐帧，上限10s）", {});
+  }, [messageAreaRef]);
+
   useLayoutEffect(() => {
     // 恢复位置的等待循环靠它认「换了会话 / 来了新内容」——没有新指令时也要更新，所以放在最前面
     lastMessagesRef.current = sessionMessages;
@@ -256,26 +296,10 @@ export function useChatScroll({
       // [selectedSession] 上，而消息异步晚于 selectedSession 到达：轮询
       // effect 执行时 bottomFollowRef 尚为 false 直接 return「死亡」。
       // rAF × 10s：覆盖一切撑高来源；用户上翻即刻解除。
-      if (bottomFollowTimerRef.current !== null) {
-        cancelAnimationFrame(bottomFollowTimerRef.current);
-      }
-      const t0 = Date.now();
+      // v0.10.3 需求8（确认37）：循环本体抽成 beginBottomFollow——人点的
+      // 「滚到底」（按钮 / 导航条最底下那根）复核到位后走同一条循环。
       let disarmed = false;
-      const follow = () => {
-        if (!bottomFollowRef.current || isAwayFromBottomRef.current || Date.now() - t0 > 10_000) {
-          bottomFollowTimerRef.current = null;
-          return;
-        }
-        const el = messageAreaRef.current;
-        if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 1) {
-          el.scrollTop = el.scrollHeight;
-          lastScrollTopRef.current = el.scrollTop;
-        }
-        // 首轮拉底完成后解除遮蔽（先滚到当帧高度、再上屏）。
-        if (!disarmed) { disarmed = true; disarmIfArmed(); }
-        bottomFollowTimerRef.current = requestAnimationFrame(follow);
-      };
-      bottomFollowTimerRef.current = requestAnimationFrame(follow);
+      beginBottomFollow(() => { if (!disarmed) { disarmed = true; disarmIfArmed(); } });
     } else {
       el.scrollTop = action.top;
       // 反馈#7：程序性恢复的方向锚点（同「到底」分支）
@@ -490,18 +514,115 @@ export function useChatScroll({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSession, sessionMessages]);
 
-  // 横杠导航跳转——滚动到第 index 轮的用户消息行（顶对齐视口顶）；先即时
-  // 点亮该轮，滚动侦测随后接管。窗口外目标 → bump expandSignal 扩全窗重试。
-  // 这是用户主动换位置：记一笔「用户动过」，恢复位置的等待就此停手，不把它拽回原处。
+  /**
+   * v0.10.3 需求8：平滑滚动结束复核、没到位再补（最多 VERIFY_MAX_CORRECTIONS 次）。
+   *
+   * smooth 滚动进行中（scrollTop 逐帧在变）先等它；连稳两帧后量「还差多少」
+   *（deltaBy 量的是此刻的真实布局——路径上的行还在陆续被浏览器排版，高度还会变），
+   * 还差 > 1px 就再 smooth 补一次，直到稳了或补满次数。
+   *
+   * 停手条件（不跟用户抢、不跟新指令抢）：用户动过（滚轮 / 触摸 / 拖滚动条 / 点了跳转
+   * ——userScrollAtRef）、来了新的定位指令（scrollAction）、消息换了一批（切了会话），
+   * 或者总时长超过 VERIFY_GIVE_UP_MS。停手与收尾都调 onSettled（停手传 -1，供调用方
+   * 区分「自然收尾」与「让位」）。
+   */
+  const verifyAndCorrect = useCallback(
+    (deltaBy: () => number, onSettled?: (corrections: number) => void) => {
+      const startedAt = performance.now();
+      const messagesAtStart = lastMessagesRef.current;
+      let corrections = 0;
+      let lastTop = Number.NaN;
+      let stableFrames = 0;
+      let done = false;
+      const tick = () => {
+        const el = messageAreaRef.current;
+        if (!el || done) return;
+        if (
+          scrollAction.current !== null
+          || lastMessagesRef.current !== messagesAtStart
+          || userScrollAtRef.current > startedAt
+          || performance.now() - startedAt > VERIFY_GIVE_UP_MS
+        ) {
+          done = true;
+          devLog("session", "滚动复核让位停手", {
+            新指令: scrollAction.current !== null,
+            用户动过: userScrollAtRef.current > startedAt,
+            换了内容: lastMessagesRef.current !== messagesAtStart,
+          });
+          onSettled?.(-1);
+          return;
+        }
+        const top = el.scrollTop;
+        stableFrames = !Number.isNaN(lastTop) && Math.abs(top - lastTop) <= 0.5 ? stableFrames + 1 : 0;
+        lastTop = top;
+        if (stableFrames >= 2) {
+          const delta = deltaBy();
+          if (Math.abs(delta) > 1 && corrections < VERIFY_MAX_CORRECTIONS) {
+            corrections += 1;
+            devLog("session", "滚动复核补滚", { 第几次: corrections, 还差px: Math.round(delta * 10) / 10 });
+            el.scrollTo({ top: el.scrollTop + delta, behavior: "smooth" });
+            lastTop = Number.NaN;
+            stableFrames = 0;
+          } else {
+            done = true;
+            onSettled?.(corrections);
+            return;
+          }
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    },
+    [messageAreaRef],
+  );
+
+  // 滚到底按钮：同样是用户主动换位置（恢复位置的等待就此停手）；也是用户要回底部
+  //（反馈#7）：上滚的意图就此作废，到底之后贴底恢复跟随。
+  // v0.10.3 需求8：一次 smooth 按当时的文档底算，途中路径行被排版、文档底
+  // 往下挪，停在一截之上——滚完复核、没到位再补（最多三次）；到位后开启逐帧贴底
+  // 跟随（确认37，和回答中自动跟到底同一条循环）。跟随在复核收尾后才开：smooth 途中
+  // 离底标记还是真，先开的话循环第一帧就自停。
+  const handleScrollToBottom = useCallback(() => {
+    userScrollAtRef.current = performance.now();
+    userScrollUpRef.current = false;
+    const el = messageAreaRef.current;
+    if (!el) return;
+    syncAwayFromBottom(el);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    verifyAndCorrect(
+      () => (messageAreaRef.current ? messageAreaRef.current.scrollHeight - messageAreaRef.current.scrollTop - messageAreaRef.current.clientHeight : 0),
+      (corrections) => {
+        const el2 = messageAreaRef.current;
+        if (!el2 || corrections < 0) return; // 让位（用户动了 / 新指令）：不强拉
+        // 到位后按「贴底」口径重算标记（100px 死区是防流式增量拉回用的，明确意图的
+        // 「到底」不被它拦在门外）；补满三次仍未到位也开启跟随——逐帧循环比补滚更彻底。
+        syncAwayFromBottom(el2, 1);
+        bottomFollowRef.current = true;
+        devLog("session", "滚到底复核收尾，开启贴底跟随", { 补滚次数: corrections });
+        beginBottomFollow();
+      },
+    );
+  }, [verifyAndCorrect, syncAwayFromBottom, beginBottomFollow]);
+
+  // 横杠导航跳转——滚动到第 index 轮的用户消息行（顶对齐视口顶）。窗口外目标 →
+  // bump expandSignal 扩全窗重试。这是用户主动换位置：记一笔「用户动过」，恢复位置的
+  // 等待就此停手，不把它拽回原处。
   // v0.10.3 需求8：落点按真实高度算——量之前把目标行到视口之间会经过的行
   //（上方约一屏半）先按真实高度排版（withRenderedRows，与搜索跳转同一套量法），
   // 再算落点；不做的话按 200px 占位量出的落点，等路径行排版完就偏了。
+  // smooth 途中高度还会变，滚完复核补滚（最多三次）。
+  // 最底下那根走和「滚到底」按钮同一条路（含复核与贴底跟随）。
   const handleJumpToTurn = useCallback(
     (index: number) => {
       const el = messageAreaRef.current;
       if (!el) return;
       userScrollAtRef.current = performance.now();
       setActiveTurnIndex(index);
+      // 需求8：最底下那根 = 最后一轮，与「滚到底」按钮同一条路。
+      if (turnSummaries.length > 0 && index >= turnSummaries.length - 1) {
+        handleScrollToBottom();
+        return;
+      }
       const findTarget = () =>
         Array.from(el.querySelectorAll<HTMLElement>(TURN_ROW_SELECTOR)).find(
           (message) => Number(message.dataset.turnIndex) === index,
@@ -526,6 +647,8 @@ export function useChatScroll({
         const desired = el.scrollTop + deltaToTarget(t);
         const maxTop = el.scrollHeight - el.clientHeight;
         el.scrollTo({ top: Math.min(desired, maxTop), behavior: "smooth" });
+        // 复核补滚：smooth 途中路径行陆续排版、落点偏了稳了再量再补（最多三次）。
+        verifyAndCorrect(() => deltaToTarget(t));
       };
       const target = findTarget();
       if (!target) {
@@ -540,7 +663,7 @@ export function useChatScroll({
       }
       scrollTargetToTop(target);
     },
-    [],
+    [turnSummaries, handleScrollToBottom, verifyAndCorrect],
   );
 
   const lastScrollPositionOf = useCallback(
@@ -549,18 +672,6 @@ export function useChatScroll({
   );
   const forgetScrollPosition = useCallback((sessionId: string) => {
     lastPositionRef.current.delete(sessionId);
-  }, []);
-
-  // 滚到底按钮：同样是用户主动换位置（恢复位置的等待就此停手）；也是用户要回底部
-  //（反馈#7）：上滚的意图就此作废，到底之后贴底恢复跟随。
-  const handleScrollToBottom = useCallback(() => {
-    userScrollAtRef.current = performance.now();
-    userScrollUpRef.current = false;
-    if (messageAreaRef.current) syncAwayFromBottom(messageAreaRef.current);
-    if (messageAreaRef.current) {
-      messageAreaRef.current.scrollTo({ top: messageAreaRef.current.scrollHeight, behavior: "smooth" });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return {
