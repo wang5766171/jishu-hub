@@ -15,7 +15,7 @@ jishu-action，下一行是一个 JSON 对象，再单独一行三个反引号�
 {"type": "skip", "step": 2}（不做这一步）
 {"type": "retry", "step": 2}（重跑这一步：清掉重来，接着原来的会话）
 {"type": "move", "step": 3, "direction": "up"}（调顺序：direction 写 up / down；或写 "to" 再带 "target_step": 2，挪到那一步后面）
-{"type": "add_step", "title": "标题", "instruction": "要执行者做什么", "after_step": 2}（加一步；不给 after_step 接在最后）
+{"type": "add_step", "title": "标题", "instruction": "要执行者做什么", "after_step": 2}（加一步；不给 after_step 接在最后；写 "session": 3 让新步骤沿用第 3 步的会话——接着那一步做、不换执行者时才写）
 {"type": "edit_step", "step": 2, "instruction": "这一步改成做什么"}（改一步：只改给的字段；agent / provider / model 写 null 就是改回默认）
 {{#tool}}要交给引擎的只走这个工具：不写进文件，也不在回复里写 jishu-action 代码块。{{/tool}}
 【规则】

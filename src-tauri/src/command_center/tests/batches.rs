@@ -1385,3 +1385,50 @@ fn batch_landing_copies_session_tree_and_writes_the_inherit_line() {
         events[0].text
     );
 }
+
+/// 【前面的批次】的步骤行带「执行者 / 已跑 N 轮」（v0.10.3 需求10，确认50），超 60 轮提示
+/// 「建议新开会话」但不拦——考卷照常列、沿用照常允许。
+#[test]
+fn history_lines_carry_executor_and_turns_with_the_long_session_hint() {
+    use crate::command_center::batch_prompts::{history_lines, LONG_SESSION_TURNS};
+    let mut ran = sample_step("t1-s1", "t1", StepStatus::Completed);
+    ran.position = 1;
+    ran.title = "装依赖".into();
+    ran.project_path = PROJECT_A.into();
+    ran.session_id = Some("native-1".into());
+    ran.result_summary = Some("装好了".into());
+    let mut assigned = ran.clone();
+    assigned.agent_id = Some("other-agent".into());
+    let mut long = ran.clone();
+    long.position = 3;
+    long.attempt = LONG_SESSION_TURNS;
+    let batch = [crate::command_center::batches::BatchRecord {
+        no: 1,
+        instruction: Some("先做接口"),
+        steps: &[ran, assigned, long],
+    }];
+    let text = history_lines(&batch);
+    assert!(
+        text.contains("执行者：默认"),
+        "没指定执行者的写「默认」：{text}"
+    );
+    assert!(text.contains("执行者：other-agent"));
+    assert!(text.contains("已跑 0 轮"));
+    assert!(text.contains(&format!("已跑 {} 轮", LONG_SESSION_TURNS)));
+    assert!(
+        text.matches("这个会话很长，建议新开会话").count() == 1,
+        "只有超线的写长会话提示：{text}"
+    );
+    // 没开跑过的步骤（没有会话号）不写轮数。
+    let mut queued = sample_step("t1-s9", "t1", StepStatus::Queued);
+    queued.position = 9;
+    queued.session_id = None;
+    let batch = [crate::command_center::batches::BatchRecord {
+        no: 1,
+        instruction: None,
+        steps: &[queued],
+    }];
+    let text = history_lines(&batch);
+    assert!(!text.contains("已跑"), "{text}");
+    assert_eq!(LONG_SESSION_TURNS, 60, "确认44 的数：先按 60 轮");
+}

@@ -468,8 +468,26 @@ fn current_plan_lines(current: &[Step], mode: ExecutorMode, default_executor: &s
     current
         .iter()
         .map(|step| {
+            // 这一步的会话有多长（v0.10.3 需求10）：带会话号的写「已跑 N 轮」，超了加一句长会话
+            // 提示——提示不强制，分派者据此判断沿用值不值得。
+            let turns_note = match step
+                .session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                None => String::new(),
+                Some(_) => {
+                    let turns = step.attempt + step.rework_rounds;
+                    if turns >= super::batch_prompts::LONG_SESSION_TURNS {
+                        format!("；已跑 {turns} 轮；这个会话很长，建议新开会话")
+                    } else {
+                        format!("；已跑 {turns} 轮")
+                    }
+                }
+            };
             format!(
-                "{}「{}」 状态：{}；项目：{}{}{}\n",
+                "{}「{}」 状态：{}；项目：{}{turns_note}{}{}\n",
                 step.id,
                 step.title,
                 step.status.label(),
