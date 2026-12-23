@@ -8,7 +8,7 @@
  *
  * 字号页签没有了（D-6）：字号是全局外观偏好，不随主题走——在「排版」页（typography-page.tsx）。
  */
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { UniModal } from "@/components/ui/uni-modal";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,9 @@ import { ThemePreview } from "@/features/theme/theme-preview";
 import { ContrastNotice } from "@/features/theme/contrast-list";
 import { AdvancedEditor, type ThemeOverrides } from "@/features/theme/advanced-editor";
 import { DEFAULT_SEED, PRESETS, backgroundLines, type BgFit } from "@/features/theme/wizard-presets";
+import { parseThemeFile, draftFromVars, conflictsWith, type ThemeEditTarget, type ThemeDuplicateSource } from "@/features/theme/theme-edit";
+import { devLog } from "@/lib/dev-log";
+import { convertFileSrc } from "@tauri-apps/api/core";
 
 type Tab = "colors" | "advanced" | "bg" | "css";
 
@@ -34,11 +37,14 @@ interface Draft {
   tint: number;
   /** 高级路径上手改过的变量（只存改过的；换了 seed 派生表整张重算，手改的也留着——E220）。 */
   overrides: ThemeOverrides;
-  bgImage: { name: string; dataUrl: string } | null;
+  /** dataUrl 是新选的图；null 表示「盘上已有的图没读进来」（编辑回填：保存时不重传，css 照写文件记号）。 */
+  bgImage: { name: string; dataUrl: string | null } | null;
   bgFit: BgFit;
   /** 0 ~ 1 背景图不透明度（叠在底色上） */
   bgOpacity: number;
   customCss: string;
+  /** 编辑回填时主题块里的契约外变量（手改样式表加的）：保存时原样带回，不悄悄丢（需求11）。 */
+  extraVars: Record<string, string>;
 }
 
 /** 预览子树专用的主题 id：不碰正在生效的同名主题（改一个已经在用的主题时，向导里的每一次改动 otherwise 会直接改到界面上）。 */
@@ -55,7 +61,18 @@ function initialDraft(): Draft {
     bgFit: "cover",
     bgOpacity: 0.3,
     customCss: "",
+    extraVars: {},
   };
+}
+
+/** 已有背景图的显示地址：插件目录里的资产经 asset 协议（img-src CSP 已含）；没有 Tauri 桥的环境（单测）返回空。 */
+function assetUrlOf(dir: string | null, name: string | null): string {
+  if (!dir || !name) return "";
+  try {
+    return convertFileSrc(`${dir.replace(/\\/g, "/")}/${name}`);
+  } catch {
+    return "";
+  }
 }
 
 /** 该由哪个变量负责的问题：不达标的记在建议改的那个变量上（「实心底上的字」记在底上）；
@@ -79,8 +96,16 @@ const TABS: ReadonlyArray<{ key: Tab; icon: typeof Palette; labelKey: string }> 
   { key: "css", icon: Code2, labelKey: "theme.wiz.tabCss" },
 ];
 
-export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
+export function PluginThemeWizard({ open, onOpenChange, onCreated, editTarget, duplicateSource, existingIds = [] }: {
   open: boolean; onOpenChange: (o: boolean) => void; onCreated: () => void;
+  /** 编辑模式（v0.10.3 需求11）：带着这套主题的现值打开、保存覆盖原主题（还是同一个主题）。
+   *  给了它，名称、明暗、颜色、背景图、自定义 CSS 都回现值；改名只改显示名（id 固定）。 */
+  editTarget?: ThemeEditTarget | null;
+  /** 复制一份（v0.10.3 需求11）：以现有主题为模板新建——外观页把现值读好后交进来，
+   *  名称已带上「副本」；id 走新建逻辑（存出来是新的主题，原主题不动）。 */
+  duplicateSource?: ThemeDuplicateSource | null;
+  /** 已装主题的 id 清单（新建撞名检查用，验收 9）：新 id 撞上任何一个都先提示，不悄悄盖掉（含盖掉午夜蓝的那条路）。 */
+  existingIds?: ReadonlyArray<string>;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<Draft>(initialDraft);
@@ -89,11 +114,81 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  /** 新建撞名提示：目标 id 已在清单里，等人选「换名」还是「覆盖」（验收 9；null = 没撞）。 */
+  const [conflict, setConflict] = useState<string | null>(null);
+  /** 编辑模式读回填时插件目录（背景图展示地址从这推导）；非编辑模式是 null。 */
+  const [editDir, setEditDir] = useState<string | null>(null);
+  /** 已为哪个主题回填过（弹层重开换目标时重读）。 */
+  const loadedFor = useRef<string | null>(null);
+
+  // 编辑模式：打开时读主题样式表原文、回填现值（需求11；读失败在弹层里说原因，不默默空白）。
+  useEffect(() => {
+    if (!open || !editTarget) return;
+    if (loadedFor.current === editTarget.id) return;
+    loadedFor.current = editTarget.id;
+    void (async () => {
+      try {
+        const file = await invokeCommand<{ path: string; content: string }>("plugin_read_file", { pluginId: editTarget.id, file: "theme.css" });
+        const parsed = parseThemeFile(file.content);
+        const { accent, tint, overrides } = draftFromVars(parsed.vars, editTarget.base);
+        setEditDir(file.path.replace(/[\\/][^\\/]+$/, ""));
+        setDraft({
+          name: editTarget.name,
+          mode: editTarget.base,
+          accent,
+          tint,
+          overrides,
+          bgImage: parsed.bgImageName ? { name: parsed.bgImageName, dataUrl: null } : null,
+          bgFit: parsed.bgFit,
+          bgOpacity: parsed.bgOpacity,
+          customCss: parsed.customCss,
+          extraVars: parsed.extraVars,
+        });
+        devLog("capability", `[theme-edit] 回填完成: ${editTarget.id}`, {
+          overridden: Object.keys(overrides).length,
+          extraVars: Object.keys(parsed.extraVars).length,
+          bgImage: parsed.bgImageName ?? null,
+        });
+      } catch (e) {
+        loadedFor.current = null;
+        setError(userFacingError(e));
+        devLog("capability", `[theme-edit] 回填失败: ${editTarget.id}`, { error: String(e).slice(0, 160) });
+      }
+    })();
+  }, [open, editTarget]);
+
+  // 复制一份：模板的现值外观页已读好（用户主题读样式表、内置档探针读基座），同步预填（需求11）。
+  useEffect(() => {
+    if (!open || !duplicateSource || editTarget) return;
+    const key = `dup:${duplicateSource.name}`;
+    if (loadedFor.current === key) return;
+    loadedFor.current = key;
+    const { accent, tint, overrides } = draftFromVars(duplicateSource.vars, duplicateSource.base);
+    setDraft({
+      name: duplicateSource.name,
+      mode: duplicateSource.base,
+      accent,
+      tint,
+      overrides,
+      // 背景图不带（代定 E(需求11)-1）：图在原插件目录里，副本是新目录、没有那个文件
+      bgImage: null,
+      bgFit: "cover",
+      bgOpacity: 0.3,
+      customCss: duplicateSource.customCss ?? "",
+      extraVars: {},
+    });
+    devLog("capability", `[theme-edit] 复制模板预填: ${duplicateSource.name}`, {
+      overridden: Object.keys(overrides).length,
+      base: duplicateSource.base,
+    });
+  }, [open, duplicateSource, editTarget]);
 
   const id = useMemo(() => {
+    // 编辑模式：主题自己的标识不动（改名只改显示名，确认56；覆盖保存的就是原主题）。
+    if (editTarget) return editTarget.id;
     const slug = slugify(draft.name.trim() || "my-theme", "my-theme").replace(/[^a-zA-Z0-9-]/g, "");
     return `session.theme-${slug || Date.now().toString(36)}`;
-  }, [draft.name]);
+  }, [draft.name, editTarget]);
 
   const derived = useMemo(
     () => deriveTheme({ mode: draft.mode, accent: draft.accent, tint: draft.tint }),
@@ -129,7 +224,8 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
   const cssText = [
     buildThemeRule(
       id,
-      finalVars,
+      // 契约外变量（手改样式表加的）原样带回主题块：编辑不悄悄丢东西（需求11）
+      { ...finalVars, ...draft.extraVars },
       withImage ? backgroundLines(`url(@file:${draft.bgImage?.name ?? ""})`, draft.bgFit, draft.bgOpacity) : [],
     ),
     ...(draft.customCss.trim() ? ["", "/* 自定义 CSS */", draft.customCss.trim()] : []),
@@ -156,18 +252,31 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
       return { ...prev, overrides: next };
     });
 
-  const save = async () => {
+  const save = async (opts?: { force?: boolean }) => {
     if (!draft.name.trim()) { setError(t("theme.wiz.nameRequired")); return; }
     if (invalidCount > 0) { setError(t("theme.wiz.invalidValues", { count: invalidCount })); return; }
+    // 新建撞名闸（验收 9）：目标 id 已在清单里——先提示「换名还是覆盖」，不悄悄盖掉；
+    // 编辑模式不改 id，没有撞名一说；「覆盖它」确认后才真的盖（含盖掉随包的「午夜蓝」）。
+    if (!editTarget && !opts?.force && conflictsWith(existingIds, id)) {
+      setConflict(id);
+      devLog("capability", `[theme-edit] 新建撞名拦截: ${id}`, { id, name: draft.name.trim() });
+      return;
+    }
+    if (conflict) devLog("capability", `[theme-edit] 撞名后选择覆盖: ${id}`);
+    setConflict(null);
     setSaving(true); setError(null);
     try {
       // 保存顺序：TOML（建目录）→ 图片 → CSS（最后写，触发 loader 重载时图片已在位）。
+      // 编辑模式存的就是原 id：覆盖原主题（还是同一个主题），正在用的由 plugins-changed 当场换新样子。
       await invokeCommand("composed_plugin_save", { id, toml: tomlText });
+      // 只有新选的图（有 dataUrl）才重传；编辑里没动过的图还在插件目录里，css 照写文件记号。
       if (draft.bgImage?.dataUrl) {
         const base64 = draft.bgImage.dataUrl.split(",")[1];
         await invokeCommand("plugin_save_theme_asset", { pluginId: id, fileName: draft.bgImage.name, base64 });
       }
       await invokeCommand("plugin_write_theme_css", { pluginId: id, css: cssText });
+      devLog("capability", editTarget ? `[theme-edit] 覆盖保存完成: ${id}` : `[theme-edit] 新建完成: ${id}`,
+        { id, mode: draft.mode, cssBytes: cssText.length, renamed: editTarget ? draft.name.trim() !== editTarget.name : false });
       setDone(true); onCreated();
     } catch (e) { setError(userFacingError(e)); }
     finally { setSaving(false); }
@@ -185,13 +294,13 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
   if (!open) return null;
 
   return (
-    <UniModal open={open} onClose={() => onOpenChange(false)} className="w-[min(940px,96vw)] max-h-[90vh]" label={t("plugins.wiz.themeWindowTitle")}>
+    <UniModal open={open} onClose={() => onOpenChange(false)} className="w-[min(940px,96vw)] max-h-[90vh]" label={t(editTarget ? "theme.wiz.editWindowTitle" : "plugins.wiz.themeWindowTitle")}>
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
         {done ? (
           <div className="flex flex-col items-center gap-4 py-10">
             <Check className="h-12 w-12 text-primary-ink" />
-            <div className="text-sm font-medium">{t("theme.wiz.created", { name: draft.name.trim() })}</div>
-            <p className="text-xs text-muted-foreground">{t("theme.wiz.createdHint")}</p>
+            <div className="text-sm font-medium">{t(editTarget ? "theme.wiz.saved" : "theme.wiz.created", { name: draft.name.trim() })}</div>
+            <p className="text-xs text-muted-foreground">{t(editTarget ? "theme.wiz.savedHint" : "theme.wiz.createdHint")}</p>
             <Button onClick={() => { setDone(false); onOpenChange(false); }}>{t("theme.wiz.gotIt")}</Button>
           </div>
         ) : (
@@ -273,6 +382,12 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
               <div className="min-h-[300px] min-w-0 rounded-lg border border-l1 p-3" role="tabpanel">
                 {tab === "colors" && (
                   <div className="space-y-4 py-2">
+                    {editTarget && (
+                      // 需求11（01 核查 1）：强调色 / 染色是从这套配色反推的——动之前把「会重新派生」说明白
+                      <p data-theme-seed-derive-hint="" className="rounded-md bg-hover px-3 py-2 text-2xs text-muted-foreground">
+                        {t("theme.wiz.seedDeriveHint")}
+                      </p>
+                    )}
                     <div>
                       <div className="mb-1.5 text-xs text-muted-foreground">{t("theme.wiz.accent")}</div>
                       <div className="flex items-center gap-2">
@@ -320,7 +435,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                     {draft.bgImage ? (
                       <div className="space-y-2">
                         <div className="flex items-center gap-2">
-                          <img src={draft.bgImage.dataUrl} alt="" className="h-16 w-24 rounded-md object-cover" />
+                          <img src={(draft.bgImage.dataUrl || assetUrlOf(editDir, draft.bgImage.name)) || undefined} alt="" className="h-16 w-24 rounded-md object-cover" />
                           <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{draft.bgImage.name}</div>
                           <Button
                             variant="outline"
@@ -402,6 +517,31 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
               </div>
             </div>
 
+            {conflict && (
+              // 撞名确认条（弹层内嵌，不再叠一层弹窗）：换名两套都在，覆盖才真的盖
+              <div
+                role="alertdialog"
+                aria-label={t("theme.wiz.nameConflictTitle")}
+                data-theme-name-conflict=""
+                className="rounded-md border border-(--state-warn-ink)/40 bg-(--state-warn-ink)/5 px-3 py-2 text-xs text-foreground"
+              >
+                <p>{t("theme.wiz.nameConflict", { id: conflict })}</p>
+                <div className="mt-2 flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setConflict(null);
+                      devLog("capability", `[theme-edit] 撞名后选择换名: ${conflict}`);
+                      (document.getElementById("theme-wizard-name") as HTMLInputElement | null)?.focus();
+                    }}
+                  >
+                    {t("theme.wiz.conflictRename")}
+                  </Button>
+                  <Button size="sm" onClick={() => void save({ force: true })}>{t("theme.wiz.conflictOverwrite")}</Button>
+                </div>
+              </div>
+            )}
             {error && (
               <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-(--state-err-ink)">
                 {error}
@@ -413,7 +553,7 @@ export function PluginThemeWizard({ open, onOpenChange, onCreated }: {
                 <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
                 <Button size="sm" disabled={saving || !draft.name.trim()} onClick={() => void save()}>
                   {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                  <span className="ml-1">{t("plugins.wiz.saveAndInstall")}</span>
+                  <span className="ml-1">{t(editTarget ? "theme.wiz.saveEdits" : "plugins.wiz.saveAndInstall")}</span>
                 </Button>
               </div>
             </div>

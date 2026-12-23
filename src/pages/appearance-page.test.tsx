@@ -55,8 +55,14 @@ vi.mock("@/features/theme/use-theme-previews", () => ({
   usePluginThemeCss: () => state.cssMap,
   useThemeContrast: (id: string) => state.introduced.filter((f) => f.for === id),
 }));
-// 主题编辑器是独立的弹层，这里不看
-vi.mock("./plugin-theme-wizard", () => ({ PluginThemeWizard: () => null }));
+/** 主题编辑器是独立的弹层：替身只记 props，测试断言「怎么打开它」不渲染它内部。 */
+const wizardLast = vi.hoisted(() => ({ last: null as Record<string, unknown> | null }));
+vi.mock("./plugin-theme-wizard", () => ({
+  PluginThemeWizard: (props: Record<string, unknown>) => {
+    wizardLast.last = props;
+    return null;
+  },
+}));
 
 const classOf = (node: Element) => node.className;
 /** 属性值里带点，选择器要加引号。 */
@@ -525,3 +531,81 @@ describe("外观页 · 主题卡不把作者追加的规则带进页面", () => 
     }
   });
 });
+/** 外观页 · 卡片上的操作钮（v0.10.3 需求11）：编辑（复制一份笔三落地）。 */
+describe("外观页 · 卡片操作钮（需求11）", () => {
+  beforeEach(() => {
+    wizardLast.last = null;
+    state.theme = { preference: "dark", status: { state: "ready" }, setTheme: vi.fn(), saveError: null };
+    state.plugins = [];
+    state.enabled = new Set();
+    state.cssMap = {};
+    state.introduced = [];
+    state.composedReady = true;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "plugin_list") return { plugins: state.plugins.map((p) => ({ id: p.id, enabled: state.enabled.has(p.id) })) };
+      if (cmd === "plugin_read_file") return { path: "C:\\plugins\\x\\theme.css", content: '[data-jishu-theme="x"] { --color-primary: #123456; }' };
+      return cmd === "load_density" ? null : cmd === "get_ambient_light" ? false : "ask";
+    });
+  });
+  afterEach(cleanup);
+
+  it("自己建的主题卡上有「编辑」「删除」；点「编辑」把带 id / 名字 / 基座的目标交给编辑器", async () => {
+    state.plugins = [{ id: "session.theme-ocean", displayNameFallback: "海洋蓝", theme: { base: "dark" } }];
+    render(<AppearancePage />);
+    await waitFor(() => expect(cardNamed("海洋蓝")).toBeTruthy());
+    const card = cardNamed("海洋蓝");
+    expect(card.querySelector("button[title='编辑这套配色']")).not.toBeNull();
+    expect(card.querySelector("button[title='删除此配色']")).not.toBeNull();
+    await act(async () => {
+      (card.querySelector("button[title='编辑这套配色']") as HTMLElement).click();
+    });
+    expect(wizardLast.last?.editTarget).toEqual({ id: "session.theme-ocean", name: "海洋蓝", base: "dark" });
+  });
+  it("随包的「午夜蓝」和系统配色三张卡：没有「编辑」、没有「删除」，有「复制一份」（R11-08）", async () => {
+    state.plugins = [{ id: "session.theme-midnight", displayNameFallback: "午夜蓝", theme: { base: "dark" } }];
+    render(<AppearancePage />);
+    await waitFor(() => expect(cardNamed("午夜蓝")).toBeTruthy());
+    const midnight = cardNamed("午夜蓝");
+    expect(midnight.querySelector("button[title='编辑这套配色']")).toBeNull();
+    expect(midnight.querySelector("button[title='删除此配色']")).toBeNull();
+    expect(midnight.querySelector("button[title='复制一份']")).not.toBeNull();
+    for (const name of ["浅色", "彩色", "暗色"]) {
+      const card = cardNamed(name);
+      expect(card.querySelector("button[title='编辑这套配色']")).toBeNull();
+      expect(card.querySelector("button[title='删除此配色']")).toBeNull();
+      expect(card.querySelector("button[title='复制一份']")).not.toBeNull();
+    }
+  });
+
+  it("点「复制一份」（用户主题）：读它的样式表、以现值为模板交给编辑器，名字带「副本」", async () => {
+    state.plugins = [{ id: "session.theme-ocean", displayNameFallback: "海洋蓝", theme: { base: "dark" } }];
+    render(<AppearancePage />);
+    await waitFor(() => expect(cardNamed("海洋蓝")).toBeTruthy());
+    await act(async () => {
+      (cardNamed("海洋蓝").querySelector("button[title='复制一份']") as HTMLElement).click();
+    });
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("plugin_read_file", { pluginId: "session.theme-ocean", file: "theme.css" }));
+    await waitFor(() => {
+      const source = wizardLast.last?.duplicateSource as { name: string; base: string; vars: Record<string, string> } | undefined;
+      expect(source?.name).toBe("海洋蓝 副本");
+      expect(source?.base).toBe("dark");
+      expect(source?.vars["--color-primary"]).toBe("#123456");
+    });
+  });
+
+  it("点「复制一份」（系统配色）：不用读文件，基座变量探针读出来交编辑器（复制内置 = 拿那档当模板）", async () => {
+    render(<AppearancePage />);
+    await act(async () => {
+      (cardNamed("浅色").querySelector("button[title='复制一份']") as HTMLElement).click();
+    });
+    await waitFor(() => {
+      const source = wizardLast.last?.duplicateSource as { name: string; base: string; vars: Record<string, string> } | undefined;
+      expect(source?.name).toBe("浅色 副本");
+      expect(source?.base).toBe("light");
+      expect(typeof source?.vars).toBe("object");
+    });
+  });
+
+
+});
+

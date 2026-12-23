@@ -191,8 +191,9 @@ const THEME_SELECTOR = /\[data-jishu-theme=["']([^"']*)["']\]/;
 const DECLARATION = /(--[\w-]+)\s*:\s*([^;{}]+);/g;
 
 /** 顶层块：{ 选择器, 花括号里的内容 }。嵌套块不单独取；注释先去掉。 */
-/** 顶层块：{ 选择器, 花括号里的内容, 这一块原样的整段文本 }。嵌套块不单独取；注释先去掉。 */
-function topLevelBlocks(css: string): Array<{ selector: string; body: string; text: string }> {
+/** 顶层块：{ 选择器, 花括号里的内容, 这一块原样的整段文本 }。嵌套块不单独取；注释先去掉。
+ *  主题编辑（v0.10.3 需求11）回填时也用它定位主题块、把块后面的「自定义 CSS」切出来——导出，不留第二套扫描器。 */
+export function topLevelBlocks(css: string): Array<{ selector: string; body: string; text: string }> {
   const src = css.replace(BLOCK_COMMENT, "");
   const blocks: Array<{ selector: string; body: string; text: string }> = [];
   let depth = 0;
@@ -221,8 +222,8 @@ function topLevelBlocks(css: string): Array<{ selector: string; body: string; te
 }
 
 /** 主题块的选择器只有这一种：`[data-jishu-theme="<id>"]`（引号单双都行，写法和 THEME_SELECTOR 一样严）。
- *  带后代的（`[data-jishu-theme="x"] .bubble`）是作者追加的规则。 */
-const THEME_BLOCK_SELECTOR = /^\[data-jishu-theme=(["'])([^"']*)\1\]$/;
+ *  带后代的（`[data-jishu-theme="x"] .bubble`）是作者追加的规则。主题编辑（v0.10.3 需求11）回填时也用它定位主题块。 */
+export const THEME_BLOCK_SELECTOR = /^\[data-jishu-theme=(["'])([^"']*)\1\]$/;
 
 /**
  * 样式表里「主题块」那几段的原样文本（选择器 + 花括号里的全部内容：契约变量、背景图那几行、作者在块里

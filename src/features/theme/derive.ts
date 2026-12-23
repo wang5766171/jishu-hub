@@ -31,8 +31,8 @@ export interface ThemeSeed {
   tint?: number;
 }
 
-/** 强调色的饱和度上限：再高，压暗 / 提亮之后会脏。 */
-const ACCENT_SATURATION_CAP = 0.78;
+/** 强调色的饱和度上限：再高，压暗 / 提亮之后会脏。（主题编辑反推 seed 时也要知道它。） */
+export const ACCENT_SATURATION_CAP = 0.78;
 /** 按对比度找明度时留的余量：色值要取整，不留余量会压线。 */
 const FIT_MARGIN = 0.02;
 /** 认不出的强调色按中灰算（向导只会给合法的色值，这是兜底）。 */

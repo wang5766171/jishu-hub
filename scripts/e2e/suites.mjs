@@ -104,6 +104,7 @@ import { sessionWaitingCases } from "./blocks/session-waiting.mjs";
 import { engineNameCases } from "./blocks/engine-name.mjs";
 import { infoArchitectureCases } from "./blocks/info-architecture.mjs";
 import { appearanceCases } from "./blocks/appearance.mjs";
+import { themeEditCases } from "./blocks/theme-edit.mjs";
 // 混合插件向导的实时预览（预览栏在弹窗里、三种内容源都画得出模拟数据）
 import { hybridWizardCases } from "./blocks/hybrid-wizard.mjs";
 // git 浮层的「Worktree 模式」一栏（真实路径）
@@ -383,6 +384,11 @@ export const SUITES = {
     name: "自定义外观",
     desc: "自定义外观的界面层，都不需要模型与网络：TH-1 外观页的主题卡是界面预览的缩小版（160×100、里面不写死颜色）；TH-2 界面密度三档——选紧凑 / 宽松量真实的侧栏行高（28 / 36px）、根字号不变、后端存的就是选中的、整页重载后还在；TH-3 回落态——选中的示范主题被停用后卡不消失、写明「已禁用，当前回落到暗色」，点「启用」重新生效；TH-4 主题向导——页签是 配色 / 高级 / 背景图 / 自定义 CSS（没有字号）、预览是真实主题子树、高级路径 35 个变量、点取消什么都不建；TH-5 经向导真的建一个主题、选用后根元素上的强调色和预览样式表里的相同、再经界面删掉；TH-6 设置页「排版」——界面字号和会话内容字号各四档，选了立刻落到根元素上、后端存的就是选中的、整页重载后还在。TH-2 会真的改一次密度、TH-3 会停用一次「午夜蓝」再启用、TH-5 会往用户目录写一个测试主题（e2e-外观主题-时间）、TH-6 会真的改一次字号档位，四块的收尾都调回并读回；TH-2 / TH-6 会整页重载",
     cases: appearanceCases,
+  },
+  "theme-edit": {
+    name: "主题支持编辑",
+    desc: "主题编辑的界面层，都不需要模型与网络：RE-1 编辑——卡片点「编辑」带着现值打开向导（名称 / 手改格 / 派生提示都在）、只改强调色「保存修改」后还是同一个主题（id 不变）、正在用时根元素当场换新样子；RE-2 改名只改显示名（卡名变、id 不变）；RE-3 复制一份——名字带「副本」、内容一样、原主题不动，系统配色与「午夜蓝」没有编辑只有复制；RE-4 新建撞名先提示——确认条写着已存在的 id、没被悄悄覆盖，换名两套都在（旧版同名再存会原地覆盖不带旧值，这里顺带核对修复）。每块都往用户目录写一个 e2e- 前缀的测试主题，收尾经界面删掉、主题选回运行前的那个（成败 / 超时 / 中断都执行）",
+    cases: themeEditCases,
   },
   "git-worktree": {
     name: "git 浮层 Worktree",
