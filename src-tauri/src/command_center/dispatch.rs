@@ -804,7 +804,6 @@ impl CommandCenterService {
             stored: next,
             redone,
             skipped_running,
-            redispatch: _,
             abort_running,
             skipped_ids,
             dispatch_records,

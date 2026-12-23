@@ -476,7 +476,7 @@ pub(super) fn merge_replan(
     // 已完成的步骤标了 redo（v0.10.1 需求6 H14）：换执行者重做。依赖里的 id 要等新步骤的 id 定下来才换算，
     // 所以先记下，循环之后再拼新行。
     let mut redo_wanted: Vec<(&Step, &PlannedStep)> = Vec::new();
-    /// 停着仍要做的（受阻 / 停住归位）、在跑要停下重来的：都回排队中，行在下面拼。
+    // 停着仍要做的（受阻 / 停住归位）、在跑要停下重来的：都回排队中，行在下面拼。
     let mut redispatch_wanted: Vec<(&Step, &PlannedStep)> = Vec::new();
     // 已经被某个方案 id 对上号的行（按内容认步时不再重复认）。
     let mut claimed: HashSet<&str> = HashSet::new();
@@ -851,8 +851,6 @@ pub(super) struct ReplanLanding {
     pub(super) redone: Vec<(Step, Step)>,
     /// 被标跳过时仍在执行的步骤（落库之后要先中止）。
     pub(super) skipped_running: Vec<String>,
-    /// 受阻 / 停住归位重派、在跑且内容变了的停下重来的行（需求3）：整行覆盖后的新行。
-    pub(super) redispatch: Vec<Step>,
     /// 重派里在跑的那几步：落库之后要先中止那一轮。
     pub(super) abort_running: Vec<String>,
     /// 被标为跳过的步骤 id。
@@ -1119,7 +1117,6 @@ pub(super) fn replan_landing(
         revision: Some(revision),
         redone,
         skipped_running,
-        redispatch,
         abort_running,
         skipped_ids,
         dispatch_records: merge_records,
