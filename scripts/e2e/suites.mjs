@@ -58,7 +58,7 @@
  *   tray        托盘上的「需要你处理」提示（TR-1 不要模型；TR-2 要模型：建一个「人工审核」的任务，
  *                窗口缩在托盘期间它进「需要你处理」；经 Windows 界面自动化读真实的托盘图标，会在屏幕上点开一次「隐藏的图标」浮层）
  *   menu-icons  右键菜单每一项都带图标（不要模型与网络）：CI-1 标签、CI-2 任务行、CI-3 会话行三个菜单逐项带图标、
- *                尺寸与间距同一规矩（规矩本身见需求16 批次01 的 02「图标规矩」）；CI-4 英文界面下同样（临时切英文，restore 切回）
+ *                尺寸与间距同一规矩（用 lucide-react、h-3.5 w-3.5 mr-2、删除项加危险色）；CI-4 英文界面下同样（临时切英文，restore 切回）
  *   full         smoke + conversation + market
  */
 import { driverCases } from "./blocks/driver.mjs";
