@@ -123,7 +123,8 @@
       "renameAria": "给标签 {{tag}} 改名",
       "delete": "删除",
       "deleteAria": "删除标签 {{tag}}",
-      "cancel": "取消"
+      "cancel": "取消",
+      "actionFailed": "没成功：{{message}}"
     }
   },
   "env": {

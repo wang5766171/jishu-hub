@@ -27,6 +27,8 @@ export function AgentTagsStrip({ agentId }: { agentId: string | null }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  /** 上一次加 / 改 / 删没成功的原因（给人看的一句；下一次动作开始就清）。 */
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const reload = useCallback(async (wanted: string | null) => {
     if (wanted === null) {
@@ -46,16 +48,22 @@ export function AgentTagsStrip({ agentId }: { agentId: string | null }) {
     void reload(agentId);
     setDraft("");
     setEditing(null);
+    setActionError(null);
   }, [agentId, reload]);
 
   if (agentId === null) return null;
   const mine = tags ?? [];
 
+  // 加 / 改 / 删任一失败都要让人看见：静默吞掉 = 「点了没反应」（v0.10.2 需求13 定的规矩）。
+  // 失败原因贴在标签区下面一行，下一次动作开始就清。
   const run = async (job: () => Promise<unknown>) => {
     setBusy(true);
+    setActionError(null);
     try {
       await job();
       await reload(agentId);
+    } catch (error) {
+      setActionError(String(error).slice(0, 200));
     } finally {
       setBusy(false);
     }
@@ -195,6 +203,11 @@ export function AgentTagsStrip({ agentId }: { agentId: string | null }) {
           <Plus className="h-3 w-3" aria-hidden />
         </Button>
       </div>
+      {actionError !== null && (
+        <p className="text-2xs text-(--state-warn-ink)" data-agent-tags-error="" role="alert">
+          {t("manage.agentTags.actionFailed", { message: actionError })}
+        </p>
+      )}
     </div>
   );
 }

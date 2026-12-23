@@ -107,4 +107,25 @@ describe("AgentTagsStrip：管理页的标签展示与增删改", () => {
     await waitFor(() => expect(screen.getByText("任务指挥台没启动，标签读不到")).toBeTruthy());
     expect((screen.getByLabelText("加标签") as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("加 / 改 / 删失败了要让人看见：原因贴在标签区下面，按钮不再灰着，不留没处理的拒绝", async () => {
+    render(<AgentTagsStrip agentId="codex" />);
+    await waitFor(() => expect(screen.getByText("代码审核")).toBeTruthy());
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "command_center_agent_tags") return Promise.resolve(CODEx_TAGS);
+      if (cmd === "command_center_agent_tag_add") return Promise.reject(new Error("档案库打不开"));
+      return Promise.resolve(undefined);
+    });
+    fireEvent.change(screen.getByLabelText("新标签名"), { target: { value: "写文档" } });
+    fireEvent.click(screen.getByLabelText("加标签"));
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("档案库打不开");
+    expect((screen.getByLabelText("加标签") as HTMLButtonElement).disabled).toBe(false);
+    // 下一次动作开始就清掉这一句。
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "command_center_agent_tag_add" ? Promise.resolve(true) : Promise.resolve(CODEx_TAGS),
+    );
+    fireEvent.click(screen.getByLabelText("加标签"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
 });
