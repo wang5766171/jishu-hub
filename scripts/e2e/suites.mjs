@@ -142,6 +142,8 @@ import { taskFloatCases } from "./blocks/task-float.mjs";
 import { taskRenameCases } from "./blocks/task-rename.mjs";
 // 任务列表右键「加入分组」（建分组、上限、进出分组、管理、归档优先、搜索、英文）
 import { taskGroupCases } from "./blocks/task-group.mjs";
+// 悬浮窗跟主题走、那一行显示正在输出的内容（暗色开窗、切主题跟变、英文；FT-4/5 要模型，只写未跑）
+import { floatingThemeCases } from "./blocks/floating-theme.mjs";
 
 // 安装类执行顺序：纯键盘安装在前（候选靠前的留给它），鼠标安装在后，还原最后
 const orderedMarket = [...marketCases].sort((a, b) => Number(b.id === "C3") - Number(a.id === "C3") || Number(a.cleanup) - Number(b.cleanup));
@@ -214,6 +216,11 @@ export const SUITES = {
     name: "任务列表右键加入分组",
     desc: "任务列表右键「加入分组」与列表最上面的分组节（v0.10.3 需求19）——TG-1 ~ TG-7 都不需要模型：新建分组（起名框）后分组节出现在列表最上面、重进指挥台还在；分组按建的先后排、空分组也显示、建满 5 个「新建分组…」灰掉写着「最多 5 个分组」（第 6 个后端也拦）；选已有分组 / 挪分组 / 移出分组（一个任务只在一个分组里）；标题条右键改名（行内）、删除分组不删任务（确认框写明任务回到普通列表）；归档优先（归档不占分组位置、取消归档回分组、需要你处理的数字照旧）；搜索搜得到分组里的任务；英文界面同样。只用档案里现成的任务，建出来的分组每条用例收尾删掉（任务都在），合用的任务没有时如实跳过",
     cases: taskGroupCases,
+  },
+  "floating-theme": {
+    name: "悬浮窗跟主题走·那一行",
+    desc: "悬浮窗挂主窗口同一套主题、那一行显示正在输出的内容（v0.10.3 需求21）——FT-1 ~ FT-3 都不需要模型：内置暗色下开悬浮窗是暗的、底色和主窗口一致（主题没挂进悬浮窗就落浅色）；开着悬浮窗主窗口切到彩色，悬浮窗当场跟着变（不用重开）；英文界面下空闲文案与窗控提示同样。主题状态用例内改、收尾选回运行前的那个并读回核对；悬浮窗页面全关。FT-4 / FT-5 要模型（思考/回答那一行跟变、停止/等你确认）随集中测试跑；圆角外露色与「打开那一闪」是原生窗口层的事，真机核对（测试清单第 2 / 4 条）。当前项目没有会话时如实跳过",
+    cases: floatingThemeCases,
   },
   "command-feedback": {
     name: "任务指挥台·任务全流程",

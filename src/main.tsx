@@ -11,10 +11,10 @@ const isFloating = params.has("floating");
 
 if (isFloating) {
   // Lazy load floating view to keep main bundle small
-  import("./components/sessions/floating-session").then(({ FloatingSessionView }) => {
+  import("./components/sessions/floating-session").then(({ FloatingSessionApp }) => {
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
-        <FloatingSessionView />
+        <FloatingSessionApp />
       </React.StrictMode>,
     );
   });

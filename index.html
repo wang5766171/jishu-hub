@@ -4,6 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Jishu Hub</title>
+    <script>
+      // 悬浮窗（?floating）在 bundle 加载前先把主题基座落上去，不先闪一下浅色（v0.10.3 需求21）。
+      // 优先读基座档快照（主窗口 applyTheme / 主题插件装载器写的：实际生效的基座 light/colorful/dark，
+      // 自己存的配色是插件 id 时它就是插件的基座档）；没有时退回主题选择快照（内置档直接有效；
+      // 插件 id 无规则命中，落回样式表默认——存量行为）；再没有用全仓默认档 colorful。
+      // bundle 加载后 ThemeProvider（快照起步）与主题插件装载器接管，从这里继续。
+      if (new URLSearchParams(window.location.search).has("floating")) {
+        try {
+          var __base = localStorage.getItem("jishu-hub-theme-base");
+          if (!__base || !/^(light|colorful|dark)$/.test(__base)) {
+            __base = localStorage.getItem("jishu-hub-theme");
+          }
+          if (!__base || !/^(light|colorful|dark)$/.test(__base)) __base = "colorful";
+          document.documentElement.setAttribute("data-theme", __base);
+        } catch (e) { /* 存储不可用：落回样式表默认 */ }
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

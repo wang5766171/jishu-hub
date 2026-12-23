@@ -72,6 +72,8 @@ vi.mock("@/hooks/use-theme", () => ({
   DEFAULT_THEME: "colorful",
   useTheme: () => ({ preference, reportResolution: mockReport }),
   isBuiltinTheme: (t: string) => ["light", "colorful", "dark"].includes(t),
+  // v0.10.3 需求21：装载器装载成功时写基座档快照（悬浮窗内联脚本读的那份）——本文件用空实现替身
+  writeBaseThemeSnapshot: () => {},
 }));
 vi.mock("@/features/session-kernel/capabilities/composition/loader", () => ({
   composedReady: () => composedLoaded,
