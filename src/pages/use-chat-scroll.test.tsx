@@ -875,3 +875,54 @@ describe("useChatScroll · 滚动时找「当前轮次」（v0.10.1 需求1 A4�
     expect(h.result.current.activeTurnIndex).toBe(42);
   });
 });
+
+// ── v0.10.3 需求8：量高定位 ─────────────────────────────────────────────
+// 长会话只画最近 120 行、更早的行按 200px 占位（确认36 不动）：定位按当时的高度
+// 算一次就完，途中占位行被换成真行、落点就偏。这条用例钉「跳转落点按真实高度量」
+//（量前先把路径行排版——withRenderedRows，与搜索跳转同一套量法）。
+describe("useChatScroll · 需求8：量高定位", () => {
+  let clock: { now: number };
+
+  beforeEach(() => {
+    clock = { now: 0 };
+    vi.spyOn(performance, "now").mockImplementation(() => clock.now);
+  });
+
+  /** 记录 scrollTo 调用但不落位——模拟 smooth 动画在测试里不自己推进。 */
+  const recordScrollTo = (h: ReturnType<typeof mount>) => {
+    const calls: number[] = [];
+    h.el.scrollTo = ((options: ScrollToOptions) => {
+      calls.push(options.top ?? h.el.scrollTop);
+    }) as typeof h.el.scrollTo;
+    return calls;
+  };
+
+  /** 把第 index 行改成「排版前后位置不同」：没排版按 200px 占位估的位置（偏下 250），
+   *  content-visibility 为 visible（withRenderedRows 量高期间）才是真实位置。 */
+  const makeRowOffsetByPlaceholder = (h: ReturnType<typeof mountTurns>, index: number) => {
+    const row = h.rows.get(index);
+    if (!row) throw new Error(`没搭出第 ${index} 轮的行`);
+    const realTop = () => LIST_TOP + index * ROW_HEIGHT - h.el.scrollTop;
+    row.getBoundingClientRect = () => {
+      const rendered = row.style.getPropertyValue("content-visibility") === "visible";
+      const top = rendered ? realTop() : realTop() + 250;
+      return { top, bottom: top + ROW_HEIGHT, height: ROW_HEIGHT, width: 600, left: 0, right: 600, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    };
+    return row;
+  };
+
+  it("④ 跳转落点按真实高度量：量之前先把路径行排版，按 200px 占位估的落点不作数", () => {
+    const h = mountTurns(4);
+    h.rerender([message, message, message, message]); // 4 轮：点的不是最后一轮
+    const target = makeRowOffsetByPlaceholder(h, 1);
+    const calls = recordScrollTo(h);
+    act(() => {
+      h.result.current.handleJumpToTurn(1);
+    });
+    expect(calls).toHaveLength(1);
+    // 排版后第 1 轮行顶在 LIST_TOP + 300 = 500；按占位估会量出偏下 250 的 750
+    expect(calls[0]).toBe(LIST_TOP + ROW_HEIGHT);
+    // 量完还原：行上不残留 withRenderedRows 的临时排版标记
+    expect(target.style.getPropertyValue("content-visibility")).toBe("");
+  });
+});

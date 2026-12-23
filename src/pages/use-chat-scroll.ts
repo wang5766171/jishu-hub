@@ -11,6 +11,8 @@
  * ⑤ 横杠导航跳转（handleJumpToTurn，窗口外目标双 rAF 扩窗重试）；
  * ⑥ 需求9 补充3：滚动武装遮蔽（armScroll——指令投递到定位完成之间
  *   visibility:hidden，切换的首个可见帧即最终位置，消除多帧滚动闪）。
+ * ⑦ v0.10.3 需求8：横杠跳转定位前先量真实高度（withRenderedRows，与搜索跳转同一套
+ *   量法）——按 200px 占位量出的落点，等路径行排版完就偏了。
  *
  * 隐式执行序警示（fix22 教训，迁移时保留原序）：scrollAction 消费 →
  * 消息加载 → 节点会话轮询回填。本 hook 只拥有滚动域；指令的「写入方」
@@ -33,6 +35,8 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { buildTurnSummaries } from "@/components/sessions/turn-rail";
+// v0.10.3 需求8：导航条跳转定位前的量高，用搜索跳转同一套「先按真实高度排版再量」。
+import { withRenderedRows } from "@/components/sessions/measure-rendered-rows";
 import { isNoSessionSelected } from "@/features/session-kernel/session-placeholder";
 import { devLog } from "@/lib/dev-log";
 import type { Message } from "@/types";
@@ -489,6 +493,9 @@ export function useChatScroll({
   // 横杠导航跳转——滚动到第 index 轮的用户消息行（顶对齐视口顶）；先即时
   // 点亮该轮，滚动侦测随后接管。窗口外目标 → bump expandSignal 扩全窗重试。
   // 这是用户主动换位置：记一笔「用户动过」，恢复位置的等待就此停手，不把它拽回原处。
+  // v0.10.3 需求8：落点按真实高度算——量之前把目标行到视口之间会经过的行
+  //（上方约一屏半）先按真实高度排版（withRenderedRows，与搜索跳转同一套量法），
+  // 再算落点；不做的话按 200px 占位量出的落点，等路径行排版完就偏了。
   const handleJumpToTurn = useCallback(
     (index: number) => {
       const el = messageAreaRef.current;
@@ -499,10 +506,24 @@ export function useChatScroll({
         Array.from(el.querySelectorAll<HTMLElement>(TURN_ROW_SELECTOR)).find(
           (message) => Number(message.dataset.turnIndex) === index,
         );
-      // 目标轮次的用户问题顶对齐视口；其后内容不足以撑满视口时滚到最底部。
+      // 目标行到视口之间会经过的行（目标行 + 上方约一屏半以内的）——量高前先按真实高度排版。
+      const rowsOnTheWay = (target: HTMLElement) => {
+        const allRows = Array.from(el.querySelectorAll<HTMLElement>(TURN_ROW_SELECTOR));
+        const at = allRows.indexOf(target);
+        const reach = el.getBoundingClientRect().top - el.clientHeight * 1.5;
+        const picked = [target];
+        for (let i = at - 1; i >= 0; i--) {
+          if (allRows[i].getBoundingClientRect().bottom < reach) break;
+          picked.push(allRows[i]);
+        }
+        return picked;
+      };
+      // 目标行提问顶到视口顶还差多少（正 = 目标在视口下方）；量前把路径行按真实高度排版。
+      const deltaToTarget = (t: HTMLElement) =>
+        withRenderedRows(rowsOnTheWay(t), () => t.getBoundingClientRect().top - el.getBoundingClientRect().top);
+      // 目标轮次的用户问题顶对齐视口顶；其后内容不足以撑满视口时滚到最底部。
       const scrollTargetToTop = (t: HTMLElement) => {
-        const containerTop = el.getBoundingClientRect().top;
-        const desired = el.scrollTop + t.getBoundingClientRect().top - containerTop;
+        const desired = el.scrollTop + deltaToTarget(t);
         const maxTop = el.scrollHeight - el.clientHeight;
         el.scrollTo({ top: Math.min(desired, maxTop), behavior: "smooth" });
       };
@@ -519,7 +540,6 @@ export function useChatScroll({
       }
       scrollTargetToTop(target);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
