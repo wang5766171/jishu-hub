@@ -1,17 +1,14 @@
 /**
- * 指挥台的右侧栏与看板的能力中心（v0.10.0 装包后第三轮反馈，用户：「现在右侧需要你处理是一个固定的
- * 侧边栏，无法折叠，样式也不一致，参考图3的会话产物的侧边栏，上方标题栏样式是和会话标题对齐一致的，
- * 侧边栏可以收起来」「把侧边栏抽象成一个公共组件，产物可以使用、任务的提醒也可以使用」「产物的看板也
- * 支持接入插件入口，会话已经有插件了，看板也可以有插件」）。
+ * 指挥台的右侧栏与看板的能力中心（v0.10.0 装包后第三轮反馈；v0.10.3 需求2 后半改版）。
  *
- * 公共右侧栏（components/sidebar/right-sidebar）在指挥台这一侧的住户有两种：
- * - 「需要你处理」：选中的任务有要处理的事时自动打开；右上角收起后变成带条数的胶囊（用户裁决
- *   「变成右上角胶囊」），点胶囊再展开；换一个任务重新自动打开。
- * - 声明了 `taskBoard` 的会话插件：看板右上角的能力中心点开，面板画在同一个右侧栏里（用户裁决
- *   「都开在右侧栏」）。产物中心（会话页那一个）也在其中：看板上点一个产物 = 在这里打开它
- *   （`useBoardArtifactCenter`），不另做一套预览。
- * 一次只显示一个住户；「会话」页签里那套会话页自己的侧边栏面板（产物中心等）与本侧共用同一个位置
- * （同一个壳层状态）。看板与「会话」页签里这一栏都在。
+ * 公共右侧栏（components/sidebar/right-sidebar）在指挥台这一侧的住户：
+ * - 声明了 `taskBoard` 的会话插件：看板右上角的能力中心点开，面板画在同一个右侧栏里
+ *   （用户裁决「都开在右侧栏」）。产物中心（会话页那一个）也在其中：看板上点一个产物 =
+ *   在这里打开它（`useBoardArtifactCenter`），不另做一套预览。
+ * - 「需要你处理」面板已去掉（用户裁决乙）：有等你的事时角标亮（BoardHub 那一排的铃铛），
+ *   点进去直接落到那个任务的主会话；等你的事在主会话里答（「问」的工具）。
+ * 一次只显示一个住户；「会话」页签里那套会话页自己的侧边栏面板（产物中心等）与本侧共用
+ * 同一个位置（同一个壳层状态）。看板与「会话」页签里这一栏都在。
  *
  * 这里是指挥台自己的特性目录：谁能在看板上开、怎么开由这里决定；会话内核只提供描述符上的声明
  * （`taskBoard`）与公共外壳（宿主通用，任务不进内核）。
@@ -44,15 +41,14 @@ import {
   registerSidebarRenderer,
   setSessionSidebarUserWidth,
   sidebarRenderable,
-  updateSessionSidebarOccupant,
   useSessionSidebar,
 } from "@/features/session-kernel/shell/session-sidebar";
 import { useCommandCenter } from "../use-command-center";
 import { taskArtifactFiles, taskArtifactOwner, useTaskArtifactsContext } from "../use-task-artifacts";
-import { AttentionPanel, useAttentionCount } from "./attention-panel";
-import type { OpenSessionFn } from "./step-actions";
+import { useAttentionCount } from "../attention-badge";
+import { setViewMode } from "../command-center-view";
 
-/** 「需要你处理」作为右侧栏住户的 id（不是插件）。 */
+/** 「需要你处理」面板已去掉；这个 id 只是壳层里的历史住留清理用（不再有住户登记它）。 */
 export const ATTENTION_SIDEBAR_ID = "command-center.attention";
 
 /** 看板上交给产物中心的清单文案：这批产物是「任务」的（键在 `sessionPlugins.artifacts` 下；键没登记时显示原话）。 */
@@ -97,17 +93,6 @@ const BOARD_HUB_BUTTON_CLASS =
 /** 能在看板上打开的会话插件：描述符声明了 `taskBoard` 且已启用。 */
 export function boardPluginsOf(enabled: Set<string>): SessionPluginDescriptor[] {
   return listSessionPlugins().filter((plugin) => plugin.taskBoard === true && enabled.has(plugin.id));
-}
-
-/** 「需要你处理」作为右侧栏住户的信息（右侧栏与能力中心共用同一份）。 */
-export function attentionOccupantOf(count: number) {
-  return {
-    id: ATTENTION_SIDEBAR_ID,
-    titleKey: "commandCenter.attention.title",
-    titleFallback: "需要你处理",
-    icon: "bell",
-    badge: count,
-  };
 }
 
 /**
@@ -211,12 +196,11 @@ export function buildBoardPluginContext(
   };
 }
 
-export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: OpenSessionFn }) {
+export function CommandCenterRightSidebar() {
   const { t } = useTranslation();
   const cc = useCommandCenter();
   const enabled = useEnabledSessionPlugins();
   const sidebar = useSessionSidebar();
-  const count = useAttentionCount();
   const taskId = cc.detail?.task.id ?? null;
   const boardPlugins = useMemo(() => boardPluginsOf(enabled), [enabled]);
   // 看板上打开的产物中心列的是当前任务的产物（同一份读取，和看板的产物区共用）。
@@ -235,56 +219,14 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
   );
   const boardCtx = useMemo(() => buildBoardPluginContext(artifactFiles), [artifactFiles]);
 
-  // 「需要你处理」的住户信息：条数变了就更新角标（只有它正开着才会被写进去）。
-  const attention = attentionOccupantOf(count);
-  useEffect(() => {
-    updateSessionSidebarOccupant(attention);
-  }, [count]);
-
-  // 自动打开：选中的任务有要处理的事、右侧栏空着（或正开着它）→ 打开并展开。人把这一栏收起过的，
-  // 这个任务期间不再自己弹开；换一个任务重新算。没有要处理的事了 → 关掉。
-  const collapsedByUserFor = useRef<string | null>(null);
-  // 正在新建（没选任务：「会话」页签是新会话页、「看板」页签是新建表单）时不摆「需要你处理」：这时本来就没有选中的
-  // 任务，这一栏没有内容——开着的、人收起成的胶囊都收掉，表单才有整幅宽度（装包后第五轮回归 CC-10 时量出来的：
-  // 以前它自动开着，表单被挤成一栏）。「给哪个任务收起的」照旧记着：回到那个任务时不自己弹开，把胶囊摆回来。
-  //（第八轮反馈第 4 条起「新建」= 什么都不选：不收的话新会话页上会留一个不属于任何任务、角标是 0 的胶囊。）
-  const creating = cc.selectedTaskId === null;
-  // 「新建期间把胶囊收掉了，还没摆回去」：回到任务、它的事到了（条数 > 0）那一刻才摆——刚点回来时详情还在读，
-  // 条数先是 0。只在右侧栏空着时摆：人开着别的面板，不能被它顶掉。
-  const capsuleToRestoreRef = useRef(false);
-  useEffect(() => {
-    if (creating) {
-      capsuleToRestoreRef.current = true;
-      if (sidebar.openId === ATTENTION_SIDEBAR_ID) closeSessionSidebar();
-      return;
-    }
-    if (count > 0) {
-      const restoreCapsule = capsuleToRestoreRef.current && sidebar.openId === null;
-      capsuleToRestoreRef.current = false;
-      if (collapsedByUserFor.current === taskId) {
-        if (restoreCapsule) {
-          openSessionSidebar(attention);
-          collapseSessionSidebar();
-        }
-        return;
-      }
-      if (sidebar.openId === null || sidebar.openId === ATTENTION_SIDEBAR_ID) {
-        openSessionSidebar(attention);
-      }
-    } else if (sidebar.openId === ATTENTION_SIDEBAR_ID) {
-      closeSessionSidebar();
-    }
-    // attention 每次渲染是新对象，不进依赖：只在条数 / 任务 / 开着谁 / 是否在新建变化时跑。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [creating, count, taskId, sidebar.openId]);
-
-  // 向壳层登记「我能画哪些住户」（需要你处理 + 支持看板的插件）；离开指挥台时，正开着的自己人
-  // 没人能画了才收掉，不跨页面残留。「会话」页签里那套会话页卸载时看同一个登记表：看板打开的
-  // 插件它不会当成交接给别人的孤儿收掉。
+  // 向壳层登记「我能画哪些住户」（支持看板的插件；「需要你处理」面板已去掉——v0.10.3 需求2
+  // 后半，等你的事在主会话里答、角标亮着点进去落主会话）；离开指挥台时，正开着的自己人没人能画了
+  // 才收掉，不跨页面残留。「会话」页签里那套会话页卸载时看同一个登记表：看板打开的插件它不会当
+  // 成交接给别人的孤儿收掉。
   const boardPluginsRef = useRef(boardPlugins);
   boardPluginsRef.current = boardPlugins;
   const canRender = useCallback(
-    (id: string) => id === ATTENTION_SIDEBAR_ID || boardPluginsRef.current.some((p) => p.id === id),
+    (id: string) => boardPluginsRef.current.some((p) => p.id === id),
     [],
   );
   useEffect(() => {
@@ -297,27 +239,6 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
   }, [canRender]);
 
   if (sidebar.collapsed) return null;
-  const collapseAttention = () => {
-    collapseSessionSidebar();
-    collapsedByUserFor.current = taskId;
-  };
-
-  if (sidebar.openId === ATTENTION_SIDEBAR_ID) {
-    return (
-      <RightSidebar
-        title={t(attention.titleKey, attention.titleFallback)}
-        badge={count}
-        width={sidebar.effectiveWidth ?? "50vw"}
-        onResize={(px) => setSessionSidebarUserWidth(clampSidebarWidth(px, window.innerWidth))}
-        onResizeReset={() => setSessionSidebarUserWidth(null)}
-        onCollapse={collapseAttention}
-        data={{ "data-command-center-sidebar": "attention" }}
-      >
-        <AttentionPanel onOpenSession={onOpenSession} />
-      </RightSidebar>
-    );
-  }
-
   const plugin = sidebar.openId ? boardPlugins.find((p) => p.id === sidebar.openId) : null;
   if (!plugin) return null;
   // 「会话」页签里挂着的会话页也能画会话插件：同一个住户由它画，这里不重复画（否则两个外壳叠在一起）。
@@ -355,9 +276,11 @@ export function CommandCenterRightSidebar({ onOpenSession }: { onOpenSession?: O
  */
 export function BoardHub() {
   const { t } = useTranslation();
+  const cc = useCommandCenter();
   const enabled = useEnabledSessionPlugins();
   const sidebar = useSessionSidebar();
   const attentionCount = useAttentionCount();
+  const taskId = cc.detail?.task.id ?? null;
   const [open, setOpen] = useState(false);
   const closeHub = useCallback(() => setOpen(false), []);
   const hubRef = useRef<HTMLDivElement>(null);
@@ -377,8 +300,13 @@ export function BoardHub() {
   const OccupantIcon = sidebar.occupant?.icon ? resolvePluginIcon(sidebar.occupant.icon) : null;
   const activePlugin = occupantOpen ? boardPlugins.find((p) => p.id === sidebar.openId) ?? null : null;
   const ActiveIcon = activePlugin?.icon ? resolvePluginIcon(activePlugin.icon) : LayoutGrid;
-  const attentionOpen = sidebar.openId === ATTENTION_SIDEBAR_ID;
+  // 「需要你处理」的角标（面板已去掉）：有等你的事时亮，点进去落到那个任务的主会话。
   const attentionTitle = t("commandCenter.attention.title", "需要你处理");
+  const jumpToLeadChat = () => {
+    if (taskId !== null) cc.selectTask(taskId);
+    setViewMode("chat");
+    setOpen(false);
+  };
 
   return (
     <div ref={hubRef} className="relative flex shrink-0 items-center gap-2" data-board-hub="">
@@ -389,6 +317,27 @@ export function BoardHub() {
           badge={sidebar.occupant?.badge}
           onClick={expandSessionSidebar}
         />
+      )}
+      {attentionCount > 0 && (
+        <button
+          type="button"
+          title={attentionTitle}
+          aria-label={`${attentionTitle}（${attentionCount}）`}
+          data-board-hub-attention=""
+          onClick={jumpToLeadChat}
+          className={cn(
+            BOARD_HUB_BUTTON_CLASS,
+            "border-destructive/40 bg-destructive/10 text-destructive-ink",
+          )}
+        >
+          <Bell className="h-4 w-4" />
+          <span
+            className="absolute -right-1 -top-1 rounded-full bg-destructive px-1.5 text-2xs font-semibold tabular-nums text-destructive-foreground"
+            data-board-hub-attention-count=""
+          >
+            {attentionCount > 99 ? "99+" : attentionCount}
+          </span>
+        </button>
       )}
       {boardPlugins.length > 0 && (
         <button
@@ -430,32 +379,6 @@ export function BoardHub() {
             if (plugin) openSessionSidebar(boardOccupantOf(plugin));
           }}
           onClose={closeHub}
-          /* 右侧栏现在被别的面板占着（或收起着）：有待处理的事时第一张卡回到它 */
-          lead={
-            attentionCount > 0 ? (
-              <button
-                type="button"
-                title={attentionTitle}
-                data-board-hub-attention-entry=""
-                onClick={() => {
-                  openSessionSidebar(attentionOccupantOf(attentionCount));
-                  setOpen(false);
-                }}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
-                  attentionOpen
-                    ? "border-primary/40 bg-primary/10 text-primary-ink"
-                    : "border-l1 text-foreground hover:bg-hover",
-                )}
-              >
-                <Bell className="h-3.5 w-3.5 shrink-0" />
-                <span className="flex-1 text-2xs font-medium">{attentionTitle}</span>
-                <span className="rounded-full bg-primary/15 px-1.5 text-2xs font-semibold tabular-nums text-primary-ink">
-                  {attentionCount}
-                </span>
-              </button>
-            ) : undefined
-          }
         />
       )}
     </div>

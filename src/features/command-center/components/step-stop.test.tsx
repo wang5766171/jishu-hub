@@ -8,7 +8,7 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
-import { AttentionPanel } from "./attention-panel";
+
 import { StepCard } from "./step-card";
 import { stepEventsOf, stopNoteTextOf, STEP_ACTIVITY_LIMIT } from "./step-stop";
 import { makeDetail, makeEvent, makeStep, makeTask } from "../__fixtures__/test-data";
@@ -138,37 +138,36 @@ describe("「这一步的动态」：只列这一步的最近几条，旧前新�
   });
 });
 
-describe("「需要你处理」面板里的步骤卡：顶部读停下的说明", () => {
-  function renderPanel(detail: TaskDetail) {
+describe("看板步骤卡读「停下的说明」（v0.10.3 需求2 后半：「需要你处理」面板去掉，说明留在看板步骤卡上）", () => {
+  function renderCard(detail: TaskDetail) {
+    const step = detail.steps[0];
     return render(
       <CommandCenterContext.Provider value={stateOf(detail)}>
-        <AttentionPanel />
+        <StepCard step={step} executorAgentId="jishu-self" task={makeTask()} events={detail.events} />
       </CommandCenterContext.Provider>,
     );
   }
 
-  it("主会话请你定的（by = lead）：「分派者的判断」带它的建议；判断只来自停下的说明，不来自时间线里的处置事件", () => {
+  it("主会话请你定的（by = lead）：停下的说明整句照写、带建议（它在主会话里问你，看板上也能看到为什么停）", () => {
     const step = makeStep({
       id: "s-lead",
       status: "blocked",
       attention: "blocked",
       stop_note: note({ by: "lead", kind: "lead_escalated", text: "认为要你来定：换一家服务商再试。", suggestion: "重试" }),
     });
-    const { container } = renderPanel(
+    const { container } = renderCard(
       makeDetail({
         task: makeTask({ status: "attention" }),
         steps: [step],
         events: [makeEvent({ seq: 9, step_id: step.id, kind: "step_auto_instruct", text: "分派者替你推进了" })],
       }),
     );
-    const judgment = container.querySelector("[data-dispatcher-note=\"s-lead\"]") as HTMLElement;
-    expect(judgment).toHaveTextContent("分派者的判断：主会话看过，认为要你来定：换一家服务商再试。");
-    expect(judgment).toHaveTextContent("分派者建议：重试");
-    // 判断的那一块里没有时间线上那句处置（它只进「这一步的动态」）。
-    expect(judgment).not.toHaveTextContent("分派者替你推进了");
+    const noteEl = container.querySelector("[data-step-stop-note=\"lead_escalated\"]") as HTMLElement;
+    expect(noteEl).toHaveTextContent("为什么停：主会话看过，认为要你来定：换一家服务商再试。");
+    expect(noteEl).toHaveTextContent("建议：重试");
   });
 
-  it("你停的 / 系统停的：写「为什么停 / 建议」那两行（是谁停的照 by 写明）", () => {
+  it("你停的 / 系统停的：写「为什么停 / 建议」那两行；有停下的说明时错误行不重复出", () => {
     const step = makeStep({
       id: "s-user",
       status: "interrupted",
@@ -176,20 +175,10 @@ describe("「需要你处理」面板里的步骤卡：顶部读停下的说明"
       error: "执行者出错：退出码 1",
       stop_note: note({ by: "user", kind: "user_interrupt", text: "你打断了这一步。", suggestion: "重试" }),
     });
-    const { container } = renderPanel(makeDetail({ task: makeTask({ status: "attention" }), steps: [step] }));
-    const card = container.querySelector("[data-attention-step-id=\"s-user\"]") as HTMLElement;
-    expect(card.querySelector("[data-step-stop-note]")).toHaveTextContent("为什么停：你打断了这一步。（你操作的）");
-    expect(card).toHaveTextContent("建议：重试");
-    // 有停下的说明时错误行不重复出。
-    expect(card).not.toHaveTextContent("退出码 1");
-  });
-
-  it("面板里的步骤卡也有「这一步的动态」", () => {
-    const step = makeStep({ id: "s-dyn", status: "failed", attention: "failed" });
-    const events = [makeEvent({ seq: 4, step_id: "s-dyn", kind: "step_failed", text: "执行者出错了" })];
-    const { container } = renderPanel(makeDetail({ task: makeTask({ status: "attention" }), steps: [step], events }));
-    const activity = container.querySelector("[data-step-activity=\"s-dyn\"]") as HTMLElement;
-    expect(activity).not.toBeNull();
-    expect(activity).toHaveTextContent("执行者出错了");
+    const { container } = renderCard(makeDetail({ task: makeTask({ status: "attention" }), steps: [step] }));
+    const noteEl = container.querySelector("[data-step-stop-note]") as HTMLElement;
+    expect(noteEl).toHaveTextContent("为什么停：你打断了这一步。（你操作的）");
+    expect(noteEl).toHaveTextContent("建议：重试");
+    expect(container).not.toHaveTextContent("退出码 1");
   });
 });

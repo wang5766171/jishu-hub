@@ -25,7 +25,7 @@ import {
 } from "./executor-mode";
 import { ACTION_BLOCK_PENDING_LANGUAGE, LeadActionStreamShield, shieldLeadActionBlocks } from "./lead-action-stream";
 import { deriveAttentionItems } from "./attention-items";
-import { AttentionPanel } from "./components/attention-panel";
+import { PlanFailedCard } from "./components/plan-failed-card";
 import { PlanConfirmPanel } from "./components/plan-confirm-panel";
 import { CommandCenterPlanCard, LeadTaskContext } from "./components/plan-card";
 import { StepCard } from "./components/step-card";
@@ -623,7 +623,7 @@ describe("出方案没拿到方案：会话里的状态行照时间线写，「�
     });
     const { container } = render(
       <CommandCenterContext.Provider value={state}>
-        <AttentionPanel />
+        <PlanFailedCard reason="你点了停止，这次没有拿到方案，任务需要你处理。可以重试、调整方案或取消任务" />
       </CommandCenterContext.Provider>,
     );
     const card = container.querySelector("[data-plan-failed]") as HTMLElement;

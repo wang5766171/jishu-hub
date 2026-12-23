@@ -443,7 +443,7 @@ describe("CommandCenterPage", () => {
     }
   });
 
-  it("右栏「需要你处理」只在有需要处理的事时出现", async () => {
+  it("「需要你处理」面板已去掉：有事没事右侧栏都不再出这一栏，角标按选中任务的事亮灭（v0.10.3 需求2 后半）", async () => {
     const plain = makeDetail();
     const needsHandling = makeDetail({
       task: makeTask({ status: "attention", attention_steps: 1 }),
@@ -458,11 +458,19 @@ describe("CommandCenterPage", () => {
     await showBoard("task-1");
     fireEvent.click(rowOne);
     await screen.findByText(/给登录页加图形验证码\s+并补上测试/);
+    // 没有事：面板不出、角标不亮。
     expect(screen.queryByRole("complementary", { name: "需要你处理" })).toBeNull();
+    expect(document.querySelector("[data-board-hub-attention]")).toBeNull();
 
+    // 换到有事的任务：面板照样不出（等你的事在主会话里答），角标亮。
     fireEvent.click(screen.getByRole("button", { name: /卡住的任务/ }));
-    const panel = await screen.findByRole("complementary", { name: "需要你处理" });
-    expect(within(panel).getByText("步骤 1 疑似卡住")).toBeInTheDocument();
+    const badge = await waitFor(() => {
+      const node = document.querySelector("[data-board-hub-attention]") as HTMLElement | null;
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(badge.querySelector("[data-board-hub-attention-count]")).toHaveTextContent("1");
+    expect(screen.queryByRole("complementary", { name: "需要你处理" })).toBeNull();
   });
 
   it("任务详情与步骤卡显示执行模型：定格了的详情写「执行者 · 模型」；步骤卡只在实际用的和任务定格的不一样时写「执行：执行者 · 模型」——某一步在会话里手动切过，显示实际用的那个（公司实测反馈轮第 7 条）", async () => {
@@ -547,9 +555,9 @@ describe("CommandCenterPage", () => {
     expect(container.querySelector("[data-step-model]")).toBeNull();
   });
 
-  it("步骤出状况后分派者看过：处理卡上多一行「分派者的判断」（公司实测反馈轮第 9 条后半、第 14 条）", async () => {
-    // v0.10.2 需求15 批次02 起，「分派者的判断」读步骤上的「停下的说明」（stop_note，主会话请你定的时候
-    // by === "lead"），不再翻时间线里最新一条处置事件——事件照旧写，卡上那行取的是说明那一句。
+  it("步骤出状况后主会话看过：停下的说明留在看板步骤卡上（面板已去掉，说明是「为什么停」的载体）", async () => {
+    // v0.10.3 需求2 后半：「需要你处理」面板去掉，「分派者的判断」那行随之退役——
+    // 主会话请你定的那一句写在停下的说明里，看板步骤卡与主会话的提问卡上都能看到。
     const blocked = makeStep({
       status: "blocked",
       attention: "blocked",
@@ -564,28 +572,15 @@ describe("CommandCenterPage", () => {
           steps: [blocked],
           events: [
             { seq: 1, task_id: "task-1", step_id: blocked.id, at: 1, kind: "step_blocked", text: "步骤 1「写验证码组件」受阻，需要你决定：用哪个口令" },
-            {
-              seq: 2,
-              task_id: "task-1",
-              step_id: blocked.id,
-              at: 2,
-              kind: "step_auto_escalated",
-              text: "步骤 1「写验证码组件」受阻后分派者看过，认为需要你来决定：口令只有用户有",
-            },
           ],
         }),
       },
     });
     const { container } = renderPage();
     await boardOf("task-1");
-    // 时间线里也有处置那句话，所以按处理卡上的那一行找。
-    await waitFor(() =>
-      expect(container.querySelector("[data-dispatcher-note]")).toHaveTextContent("主会话看过，认为要你来定"),
-    );
-    const note = container.querySelector("[data-dispatcher-note]") as HTMLElement;
-    expect(note).toHaveAttribute("data-dispatcher-note", blocked.id);
-    expect(note).toHaveTextContent("分派者的判断：");
-    expect(container.querySelector("[data-attention-step-id]")).not.toBeNull();
+    const note = container.querySelector("[data-step-stop-note]") as HTMLElement;
+    expect(note).not.toBeNull();
+    expect(note).toHaveTextContent("主会话看过，认为要你来定：口令只有用户有");
   });
 
   it("详情读不到：页面内提示 + 重试，不弹窗", async () => {

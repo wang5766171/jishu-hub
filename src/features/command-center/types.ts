@@ -61,7 +61,15 @@ export type EscalatedReason = "high_risk";
 /** 分派者被引擎请过的那一轮的种类。`batch` = 安排下一批（任务批次）；
  * `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。
  * 人在常规会话页里和分派者说话不是这里的一种轮次——那是会话里的普通消息。 */
-export type DispatcherTurnKind = "dispatch" | "replan" | "review" | "decide" | "relay" | "batch" | "handle";
+export type DispatcherTurnKind =
+  | "dispatch"
+  | "replan"
+  | "review"
+  | "decide"
+  | "relay"
+  | "ask"
+  | "batch"
+  | "handle";
 
 /**
  * 任务的一个批次（任务批次）：任务里的一轮安排——人对这一批的要求 + 分派者据此拆出的步骤。
@@ -341,6 +349,8 @@ export interface TaskDetail {
   open_requests: RequestRecord[];
   /** 这个任务的批次，按批次号升序（任务批次）。 */
   batches: TaskBatch[];
+  /** 往来卡片（v0.10.3 需求2 后半）：与会话里同一份数据合成的卡片 JSON，按落库先后。 */
+  interaction_cards: Array<Record<string, unknown>>;
 }
 
 /** 分派者对话里的一轮（只读）。 */

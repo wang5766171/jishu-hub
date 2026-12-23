@@ -39,7 +39,7 @@ export function PlanFailedCard({ reason }: { reason: string }) {
   };
 
   return (
-    <li
+    <div
       className="rounded-lg border border-destructive/40 bg-card p-3"
       data-plan-failed=""
       data-plan-failed-reason={reason || undefined}
@@ -91,6 +91,6 @@ export function PlanFailedCard({ reason }: { reason: string }) {
         </div>
       )}
       {action.error !== null && <InlineNotice tone="error">{action.error}</InlineNotice>}
-    </li>
+    </div>
   );
 }

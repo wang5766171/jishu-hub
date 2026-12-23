@@ -98,13 +98,10 @@ describe("指挥台按令牌重刷的纪律（v0.10.1 需求1 B1-5）", () => {
     expect(read("components/create-task-form.tsx").split("gap-4").length - 1).toBeGreaterThanOrEqual(3);
   });
 
-  it("一级卡片 14px 圆角 + hairline 默认描边：任务设置卡、步骤卡、需要你处理的卡、步骤会话面板", () => {
+  it("一级卡片 14px 圆角 + hairline 默认描边：任务设置卡、步骤卡、步骤会话面板", () => {
     const cards: Array<[string, string, number]> = [
       ["components/task-detail.tsx", "flex flex-col gap-4 rounded-lg border border-l2 bg-card p-4", 1],
       ["components/step-card.tsx", "rounded-lg border border-l2 bg-card p-3", 1],
-      ["components/attention-panel.tsx", "rounded-lg border border-l2 bg-card p-3", 1],
-      // 审批请求卡：错误色的描边留着（要人处理的事一眼认得出），圆角同卡片
-      ["components/attention-panel.tsx", "rounded-lg border border-destructive/40 bg-card p-3", 1],
       ["components/step-session-panel.tsx", "flex flex-col gap-1 rounded-lg border border-l2 bg-card p-2", 1],
     ];
     for (const [file, needle, times] of cards) {
@@ -119,7 +116,6 @@ describe("指挥台按令牌重刷的纪律（v0.10.1 需求1 B1-5）", () => {
   it("内嵌的说明块 / 标签用填充令牌 bg-fill（分派者附言、步骤原文、原始请求、动态、项目范围标签、方案卡原文）", () => {
     const fills: Array<[string, number]> = [
       ["components/lead-action-note.tsx", 1],
-      ["components/attention-panel.tsx", 2],
       ["components/plan-card.tsx", 1],
       ["components/step-card.tsx", 1],
       ["components/task-detail.tsx", 2],
@@ -166,7 +162,7 @@ describe("指挥台按令牌重刷的纪律（v0.10.1 需求1 B1-5）", () => {
   it("和「小」按钮并排的输入框，高度和按钮走同一个令牌：重新分派、安排下一批、推进、答复", () => {
     // 这四处以前写的是 `h-8`（跟着全局字号走），旁边的按钮是 `--control-h-md`（32px × 密度）：全局字号 15px 时
     // 输入框 30、按钮 32（2026-12-11 集中测试 UL-19 量到），密度调了也只有按钮跟着变。
-    for (const file of ["components/task-detail.tsx", "components/add-batch.tsx", "components/step-actions.tsx", "components/attention-panel.tsx"]) {
+    for (const file of ["components/task-detail.tsx", "components/add-batch.tsx", "components/step-actions.tsx"]) {
       expect(read(file), file).toContain('className="h-(--control-h-md) flex-1 text-sm"');
     }
   });

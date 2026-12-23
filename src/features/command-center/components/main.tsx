@@ -134,7 +134,7 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
         {/* 公共右侧栏的指挥台一侧：外壳贴窗口右缘（fixed），主区由 app 层顶开；
             「需要你处理」有事时自动打开，看板插件从能力中心点开。正在新建时不摆「需要你处理」
             （这时没有选中的任务；见 `right-sidebar.tsx` 的自动打开）。 */}
-        <CommandCenterRightSidebar onOpenSession={onOpenSession} />
+        <CommandCenterRightSidebar />
       </div>
     </TaskArtifactsProvider>
   );

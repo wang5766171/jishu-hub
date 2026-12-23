@@ -115,6 +115,7 @@ export const DISPATCHER_TURN_KIND_LABEL_KEY: Record<DispatcherTurnKind, string> 
   review: "commandCenter.transcript.kind.review",
   decide: "commandCenter.transcript.kind.decide",
   relay: "commandCenter.transcript.kind.relay",
+  ask: "commandCenter.transcript.kind.ask",
   batch: "commandCenter.transcript.kind.batch",
   handle: "commandCenter.transcript.kind.handle",
 };
@@ -361,6 +362,8 @@ export function readRequestOptions(payload: RequestPayload | null | undefined): 
   const out: RequestOption[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
+    // SAFETY: 运行时形状是任意的 JSON 对象（三种运行时的选项形状不同），上面已筛过 object；
+    // 这里收成键值表按字段名读，读不到就跳过——不是类型收窄，是防御式读取。
     const rec = item as unknown as Record<string, unknown>;
     const id = nonEmpty(rec.id) ?? nonEmpty(rec.option_id);
     if (!id) continue;
