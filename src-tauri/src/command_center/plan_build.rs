@@ -52,6 +52,8 @@ pub(super) fn expand_kept_steps(
             && step.project.trim().is_empty()
             && step.depends_on.is_empty()
             && step.agent.is_none()
+            && step.role.is_none()
+            && step.agent_source.is_none()
             && step.worktree.is_none()
             && !step.redo;
         if !shorthand {
@@ -273,6 +275,8 @@ pub(super) fn steps_from_plan(
                 now,
             );
             step.batch_no = batch_no;
+            // 这一步担的角色（v0.10.3 需求1）：主智能体在方案里写的，数据集与换人记账按它记。
+            step.role_tag = p.role.clone();
             // 落地时定下树的名字和分支（v0.10.2 需求16）：分支名也是「这一步要一棵树」的标记，
             // 第一次派发前引擎按它备树、写路径与基点。
             let (branch, group) = plan_worktree_columns(task_id, &p.id, batch_no, &p.worktree);
@@ -355,13 +359,17 @@ pub(super) struct ReplanMerge {
     pub(super) changes_dropped: Vec<String>,
     pub(super) events: Vec<NewEvent>,
     /// 这次调整改掉了哪一步的执行者（v0.10.1 需求4 S9：主智能体按用户的要求改的也记一条时间线）：
-    /// (更新后的步骤, 改之前的执行者；空 = 原先是默认)。新方案没写执行者的沿用原指定（T4），不在里面。
-    pub(super) executor_changes: Vec<(Step, Option<String>)>,
+    /// (更新后的步骤, 改之前的执行者；空 = 原先是默认, 新方案写的来源——数据集按它记账)。
+    /// 新方案没写执行者的沿用原指定（T4），不在里面。
+    pub(super) executor_changes: Vec<(Step, Option<String>, super::agent_dataset::DispatchSource)>,
     /// 换执行者重做的步骤（v0.10.1 需求6 H14）：已完成的步骤在方案里标了 `redo`。
     /// (落库前的旧行, 重做后的新行——行还是这一行，回到排队中)。
     pub(super) redone: Vec<(Step, Step)>,
     /// 合并结果的那句摘要（`replan_applied` 事件的原文；修订记录的 `summary` 也用它）。
     pub(super) summary: String,
+    /// 数据集要记的几笔分派（v0.10.3 需求1）：新插入写了执行者的步骤、调整里换了执行者的步骤
+    /// （previous_agent 是换下的人，来源按新方案写的）。落地成功之后写台账。
+    pub(super) dispatch_records: Vec<super::agent_dataset::NewDispatchRecord>,
 }
 
 /// 方案里一步对「执行者」的实效写法：没写 = 不改（沿用行上已有的）；写了 = 换成它。
@@ -399,6 +407,7 @@ fn redispatched_row(
     next.project_path = p.project_path.clone();
     next.depends_on = deps;
     next.agent_id = p.agent_id.clone().or_else(|| e.agent_id.clone());
+    next.role_tag = p.role.clone().or_else(|| e.role_tag.clone());
     if next.worktree_path.is_none() {
         let plan_id = plan_id_of(e, task_id).unwrap_or_default().to_string();
         let (branch, group) = plan_worktree_columns(task_id, &plan_id, batch_no, &p.worktree);
@@ -527,11 +536,14 @@ pub(super) fn merge_replan(
     // 而这一步之前已经指定了的，沿用原来的指定；新方案写了别的，以新方案为准。
     let mut update: Vec<Step> = Vec::new();
     let mut rewritten = 0usize;
-    // (在 `update` 里的位置, 改之前的执行者；空 = 原先是默认)。
-    let mut executor_before: Vec<(usize, Option<String>)> = Vec::new();
+    // (在 `update` 里的位置, 改之前的执行者；空 = 原先是默认, 新方案写的来源)。
+    let mut executor_before: Vec<(usize, Option<String>, super::agent_dataset::DispatchSource)> =
+        Vec::new();
     for (e, p) in matched {
         let deps: Vec<String> = p.depends_on.iter().map(|d| real_id_of(d)).collect();
         let agent = p.agent_id.clone().or_else(|| e.agent_id.clone());
+        // 角色（v0.10.3 需求1）：方案写了才算改；没写沿用这一行原有的。
+        let role = p.role.clone().or_else(|| e.role_tag.clone());
         // 会话（v0.10.3 需求10）：方案写了才算改；没写不动这一行原有的会话安排。
         let session_changed = match &p.session {
             SessionPlan::NotWritten => false,
@@ -543,6 +555,7 @@ pub(super) fn merge_replan(
             && e.project_path == p.project_path
             && e.depends_on == deps
             && agent == e.agent_id
+            && role == e.role_tag
             && !session_changed;
         if unchanged {
             continue;
@@ -554,9 +567,10 @@ pub(super) fn merge_replan(
         next.project_path = p.project_path.clone();
         next.depends_on = deps;
         if next.agent_id != agent {
-            executor_before.push((update.len(), e.agent_id.clone()));
+            executor_before.push((update.len(), e.agent_id.clone(), p.source));
         }
         next.agent_id = agent;
+        next.role_tag = role;
         // 工作树（v0.10.2 需求16）：树还没备好（路径为空）的，按新方案重定分支名与组；备好的不动——
         // 重派复用同一棵树。
         if next.worktree_path.is_none() {
@@ -597,8 +611,12 @@ pub(super) fn merge_replan(
     let mut abort_running: Vec<String> = Vec::new();
     let mut redispatched_kept: Vec<String> = Vec::new();
     let mut redispatched_rewritten: Vec<String> = Vec::new();
-    // (在 `redispatch` 里的位置, 改之前的执行者；空 = 原先是默认)。重派的行也按 S9 记执行者变更。
-    let mut redispatch_executor_before: Vec<(usize, Option<String>)> = Vec::new();
+    // (在 `redispatch` 里的位置, 改之前的执行者；空 = 原先是默认, 新方案写的来源)。重派的行也按 S9 记执行者变更。
+    let mut redispatch_executor_before: Vec<(
+        usize,
+        Option<String>,
+        super::agent_dataset::DispatchSource,
+    )> = Vec::new();
     for (e, p) in redispatch_wanted {
         let deps: Vec<String> = p.depends_on.iter().map(|d| real_id_of(d)).collect();
         let agent = p.agent_id.clone().or_else(|| e.agent_id.clone());
@@ -606,7 +624,7 @@ pub(super) fn merge_replan(
         let was_running = e.status == StepStatus::Running;
         let mut next = redispatched_row(e, p, deps, task_id, batch_no, all_steps, now);
         if next.agent_id != agent {
-            redispatch_executor_before.push((redispatch.len(), e.agent_id.clone()));
+            redispatch_executor_before.push((redispatch.len(), e.agent_id.clone(), p.source));
         }
         next.agent_id = agent;
         if was_running {
@@ -627,6 +645,7 @@ pub(super) fn merge_replan(
             base.instruction = p.instruction.clone();
             base.project_path = p.project_path.clone();
             base.depends_on = p.depends_on.iter().map(|d| real_id_of(d)).collect();
+            base.role_tag = p.role.clone().or_else(|| before.role_tag.clone());
             let wanted = p.agent_id.clone().or_else(|| before.agent_id.clone());
             let changed = (wanted != before.agent_id).then_some(wanted).flatten();
             (
@@ -686,6 +705,25 @@ pub(super) fn merge_replan(
         })
         .collect();
 
+    // 数据集记账（v0.10.3 需求1）：新插入的步骤里写了执行者的，各记一笔（来源按新方案写的；
+    // 没写执行者的 = 用默认，不记）。真实步骤 id 在上面已经分配好。
+    let mut dispatch_records: Vec<super::agent_dataset::NewDispatchRecord> = fresh
+        .iter()
+        .filter(|p| super::agent_dataset::dispatch_worth_recording(p.agent_id.as_deref()))
+        .filter_map(|p| {
+            let step_id = fresh_ids.get(p.id.as_str())?;
+            Some(super::agent_dataset::NewDispatchRecord {
+                task_id: task_id.to_string(),
+                step_id: Some(step_id.clone()),
+                step_no: None,
+                agent_id: p.agent_id.clone().unwrap_or_default(),
+                previous_agent: None,
+                role_tag: p.role.clone(),
+                step_title: p.title.clone(),
+                source: p.source,
+            })
+        })
+        .collect();
     let mut events = Vec::new();
     if !skipped_titles.is_empty() {
         events.push(NewEvent::new(
@@ -751,18 +789,33 @@ pub(super) fn merge_replan(
         None,
         now,
     ));
+    for (index, before, source) in redispatch_executor_before {
+        if let Some(step) = redispatch.get(index) {
+            if super::agent_dataset::dispatch_worth_recording(step.agent_id.as_deref()) {
+                dispatch_records.push(super::agent_dataset::NewDispatchRecord {
+                    task_id: task_id.to_string(),
+                    step_id: Some(step.id.clone()),
+                    step_no: Some(step.position),
+                    agent_id: step.agent_id.clone().unwrap_or_default(),
+                    previous_agent: before,
+                    role_tag: step.role_tag.clone(),
+                    step_title: step.title.clone(),
+                    source,
+                });
+            }
+        }
+    }
     ReplanMerge {
         redone,
+        dispatch_records,
         executor_changes: executor_before
             .into_iter()
-            .filter_map(|(index, before)| update.get(index).cloned().map(|step| (step, before)))
-            .chain(
-                redispatch_executor_before
-                    .into_iter()
-                    .filter_map(|(index, before)| {
-                        redispatch.get(index).cloned().map(|step| (step, before))
-                    }),
-            )
+            .filter_map(|(index, before, source)| {
+                update
+                    .get(index)
+                    .cloned()
+                    .map(|step| (step, before, source))
+            })
             .collect(),
         insert,
         delete,
@@ -804,6 +857,8 @@ pub(super) struct ReplanLanding {
     pub(super) abort_running: Vec<String>,
     /// 被标为跳过的步骤 id。
     pub(super) skipped_ids: Vec<String>,
+    /// 数据集要记的几笔分派（v0.10.3 需求1）：落地成功之后写台账。
+    pub(super) dispatch_records: Vec<super::agent_dataset::NewDispatchRecord>,
 }
 
 /// 改写方案落地（v0.10.1 需求4 评审修复，D-P2-15）：按步骤**此刻**的样子并方案，算出任务状态、要写的行
@@ -840,6 +895,7 @@ pub(super) fn replan_landing(
         executor_changes,
         redone,
         summary,
+        dispatch_records: mut merge_records,
     } = merge_replan(
         &task.id,
         &existing,
@@ -996,7 +1052,20 @@ pub(super) fn replan_landing(
     all_events.extend(super::talk::plan_record_event(&next.id, record, now));
     // 主智能体按用户的要求改了哪一步的执行者：各记一条时间线（v0.10.1 需求4 S9），和方案在同一个
     // 事务里落地。「改之前的」取的是这一步此刻的执行者——出方案期间人在面板上改过，就从改过的那个算起。
-    for (step, before) in &executor_changes {
+    // 真的换了人的，数据集也各记一笔（v0.10.3 需求1，来源按新方案写的）。
+    for (step, before, source) in &executor_changes {
+        if super::agent_dataset::dispatch_worth_recording(step.agent_id.as_deref()) {
+            merge_records.push(super::agent_dataset::NewDispatchRecord {
+                task_id: step.task_id.clone(),
+                step_id: Some(step.id.clone()),
+                step_no: Some(step.position),
+                agent_id: step.agent_id.clone().unwrap_or_default(),
+                previous_agent: before.clone(),
+                role_tag: step.role_tag.clone(),
+                step_title: step.title.clone(),
+                source: *source,
+            });
+        }
         let text = super::step_agent::executor_change_text(
             step,
             before.as_deref(),
@@ -1053,6 +1122,7 @@ pub(super) fn replan_landing(
         redispatch,
         abort_running,
         skipped_ids,
+        dispatch_records: merge_records,
     }
 }
 

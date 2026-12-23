@@ -129,13 +129,17 @@ async fn a_per_step_task_cannot_start_automatically() {
     assert_eq!(h.task(&task.id).executor_mode, ExecutorMode::Unified);
 }
 
-/// S2 的兜底：档案里就算存着「自动执行」，分步指定的任务方案落地也先过确认。
+/// v0.10.3 需求1（确认29）：确认门只看「直接开始执行」——执行者方式不再参与，
+/// 分步指定的旧档案就算存着 auto_run 也照它跑；没勾的照旧停在「方案待确认」。
 #[test]
-fn a_per_step_task_never_runs_automatically_even_if_auto_run_is_stored() {
+fn runs_automatically_only_looks_at_the_auto_run_flag() {
     let mut task = sample_task("t", TaskStatus::Dispatching);
     task.executor_mode = ExecutorMode::PerStep;
     task.auto_run = true;
-    assert!(!executor_mode::runs_automatically(&task));
+    assert!(
+        executor_mode::runs_automatically(&task),
+        "执行者方式退休了：分步指定的旧档案也按 auto_run 跑"
+    );
     task.executor_mode = ExecutorMode::Unified;
     assert!(executor_mode::runs_automatically(&task));
     task.auto_run = false;
@@ -148,7 +152,7 @@ fn a_per_step_task_never_runs_automatically_even_if_auto_run_is_stored() {
             false
         ),
         TaskStatus::Confirming,
-        "不勾自动执行的统一任务：方案待确认"
+        "不勾自动执行的任务：方案待确认"
     );
 }
 
@@ -278,25 +282,27 @@ async fn switching_a_step_executor_only_works_on_steps_that_have_not_started() {
         .is_err());
 }
 
-/// 统一执行者的任务不按步骤换（E25 / E27）：要分步指定，新建任务。
+/// v0.10.3 需求1：执行者方式没了，统一档案的任务也能按步骤换（E25 / E27 跟着退休）；
+/// 换成的人记进数据集，来源「你后来改的」。
 #[tokio::test]
-async fn a_unified_task_refuses_per_step_executors() {
+async fn a_unified_task_now_accepts_per_step_executors() {
     let h = Harness::new();
     let task = h.create_gated(Tier::FullAuto).await;
     h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
         .await;
     let s1 = h.step(&task.id, "干活");
-    let error = h
-        .svc
+    h.svc
         .set_step_agent(&s1.id, Some(OTHER), None)
         .await
-        .unwrap_err();
-    assert!(
-        error.contains("这个任务是统一执行者") && error.contains("分步指定执行者"),
-        "{error}"
-    );
-    assert_eq!(h.step(&task.id, "干活").agent_id, None);
-    assert!(events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT).is_empty());
+        .expect("统一任务也能换执行者了");
+    assert_eq!(h.step(&task.id, "干活").agent_id, Some(OTHER.to_string()));
+    let changed = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT);
+    assert_eq!(changed.len(), 1, "时间线记一条");
+    let records = h.store.list_dispatch_records().unwrap();
+    assert_eq!(records.len(), 1, "数据集记一笔");
+    assert_eq!(records[0].source.as_deref(), Some("changed"));
+    assert_eq!(records[0].previous_agent.as_deref(), None);
+    assert_eq!(records[0].agent_id, OTHER);
 }
 
 /// 叫不出显示名时时间线上写「未知智能体」，不露内部代号。
@@ -631,9 +637,9 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
         prompt.contains("；执行者：默认（executor-agent）"),
         "{prompt}"
     );
-    assert!(prompt.contains("agent 一律留空"), "{prompt}");
+    assert!(prompt.contains("执行者由你自己配"), "{prompt}");
     assert!(
-        prompt.contains("可以指定的执行智能体（id）：other-agent、codex"),
+        prompt.contains("可以写进 agent 的执行智能体（id，原样写）：other-agent、codex"),
         "{prompt}"
     );
 
@@ -674,9 +680,10 @@ async fn a_replan_keeps_the_executor_you_picked_unless_the_new_plan_names_anothe
 
 // ── T1 / T2 / T5：主智能体的话术 ────────────────────────────────────────
 
-/// B01-CU-11 / T1：出方案时「执行智能体」一节按执行者方式二选一；调整方案的「当前方案」里每一步写出执行者。
+/// v0.10.3 需求1：出方案时「执行智能体」一节是一段「你自己配」，写明四级顺序；
+/// 调整方案的「当前方案」里每个任务都写出执行者（不再按方式分支）。
 #[test]
-fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
+fn the_lead_is_told_to_pick_executors_itself_in_four_levels() {
     let projects = vec![KnownProject {
         path: PROJECT_A.to_string(),
         name: "alpha".to_string(),
@@ -695,7 +702,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             projects_locked: false,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: ExecutorMode::PerStep,
+            recommendations: "",
             known_agents: &agents,
             corrective: None,
             since_seen: "",
@@ -703,11 +710,13 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             integration_branch: "",
         },
     );
-    assert!(per_step.contains("这个任务按步骤指定执行者"));
-    assert!(per_step.contains("你不要自行挑选，agent 一律留空（留空 = 用默认：executor-agent）"));
-    assert!(per_step.contains("用户明确要求把某一步换成某个执行智能体时，照做"));
-    assert!(per_step.contains("原样把它的 id 写回那一步的 agent"));
-    assert!(per_step.contains("可以指定的执行智能体（id）：other-agent、codex"));
+    assert!(per_step.contains("执行者由你自己配：每个任务、每一步都由你来定谁做"));
+    assert!(per_step.contains("1. 用户这次点名的：目标或要求里写明了谁负责什么，照用户的写；"));
+    assert!(per_step.contains("2. 用户以前说过的："));
+    assert!(per_step.contains("3. 其余的按推荐："));
+    assert!(per_step.contains("4. 推荐里没有的：agent 留空，用默认执行者（executor-agent）。"));
+    assert!(per_step.contains("可以写进 agent 的执行智能体（id，原样写）：other-agent、codex"));
+    assert!(per_step.contains("agent_source（\"named\" 你点名的 / \"previous\" 按你以前说的）"));
 
     // 除默认的之外没有别的可用执行智能体：明说。
     let alone_agents = [EXECUTOR.to_string()];
@@ -723,7 +732,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             projects_locked: false,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: ExecutorMode::PerStep,
+            recommendations: "",
             known_agents: &alone_agents,
             corrective: None,
             since_seen: "",
@@ -731,34 +740,9 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             integration_branch: "",
         },
     );
-    assert!(alone.contains("除默认的之外，目前没有别的可用执行智能体"));
+    assert!(alone.contains("除默认的之外，目前没有别的可用执行智能体：agent 一律留空。"));
 
-    // 统一执行者（T5）：不列别的，不替人挑。
-    let unified = crate::command_center::prompts::dispatcher_exam(
-        crate::command_center::prompts::ExamKind::Initial,
-        &crate::command_center::prompts::ExamArgs {
-            goal: "目标",
-            acceptance: None,
-            instruction: "",
-            current: &[],
-            history: &[],
-            projects: &projects,
-            projects_locked: false,
-            projects_omitted: 0,
-            default_executor: EXECUTOR,
-            mode: ExecutorMode::Unified,
-            known_agents: &agents,
-            corrective: None,
-            since_seen: "",
-            worktree: false,
-            integration_branch: "",
-        },
-    );
-    assert!(unified.contains("这个任务是统一执行者"));
-    assert!(unified.contains("你不要指定执行者，agent 一律留空"));
-    assert!(!unified.contains(OTHER) && !unified.contains(CODEX));
-
-    // 安排下一批（E30）：同一个规矩。
+    // 安排下一批：同一个「你自己配」的规矩。
     let batch = crate::command_center::prompts::dispatcher_exam(
         crate::command_center::prompts::ExamKind::Batch,
         &crate::command_center::prompts::ExamArgs {
@@ -771,7 +755,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             projects_locked: false,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: ExecutorMode::PerStep,
+            recommendations: "",
             known_agents: &agents,
             corrective: None,
             since_seen: "",
@@ -779,10 +763,10 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             integration_branch: "",
         },
     );
-    assert!(batch.contains("这个任务按步骤指定执行者"));
-    assert!(batch.contains("可以指定的执行智能体（id）：other-agent、codex"));
+    assert!(batch.contains("执行者由你自己配：每个任务、每一步都由你来定谁做"));
+    assert!(batch.contains("可以写进 agent 的执行智能体（id，原样写）：other-agent、codex"));
 
-    // 调整方案（T2）：分步指定的任务，每一步写出现在的执行者；统一的任务不写。
+    // 调整方案（T2）：每个任务都写出现在的执行者（不再按方式分支）。
     let mut task = sample_task("t", TaskStatus::Active);
     task.executor_mode = ExecutorMode::PerStep;
     let mut assigned = sample_step("t-s2", "t", StepStatus::Queued);
@@ -800,7 +784,7 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
             projects_locked: false,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: ExecutorMode::PerStep,
+            recommendations: "",
             known_agents: &agents,
             corrective: None,
             since_seen: "",
@@ -817,53 +801,23 @@ fn the_lead_is_told_who_executes_and_never_picks_on_its_own() {
         "{replan}"
     );
     assert!(replan.contains("；执行者：codex"), "{replan}");
-    assert!(replan.contains("用户已经指定过执行者的步骤"), "{replan}");
-
-    let unified_replan = crate::command_center::prompts::dispatcher_exam(
-        crate::command_center::prompts::ExamKind::Replan,
-        &crate::command_center::prompts::ExamArgs {
-            goal: "目标",
-            acceptance: None,
-            instruction: "改一下",
-            current: &steps,
-            history: &[],
-            projects: &projects,
-            projects_locked: false,
-            projects_omitted: 0,
-            default_executor: EXECUTOR,
-            mode: ExecutorMode::Unified,
-            known_agents: &agents,
-            corrective: None,
-            since_seen: "",
-            worktree: false,
-            integration_branch: "",
-        },
-    );
-    // 统一执行者的「当前方案」不写每一步的执行者（只有【执行智能体】那一节说它是统一执行者）。
-    assert!(
-        !unified_replan.contains("；执行者：默认"),
-        "{unified_replan}"
-    );
-    assert!(
-        !unified_replan.contains("；执行者：codex"),
-        "{unified_replan}"
-    );
-    assert!(unified_replan.contains("【执行智能体】\n- 这个任务是统一执行者："));
+    // 当前方案每一步都写执行者（不再按方式分支）。
 }
 
-/// T5：人在会话里和主智能体商量时，说明块里写明执行者方式（分步指定的还列出每一步指定的执行者）。
+/// v0.10.3 需求1：人在会话里和主智能体商量时，说明块里写「执行者由你自己配」的四级顺序与
+/// 贴标签的 tag 动作约定；指定了执行者的步骤照旧列出来（每个任务都写，不再按方式分支）。
 #[test]
 fn the_talk_block_tells_the_lead_how_executors_are_decided() {
     use crate::command_center::talk::{talk_context_block, talk_context_block_with, LeadHandoff};
     let unified = sample_task("t", TaskStatus::Active);
     let block = talk_context_block(&unified, &[]);
     assert!(
-        block.contains("【执行者方式】这个任务是统一执行者：所有步骤都由同一个执行智能体执行（executor-agent），不能逐步更换。"),
+        block.contains("【执行者】这个任务每一步的执行者由你自己配，顺序：你点名的 → 你以前说过的 → 按推荐 → 默认（默认是 executor-agent"),
         "{block}"
     );
-    assert!(block.contains("要分步指定得新建任务并在建任务时选「分步指定执行者」"));
-    assert!(block.contains("不要为此调整方案"));
+    assert!(block.contains("交一个 type 为 \"tag\" 的动作"));
     assert!(!block.contains("{{default}}"), "占位符都填上了");
+    assert!(!block.contains("统一执行者"), "执行者方式的措辞退了");
 
     let mut per_step = sample_task("t2", TaskStatus::Active);
     per_step.executor_mode = ExecutorMode::PerStep;
@@ -880,11 +834,6 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
         &Default::default(),
     );
     assert!(
-        block.contains("【执行者方式】这个任务按步骤指定执行者：每一步用哪个执行智能体由用户决定，默认是 executor-agent。"),
-        "{block}"
-    );
-    assert!(block.contains("用户要某一步换执行智能体时，照他说的调整方案"));
-    assert!(
         block.contains("2. 「步骤 t2-s2」— 排队中；执行者：codex"),
         "{block}"
     );
@@ -900,7 +849,7 @@ fn the_talk_block_tells_the_lead_how_executors_are_decided() {
         &Default::default(),
         &Default::default(),
     );
-    assert!(text.contains("【执行者方式】这个任务按步骤指定执行者"));
+    assert!(text.contains("【执行者】这个任务每一步的执行者由你自己配"));
 }
 
 /// 调整方案那一轮进行中，人在面板上改了某一步的执行者：方案落地时以库里此刻的为准，不被出方案之前的那份
@@ -2265,6 +2214,9 @@ DROP TABLE plan_revisions;
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 6;",
         )
         .unwrap();

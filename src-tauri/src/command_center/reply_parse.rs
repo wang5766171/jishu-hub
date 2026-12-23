@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::agent_dataset::{clean_role, DispatchSource};
 use super::model::*;
 use super::prompts::{reason_session, SessionReason};
 
@@ -128,8 +129,18 @@ pub struct PlanStep {
     pub project: String,
     #[serde(default, deserialize_with = "string_or_vec")]
     pub depends_on: Vec<String>,
+    /// 这一步的执行者（v0.10.3 需求1 起由主智能体自己配，四级顺序见话术 `task-agents`）：
+    /// 空白 / 不在可用清单里 → 回落为 `None`（= 默认执行者，校验同旧口径）。
     #[serde(default)]
     pub agent: Option<String>,
+    /// 这一步担的角色（v0.10.3 需求1）：主智能体配了执行者时写个角色名（「代码审核」这类，
+    /// 推荐清单里的角色名）；数据集按它记角色、推荐按它算排序。没写 = 没有角色。
+    #[serde(default, alias = "agent_role")]
+    pub role: Option<String>,
+    /// 这次分派是怎么定的（v0.10.3 需求1，确认16）：`named` 你点名的 / `previous` 按你以前说的 /
+    /// `recommended` 按推荐的；没写、认不出都按推荐（兜底一级）。数据集按它记来源。
+    #[serde(default, alias = "agent_source")]
+    pub agent_source: Option<String>,
     /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14）：只对已完成的步骤有意义。
     #[serde(default, deserialize_with = "lenient_bool")]
     pub redo: bool,
@@ -376,6 +387,11 @@ pub struct PlannedStep {
     pub depends_on: Vec<String>,
     /// 不在可用清单里的智能体一律回落为 `None`（= 默认执行智能体）。
     pub agent_id: Option<String>,
+    /// 这一步担的角色（v0.10.3 需求1，[`PlanStep::role`] 清洗过的）：空 = 没写。
+    pub role: Option<String>,
+    /// 这次分派的来源（v0.10.3 需求1，确认16，[`super::agent_dataset::DispatchSource`]）：
+    /// 数据集按它记来源；方案面板换人的那一笔（`changed`）不在这里出。
+    pub source: DispatchSource,
     /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14；落库时只对已完成的步骤生效）。
     pub redo: bool,
     /// 这一步的工作树标注（v0.10.2 需求16）：没开 Worktree 模式的任务一律 [`WorktreeUse::None`]。
@@ -545,6 +561,10 @@ pub fn validate_plan(
             project_path: project.path.clone(),
             depends_on: deps,
             agent_id,
+            // 角色（v0.10.3 需求1）：写了就清洗后带走，超长截断（[`clean_role`]）。
+            role: clean_role(step.role.as_deref()),
+            // 来源（v0.10.3 需求1，确认16）：没写、认不出都按推荐。
+            source: DispatchSource::parse_or_default(step.agent_source.as_deref()),
             redo: step.redo,
             worktree,
             session,

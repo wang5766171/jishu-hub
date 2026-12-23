@@ -52,23 +52,13 @@ async fn build_create_request(
     executor_provider: Option<String>,
     executor_model: Option<String>,
     auto_run: Option<bool>,
-    // 执行者方式（v0.10.1 需求4）：`unified`（统一，缺省）/ `per_step`（分步指定）。不传 = 统一。
-    executor_mode: Option<String>,
     // Worktree 模式（v0.10.2 需求16）：任务级，建任务时定。不传 = 关。
     worktree_mode: Option<bool>,
 ) -> Result<CreateTaskRequest, String> {
     let service = service(cc)?;
     let tier = Tier::parse(tier.trim()).ok_or_else(|| "审批档无法识别，请重新选择".to_string())?;
-    let executor_mode = match executor_mode
-        .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-    {
-        None => ExecutorMode::Unified,
-        Some(raw) => ExecutorMode::parse(raw).ok_or_else(|| {
-            "执行者方式无法识别，请重新选择（统一执行者 / 分步指定执行者）".to_string()
-        })?,
-    };
+    // 执行者方式（v0.10.3 需求1）：设置退休了，新任务一律按统一记（旧任务行上还存着方式，只留着眼）。
+    let executor_mode = ExecutorMode::Unified;
     // 候选现取：建任务那一刻可用什么，就按什么校验分派者的方案。
     let (projects, agents) = candidates(app).await?;
     if projects.is_empty() {
@@ -126,7 +116,8 @@ async fn build_create_request(
         executor_provider,
         executor_model,
         executor_mode,
-        // 分步指定的任务不接受「直接开始执行」（建任务时拦下，见 `CreateTaskRequest::validate`）。
+        // 「直接开始执行」按人勾的存（v0.10.3 需求1：执行者方式没了，确认门只看这个开关；
+        // 默认值还是设置里那一项，确认29）。
         auto_run: auto_run.unwrap_or_else(|| service.settings().auto_run_default),
         worktree_mode: worktree_mode.unwrap_or(false),
         known_projects: projects
@@ -140,6 +131,7 @@ async fn build_create_request(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn command_center_create_task(
     app: AppHandle,
@@ -158,8 +150,6 @@ pub(crate) async fn command_center_create_task(
     // 方案出来直接开始执行（v0.10.0 公司实测反馈轮第 1 条）。不传 = 按指挥台设置里的默认值
     // （插件中心「任务指挥台」卡，一页纸批注第 5 条「是否默认直接执行」）。
     auto_run: Option<bool>,
-    // 执行者方式（v0.10.1 需求4）：`unified`（统一，缺省）/ `per_step`（分步指定）。
-    executor_mode: Option<String>,
     // Worktree 模式（v0.10.2 需求16）：任务级，建任务时定。不传 = 关。
     worktree_mode: Option<bool>,
     // 第一句话（v0.10.1「出方案改成一段」第三段 2，可选）：给了且非空 → 和「在会话里发起」同一条路，
@@ -182,7 +172,6 @@ pub(crate) async fn command_center_create_task(
         executor_provider,
         executor_model,
         auto_run,
-        executor_mode,
         worktree_mode,
     )
     .await?;
@@ -198,6 +187,7 @@ pub(crate) async fn command_center_create_task(
 /// 不问（第八轮反馈第 2 条，用户：「不要引导智能体去进行询问，事项比较明确的任务，直接规划就行」）。
 /// `pending_key`（v0.10.2 需求2 第 3 件）：前端发起那一次按普通发送起的直播的编号（`pending-` 开头），
 /// 主智能体这一轮用它——前端起的那条直播才接得上事件；不给就由后台自己造。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn command_center_start_task_from_conversation(
     app: AppHandle,
@@ -213,7 +203,6 @@ pub(crate) async fn command_center_start_task_from_conversation(
     executor_provider: Option<String>,
     executor_model: Option<String>,
     auto_run: Option<bool>,
-    executor_mode: Option<String>,
     worktree_mode: Option<bool>,
     first_message: Option<String>,
     pending_key: Option<String>,
@@ -233,7 +222,6 @@ pub(crate) async fn command_center_start_task_from_conversation(
         executor_provider,
         executor_model,
         auto_run,
-        executor_mode,
         worktree_mode,
     )
     .await?;

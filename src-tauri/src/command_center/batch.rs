@@ -228,6 +228,8 @@ impl CommandCenterService {
             settings_json: None,
         };
         let stored = next.clone();
+        // 落地后数据集记账要用步骤行，闭包拿走一份克隆。
+        let landed_steps = steps.clone();
         let written = self
             .db(move |s| {
                 s.apply_plan(
@@ -248,6 +250,9 @@ impl CommandCenterService {
             let id = next.id.clone();
             return Err(self.landing_refused(&id, "方案").await);
         };
+        // 数据集记账（v0.10.3 需求1）：这一批里写了执行者的步骤各记一笔。
+        self.record_landed_dispatches(&next, plan, &landed_steps)
+            .await;
         // 新一批的方案落地 = 任务又动起来了：从「已清过树」的名单里拿出去，这一批收场时照常再清。
         self.rearm_worktree_sweep(&next.id);
         self.emit_all(&written);

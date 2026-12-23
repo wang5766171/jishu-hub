@@ -248,8 +248,12 @@ impl CommandCenterService {
             // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里要带上考卷上的那几样。
             let context = s.load_task_context(&task.id)?;
             let used: Vec<String> = steps.iter().map(|s| s.project_path.clone()).collect();
-            let plan_materials =
-                crate::command_center::talk::PlanMaterials::of_task(&task, &context, &used);
+            // 【执行者推荐】的取料（v0.10.3 需求1）。
+            let records = s.list_dispatch_records()?;
+            let tags = s.list_agent_tags()?;
+            let plan_materials = crate::command_center::talk::PlanMaterials::of_task(
+                &task, &context, &used, &records, &tags,
+            );
             // 附加段：那一段 + 第三方主会话每步的两行动态（同一套时间线）。读不成（档案库这一刻
             // 写不了）就当没有——说明块本身照常给，人说话不该被这段挡住。
             let extras = (|| -> Result<crate::command_center::lead_view::LeadExtras, String> {

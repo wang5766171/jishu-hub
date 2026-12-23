@@ -432,6 +432,10 @@ pub struct Step {
     /// 界面的「沿用第 N 步的会话」、执行者第一轮的「这个会话之前做的是第 N 步」附注、被沿用的树不清都按它认。
     #[serde(default)]
     pub session_from: Option<String>,
+    /// 这一步担的角色（v0.10.3 需求1，档案库 v15 起落库）：主智能体在方案里写 `role` 字段带进来的
+    /// （「代码审核」这类角色名，空 = 没写）。方案面板换人时数据集那一笔按它记角色，不再猜。
+    #[serde(default)]
+    pub role_tag: Option<String>,
 }
 
 fn default_batch_no() -> u32 {
@@ -500,6 +504,7 @@ impl Step {
             worktree_group: None,
             lease_owner: None,
             session_from: None,
+            role_tag: None,
         }
     }
 

@@ -295,7 +295,7 @@
 | task-talk-start | 2 | `{{plan_step}}`、`{{after_answer_step}}`、`{{plan_brief}}` | 同上（任务还没有方案时的起手规则：一轮交出完整方案；前两个是同一份话术按交动作措辞裁出来的那一段，`{{plan_brief}}` 由 `command_center::talk::plan_brief_block` 拼——【可用项目】【拆分要求】【每一步怎么写】，与考卷提示词同一份内容） |
 | task-talk-plan-step | 1 | （无） | 同上（起手规则第 2 条；裁剪片段 `{{#tool}}` 用 jishu_action 工具交齐 / `{{#text}}` 写在回复最后的动作块里） |
 | task-talk-asked | 1 | （无） | 同上（起手规则第 5 条：答完直接交完整方案；裁剪片段 `{{#tool}}` / `{{#text}}`） |
-| task-talk-executors | 1 | `{{default}}`；裁剪片段 `{{#unified}}` / `{{#per_step}}` | 同上（【执行者方式】：统一执行者 / 分步指定的任务，v0.10.1 需求4） |
+| task-talk-executors | 2 | `{{default}}` | 同上（【执行者】：执行者由主智能体自己配的四级顺序、遵从要求后贴标签的 tag 动作约定；v0.10.3 需求1——统一 / 分步指定的两分支没了） |
 | agent-handoff | 2 | `{{from_agent}}`、`{{task_goal}}`、`{{step_instruction}}`、`{{dissatisfaction}}`、`{{output_summary}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；另含裁剪片段标记 `{{#task}}`、`{{#dissatisfaction}}`、`{{#output}}`、`{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}`（按情形才出的文字，不出时整段去掉） | session_handoff::prompt::render（切换智能体时给接手的智能体的那段内部提示词，v0.10.1 需求6） |
 | agent-handoff-return | 2 | `{{from_agent}}`、`{{user_messages}}`、`{{answer_summaries}}`、`{{process_notes}}`、`{{attachments}}`、`{{source_records}}`、`{{unreadable}}`；裁剪片段标记 `{{#process}}`、`{{#attachments}}`、`{{#records}}`、`{{#unreadable}}` | 同上（切回之前用过的智能体：说的是它不在的这段时间里的事） |
 | worktree-turn-notice | 2 | `{{dir}}`、`{{branch}}`、`{{base}}`、`{{merge_back}}`、`{{root}}`、`{{short}}`、`{{next}}`；裁剪片段 `{{#in_main}}`/`{{#in_tree}}`（还在主目录 / 进了树，互斥）、`{{#tool}}`/`{{#cli}}`（内置智能体的工具 / 命令行约定，互斥）、`{{#has_base}}`（树从哪拉的，知道才说）、`{{#switching}}`（回合进行中插话、换树已记下时带的那句） | chat.rs worktree_notice_block（每回合的告知，后缀注入；v0.10.2 需求16 第二步） |
@@ -325,13 +325,14 @@
 | task-json-only | 1 | （无） | command_center::prompts（「只输出一个 JSON 对象」那一句，分派者各轮开头） |
 | task-goal | 1 | `{{goal}}`、`{{acceptance}}`；裁剪片段 `{{#filled}}`/`{{#blank}}`（验收标准填了 / 未填，互斥） | command_center::prompts::goal_seg（【任务目标】【验收标准】块，各轮共用） |
 | task-projects | 2 | `{{project_lines}}`、`{{omitted_count}}`；裁剪片段 `{{#locked}}`/`{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}`、`{{#capped}}`（没列出来的那句） | command_center::prompts::projects_seg（【可用项目】块，考卷与对话里出方案的材料共用；v2：没限定范围时清单带上限，02 第 7 节） |
-| task-agents | 1 | `{{default_executor}}`、`{{others}}`；裁剪片段 `{{#unified}}`/`{{#per_step}}`、`{{#has_others}}`/`{{#no_others}}` | command_center::prompts::agents_seg（【执行智能体】块） |
+| task-agents | 2 | `{{default_executor}}`、`{{others}}`；裁剪片段 `{{#has_others}}`/`{{#no_others}}` | command_center::prompts::agents_seg（【执行智能体】块）。v2（v0.10.3 需求1）：「统一 / 分步指定」两段合成一段「你自己配」，写明四级顺序（你点名的 → 你以前说的 → 按推荐 → 默认）与 role / agent_source 的写法 |
 | task-split-rules | 3 | 裁剪片段 `{{#worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务多一条划树的规则） | command_center::prompts::split_rules_seg（【拆分要求】，考卷与材料共用） |
+| task-agent-recommendations | 1 | `{{recommendation_lines}}`（代码拼好的数据行）；裁剪片段 `{{#has_recommendations}}`（没有可推荐的整段不出） | command_center::prompts::agent_recommendations_seg（【执行者推荐】段，v0.10.3 需求1：考卷与对话里出方案的材料共用） |
 | task-plan-format | 2 | 裁剪片段 `{{#worktree}}`/`{{#plain}}`（开了 Worktree 模式的任务，样例行多一个 `worktree` 字段） | command_center::prompts::plan_format_seg（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用） |
 | task-completion | 2 | `{{tool}}`；裁剪片段 `{{#tool}}`（调 jishu_step_result 工具上报，含报不成回明文的兜底）/ `{{#text}}`（回复最后一行写 STEP_RESULT 行）。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::completion_seg（执行者收尾约定，按收尾方式二选一） |
 | task-reminder | 2 | （无；渲染后不带换行收尾——拼在短轮模板最后一行里）；裁剪片段 `{{#tool}}` / `{{#text}}`。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::reminder_seg（一轮结尾提醒，同上二选一） |
 | task-request | 2 | `{{approval_lines}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |
-| task-plan-brief | 2 | `{{projects}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`、`{{others}}`；裁剪片段 `{{#agent_unified}}`/`{{#agent_no_others}}`/`{{#agent_others}}` | command_center::talk::plan_brief_block（对话里【出方案的要求】整段，填进 task-talk-start 的 `{{plan_brief}}`） |
+| task-plan-brief | 3 | `{{projects}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{recommendations}}`（v0.10.3 需求1：【执行者推荐】整段）、`{{plan_format}}`、`{{others}}`；裁剪片段 `{{#agent_no_others}}`/`{{#agent_others}}` | command_center::talk::plan_brief_block（对话里【出方案的要求】整段，填进 task-talk-start 的 `{{plan_brief}}`） |
 | task-notes | 4 | `{{reason}}`（只有换人重做用）、`{{prev_position}}` / `{{prev_title}}` / `{{title}}`（只有沿用会话的第一轮用，v0.10.3 需求10）；裁剪片段 `{{#retry}}`、`{{#resume}}`、`{{#inherit}}`、`{{#redo}}`、`{{#redo_no_reason}}`、`{{#dirty_tree}}`（v0.10.2 需求16，与其余情形叠着用） | command_center::prompts::note_seg / note_seg_with / inherit_note_seg / dirty_tree_seg（执行者步骤指令的附注） |
 | task-receipt-schedule | 1 | `{{result}}`、`{{reason}}`；裁剪片段 `{{#ok}}` / `{{#failed}}` | command_center::prompts::schedule_receipt（九个调度动作的回执，v0.10.2 需求15 批次02：做成 / 没做成各一句；`look` 的回执就是内容，不走这一份） |
 | task-since-seen | 1 | `{{lines}}` | command_center::lead_view::since_seen_segment（【自你上次看过以后】那一段的抬头；段落整体由代码拼） |

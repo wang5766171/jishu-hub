@@ -53,6 +53,10 @@ pub enum TalkAction {
     /// 主会话的九个调度动作之一（v0.10.2 需求15 批次02，02 的 15.1）：看一步 / 让停着的这一步
     /// 接着跑 / 先放一放 / 放出来 / 调顺序 / 加一步 / 改一步 / 跳过 / 重跑——调度单步，不重写方案。
     Scheduling(super::lead_actions::LeadSchedulingAction),
+    /// 给智能体贴标签（v0.10.3 需求1，确认14）：主智能体遵从了用户的要求（点名、「以后都找谁」）
+    /// 之后给那个智能体贴一个标签。名字由它按这件事起；意思一样的（同名标签已经挂着）沿用已有的。
+    /// 删标签不是主智能体的事（管理页的事），动作只有贴。
+    TagAgent { agent: String, tag: String },
 }
 
 /// 这个任务的分派者会话在哪儿（右栏「会话」页签用常规会话页打开它）。字段名用下划线（界面 `types.ts`）。
@@ -165,20 +169,18 @@ pub(crate) fn talk_context_block_with(
         TaskStatus::Cancelled => "已取消",
     });
     out.push('\n');
-    // 执行者方式（v0.10.1 需求4 T1 / T5）：措辞在话术文件里，这里按档案选一种、填上默认执行者与可选项。
-    // 统一执行者的任务，用户叫它换执行者时它要说明「这个任务是统一执行者」而不是去改方案——它得先知道。
-    out.push_str("【执行者方式】");
+    // 执行者由主智能体自己配（v0.10.3 需求1）：措辞在话术文件里，填上默认执行者；四级顺序与
+    // 遵从要求后贴标签的约定（tag 动作）都在同一句里。
+    out.push_str("【执行者】");
     let default_executor = task
         .executor_agent_id
         .as_deref()
         .map(str::trim)
         .filter(|a| !a.is_empty())
         .unwrap_or("（未指定）");
-    // 统一 / 分步指定两句住同一份话术，留一个裁剪片段。
-    let per_step = task.executor_mode == ExecutorMode::PerStep;
     out.push_str(&talk_line(
         &internal_prompts::PROMPT_TASK_TALK_EXECUTORS,
-        &[("unified", !per_step), ("per_step", per_step)],
+        &[],
         &[("default", default_executor)],
     ));
     out.push_str("【现在的方案】\n");
@@ -206,17 +208,15 @@ pub(crate) fn talk_context_block_with(
             step.title,
             step.status.label()
         ));
-        // 分步指定的任务（v0.10.1 需求4 T2）：指定了执行者的步骤写出来，主智能体知道现在每一步是谁、
-        // 用户已经指定过的原样写回。没写 = 默认执行者，不另写一遍。
-        if task.executor_mode == ExecutorMode::PerStep {
-            if let Some(agent) = step
-                .agent_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|agent| !agent.is_empty())
-            {
-                out.push_str(&format!("；执行者：{agent}"));
-            }
+        // 指定了执行者的步骤写出来（v0.10.1 需求4 T2；v0.10.3 需求1 起每个任务都写——执行者方式没了）：
+        // 主智能体知道现在每一步是谁、用户已经指定过的原样写回。没写 = 默认执行者，不另写一遍。
+        if let Some(agent) = step
+            .agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|agent| !agent.is_empty())
+        {
+            out.push_str(&format!("；执行者：{agent}"));
         }
         if step.attention != Attention::None {
             out.push_str(&format!("（{}）", step.attention.label()));
@@ -320,14 +320,23 @@ pub(crate) struct PlanMaterials {
     pub projects_omitted: usize,
     /// 任务限定了项目范围：清单是封闭的，【可用项目】用「限定了范围」的说法。
     pub projects_locked: bool,
-    /// 任务建好时记下的已知执行智能体 id（分步指定的任务，方案里 `agent` 能填谁从这里来）。
+    /// 任务建好时记下的已知执行智能体 id（方案里 `agent` 能填谁从这里来）。
     pub known_agents: Vec<String>,
+    /// 【执行者推荐】段（v0.10.3 需求1）渲染好的整段；空 = 没有可推荐的、整段不带。
+    pub recommendations: String,
 }
 
 impl PlanMaterials {
     /// 按任务（范围）、它的可用项目清单、这个任务已经用到的目录备料。`used` 是任务步骤在用的
-    /// 项目路径：没限定范围时它们必须列在清单最前（02 第 7 节）。
-    pub(crate) fn of_task(task: &Task, context: &TaskContext, used: &[String]) -> PlanMaterials {
+    /// 项目路径：没限定范围时它们必须列在清单最前（02 第 7 节）。`records` / `tags` 是数据集的
+    /// 台账与标签（v0.10.3 需求1），【执行者推荐】段按它们算——调用方先读好传进来。
+    pub(crate) fn of_task(
+        task: &Task,
+        context: &TaskContext,
+        used: &[String],
+        records: &[super::agent_dataset::RecordRow],
+        tags: &[super::agent_dataset::AgentTagRow],
+    ) -> PlanMaterials {
         let listed: Vec<KnownProject> =
             super::prompts::projects_in_scope(&context.known_projects, &task.project_scope)
                 .into_iter()
@@ -339,11 +348,23 @@ impl PlanMaterials {
         } else {
             super::prompts::capped_projects(&listed, used, super::prompts::EXAM_PROJECTS_CAP)
         };
+        let default_executor = task
+            .executor_agent_id
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        // 【执行者推荐】（v0.10.3 需求1，确认15）：台账按角色算排序，只列这个任务能被分派的智能体。
+        let recommendations =
+            super::prompts::agent_recommendations_seg(&super::agent_dataset::recommendation_lines(
+                &super::agent_dataset::recommend_executors(&records, &tags, &context.known_agents),
+                default_executor,
+            ));
         PlanMaterials {
             projects,
             projects_omitted,
             projects_locked: locked,
             known_agents: context.known_agents.clone(),
+            recommendations,
         }
     }
 }
@@ -357,6 +378,7 @@ impl Default for PlanMaterials {
             projects_omitted: 0,
             projects_locked: false,
             known_agents: Vec::new(),
+            recommendations: String::new(),
         }
     }
 }
@@ -366,9 +388,10 @@ impl Default for PlanMaterials {
 /// （公共段模板，谁用谁渲染，不抄两份），【可用项目】按任务的项目范围筛。骨架与末尾 `agent`
 /// 字段那一句在 `task-plan-brief.md` 模板里（三种措辞是裁剪片段）。
 pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String {
-    // `agent` 能填什么：前面【执行者方式】讲的是规则，这里补可选项。分步指定的任务要把 id 列出来——
-    // 校验对清单外的 id 不报错、悄悄换回默认执行者，主智能体拿不到 id 只能猜，用户点名换执行者的
-    // 那一步就悄悄换了人。哪些算「默认之外的」和考卷【执行智能体】是同一份判定（`prompts::other_agents`）。
+    // `agent` 能填什么：前面【执行者】讲的是规则，这里补可选项与推荐。要把 id 列出来——校验对
+    // 清单外的 id 不报错、悄悄换回默认执行者，主智能体拿不到 id 只能猜，用户点名换执行者的那一步
+    // 就悄悄换了人。哪些算「默认之外的」和考卷【执行智能体】是同一份判定（`prompts::other_agents`）；
+    // 【执行者推荐】段和考卷同一份拼法（v0.10.3 需求1）。
     let default_executor = task
         .executor_agent_id
         .as_deref()
@@ -376,6 +399,7 @@ pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String
         .unwrap_or_default();
     let others = super::prompts::other_agents(default_executor, &materials.known_agents);
     let others = others.join("、");
+    let recommendations = materials.recommendations.as_str();
     let projects = super::prompts::projects_seg(
         &materials.projects,
         materials.projects_omitted,
@@ -397,15 +421,8 @@ pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String
     super::prompt_render::render(
         &internal_prompts::PROMPT_TASK_PLAN_BRIEF,
         &[
-            ("agent_unified", task.executor_mode == ExecutorMode::Unified),
-            (
-                "agent_no_others",
-                task.executor_mode == ExecutorMode::PerStep && others.is_empty(),
-            ),
-            (
-                "agent_others",
-                task.executor_mode == ExecutorMode::PerStep && !others.is_empty(),
-            ),
+            ("agent_no_others", others.is_empty()),
+            ("agent_others", !others.is_empty()),
         ],
         &[
             ("projects", projects.as_str()),
@@ -418,6 +435,7 @@ pub(crate) fn plan_brief_block(materials: &PlanMaterials, task: &Task) -> String
                 "plan_format",
                 super::prompts::plan_format_seg(task.worktree_mode).as_str(),
             ),
+            ("recommendations", recommendations),
             ("others", others.as_str()),
         ],
     )
@@ -445,11 +463,12 @@ pub(crate) const LEAD_ACTION_ACCEPTED: &str = "已交给引擎";
 pub(crate) fn parse_lead_tool_action(value: &serde_json::Value) -> Result<TalkAction, String> {
     parse_action_value(&normalize_lead_tool_action(value)).ok_or_else(|| {
         "动作认不出来，没有交上。参数是一个对象，type 只能是 plan / instruct / replan / add_batch\
-         / look / continue / hold / release / skip / retry / move / add_step / edit_step 之一：\
+         / look / continue / hold / release / skip / retry / move / add_step / edit_step / tag 之一：\
          plan 带 acceptance（用户选了「不填」就给空字符串），要直接交完整方案就再带 title 和 steps\
         （steps 是数组，每一步要有 instruction 和 project）；instruct 带 step 和 text；\
          replan、add_batch 带 instruction（只带 instruction 的必须写明是 replan 还是 add_batch）；\
-         九个调度动作都要写明 type，带 step（步骤序号或方案里的步骤 id）。"
+         九个调度动作都要写明 type，带 step（步骤序号或方案里的步骤 id）；\
+         tag 带 agent（智能体 id）和 tag（标签名）。"
             .to_string()
     })
 }
@@ -542,6 +561,12 @@ pub(crate) fn describe_lead_action(action: &TalkAction) -> String {
         // 「同一轮里同一个动作交了两遍」的那一遍——照实说做了，不跑第二趟。
         TalkAction::Scheduling(action) => {
             format!("{LEAD_ACTION_ACCEPTED}：{}。", action.done_phrase())
+        }
+        TalkAction::TagAgent { agent, tag } => {
+            format!(
+                "{LEAD_ACTION_ACCEPTED}：要给 {agent} 贴的标签「{tag}」记下了，这轮结束时贴上；\
+                     已经带着同名标签的就沿用已有的，不重复起。"
+            )
         }
     }
 }
@@ -747,6 +772,15 @@ fn parse_action_value(value: &serde_json::Value) -> Option<TalkAction> {
         "look" | "continue" | "hold" | "release" | "skip" | "retry" | "move" | "add_step"
         | "edit_step" => {
             super::lead_actions::LeadSchedulingAction::parse(value).map(TalkAction::Scheduling)
+        }
+        // 贴标签（v0.10.3 需求1）：带 agent（智能体 id）和 tag（标签名）。
+        "tag" => {
+            let agent = value.get("agent")?.as_str()?.trim().to_string();
+            let tag = value.get("tag")?.as_str()?.trim().to_string();
+            if agent.is_empty() || tag.is_empty() {
+                return None;
+            }
+            Some(TalkAction::TagAgent { agent, tag })
         }
         _ => None,
     }
@@ -1968,6 +2002,37 @@ impl CommandCenterService {
                     // （`step_edits` 的服务层），转一圈会和自己成环（同 `handle.rs` 暂缓那一条的
                     // 处置）。起后台任务去做，做不成的原因由它自己记进时间线。
                     self.spawn_lead_scheduling(&task.id, action);
+                }
+            }
+            TalkAction::TagAgent { agent, tag } => {
+                // 贴标签（v0.10.3 需求1，确认14）：智能体要在任务能分派的清单里；同名的沿用已有的。
+                // 写档案库是异步的，这里直接做（收尾在后台任务里，不等它）。
+                let wanted = task.id.clone();
+                let known = self
+                    .db(move |s| s.load_task_context(&wanted))
+                    .await
+                    .map(|context| context.known_agents)
+                    .unwrap_or_default();
+                if !known.iter().any(|known| known == agent) {
+                    notes.push(format!(
+                        "分派者想给 {agent} 贴标签，但它不在能被分派的清单里，标签没有贴"
+                    ));
+                } else {
+                    match self
+                        .lead_add_agent_tag(&task.id, agent, tag, self.agent_name(agent))
+                        .await
+                    {
+                        Ok(added) => {
+                            if !added {
+                                notes.push(format!(
+                                    "分派者要给 {agent} 贴的标签「{tag}」它已经带着，沿用了已有的"
+                                ));
+                            }
+                        }
+                        Err(e) => {
+                            notes.push(format!("分派者要给 {agent} 贴标签「{tag}」，没有贴成：{e}"))
+                        }
+                    }
                 }
             }
             TalkAction::Replan { instruction } => {

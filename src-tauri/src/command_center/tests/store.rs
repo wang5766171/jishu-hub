@@ -156,6 +156,9 @@ fn a_migration_that_fails_halfway_leaves_nothing_behind_and_the_next_open_succee
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 2;",
         )
         .unwrap();
@@ -896,6 +899,9 @@ fn schema_v1_upgrades_in_place_and_keeps_requests() {
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -1063,6 +1069,9 @@ fn upgrading_the_archive_from_v7_backfills_whether_the_plan_was_confirmed() {
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 7;",
         )
         .unwrap();
@@ -1184,6 +1193,9 @@ fn upgrading_the_archive_from_v9_backfills_plan_revisions_and_renumbers_steps() 
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 9;",
         )
         .unwrap();
@@ -1342,6 +1354,9 @@ fn upgrading_the_archive_from_v10_adds_worktree_columns_and_live_instances() {
 
              DROP TABLE IF EXISTS interactions;
              ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 10;",
         )
         .unwrap();
@@ -1611,6 +1626,9 @@ fn upgrading_the_archive_backfills_lead_marks_from_existing_tasks() {
 
                  DROP TABLE IF EXISTS interactions;
                  ALTER TABLE tasks DROP COLUMN group_id;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
                  PRAGMA user_version = 5;",
             )
             .unwrap();

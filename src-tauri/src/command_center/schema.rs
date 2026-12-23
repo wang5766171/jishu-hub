@@ -28,7 +28,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use super::store::Store;
 
 /// 当前程序支持的档案库版本（`PRAGMA user_version`）。
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 /// 等锁的时间：同进程内多个后台任务各开连接写同一个库时靠它排队。
 const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -306,6 +306,39 @@ const MIGRATE_V13_TO_V14: &str = "
 ALTER TABLE steps ADD COLUMN session_from TEXT;
 ";
 
+/// v14 → v15（v0.10.3 需求1 主智能体分派执行者与智能体标签）：加**智能体任务数据集**的两张表、
+/// 给步骤表原地加「担的角色」一列——
+///
+/// - `agent_task_records`：每次分派落定记一笔（哪个智能体、它在这一步担的角色标签、这一步的标题、
+///   来源四种之一：`named` 你点名的 / `previous` 按你以前说的 / `recommended` 按推荐的 / `changed`
+///   你后来改的，确认16）；人在方案面板里换掉某一步的执行者也记一笔（`source = 'changed'`，
+///   `previous_agent` 记换下的是谁，推荐排序按它把被换下的人往后挪）；标签增删改也记（`kind`
+///   取 `tag_add` / `tag_rename` / `tag_remove`，这三种没有来源与步骤）。读写与推荐计算在
+///   `agent_dataset.rs`。
+/// - `agent_tags`：智能体身上的标签（主智能体遵从要求后贴的，名字由它起、意思一样的沿用已有的，
+///   确认14；智能体管理页能看、能加、能改、能删）。按（智能体，标签名）一行；改名就是改这一行的名字。
+/// - 步骤行的 `role_tag`：方案里这一步担的角色（主智能体写 `role` 字段带进来的，空 = 没写）。
+///   方案面板换人时数据集那一笔按它记角色，不用再猜。
+///
+/// 纯加表加列，不动任何一行存量数据：存量任务没有分派记录，存量步骤没写过角色，存量智能体没有标签——
+/// 推荐从升级以后的新记录开始算。这张表会涨（几周几百到几千笔，规划期 01 的核查 4），按
+/// （智能体，角色）建索引给推荐算排序用。
+const MIGRATE_V14_TO_V15: &str = "
+CREATE TABLE IF NOT EXISTS agent_task_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL DEFAULT '', step_id TEXT,
+    step_no INTEGER, agent_id TEXT NOT NULL, previous_agent TEXT,
+    role_tag TEXT NOT NULL DEFAULT '', step_title TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL, source TEXT, detail TEXT, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_task_records_role ON agent_task_records(agent_id, role_tag, kind);
+CREATE TABLE IF NOT EXISTS agent_tags (
+    agent_id TEXT NOT NULL, tag TEXT NOT NULL,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    PRIMARY KEY (agent_id, tag)
+);
+ALTER TABLE steps ADD COLUMN role_tag TEXT;
+";
+
 impl Store {
     /// 打开（必要时创建）档案库并迁移到当前版本。版本过高时返回错误。
     pub fn open<P: Into<PathBuf>>(path: P) -> Result<Store, String> {
@@ -376,7 +409,7 @@ impl Store {
 }
 
 /// (迁到哪一版, 这一级的语句, 失败时的说明)，按先后排。新建的库从 v0 起一级一级走到最新。
-const MIGRATION_STEPS: [(i64, &str, &str); 14] = [
+const MIGRATION_STEPS: [(i64, &str, &str); 15] = [
     (1, CREATE_V1, "初始化任务档案库失败"),
     // v1 → v2（v0.10.0 评审修复轮 R2 / R5）：请求表原地加三列。
     (2, MIGRATE_V1_TO_V2, "升级任务档案库到 v2 失败"),
@@ -405,6 +438,8 @@ const MIGRATION_STEPS: [(i64, &str, &str); 14] = [
     (13, MIGRATE_V12_TO_V13, "升级任务档案库到 v13 失败"),
     // v14（v0.10.3 需求10 步骤沿用会话）：步骤表原地加「沿用谁」一列（被沿用那步的步骤 id）。
     (14, MIGRATE_V13_TO_V14, "升级任务档案库到 v14 失败"),
+    // v15（v0.10.3 需求1 主智能体分派执行者与智能体标签）：智能体任务数据集两张表、步骤表的「担的角色」列。
+    (15, MIGRATE_V14_TO_V15, "升级任务档案库到 v15 失败"),
 ];
 
 /// 档案库文件在 hub 数据目录里的位置（整个程序只有这一处拼这个路径）。

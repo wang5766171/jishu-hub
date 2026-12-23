@@ -67,11 +67,14 @@ impl CommandCenterService {
                     let context = s.load_task_context(&task_id)?;
                     let steps = s.list_steps(&task_id)?;
                     let batches = s.list_batches(&task_id)?;
-                    Ok((task, context, steps, batches))
+                    // 【执行者推荐】的取料（v0.10.3 需求1）：台账与标签和别的一起读，少开一条连接。
+                    let records = s.list_dispatch_records()?;
+                    let tags = s.list_agent_tags()?;
+                    Ok((task, context, steps, batches, records, tags))
                 }
             })
             .await;
-        let (task, context, all_steps, batches) = loaded?;
+        let (task, context, all_steps, batches, records, tags) = loaded?;
         // 出方案的等待时限（秒）：放弃时时间线上写明等了多久（v0.10.1 需求4 L3）。
         let timeout_secs = self.settings().dispatch_timeout_secs;
         // 方案里写了清单外的目录时，校验前先在这份内存清单上认它（admit_new_projects），所以可变；真正登记
@@ -94,6 +97,13 @@ impl CommandCenterService {
             prompts::capped_projects(&listed, &used, prompts::EXAM_PROJECTS_CAP)
         };
         let default_executor = task.executor_agent_id.clone().unwrap_or_default();
+        // 【执行者推荐】段（v0.10.3 需求1，确认15）：台账按角色算排序，只列这个任务能被分派的
+        // 智能体（建任务那一刻的可用清单）；没有可推荐的整段为空、考卷不带。
+        let recommendations =
+            prompts::agent_recommendations_seg(&super::agent_dataset::recommendation_lines(
+                &super::agent_dataset::recommend_executors(&records, &tags, &context.known_agents),
+                &default_executor,
+            ));
         // 重新分派只动最新批次：给它看的、要它合并的都是最新批次的步骤；新步骤的 id 却
         // 不能和任何批次的撞（任务批次）。
         let latest_no = all_steps.iter().map(|s| s.batch_no).max().unwrap_or(1);
@@ -160,7 +170,7 @@ impl CommandCenterService {
                     projects_locked,
                     projects_omitted,
                     default_executor: &default_executor,
-                    mode: task.executor_mode,
+                    recommendations: &recommendations,
                     known_agents: &context.known_agents,
                     corrective: corrective.as_deref(),
                     since_seen: &since_seen,
@@ -544,6 +554,8 @@ impl CommandCenterService {
         };
         let stored = next.clone();
         let from = from.to_vec();
+        // 落地后数据集记账要用步骤行，闭包拿走一份克隆。
+        let landed_steps = steps.clone();
         // 方案里的标题（确认87）：只在人没改过名时才落库（条件写在 apply_plan 的事务里；
         // 改过的名字保留）。next.title 已被方案标题盖过，这里传的就是它。
         let plan_title = next.title.clone();
@@ -567,10 +579,55 @@ impl CommandCenterService {
             let id = next.id.clone();
             return Err(self.landing_refused(&id, "方案").await);
         };
+        self.record_landed_dispatches(&next, plan, &landed_steps)
+            .await;
         // 方案落地 = 任务又动起来了：从「已清过树」的名单里拿出去（多批任务每批收场都要清一遍）。
         self.rearm_worktree_sweep(&next.id);
         self.emit_all(&written);
         Ok(next)
+    }
+
+    /// 初次方案 / 下一批方案落地成功之后往数据集记账（v0.10.3 需求1）：新步骤里写了执行者的
+    /// 各记一笔（plan 与落库的步骤同序，`steps_from_plan` 保序）；没写执行者的 = 用默认，不记。
+    /// 台账是分析数据，不跟方案落地同一个事务——落地成了记不上（比如应用此刻被杀）只少一笔统计。
+    pub(super) async fn record_landed_dispatches(
+        &self,
+        task: &Task,
+        plan: &[PlannedStep],
+        landed: &[Step],
+    ) {
+        let records: Vec<super::agent_dataset::NewDispatchRecord> = plan
+            .iter()
+            .zip(landed.iter())
+            .filter(|(p, _)| super::agent_dataset::dispatch_worth_recording(p.agent_id.as_deref()))
+            .map(|(p, step)| super::agent_dataset::NewDispatchRecord {
+                task_id: task.id.clone(),
+                step_id: Some(step.id.clone()),
+                step_no: Some(step.position),
+                agent_id: p.agent_id.clone().unwrap_or_default(),
+                previous_agent: None,
+                role_tag: p.role.clone(),
+                step_title: step.title.clone(),
+                source: p.source,
+            })
+            .collect();
+        if records.is_empty() {
+            return;
+        }
+        let at = self.now();
+        let task_id = task.id.clone();
+        let count = records.len();
+        match self
+            .db(move |s| s.insert_dispatch_records(&records, at))
+            .await
+        {
+            Ok(()) => log::info!(
+                "[command-center] agent_dataset: 方案落地记了 {count} 笔分派（任务 {task_id}）"
+            ),
+            Err(e) => {
+                log::warn!("[command-center] agent_dataset: 分派记录没写上（{task_id}）：{e}")
+            }
+        }
     }
 
     /// 校验一份方案（`run_dispatch` 的重试循环与对话里交上来的方案共用，v0.10.1「出方案改成一段」
@@ -750,11 +807,29 @@ impl CommandCenterService {
             redispatch: _,
             abort_running,
             skipped_ids,
+            dispatch_records,
             ..
         } = landing;
         // 新方案落地 = 任务又动起来了：从「已清过树」的名单里拿出去（多批任务每批收场都要清一遍）。
         self.rearm_worktree_sweep(&next.id);
         self.emit_all(&written);
+        // 数据集记账（v0.10.3 需求1）：新插入写了执行者的步骤、调整里换了执行者的步骤。
+        if !dispatch_records.is_empty() {
+            let at = now;
+            let task_id_for_log = next.id.clone();
+            let count = dispatch_records.len();
+            match self
+                .db(move |s| s.insert_dispatch_records(&dispatch_records, at))
+                .await
+            {
+                Ok(()) => log::info!(
+                    "[command-center] agent_dataset: 调整方案记了 {count} 笔分派（任务 {task_id_for_log}）"
+                ),
+                Err(e) => log::warn!(
+                    "[command-center] agent_dataset: 调整方案的台账没写上（{task_id_for_log}）：{e}"
+                ),
+            }
+        }
         // 上一轮留下的请求作废、排定的重试清掉；再在步骤会话上切段，把上一位执行者的记录交给新的执行者
         // （`handoff.rs`）。用户这次的要求就是「不满意的地方」。
         for (before, _) in &redone {

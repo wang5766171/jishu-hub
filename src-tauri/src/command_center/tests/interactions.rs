@@ -101,7 +101,7 @@ fn v13_migration_adds_the_interactions_table_and_keeps_older_data() {
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "ALTER TABLE steps DROP COLUMN session_from; DROP TABLE interactions; PRAGMA user_version = 12;",
+            "ALTER TABLE steps DROP COLUMN session_from; DROP TABLE interactions;  ALTER TABLE steps DROP COLUMN role_tag; DROP TABLE IF EXISTS agent_task_records; DROP TABLE IF EXISTS agent_tags; PRAGMA user_version = 12;",
         )
             .unwrap();
     }

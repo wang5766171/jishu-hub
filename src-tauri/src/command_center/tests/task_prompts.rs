@@ -38,7 +38,7 @@ fn cases() -> Vec<(&'static str, String)> {
         path: PROJECT_B.into(),
         name: "beta".into(),
     }];
-    let exam = |kind, acceptance, projects, locked, per_step, agents, corrective| {
+    let exam = |kind, acceptance, projects, locked, agents, corrective| {
         dispatcher_exam(
             kind,
             GOAL,
@@ -48,54 +48,49 @@ fn cases() -> Vec<(&'static str, String)> {
             &[],
             projects,
             locked,
-            per_step,
             agents,
             corrective,
         )
     };
     out.push((
-        "dispatch-unified-open",
+        "dispatch-open",
         exam(
             ExamKind::Initial,
             Some(ACCEPTANCE),
             &projects_all,
-            false,
             false,
             &agents_two,
             None,
         ),
     ));
     out.push((
-        "dispatch-unified-open-corrective",
+        "dispatch-open-corrective",
         exam(
             ExamKind::Initial,
             Some(ACCEPTANCE),
             &projects_all,
-            false,
             false,
             &agents_two,
             Some("步骤「s2」的项目「D:/elsewhere」不在可用项目清单里"),
         ),
     ));
     out.push((
-        "dispatch-unified-locked",
+        "dispatch-locked",
         exam(
             ExamKind::Initial,
             Some(ACCEPTANCE),
             &projects_locked,
             true,
-            false,
             &agents_two,
             None,
         ),
     ));
     out.push((
-        "dispatch-unified-empty-projects",
+        "dispatch-empty-projects",
         exam(
             ExamKind::Initial,
             Some(ACCEPTANCE),
             &[],
-            false,
             false,
             &agents_two,
             None,
@@ -104,7 +99,7 @@ fn cases() -> Vec<(&'static str, String)> {
     // v0.10.2 需求15（02 第 7 节）：没限定范围且清单有上限——【可用项目】末尾说一句
     // 「另有 M 个项目没有列出」。走 `prompts::dispatcher_exam` 直拼：`exam` 那个包装不带个数。
     out.push((
-        "dispatch-unified-capped-projects",
+        "dispatch-capped-projects",
         prompts::dispatcher_exam(
             ExamKind::Initial,
             &ExamArgs {
@@ -117,7 +112,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 projects_locked: false,
                 projects_omitted: 40,
                 default_executor: EXECUTOR,
-                mode: ExecutorMode::Unified,
+                recommendations: "",
                 known_agents: &agents_two,
                 corrective: None,
                 since_seen: "",
@@ -127,51 +122,103 @@ fn cases() -> Vec<(&'static str, String)> {
         ),
     ));
     out.push((
-        "dispatch-unified-no-acceptance",
+        "dispatch-no-acceptance",
         exam(
             ExamKind::Initial,
             None,
             &projects_all,
-            false,
             false,
             &agents_two,
             None,
         ),
     ));
     out.push((
-        "dispatch-perstep-others",
+        "dispatch-others",
         exam(
             ExamKind::Initial,
             Some(ACCEPTANCE),
             &projects_all,
             false,
-            true,
             &agents_two,
             None,
         ),
     ));
     out.push((
-        "dispatch-perstep-no-others",
+        "dispatch-no-others",
         exam(
             ExamKind::Initial,
             Some(ACCEPTANCE),
             &projects_all,
             false,
-            true,
             &agents_solo,
             None,
         ),
     ));
     out.push((
-        "dispatch-perstep-locked-corrective",
+        "dispatch-locked-corrective",
         exam(
             ExamKind::Initial,
             Some(ACCEPTANCE),
             &projects_locked,
             true,
-            true,
             &agents_two,
             Some("方案里没有任何步骤"),
+        ),
+    ));
+    // v0.10.3 需求1：【执行者推荐】段——数据集按角色算排序，考卷带它。
+    // 数据走 `agent_dataset` 的真函数（记账 → 读出 → 排序），不手拼行。
+    let recommendation_records = vec![super::super::agent_dataset::RecordRow {
+        agent_id: "other-agent".into(),
+        previous_agent: None,
+        role_tag: "代码审核".into(),
+        kind: super::super::agent_dataset::KIND_DISPATCH.into(),
+        source: Some("named".into()),
+        at: 1_700_000_000_000,
+    }];
+    let recommendation_tags = vec![
+        super::super::agent_dataset::AgentTagRow {
+            agent_id: "other-agent".into(),
+            tag: "代码审核".into(),
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_000_000_000,
+        },
+        super::super::agent_dataset::AgentTagRow {
+            agent_id: EXECUTOR.into(),
+            tag: "代码审核".into(),
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_000_000_000,
+        },
+    ];
+    let recommendation_lines =
+        prompts::agent_recommendations_seg(&super::super::agent_dataset::recommendation_lines(
+            &super::super::agent_dataset::recommend_executors(
+                &recommendation_records,
+                &recommendation_tags,
+                &agents_two,
+            ),
+            EXECUTOR,
+        ));
+    out.push((
+        "dispatch-with-recommendations",
+        prompts::dispatcher_exam(
+            ExamKind::Initial,
+            &ExamArgs {
+                goal: GOAL,
+                acceptance: Some(ACCEPTANCE),
+                instruction: "",
+                current: &[],
+                history: &[],
+                projects: &projects_all,
+                projects_locked: false,
+                projects_omitted: 0,
+                default_executor: EXECUTOR,
+                recommendations: &recommendation_lines,
+                known_agents: &agents_two,
+                corrective: None,
+                since_seen: "",
+                worktree: false,
+                integration_branch: "",
+            },
         ),
     ));
 
@@ -188,7 +235,7 @@ fn cases() -> Vec<(&'static str, String)> {
     queued.project_path = PROJECT_B.into();
     queued.status = StepStatus::Queued;
     out.push((
-        "replan-perstep-steps",
+        "replan-steps",
         dispatcher_exam(
             ExamKind::Replan,
             GOAL,
@@ -198,13 +245,12 @@ fn cases() -> Vec<(&'static str, String)> {
             &[],
             &projects_all,
             false,
-            true,
             &agents_two,
             None,
         ),
     ));
     out.push((
-        "replan-unified-empty",
+        "replan-empty",
         dispatcher_exam(
             ExamKind::Replan,
             GOAL,
@@ -214,13 +260,12 @@ fn cases() -> Vec<(&'static str, String)> {
             &[],
             &projects_all,
             false,
-            false,
             &agents_two,
             None,
         ),
     ));
     out.push((
-        "replan-unified-corrective",
+        "replan-corrective",
         dispatcher_exam(
             ExamKind::Replan,
             GOAL,
@@ -229,7 +274,6 @@ fn cases() -> Vec<(&'static str, String)> {
             &[queued],
             &[],
             &projects_all,
-            false,
             false,
             &agents_two,
             Some("步骤 id「s1」重复"),
@@ -274,13 +318,12 @@ fn cases() -> Vec<(&'static str, String)> {
             &history,
             &projects_all,
             false,
-            false,
             &agents_two,
             None,
         ),
     ));
     out.push((
-        "batch-perstep-corrective",
+        "batch-corrective",
         dispatcher_exam(
             ExamKind::Batch,
             GOAL,
@@ -289,7 +332,6 @@ fn cases() -> Vec<(&'static str, String)> {
             &[],
             &solo,
             &projects_locked,
-            true,
             true,
             &agents_two,
             Some("depends_on 里引用了不存在的 s9"),
@@ -321,7 +363,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 projects_locked: false,
                 projects_omitted: 0,
                 default_executor: EXECUTOR,
-                mode: ExecutorMode::Unified,
+                recommendations: "",
                 known_agents: &agents_two,
                 corrective,
                 since_seen: "",
@@ -330,12 +372,9 @@ fn cases() -> Vec<(&'static str, String)> {
             },
         )
     };
+    out.push(("dispatch-worktree", exam_worktree(ExamKind::Initial, None)));
     out.push((
-        "dispatch-unified-worktree",
-        exam_worktree(ExamKind::Initial, None),
-    ));
-    out.push((
-        "replan-unified-worktree-corrective",
+        "replan-worktree-corrective",
         exam_worktree(ExamKind::Replan, Some("步骤 id「s1」重复")),
     ));
     out.push(("batch-worktree", exam_worktree(ExamKind::Batch, None)));
@@ -787,7 +826,6 @@ fn dispatcher_exam(
     history: &[BatchRecord<'_>],
     projects: &[KnownProject],
     projects_locked: bool,
-    per_step: bool,
     known_agents: &[String],
     corrective: Option<&str>,
 ) -> String {
@@ -803,11 +841,7 @@ fn dispatcher_exam(
             projects_locked,
             projects_omitted: 0,
             default_executor: EXECUTOR,
-            mode: if per_step {
-                ExecutorMode::PerStep
-            } else {
-                ExecutorMode::Unified
-            },
+            recommendations: "",
             known_agents,
             corrective,
             since_seen: "",

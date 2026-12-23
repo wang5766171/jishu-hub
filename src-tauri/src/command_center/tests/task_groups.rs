@@ -275,6 +275,9 @@ fn upgrading_from_v11_adds_the_table_and_the_column_without_touching_existing_ro
                 "ALTER TABLE tasks DROP COLUMN group_id;
                  ALTER TABLE steps DROP COLUMN session_from;
                  DROP TABLE task_groups;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
                  PRAGMA user_version = 11;",
             )
             .unwrap();
@@ -355,6 +358,9 @@ fn a_failed_v12_upgrade_leaves_nothing_behind_and_the_next_open_succeeds() {
              DROP TABLE task_groups;
              ALTER TABLE tasks DROP COLUMN group_id;
              ALTER TABLE tasks ADD COLUMN group_id TEXT;
+             ALTER TABLE steps DROP COLUMN role_tag;
+             DROP TABLE IF EXISTS agent_task_records;
+             DROP TABLE IF EXISTS agent_tags;
              PRAGMA user_version = 11;",
         )
         .unwrap();
