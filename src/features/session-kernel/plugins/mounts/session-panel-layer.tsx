@@ -396,9 +396,16 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
         // 批次4：行为键归所——sidebar 归所的面板交侧栏层渲染（不进悬浮列表）；
         // left/right 覆盖声明槽位（仅无布局记忆时生效——panelLayoutOf 内
         // state.panels 命中分支记忆优先）。
-        if (bhv?.defaultSlot === "sidebar") continue;
-        const declared =
-          bhv?.defaultSlot === "left" || bhv?.defaultSlot === "right" ? bhv.defaultSlot : mount.defaultSlot;
+        // v0.10.3 需求13 批次04：floatOnly（用户裁决「停靠不保留」）——悬浮
+        // 专属面板不参与行为键归所：声明槽位恒 float，管理面 ui.slot 的
+        // left/right/sidebar 都覆写不了它（待办卡片与工具统计 / 会话大纲
+        // 同类，打开不挤会话区）。
+        if (bhv?.defaultSlot === "sidebar" && !mount.floatOnly) continue;
+        const declared = mount.floatOnly
+          ? ("float" as const)
+          : bhv?.defaultSlot === "left" || bhv?.defaultSlot === "right"
+            ? bhv.defaultSlot
+            : mount.defaultSlot;
         const resolved = panelLayoutOf(layout, plugin.id, declared);
         entries.push({
           id: plugin.id,
@@ -458,6 +465,11 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
     const entries: Array<{ id: string; title: string; occupant: SidebarOccupant }> = [];
     for (const plugin of listSessionPlugins()) {
       if (!enabled.has(plugin.id)) continue;
+      // v0.10.3 需求13 批次04：双挂载插件（待办：悬浮卡片 + 子代理过程侧栏）
+      // 的 sidebar 挂载不在能力中心单列——它是卡片点开的副视图，不是独立
+      // 入口（清单里「待办」一条，点开的是悬浮卡片；开侧栏走 ctx.openPanel
+      // 的 target="sidebar"，代定 E(需求13)-10）。
+      if (dockPanelsOf(plugin).length > 0) continue;
       for (const mount of sidebarPanelsOf(plugin)) {
         entries.push({
           id: plugin.id,
@@ -470,13 +482,15 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   }, [enabled, t]);
   const sidebar = useSessionSidebar();
   const sidebarOpenId = sidebar.openId;
-  /** 侧边栏住户的显示信息：声明为侧栏的取登记项；行为键归所的 dock 插件现查它的停靠挂载。 */
+  /** 侧边栏住户的显示信息：声明为侧栏的取登记项；行为键归所的 dock 插件现查它的停靠挂载。
+   * v0.10.3 需求13 批次04：双挂载插件（不在登记项里）优先取它声明的
+   * sidebar 挂载（待办的过程视图标题），没有才回落停靠挂载。 */
   const sidebarOccupantOf = useCallback(
     (id: string): SidebarOccupant => {
       const hit = sidebarEntries.find((entry) => entry.id === id);
       if (hit) return hit.occupant;
       const plugin = listSessionPlugins().find((p) => p.id === id);
-      const mount = plugin ? dockPanelsOf(plugin)[0] : undefined;
+      const mount = plugin ? (sidebarPanelsOf(plugin)[0] ?? dockPanelsOf(plugin)[0]) : undefined;
       return {
         id,
         titleKey: mount?.titleKey ?? plugin?.displayNameKey ?? "sessionPanels.hub.title",
@@ -487,29 +501,44 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
     [sidebarEntries],
   );
   // 批次4：行为键「右侧栏」归所的面板按侧栏形态调度（能力中心/激活路由）。
-  const isSidebarPlugin = useCallback(
-    (id: string) =>
-      sidebarEntries.some((entry) => entry.id === id) || behaviors[id]?.defaultSlot === "sidebar",
-    [sidebarEntries, behaviors],
+  // v0.10.3 需求13 批次04：激活落点改成 sidebarRouted——双挂载插件（待办）
+  // 默认激活 dock 挂载（悬浮卡片是主面），显式 target="sidebar" 才开侧栏
+  // 挂载（照产物中心开文件预览的路）；floatOnly 悬浮专属面板不参与行为键
+  // 归所（管理面 ui.slot=sidebar 也不把待办卡片调进侧栏）。
+  const sidebarRouted = useCallback(
+    (id: string, target?: "sidebar"): boolean => {
+      if (target === "sidebar") return true;
+      const plugin = listSessionPlugins().find((p) => p.id === id);
+      if (!plugin) return false;
+      const docks = dockPanelsOf(plugin);
+      if (behaviors[id]?.defaultSlot === "sidebar" && !docks.some((m) => m.floatOnly)) return true;
+      // 只声明 sidebar-panel 的插件（产物中心）默认走侧栏；双挂载插件（待办）默认走 dock。
+      return sidebarPanelsOf(plugin).length > 0 && docks.length === 0;
+    },
+    [behaviors],
   );
 
-  const hideAllDockPanels = useCallback(() => {
+  const hideAllDockPanels = useCallback((keepId?: string) => {
     setLayout((prev) => {
       // v0.10.2 需求4：整栏类功能展开时把浮窗的账整个清一遍——不只收展开着的，
       // 已经缩成胶囊的小牌也一并清掉（浮窗的小牌记在本地、不会自己消失）。此前
       // 一看没有展开着的就直接返回、只收展开着的不动小牌：对话记忆缩小成小牌后
       // 再从清单打开产物中心，小牌还挂着；产物中心一收起，右上角同时挂两块小牌
       // （浮窗的 + 整栏的）。与打开浮窗时清整栏的账（closeSessionSidebar 整本清）对称。
+      // v0.10.3 需求13 批次04：keepId——开自己插件的过程侧栏时保留该插件的悬浮
+      // 卡片（代定 E(需求13)-9：卡片是「回到待办」的落点与入口）；跨插件单选
+      // 互斥照旧（别的悬浮面板与小牌照清）。
       const next = { ...prev, panels: { ...prev.panels } };
       const cleared: string[] = [];
       for (const [pid, panel] of Object.entries(next.panels)) {
+        if (pid === keepId) continue;
         if (!panel.hidden || panel.collapsed) {
           next.panels[pid] = { ...panel, hidden: true, collapsed: false };
           cleared.push(pid);
         }
       }
       if (cleared.length === 0) return prev;
-      devLog("panel", `清空悬浮面板（含已缩小的小牌）：${cleared.join("、")}`, { cleared, action: "hide-all" });
+      devLog("panel", `清空悬浮面板（含已缩小的小牌）：${cleared.join("、")}`, { cleared, action: "hide-all", 保留: keepId ?? null });
       return next;
     });
   }, []);
@@ -518,7 +547,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   // 收侧栏 + showPanel（其内部含单选与再点关闭语义）。
   const activatePanel = useCallback(
     (id: string, source = "hub") => {
-      if (isSidebarPlugin(id)) {
+      if (sidebarRouted(id)) {
         hideAllDockPanels();
         // 同一个住户已开着（收起为胶囊）= 展开；开别的 = 换住户。
         openSessionSidebar(sidebarOccupantOf(id));
@@ -527,7 +556,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
         showPanel(id, source);
       }
     },
-    [isSidebarPlugin, sidebarOccupantOf, hideAllDockPanels, showPanel],
+    [sidebarRouted, sidebarOccupantOf, hideAllDockPanels, showPanel],
   );
 
   // ctx.openPanel/closePanel 落点：插件请求展开/收起面板 → 按形态生效。
@@ -537,11 +566,14 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
     try {
       if (activation.pluginId === "__close__") {
         closeSessionSidebar();
-        hideAllDockPanels();
+        // v0.10.3 需求13 批次04：target="sidebar" 只收右侧栏、不动悬浮面板
+        //（待办过程侧栏的「回到待办」：卡片是落点）；不带 target 照旧全收。
+        if (activation.target !== "sidebar") hideAllDockPanels();
         return;
       }
-      if (isSidebarPlugin(activation.pluginId)) {
-        hideAllDockPanels();
+      if (sidebarRouted(activation.pluginId, activation.target)) {
+        // 开自己插件的过程侧栏（待办卡片点子代理）时保留它的悬浮卡片。
+        hideAllDockPanels(activation.target === "sidebar" ? activation.pluginId : undefined);
         // 插件自己请求弹开的（preview_html 的自动预览之类）：记下来，面板换归属时才知道该不该自己收
         openSessionSidebar(sidebarOccupantOf(activation.pluginId), { requested: true });
       } else {
@@ -564,7 +596,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   runAutoOpenRef.current = () => {
     const pluginId = resolveAutoOpen({ plugins: listSessionPlugins(), enabled, behaviors });
     if (pluginId) {
-      if (isSidebarPlugin(pluginId)) {
+      if (sidebarRouted(pluginId)) {
         hideAllDockPanels();
         openSessionSidebar(sidebarOccupantOf(pluginId), { requested: true });
       } else {

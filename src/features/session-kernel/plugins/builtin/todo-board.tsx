@@ -10,11 +10,14 @@
  * 全屏自动展开：面板层（session-panel-layer）统一承担（进入全屏展开最近
  * 使用的面板），本组件不处理。
  *
- * v0.10.3 需求13：批次01 分组 / 切批 / 默认停靠；批次03 子代理——子代理
- * 自己建的待办列进面板（标执行者名、自成一批，确认60），点子代理（或它的
- * 待办）面板内容切成它的过程（常规会话页同一套消息画法，只读；确认61），
- * 「回到待办」切回列表。派生逻辑（切批 / 分组 / 子代理调用识别）在
- * todo-subagent.ts（主会话与子会话同一把尺子），UI 装配在 todo-board-subagent.tsx。
+ * v0.10.3 需求13：批次01 分组 / 切批；批次03 子代理——子代理自己建的待办
+ * 列进面板（标执行者名、自成一批，确认60）；批次04（用户裁决推翻确认58）：
+ * 卡片改回**纯悬浮右上角**（与工具统计 / 会话大纲同类，打开 / 收起 / 拖动
+ * 不改会话区布局，停靠形态整个退役）；点子代理（或它的待办）不再切换卡片
+ * 内容，而是照产物中心的挂法把过程视图开到**右侧侧边栏**（sidebar-panel
+ * 第二挂载 + ctx.openPanel 带 target，见 todo-board-subagent.tsx）。派生逻辑
+ *（切批 / 分组 / 子代理调用识别）在 todo-subagent.ts（主会话与子会话同一把
+ * 尺子），UI 装配在 todo-board-subagent.tsx。
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,10 +30,11 @@ import { deriveSubagentCalls, deriveTodoState } from "./todo-subagent";
 import type { TodoState, TodoTask } from "./todo-subagent";
 import {
   childTodoState,
+  openSubagentTranscript,
   SubagentCallRow,
-  SubagentTranscriptView,
+  TODO_BOARD_PLUGIN_ID,
+  TodoTranscriptSidebar,
   useSubagentChildren,
-  useSubagentSelection,
 } from "./todo-board-subagent";
 
 // v0.10.3 需求13 批次03：deriveTodoState 与类型搬去 todo-subagent.ts（主会话
@@ -68,11 +72,12 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
   useEffect(() => ctx.subscribe.messages((msgs) => setMessages(msgs)), [ctx]);
 
   const state = useMemo(() => (messages ? deriveTodoState(messages) : null), [messages]);
-  // 批次03：主会话流里的 subagent 调用（面板子代理行 / 它名下的待办 / 过程视图）。
+  // 批次03：主会话流里的 subagent 调用（面板子代理行 / 它名下的待办）。批次04：
+  // 点行不再切换卡片内容，而是把过程视图开到右侧侧栏（卡片恒显示待办列表）。
   const calls = useMemo(() => (messages ? deriveSubagentCalls(messages) : []), [messages]);
   const children = useSubagentChildren(ctx, calls);
-  const { selected, select } = useSubagentSelection(calls);
-  const selectedEntry = selected ? children.get(selected.callId) : undefined;
+  const openTranscript = (callId: string, agentName: string) =>
+    openSubagentTranscript(ctx, callId, agentName);
 
   // v0.10.3 需求13：批次结构变化打给日志中心（面板类别）——状态变化留痕，
   // 不逐快照刷屏（批数不变不记）。
@@ -88,22 +93,8 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
     }
   }, [batchCount, firstBatchSize]);
 
-  // 面板切到子代理过程视图：对话区不动、不新开页面（确认61）——整块内容
-  // 换成它的过程，「回到待办」切回列表。
-  if (selected) {
-    return (
-      <SubagentTranscriptView
-        call={selected}
-        messages={selectedEntry?.messages ?? []}
-        error={selectedEntry?.error ?? null}
-        running={selected.running}
-        sessionId={ctx.sessionId}
-        projectPath={ctx.sessionMeta.projectPath}
-        onBack={() => select(null)}
-      />
-    );
-  }
-
+  // v0.10.3 需求13 批次04：卡片不再内容切换——过程视图在右侧侧栏（照产物中心的
+  // 挂法，见 TodoTranscriptSidebar）；这里永远是待办列表（含子代理节）。
   if ((!state || state.batches.length === 0) && calls.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
@@ -198,13 +189,13 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
     const childVisible = childState ? childState.batches.flat() : [];
     return (
       <div key={call.callId} className="border-b border-l1 pb-1" data-subagent-section={call.callId}>
-        <SubagentCallRow call={call} onClick={() => select(call.callId)} />
+        <SubagentCallRow call={call} onClick={() => openTranscript(call.callId, call.agentName)} />
         {childActive.length > 0 && (
           <div className="px-3 pb-0.5 pt-1 text-2xs font-medium text-foreground/80">
             {tr("sessionPlugins.todoBoard.groupActive", "正在进行")}
           </div>
         )}
-        {childActive.map((task) => row(task, childVisible, () => select(call.callId)))}
+        {childActive.map((task) => row(task, childVisible, () => openTranscript(call.callId, call.agentName)))}
         {childDone.length > 0 && (
           <details open className="group px-2 py-0.5">
             <summary className="flex cursor-pointer list-none items-center gap-1.5 px-1 text-2xs text-muted-foreground">
@@ -215,7 +206,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
               )}
             </summary>
             <div className="pt-0.5">
-              {childDone.map((task) => row(task, childVisible, () => select(call.callId)))}
+              {childDone.map((task) => row(task, childVisible, () => openTranscript(call.callId, call.agentName)))}
             </div>
           </details>
         )}
@@ -229,7 +220,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
               )}
             </summary>
             <div className="pt-0.5">
-              {batch.map((task) => row(task, childVisible, () => select(call.callId)))}
+              {batch.map((task) => row(task, childVisible, () => openTranscript(call.callId, call.agentName)))}
             </div>
           </details>
         ))}
@@ -306,28 +297,40 @@ function completedOf(state: TodoState | null): number {
 }
 
 export const todoBoardPlugin: SessionPluginDescriptor = {
-  id: "session.todo-board",
+  id: TODO_BOARD_PLUGIN_ID,
   displayNameKey: "sessionPlugins.todoBoard.name",
   displayNameFallback: "待办面板",
   descriptionKey: "sessionPlugins.todoBoard.description",
-  descriptionFallback: "右缘待办列表面板（待办快照可视化 + 子代理并行指示；随「待办」插件启停）",
+  descriptionFallback: "悬浮待办卡片（待办快照可视化 + 子代理并行指示；随「待办」插件启停）",
   contractVersion: SESSION_PLUGIN_CONTRACT_VERSION,
   source: "builtin",
-  permissions: ["read:messages"],
+  permissions: ["read:messages", "panel:open"],
   mounts: [
     {
       kind: "dock-panel",
       titleKey: "sessionPlugins.todoBoard.title",
       titleFallback: "待办",
       Component: TodoBoardPanel,
-      // v0.10.3 需求13（确认58）：默认停在右边侧边栏（停靠右缘），不再默认
-      // 悬浮右上角；想拖出去悬浮照旧（标题栏拖拽到 float 落点）。旧用户的
-      // 悬浮位置记忆由布局存储升版（v4→v5）清除后生效。
-      defaultSlot: "right",
+      // v0.10.3 需求13 批次04（用户裁决推翻确认58，2026-12-24 原话「停靠这个
+      // 功能就不应该保留」）：改回纯悬浮右上角（与工具统计 / 会话大纲同类，
+      // 打开 / 收起 / 拖动不改会话区布局）；floatOnly——停靠形态对它整个退役，
+      // 行为键归所（管理面 ui.slot）也不覆写。v5 时期的停靠记录由布局存储升
+      // v6 清除后生效。
+      defaultSlot: "float",
+      floatOnly: true,
       CapsuleComponent: TodoCapsule,
       // 需求12 四轮（通用底座声明式）：todo 工具 create 动作触发自动打开
       //（update/list 不打扰）——底座统一监测，本插件零检测代码。
       autoOpenOn: { tool: "todo", inputContains: { action: "create" } },
+    },
+    {
+      // 批次04：子代理过程侧栏——照产物中心开文件预览的挂法（sidebar-panel +
+      // ctx.openPanel 带 target:"sidebar"；悬浮卡片点子代理时打开，「回到待办」
+      // 只收侧栏）。不在能力中心单列（副视图，代定 E(需求13)-10）。
+      kind: "sidebar-panel",
+      titleKey: "sessionPlugins.todoBoard.transcriptTitle",
+      titleFallback: "子代理过程",
+      Component: TodoTranscriptSidebar,
     },
   ],
 };

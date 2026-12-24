@@ -62,4 +62,15 @@ describe("dock-layout（v0.9.2 需求1 P2 布局状态机）", () => {
     saveLayout({ ...defaultLayout(), panels: { "session.command-center-step": { slot: "float", hidden: false } } });
     expect(loadLayout().panels["session.command-center-step"]).toEqual({ slot: "float", hidden: false });
   });
+
+  it("v5 及更早的布局记录不再读取（v6：需求13 批次04 待办面板改回纯悬浮、停靠退役——v5 时期写入的 slot:right 记录不升版会一直把会话区挤窄）；v6 的记录照常读写", () => {
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      "jishu-hub.session-layout.v5",
+      JSON.stringify({ panels: { "session.todo-board": { slot: "right", hidden: false } } }),
+    );
+    expect(loadLayout(), "v5 旧记录不读（停靠记忆清零）").toEqual(defaultLayout());
+    saveLayout({ ...defaultLayout(), panels: { "session.todo-board": { slot: "float", hidden: false } } });
+    expect(loadLayout().panels["session.todo-board"]).toEqual({ slot: "float", hidden: false });
+  });
 });
