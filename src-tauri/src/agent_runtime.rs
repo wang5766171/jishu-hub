@@ -75,6 +75,12 @@ pub fn hub_context_envs(
         // `JISHU_LEAD_ACTIONS=2` 时才把这九种写进 jishu_action 的说明和参数——还开着的旧版本应用的
         // 主智能体进程不带它，看到的行为和旧版完全一样（旧引擎解析不了这九种，给了只会照着交、交了报错）。
         envs.push(("JISHU_LEAD_ACTIONS".to_string(), "2".to_string()));
+        // v0.10.3 需求3 批次04：这个 hub 支持主智能体的 tag 动作（给智能体贴标签，需求1 落的——
+        // 话术 task-talk-executors 教过、引擎解析与落账都在，工具参数表一直没暴露它，本批补上）。
+        // 开关不并进 JISHU_LEAD_ACTIONS：那个 =2 在还开着的 v0.10.2 应用上也设，而它的引擎不认
+        // tag（「不能让旧版看到调不通的工具」同门口径）。随包扩展只在 `JISHU_LEAD_TAG=1` 时把
+        // tag 写进 jishu_action 的说明和参数。
+        envs.push(("JISHU_LEAD_TAG".to_string(), "1".to_string()));
     }
     // v0.10.1 需求4 反馈 #5：项目目录里的会话带「上报步骤结果」的工具——随包扩展 jishu-step-result.ts 只在
     // 带了这个标记的进程里注册 jishu_step_result（任务步骤在项目里跑；主智能体工作目录不带）。同上面那个
@@ -1499,7 +1505,10 @@ mod tests {
                 "JISHU_LEAD_ACTION_TOOL",
                 // v0.10.2 需求15 批次02：九个调度动作的开关（随包扩展只在它 =2 时把九种动作
                 // 写进 jishu_action 的说明和参数）。
-                "JISHU_LEAD_ACTIONS"
+                "JISHU_LEAD_ACTIONS",
+                // v0.10.3 需求3 批次04：tag 动作的开关（随包扩展只在它 =1 时把 tag 写进
+                // jishu_action 的说明和参数；v0.10.2 的旧应用不设它）。
+                "JISHU_LEAD_TAG"
             ]
         );
         assert_eq!(super::hub_context_envs("jishu-self", "D:/p", None).len(), 5);
@@ -1526,6 +1535,31 @@ mod tests {
         let extension = include_str!("../resources/extensions/jishu-lead-action.ts");
         assert!(
             extension.contains("JISHU_LEAD_ACTIONS") && extension.contains("\"2\""),
+            "扩展里得有这个开关的判定"
+        );
+    }
+
+    /// v0.10.3 需求3 批次04：主智能体进程还带「tag 动作」的开关——随包扩展 jishu-lead-action.ts
+    /// 只在 `JISHU_LEAD_TAG=1` 时把 tag（给智能体贴标签，需求1 落的动作）写进 jishu_action 的
+    /// 说明和参数。开关不并进 JISHU_LEAD_ACTIONS：那个 =2 在还开着的 v0.10.2 应用上也设，而
+    /// 它的引擎不认 tag。别的目录不带（同上，进了进程签名）。
+    #[test]
+    fn only_the_lead_workspace_gets_the_tag_action_flag() {
+        let _guard = crate::agent::manifest::env_test_lock().lock().unwrap();
+        let lead = super::lead_workspace_dir().to_string_lossy().to_string();
+        let flagged = |path: &str| {
+            super::hub_context_envs("jishu-self", path, None)
+                .iter()
+                .any(|(key, value)| key == "JISHU_LEAD_TAG" && value == "1")
+        };
+        assert!(flagged(&lead), "{lead}");
+        for other in [format!("{lead}-other"), "D:/p".to_string(), String::new()] {
+            assert!(!flagged(&other), "不该带开关：{other}");
+        }
+        // 随包扩展那头真的按这个开关出两版参数（旧 v0.10.2 应用看到的和升级前完全一样）。
+        let extension = include_str!("../resources/extensions/jishu-lead-action.ts");
+        assert!(
+            extension.contains("JISHU_LEAD_TAG") && extension.contains("\"1\""),
             "扩展里得有这个开关的判定"
         );
     }
