@@ -2,15 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X, FileText, Link } from "lucide-react";
 import { ImageViewer } from "./image-viewer";
-
-interface AttachedFile {
-  id: string;
-  data: string;
-  filename: string;
-  label: string;
-  isImage: boolean;
-  localPath?: string;
-}
+import type { AttachedFile } from "@/lib/input-history";
 
 interface FilePreviewProps {
   files: AttachedFile[];

@@ -125,7 +125,7 @@ import { SessionWaitingPill, locateWaitingPanel } from "@/components/sessions/se
 import { userFacingError } from "@/lib/user-facing-error";
 import { retryDotState } from "@/lib/retry-reason";
 import { NEW_SESSION_PLACEHOLDER } from "@/features/session-kernel/session-placeholder";
-import { carrySessionDraft, useSessionDraft } from "@/lib/input-history";
+import { carrySessionAttachments, carrySessionDraft, useSessionDraft } from "@/lib/input-history";
 import {
   getSessionUsage,
   sessionUsageFromRow,
@@ -391,6 +391,11 @@ export function ChatPage({
     },
     [draftSessionKey, draftKeyBefore],
   );
+  // 需求28：同一事件点的附件随迁——新会话号出来那一下，旧键名下的附件跟着到新会话名下
+  //（取走式、幂等，由 store 侧保证；在途里补挂的附件没有文字条件也要跟）。
+  const handleAttachmentsCarried = useCallback(() => {
+    if (draftSessionKey) carrySessionAttachments(draftSessionKey, draftKeyBefore);
+  }, [draftSessionKey, draftKeyBefore]);
   const [sessionMessages, setSessionMessages] = useState<Message[]>([]);
   const [renameOpen, setRenameOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -2426,6 +2431,7 @@ export function ChatPage({
               stagedApiRef={stagedApiRef}
               onStagedStranded={handleStagedStranded}
               onDraftCarried={handleDraftCarried}
+              onAttachmentsCarried={handleAttachmentsCarried}
               // 发起那一次也走普通发送的同一条路（v0.10.2 需求2 第 3 件）：通知照发——直播由页面的处理函数起、
               // 当前会话由它切到直播编号、画面由直播渲染画出来；输入框一侧不再另起一次直播（会把刚起的整条重置）。
               onMessageSent={handleMessageSent}

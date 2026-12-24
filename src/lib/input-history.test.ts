@@ -10,8 +10,10 @@ const invokeCommand = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/use-invoke", () => ({ invokeCommand }));
 
 import {
+  carrySessionAttachments,
   carrySessionDraft,
   flushSessionDrafts,
+  getSessionAttachments,
   getInputHistory,
   getSessionDraft,
   loadInputHistory,
@@ -19,9 +21,12 @@ import {
   migrateComposerState,
   pushInputHistory,
   resetComposerStateForTest,
+  setSessionAttachments,
   setSessionDraft,
   useInputHistory,
+  useSessionAttachments,
   useSessionDraft,
+  type AttachedFile,
 } from "./input-history";
 
 /** 写链与加载都走 Promise，把微任务队列抽干让它们走完。 */
@@ -447,5 +452,81 @@ describe("草稿跟着会话号走（新对话的第一句发出去以后会话�
       await loadSessionDraft("p:real-1");
     });
     expect(getSessionDraft("p:real-1")).toBe("后来存的");
+  });
+});
+
+describe("会话附件草稿（与文字同一把键，内存缓存不落盘——需求28）", () => {
+  const img = (id: string): AttachedFile => ({
+    id,
+    data: "QUJD",
+    filename: `${id}.png`,
+    label: `图片${id}`,
+    isImage: true,
+  });
+
+  it("R28-1 文字 + 图片同一把键各自存取互不覆盖；updater 写法可用", () => {
+    expect(getSessionAttachments("p1:s1")).toEqual([]);
+    setSessionAttachments("p1:s1", [img("a")]);
+    expect(getSessionAttachments("p1:s1").map((f) => f.id)).toEqual(["a"]);
+    setSessionDraft("p1:s1", "同一把键的文字");
+    expect(getSessionDraft("p1:s1")).toBe("同一把键的文字");
+    expect(getSessionAttachments("p1:s1")).toHaveLength(1);
+    setSessionAttachments("p1:s1", (prev) => [...prev, img("b")]);
+    expect(getSessionAttachments("p1:s1").map((f) => f.id)).toEqual(["a", "b"]);
+    expect(getSessionDraft("p1:s1")).toBe("同一把键的文字");
+    // 附件存取全程不发出任何后端调用（内存缓存不落盘，E(需求28)-1）；
+    // 上面的文字写只是排了防抖计时器，此刻也没发出调用。
+    expect(invokeCommand).not.toHaveBeenCalled();
+  });
+
+  it("R28-1 写空数组删键；键空 no-op；空快照引用稳定（useSyncExternalStore 不抖）", () => {
+    setSessionAttachments("p1:s2", [img("a")]);
+    setSessionAttachments("p1:s2", []);
+    expect(getSessionAttachments("p1:s2")).toEqual([]);
+    setSessionAttachments(null, [img("a")]);
+    setSessionAttachments(undefined, (prev) => prev);
+    expect(getSessionAttachments(null)).toEqual([]);
+    expect(getSessionAttachments("键甲")).toBe(getSessionAttachments("键乙"));
+  });
+
+  it("R28-1 carrySessionAttachments：保序随迁、from 清空、重入幂等、to 已有时接在后面", () => {
+    setSessionAttachments("p1:new", [img("a"), img("b")]);
+    carrySessionAttachments("p1:s1", "p1:new");
+    expect(getSessionAttachments("p1:s1").map((f) => f.id)).toEqual(["a", "b"]);
+    expect(getSessionAttachments("p1:new")).toEqual([]);
+    carrySessionAttachments("p1:s1", "p1:new"); // 重入：from 已空，不重复
+    expect(getSessionAttachments("p1:s1")).toHaveLength(2);
+    carrySessionAttachments("p1:s1", "p1:s1"); // 同键：不动
+    carrySessionAttachments("p1:s2", null); // from 空：不动
+    expect(getSessionAttachments("p1:s2")).toEqual([]);
+    setSessionAttachments("p1:s3", [img("z")]);
+    setSessionAttachments("p1:new3", [img("y")]);
+    carrySessionAttachments("p1:s3", "p1:new3");
+    expect(getSessionAttachments("p1:s3").map((f) => f.id)).toEqual(["z", "y"]);
+    expect(getSessionAttachments("p1:new3")).toEqual([]);
+  });
+
+  it("R28-1 钩子：键变化快照跟着走（切会话隔离）；写经钩子同步可见；键空 no-op", () => {
+    setSessionAttachments("p1:s1", [img("a")]);
+    const { result, rerender } = renderHook(({ key }) => useSessionAttachments(key), {
+      initialProps: { key: "p1:s1" as string | null },
+    });
+    expect(result.current.files.map((f) => f.id)).toEqual(["a"]);
+    rerender({ key: "p1:s2" });
+    expect(result.current.files).toEqual([]); // B 的框里没有 A 的附件
+    act(() => {
+      result.current.setFiles((prev) => [...prev, img("b")]);
+    });
+    expect(result.current.files.map((f) => f.id)).toEqual(["b"]);
+    expect(getSessionAttachments("p1:s2").map((f) => f.id)).toEqual(["b"]);
+    expect(getSessionAttachments("p1:s1")).toHaveLength(1); // A 的那份原样
+    rerender({ key: "p1:s1" });
+    expect(result.current.files.map((f) => f.id)).toEqual(["a"]); // 切回原样
+    rerender({ key: null });
+    expect(result.current.files).toEqual([]);
+    act(() => {
+      result.current.setFiles([img("x")]);
+    });
+    expect(getSessionAttachments("p1:s1")).toHaveLength(1); // 键空不写入
   });
 });

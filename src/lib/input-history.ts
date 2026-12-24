@@ -123,6 +123,60 @@ export function carrySessionDraft(toKey: string, fromKey: string | null | undefi
   if (moved) scheduleDraftWrite(fromKey as string);
 }
 
+// ── 会话附件草稿（需求28：与文字同一份按会话的草稿存储，同一把键）──────────
+// 文字落 composer-state.json（后端权威 + 防抖落库）；附件只存内存缓存、
+// 不落盘（E(需求28)-1：粘贴 / 拖放 / 外选的附件持有整份 base64，塞进防膨胀
+// 设计的小 JSON 会破坏它的定位；切菜单再回来 WebView 不销毁，内存缓存已
+// 覆盖用户场景）。应用重启后文字恢复、附件不恢复——真机反馈再定磁盘版。
+
+/** 输入区的一个未发送附件（纯数据，可随会话键存取）。从 chat-input 搬来，
+ *  那边与 file-preview 都从这里 import（消除重复定义）。 */
+export interface AttachedFile {
+  id: string;
+  data: string;           // base64 for uploads, empty for local project files
+  filename: string;
+  label: string;
+  isImage: boolean;
+  localPath?: string;     // set when file is inside project directory
+}
+
+const attachmentCache = new Map<string, AttachedFile[]>();
+/** 没加载过的键返回这同一个空表引用（useSyncExternalStore 的快照要稳定）。 */
+const EMPTY_ATTACHMENTS: AttachedFile[] = [];
+
+/** 某会话的未发送附件列表（同步读缓存；键空 / 没记录 → 共享空数组）。 */
+export function getSessionAttachments(sessionKey: string | null | undefined): AttachedFile[] {
+  if (!sessionKey) return EMPTY_ATTACHMENTS;
+  return attachmentCache.get(sessionKey) ?? EMPTY_ATTACHMENTS;
+}
+
+/** 写某会话的附件列表：接受数组或 updater（与 setState 语义一致）；写空数组 = 删键；键空 no-op
+ *  （与 setSessionDraft 同口径）。缓存同步可见 + 通知订阅者。 */
+export function setSessionAttachments(
+  sessionKey: string | null | undefined,
+  value: AttachedFile[] | ((prev: AttachedFile[]) => AttachedFile[]),
+): void {
+  if (!sessionKey) return;
+  const prev = attachmentCache.get(sessionKey) ?? EMPTY_ATTACHMENTS;
+  const next = typeof value === "function" ? value(prev) : value;
+  if (next === prev) return;
+  if (next.length === 0) attachmentCache.delete(sessionKey);
+  else attachmentCache.set(sessionKey, next);
+  emit();
+}
+
+/** 同一个对话换了会话号：把旧键名下的附件挪到新键（保序、接在新键已有附件后面），旧键清掉。
+ *  取走式、幂等（重入时旧键已空、no-op）——与 carrySessionDraft 同事件点用
+ *  （chat-input 认出「自己发的流解析出的会话号」时）。 */
+export function carrySessionAttachments(toKey: string, fromKey: string | null | undefined): void {
+  if (!toKey) return;
+  const moved = fromKey && fromKey !== toKey ? attachmentCache.get(fromKey) : undefined;
+  if (!moved || moved.length === 0) return;
+  attachmentCache.delete(fromKey as string);
+  attachmentCache.set(toKey, [...(attachmentCache.get(toKey) ?? EMPTY_ATTACHMENTS), ...moved]);
+  emit();
+}
+
 // ── 写（先改缓存，再落后端；同一键排队按先后执行）────────────────────────
 
 /** 同一键一条 Promise 链：上一笔落库完成后下一笔才发出（不同键互不等待）。 */
@@ -238,6 +292,25 @@ export function useSessionDraft(draftKey: string | null | undefined): {
   }, [draftKey]);
   const setDraft = useCallback((value: string) => setSessionDraft(draftKey, value), [draftKey]);
   return { draft, setDraft };
+}
+
+/** 某会话的未发送附件列表与它的写入函数（需求28）。纯内存缓存：同步读、无加载异步；
+ *  键变化快照跟着走——切会话隔离即成。 */
+export function useSessionAttachments(sessionKey: string | null | undefined): {
+  files: AttachedFile[];
+  setFiles: (value: AttachedFile[] | ((prev: AttachedFile[]) => AttachedFile[])) => void;
+} {
+  const files = useSyncExternalStore(
+    subscribe,
+    () => getSessionAttachments(sessionKey),
+    () => EMPTY_ATTACHMENTS,
+  );
+  const setFiles = useCallback(
+    (value: AttachedFile[] | ((prev: AttachedFile[]) => AttachedFile[])) =>
+      setSessionAttachments(sessionKey, value),
+    [sessionKey],
+  );
+  return { files, setFiles };
 }
 
 // ── 一次性搬迁（旧版存在 localStorage，启动时搬进后端）────────────────────
@@ -356,6 +429,7 @@ function removeLegacyKey(storageKey: string): void {
 export function resetComposerStateForTest(): void {
   historyCache.clear();
   draftCache.clear();
+  attachmentCache.clear();
   for (const timer of draftTimers.values()) clearTimeout(timer);
   draftTimers.clear();
   writeQueues.clear();
