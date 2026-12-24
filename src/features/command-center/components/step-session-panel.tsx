@@ -22,12 +22,13 @@
  * 守卫扫描，不得出现旧任务实现的任何标识符。
  */
 import { useEffect, useRef } from "react";
-import { MessagesSquare, SquareKanban } from "lucide-react";
+import { ChevronDown, MessagesSquare, SquareKanban } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { openCommandCenter, openStepSession } from "@/lib/command-center-nav";
 import { openCommandCenterAtAttention } from "../attention-jump";
 import { cn } from "@/lib/utils";
+import { groupByBatchNo, useBatchExpandedState } from "../batch-collapse";
 import type { SessionKernelContext } from "@/features/session-kernel/plugins/types";
 import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { isStepInfo, useCommandCenterStepForSession } from "../use-command-center";
@@ -217,6 +218,7 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
       <section className="flex flex-col gap-1.5">
         <h4 className="text-2xs font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.allSteps")}</h4>
         <StepList
+          taskId={info.task_id}
           steps={info.steps}
           activeId={step?.step_id ?? null}
           executorAgentId={info.executor_agent_id}
@@ -230,16 +232,19 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
 
 /**
  * 一个任务的全部步骤。序号用档案里的显示序号（批次之后序号跨批次连续，不能按行号数）；
- * 任务安排过多个批次时，批次之间有一行「第 N 批」分段（任务批次）。`activeId`：当前所在的步骤
- * （主会话里没有，传 null）。
+ * 任务安排过多个批次时，批次之间有一行「第 N 批」分段（任务批次）——批次行可折叠（需求25）：
+ * 全部完成的批次默认收起，点开才展开；正看的步骤所在批次强制展开（人手动收的仍算数）。
+ * `activeId`：当前所在的步骤（主会话里没有，传 null）。
  */
 function StepList({
+  taskId,
   steps,
   activeId,
   executorAgentId,
   showExecutors = false,
   executorIdOfLine,
 }: {
+  taskId: string;
   steps: StepBrief[];
   activeId: string | null;
   /** 任务定格的执行智能体：步骤自己没记执行者时用它。 */
@@ -251,47 +256,76 @@ function StepList({
 }) {
   const { t } = useTranslation();
   const multiBatch = new Set(steps.map((brief) => brief.batch_no)).size > 1;
+  // 批次开合走三处共用的判定 + 记忆（需求25）；开合表与渲染用同一份分段（按首次出现顺序）。
+  const sections = groupByBatchNo(steps);
+  const { expanded, toggle } = useBatchExpandedState(taskId, sections, { activeStepId: activeId });
+  // 旧步骤可能没记显示序号：按整份清单里的行号兑一下（和以前按整表下标算同一个口径）。
+  const fallbackNoOf = new Map(steps.map((brief, index) => [brief.id, brief.position || index + 1]));
   return (
     <ul className="flex flex-col gap-0.5" data-panel-step-list>
-      {steps.map((brief: StepBrief, index: number) => {
-        const label = `${t("commandCenter.step.position", { n: brief.position || index + 1 })} · ${brief.title}`;
-        const startsBatch = index === 0 || steps[index - 1].batch_no !== brief.batch_no;
-        const executorId = showExecutors ? executorIdOfLine(brief.agent_id) : null;
-        return (
-          <li key={brief.id} className="flex flex-col gap-0.5">
-            {multiBatch && startsBatch && (
-              <p className="px-2 pt-1 text-2xs font-medium text-muted-foreground" data-panel-batch={brief.batch_no}>
-                {t("commandCenter.batch.named", { no: brief.batch_no })}
-              </p>
-            )}
-            {brief.session_id ? (
-              <StepRow
-                label={label}
-                status={brief.status}
-                attention={brief.attention}
-                executorId={executorId}
-                active={brief.id === activeId}
-                // 带上这一步的执行智能体（v0.10.0 终审 Z-P1-4）：步骤自己没记的用任务定格的那家，和看板
-                // 「进入会话」、方案卡片同一条规则。不带的话按会话区当前的那家去读，别家智能体执行的步骤
-                // 读出来是一段空会话。
-                onOpen={() =>
-                  openStepSession({
-                    projectPath: brief.project_path,
-                    sessionId: brief.session_id ?? "",
-                    agentId: brief.agent_id ?? executorAgentId ?? null,
-                  })
-                }
-              />
-            ) : (
-              <PendingStepRow label={label} status={brief.status} attention={brief.attention} executorId={executorId} />
-            )}
-            <StepPreviousExecutor
-              stepId={brief.id}
-              version={`${brief.status}:${brief.session_id ?? ""}`}
-              className="px-2"
-            />
-          </li>
-        );
+      {sections.flatMap((section) => {
+        // 单批次不出批次行、也不折叠：没有批次行就没有展开入口，行照常全列（需求25 口径）。
+        const isOpen = multiBatch ? (expanded.get(section.no) ?? true) : true;
+        return [
+          ...(multiBatch
+            ? [
+                <li key={`batch-${section.no}`}>
+                  <button
+                    type="button"
+                    data-panel-batch={section.no}
+                    data-panel-batch-toggle={section.no}
+                    aria-expanded={isOpen}
+                    onClick={() => toggle(section.no)}
+                    className="flex w-full items-center gap-1.5 rounded px-2 pt-1 text-left text-2xs font-medium text-muted-foreground transition-fast hover:text-foreground"
+                  >
+                    <ChevronDown
+                      aria-hidden
+                      className={cn("size-3 shrink-0 transition-transform", !isOpen && "-rotate-90")}
+                    />
+                    <span>{t("commandCenter.batch.named", { no: section.no })}</span>
+                    <span className="tabular-nums">{t("commandCenter.batch.stepCount", { count: section.steps.length })}</span>
+                  </button>
+                </li>,
+              ]
+            : []),
+          // 收起的批次只留批次行；步骤行（连同「之前是谁」那行）不渲染。
+          ...(isOpen
+            ? section.steps.map((brief) => {
+                const label = `${t("commandCenter.step.position", { n: fallbackNoOf.get(brief.id) ?? brief.position })} · ${brief.title}`;
+                const executorId = showExecutors ? executorIdOfLine(brief.agent_id) : null;
+                return (
+                  <li key={brief.id} className="flex flex-col gap-0.5">
+                    {brief.session_id ? (
+                      <StepRow
+                        label={label}
+                        status={brief.status}
+                        attention={brief.attention}
+                        executorId={executorId}
+                        active={brief.id === activeId}
+                        // 带上这一步的执行智能体（v0.10.0 终审 Z-P1-4）：步骤自己没记的用任务定格的那家，和看板
+                        // 「进入会话」、方案卡片同一条规则。不带的话按会话区当前的那家去读，别家智能体执行的步骤
+                        // 读出来是一段空会话。
+                        onOpen={() =>
+                          openStepSession({
+                            projectPath: brief.project_path,
+                            sessionId: brief.session_id ?? "",
+                            agentId: brief.agent_id ?? executorAgentId ?? null,
+                          })
+                        }
+                      />
+                    ) : (
+                      <PendingStepRow label={label} status={brief.status} attention={brief.attention} executorId={executorId} />
+                    )}
+                    <StepPreviousExecutor
+                      stepId={brief.id}
+                      version={`${brief.status}:${brief.session_id ?? ""}`}
+                      className="px-2"
+                    />
+                  </li>
+                );
+              })
+            : []),
+        ];
       })}
     </ul>
   );

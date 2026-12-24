@@ -4,8 +4,9 @@
  * 用户：「这个任务经过多次调整，但是会话中的卡片应该和右上角的任务卡片一致才对」「不留
  * 〔旧版〕」，对应用例 PC-G1 ~ PC-G3）。
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetBatchCollapseForTests } from "../batch-collapse";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
 import { CommandCenterPlanCard, LeadTaskContext, PlanCardBody, parsePlanCard, planCardStateOf } from "./plan-card";
 import { formatRevisionTime, revisionWhoPhrase } from "./plan-revisions";
@@ -38,6 +39,8 @@ const plan = (steps: Array<[id: string, title: string, deps?: string[]]>) => ({ 
 
 const card = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({ latest: true, batch_no: 1, reason: null, adjusted: false, plan: plan([["s1", "写接口"], ["s2", "写测试", ["s1"]]]), ...extra });
+
+afterEach(() => resetBatchCollapseForTests());
 
 /** 任务当前的步骤（和代码块里那一版故意不一样：卡片要画的是这一份）。 */
 const liveSteps = (): CommandCenterStep[] => [
@@ -176,17 +179,44 @@ describe("方案卡片：画出来什么", () => {
     );
   });
 
-  it("多个批次：批次之间有一行「第 N 批」（和「任务」面板同一个规矩）", () => {
+  it("多个批次：批次之间有一行「第 N 批」（和「任务」面板同一个规矩；批次行可折叠、带步数，需求25）", () => {
     mount(card({ batch_no: 2 }));
     const section = screen.getByRole("region", { name: "第 2 批方案" });
-    const labels = [...section.querySelectorAll("[data-plan-card-batch]")].map((node) => [
-      node.getAttribute("data-plan-card-batch"),
-      node.textContent,
+    const rows = [...section.querySelectorAll("[data-plan-card-batch-toggle]")].map((node) => {
+      const button = node as HTMLElement;
+      return [
+        button.getAttribute("data-plan-card-batch"),
+        within(button).getByText(/第 \d+ 批/).textContent,
+        within(button).getByText(/\d+ 步/).textContent,
+        button.getAttribute("aria-expanded"),
+      ];
+    });
+    // 两批都带着未完成的步骤（执行中 / 排队中）：都默认展开。
+    expect(rows).toEqual([
+      ["1", "第 1 批", "2 步", "true"],
+      ["2", "第 2 批", "1 步", "true"],
     ]);
-    expect(labels).toEqual([
-      ["1", "第 1 批"],
-      ["2", "第 2 批"],
-    ]);
+  });
+
+  it("全部完成的批次默认收起：只留批次行，点开见步骤卡；进行中的批次照旧展开（R25-4）", () => {
+    const doneSteps = (): CommandCenterStep[] => [
+      makeStep({ id: "task-1-s1", position: 1, title: "接口与测试", status: "completed", project_path: "D:\\work\\jishu-hub" }),
+      makeStep({ id: "task-1-s2", position: 2, batch_no: 2, title: "登录页", status: "running" }),
+    ];
+    mount(card({ batch_no: 2 }), { status: "active", steps: doneSteps() });
+    const section = screen.getByRole("region", { name: "第 2 批方案" });
+    const firstRow = section.querySelector('[data-plan-card-batch-toggle="1"]') as HTMLElement;
+    expect(firstRow).toHaveAttribute("aria-expanded", "false");
+    expect(section.querySelector('[data-plan-card-step="task-1-s1"]')).toBeNull();
+    // 第 2 批有执行中的步骤：默认展开，步骤卡在。
+    expect(section.querySelector('[data-plan-card-batch-toggle="2"]')).toHaveAttribute("aria-expanded", "true");
+    expect(section.querySelector('[data-plan-card-step="task-1-s2"]')).not.toBeNull();
+    // 点开第 1 批：步骤卡出现，再点收起。
+    fireEvent.click(firstRow);
+    expect(firstRow).toHaveAttribute("aria-expanded", "true");
+    expect(section.querySelector('[data-plan-card-step="task-1-s1"]')).not.toBeNull();
+    fireEvent.click(firstRow);
+    expect(section.querySelector('[data-plan-card-step="task-1-s1"]')).toBeNull();
   });
 
   it("CP-U2 待确认方案：有「开始执行」，点了调用 startTask", () => {

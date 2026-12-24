@@ -66,14 +66,6 @@ import { TwoStepButton } from "./two-step-button";
 /** 一栏时的先后（设置块排在「要做成什么」后面）；两栏时左栏自成一组，顺序归零。 */
 const NARROW_ORDER_RESET = "@5xl:order-none";
 
-/** 收起了哪些批次（按任务记；换任务就从头算）。 */
-interface ClosedBatches {
-  taskId: string;
-  nos: ReadonlySet<number>;
-}
-
-const NO_CLOSED: ClosedBatches = { taskId: "", nos: new Set() };
-
 export interface TaskDetailProps {
   onOpenSession?: OpenSessionFn;
 }
@@ -105,8 +97,8 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 审批档的乐观值：点下去立刻高亮；成功后数据接管，失败则撤回。
   const [tierOverride, setTierOverride] = useState<{ taskId: string; tier: Tier } | null>(null);
   const tierSeqRef = useRef(0);
-  // 收起了哪些批次：按任务记（换任务从头算），默认都展开。
-  const [closedBatches, setClosedBatches] = useState<ClosedBatches>(NO_CLOSED);
+  // 批次开合已升级为三处共用的模块级记忆（需求25）：已完成批次默认收起、按任务记、跨页签不丢
+  // （`batch-collapse.ts`；以前是这里的组件内存态，换任务 / 重挂载就丢）。
   // 「调整方案」：切到会话页签，并让那一页把光标落到输入框（nonce 变一次聚焦一次）。
   // Hook 一律放在上面那道提前返回之前：同一个挂载着的实例里「详情从没有到有」不许让 Hook 数目变。
   const [chatFocusNonce, setChatFocusNonce] = useState(0);
@@ -168,15 +160,6 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 安排下一批：任务走完（已完成 / 需要处理 / 已取消）且已有方案；一批还没走完不叠下一批。
   const canAddBatch = !confirming && isSettledTask(task.status) && steps.length > 0;
   const liveCount = steps.filter((step) => isLiveStep(step.status)).length;
-  const closedNos = closedBatches.taskId === task.id ? closedBatches.nos : NO_CLOSED.nos;
-  const toggleBatch = (no: number) =>
-    setClosedBatches((prev) => {
-      const base = prev.taskId === task.id ? prev.nos : NO_CLOSED.nos;
-      const next = new Set(base);
-      if (next.has(no)) next.delete(no);
-      else next.add(no);
-      return { taskId: task.id, nos: next };
-    });
   // 步骤的批次号对不上任何批次记录（不该发生）：照样成一组，按「待分派」显示，不丢步骤。
   const batchOf = (group: (typeof groups)[number]): TaskBatch =>
     group.batch ?? {
@@ -415,8 +398,6 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                         interactionCards={detail.interaction_cards}
                         latest={group.no === latestShownBatchNo}
                         onOpenSession={onOpenSession}
-                        open={!closedNos.has(group.no)}
-                        onToggle={() => toggleBatch(group.no)}
                       />
                     ))}
                     {/* 最底下加一步要快（v0.10.2 需求15 第 2 条）：不经过主智能体，点下去就完成；
