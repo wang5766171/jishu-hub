@@ -1,23 +1,83 @@
 /**
- * 待办面板 · 子代理 UI（v0.10.3 需求13 批次03）——子代理行、它名下的待办
- * 节、过程视图（MessageView 只读复用）与数据装配（后端 subagent_child_*
- * 命令的轮询装配）。挂法 / 布局零新增：面板还是批次01/02 定的 dock-panel
- * 底座，过程视图只是面板内容切换（确认61：侧边栏里看、不新开页面）。
+ * 待办面板 · 子代理 UI（v0.10.3 需求13 批次03；批次04 改侧边栏）——子代理
+ * 行、它名下的待办节、过程视图（MessageView 只读复用）与数据装配（后端
+ * subagent_child_* 命令的轮询装配）。
  *
- * 轮询纪律（代定 E(需求13)-5）：面板开着才拉；面板上有在跑的子代理时每
+ * 批次04（用户裁决「点子智能体查看是参考产物中心的逻辑，实现侧边栏查看」）：
+ * 待办卡片改回纯悬浮，不再内容切换；点子代理（或它的待办）→ 选中态写进
+ * 模块级 store + ctx.openPanel(target:"sidebar")，右侧侧边栏（照产物中心开
+ * 文件预览的同一套宿主 / 槽位 / 打开关闭路）打开 TodoTranscriptSidebar
+ * 渲染过程；「回到待办」清选中 + 只收侧栏（卡片是落点）。
+ *
+ * 轮询纪律（代定 E(需求13)-5）：面板 / 侧栏开着才拉；有在跑的子代理时每
  * 1.5s 一轮，都不在跑了拉完一轮就停；文件没变大就不重拉（解析有缓存，但传
  * Message[] 走 IPC，省一次是一次）。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Bot, CircleAlert, CircleCheck, Loader2 } from "lucide-react";
 import { MessageView } from "@/components/sessions/message-view";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";
-import type { SessionKernelContext } from "../types";
+import type { SessionKernelContext, SidebarPanelProps } from "../types";
 import type { Message } from "@/types";
-import { childTodoProjection, deriveTodoState, matchChildRun } from "./todo-subagent";
+import { childTodoProjection, deriveSubagentCalls, deriveTodoState, matchChildRun } from "./todo-subagent";
 import type { SubagentCallView, SubagentChildRun } from "./todo-subagent";
+
+/** 插件 id（挂载声明与侧栏激活路由用；定义在本模块避免与 todo-board.tsx 循环引用）。 */
+export const TODO_BOARD_PLUGIN_ID = "session.todo-board";
+
+// ── 插件私有状态（当前选中要看过程的子代理；悬浮卡片点击写入，侧栏面板读取）──
+// 照产物中心 previewState 的样式（artifacts.tsx）：模块级 store + 会话作用域
+//（切会话不串）+ version 自增驱动重读。
+
+interface TranscriptSelection {
+  /** 归属会话（null = 已清空/无上下文）；与当前会话不等 = 该会话看不到这个选中。 */
+  sessionKey: string | null;
+  callId: string | null;
+  /** 自增：同一条再选一次也驱动重开。 */
+  version: number;
+}
+
+let transcriptSelection: TranscriptSelection = { sessionKey: null, callId: null, version: 0 };
+const transcriptListeners = new Set<() => void>();
+
+function setTranscriptSelection(callId: string | null, sessionKey: string | null): void {
+  transcriptSelection = { sessionKey, callId, version: transcriptSelection.version + 1 };
+  for (const fn of transcriptListeners) fn();
+}
+
+function getTranscriptSnapshot(): TranscriptSelection {
+  return transcriptSelection;
+}
+
+function subscribeTranscript(cb: () => void): () => void {
+  transcriptListeners.add(cb);
+  return () => transcriptListeners.delete(cb);
+}
+
+/** 测试复位（照 session-sidebar 的 resetSessionSidebarForTest 先例）：模块级
+ * 选中态跨用例残留会让侧栏用例互相污染， beforeEach 里清一次。 */
+export function resetTranscriptSelectionForTest(): void {
+  transcriptSelection = { sessionKey: null, callId: null, version: 0 };
+  for (const fn of transcriptListeners) fn();
+}
+
+/** 悬浮卡片点一个子代理（或它的待办）：选中它并把过程视图开到右侧侧栏
+ * （照产物中心开文件预览的路：ctx.openPanel 带 target="sidebar"）。 */
+export function openSubagentTranscript(
+  ctx: Pick<SessionKernelContext, "sessionId" | "openPanel">,
+  callId: string,
+  agentName: string,
+): void {
+  setTranscriptSelection(callId, ctx.sessionId);
+  ctx.openPanel(TODO_BOARD_PLUGIN_ID, { target: "sidebar" });
+  devLog("panel", `子代理过程开到右侧侧栏：${agentName}`, {
+    callId,
+    agentName,
+    action: "subagent-transcript-open",
+  });
+}
 
 /** 轮询节奏（毫秒）：与上游 update 节流同量级（代定 E(需求13)-5 定的）。 */
 const POLL_INTERVAL_MS = 1500;
@@ -164,7 +224,7 @@ export function childTodoState(messages: Message[]) {
   return deriveTodoState(childTodoProjection(messages));
 }
 
-/** 子代理行（可点：点它把面板切到它的过程——确认61）。 */
+/** 子代理行（可点：点它把过程视图开到右侧侧栏——照产物中心的路）。 */
 export function SubagentCallRow({
   call,
   onClick,
@@ -213,7 +273,7 @@ export function SubagentCallRow({
 /**
  * 过程视图：一个子代理的完整过程（它说的话、调的工具、结果），常规会话页
  * 同一套消息画法（MessageView，只读 flat）；还在跑时数据面在上层按节奏拉，
- * 视图只管「贴底跟随」。对话区不动——本视图整块活在待办面板里。
+ * 视图只管「贴底跟随」。批次04 起它活在右侧侧栏里（对话区不动）。
  */
 export function SubagentTranscriptView({
   call,
@@ -293,24 +353,51 @@ export function SubagentTranscriptView({
   );
 }
 
-/** 选中态的一小层（面板切到过程视图 / 回列表的状态变化打日志）。 */
-export function useSubagentSelection(calls: SubagentCallView[]) {
-  const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
-  const selected = useMemo(
-    () => calls.find((c) => c.callId === selectedCallId) ?? null,
-    [calls, selectedCallId],
+/**
+ * 子代理过程侧栏（v0.10.3 需求13 批次04）：sidebar-panel 挂载的组件，照
+ * 产物中心侧栏的挂法——悬浮卡片点子代理时选中态写进模块 store、
+ * ctx.openPanel(target:"sidebar") 把右侧栏顶开，这里读选中态拉正文渲染；
+ * 「回到待办」清选中 + 只收侧栏（ctx.closePanel 带 target，卡片是落点）。
+ * 选中已失效（切了会话 / 已清空）如实显示空态提示，不猜。
+ */
+export function TodoTranscriptSidebar({ ctx }: SidebarPanelProps) {
+  const { t } = useTranslation();
+  const tr = (key: string, fallback: string) => (t(key) === key ? fallback : t(key));
+  const sel = useSyncExternalStore(subscribeTranscript, getTranscriptSnapshot);
+  const [messages, setMessages] = useState<Parameters<typeof deriveTodoState>[0] | null>(null);
+  useEffect(() => ctx.subscribe.messages((msgs) => setMessages(msgs)), [ctx]);
+  const calls = useMemo(() => (messages ? deriveSubagentCalls(messages) : []), [messages]);
+  // 会话作用域：选中不是本会话的（切了会话）看不到——如实空态。
+  const call = useMemo(
+    () =>
+      sel.sessionKey !== null && sel.sessionKey === ctx.sessionId && sel.callId
+        ? calls.find((c) => c.callId === sel.callId) ?? null
+        : null,
+    [calls, sel.sessionKey, sel.callId, ctx.sessionId],
   );
-  const select = (callId: string | null) => {
-    setSelectedCallId(callId);
-    if (callId) {
-      const call = calls.find((c) => c.callId === callId);
-      devLog("panel", `面板切到子代理过程：${call?.agentName ?? callId}`, {
-        callId,
-        action: "subagent-transcript-open",
-      });
-    } else {
-      devLog("panel", "面板回到待办列表", { action: "subagent-transcript-close" });
-    }
-  };
-  return { selected, select };
+  const children = useSubagentChildren(ctx, call ? [call] : []);
+  const entry = call ? children.get(call.callId) : undefined;
+
+  if (!call) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground" data-subagent-transcript-empty="">
+        {tr("sessionPlugins.todoBoard.transcriptEmpty", "在待办卡片里点一个子代理，看它的过程")}
+      </div>
+    );
+  }
+  return (
+    <SubagentTranscriptView
+      call={call}
+      messages={entry?.messages ?? []}
+      error={entry?.error ?? null}
+      running={call.running}
+      sessionId={ctx.sessionId}
+      projectPath={ctx.sessionMeta?.projectPath ?? null}
+      onBack={() => {
+        setTranscriptSelection(null, null);
+        ctx.closePanel({ target: "sidebar" });
+        devLog("panel", "子代理过程侧栏收起，回到待办卡片", { action: "subagent-transcript-close" });
+      }}
+    />
+  );
 }

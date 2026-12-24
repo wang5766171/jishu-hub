@@ -1987,7 +1987,7 @@
     },
     "todoBoard": {
       "name": "待办面板",
-      "description": "右缘待办列表面板（待办快照可视化 + 子代理并行指示；随「待办」插件启停）",
+      "description": "悬浮待办卡片（待办快照可视化 + 子代理并行指示；随「待办」插件启停）",
       "title": "待办",
       "collapse": "收起",
       "hint": "待办列表（{{done}}/{{total}} 完成）",
@@ -2001,6 +2001,8 @@
       "agentDone": "已完成",
       "agentFailed": "失败",
       "backToTodos": "回到待办",
+      "transcriptTitle": "子代理过程",
+      "transcriptEmpty": "在待办卡片里点一个子代理，看它的过程",
       "transcriptLoading": "正在读它的过程记录…",
       "transcriptUnavailable": "暂时读不到它的过程记录"
     },

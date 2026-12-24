@@ -1998,7 +1998,7 @@
     },
     "todoBoard": {
       "name": "Todo panel",
-      "description": "Right-edge todo list panel (todo snapshot visualization + subagent parallel indicator; toggles with the Todo plugin)",
+      "description": "Floating todo card (todo snapshot visualization + subagent parallel indicator; toggles with the Todo plugin)",
       "title": "Todos",
       "collapse": "Collapse",
       "hint": "Todo list ({{done}}/{{total}} done)",
@@ -2012,6 +2012,8 @@
       "agentDone": "Done",
       "agentFailed": "Failed",
       "backToTodos": "Back to todos",
+      "transcriptTitle": "Subagent transcript",
+      "transcriptEmpty": "Pick a subagent on the todo card to view its transcript",
       "transcriptLoading": "Loading its transcript…",
       "transcriptUnavailable": "Transcript unavailable right now"
     },

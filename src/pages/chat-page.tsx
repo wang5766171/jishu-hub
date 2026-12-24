@@ -1737,8 +1737,10 @@ export function ChatPage({
       openFileViewer: (path: string) => openViewer({ kind: "file", path }),
       // v0.9.2 测试期：插件展开自己面板的命令（event-hook 收到信号拉起面板，
       // 如 file-preview-request）；经 shell 的激活性落点，由宿主按形态生效。
-      openPanel: (pluginId: string) => requestPanelActivation(pluginId),
-      closePanel: () => requestPanelClose(),
+      // v0.10.3 需求13 批次04：opts.target 透传（双挂载插件显式开侧栏挂载）。
+      openPanel: (pluginId: string, opts?: { target?: "sidebar" }) =>
+        requestPanelActivation(pluginId, opts?.target),
+      closePanel: (opts?: { target?: "sidebar" }) => requestPanelClose(opts?.target),
       // v0.9.3 需求8：压缩命令面（上下文水位环插件消费——自内置渲染迁出）。
       compactSession: () => void handleCompactSession(),
       isCompacting: compacting,

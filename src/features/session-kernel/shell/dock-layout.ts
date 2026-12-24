@@ -51,7 +51,13 @@ export interface SessionLayoutState {
 // v4 时期待办面板一展开就按旧默认写入 float 记录，记录优先于声明，不改版本号
 // 它永远悬浮在右上角，「默认停在右边侧边栏」落不了地。同前升版清除
 // （面板位置记忆重建；用户拖出去的偏好可重新拖出或经管理面行为键设置）。
-const STORAGE_KEY = "jishu-hub.session-layout.v5";
+// v0.10.3 需求13 批次04（用户裁决推翻确认58，2026-12-24 原话「停靠这个功能
+// 就不应该保留」）：v6——待办面板改回纯悬浮右上角（与工具统计 / 会话大纲
+// 同类，打开不挤会话区），停靠形态对它整个退役（dock 挂载声明 floatOnly，
+// 行为键归所不再覆写）。v5 时期它一展开就写入 slot:right 记录，记录优先于
+// 声明，不升版会一直停靠右缘把会话区挤窄。同 v3/v4/v5 口径升版清除
+// （悬浮位置记忆重建，可接受）。
+const STORAGE_KEY = "jishu-hub.session-layout.v6";
 
 /** 浮动窗口尺寸保护。 */
 export const FLOAT_MIN_W = 280;

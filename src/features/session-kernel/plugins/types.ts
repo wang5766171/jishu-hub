@@ -171,10 +171,14 @@ export interface SessionKernelContext {
   openFileViewer(path: string): void;
   /** 展开插件自己的面板（v0.9.2 测试期）：按插件声明的形态生效——dock-panel
    * 悬浮展开 / sidebar-panel 侧栏顶开；单选互斥（展开一个收起其他）。
-   * event-hook 收到信号需要拉起面板时使用。 */
-  openPanel(pluginId: string): void;
-  /** 收起当前展开的面板（openPanel 的对称命令）。 */
-  closePanel(): void;
+   * event-hook 收到信号需要拉起面板时使用。
+   * `opts.target`（v0.10.3 需求13 批次04）：双挂载插件（既有 dock 又有
+   * sidebar 挂载，如待办：悬浮卡片 + 子代理过程侧栏）默认激活 dock 挂载；
+   * 传 "sidebar" 明确开侧栏挂载（照产物中心开文件预览的路）。 */
+  openPanel(pluginId: string, opts?: { target?: "sidebar" }): void;
+  /** 收起当前展开的面板（openPanel 的对称命令）。`opts.target="sidebar"`
+   * 只收右侧栏、不动悬浮面板（待办过程侧栏的「回到待办」：卡片是落点）。 */
+  closePanel(opts?: { target?: "sidebar" }): void;
   /** 会话消息读失败以后重读（`messagesStatus` 为 "error" 时的重试入口）。宿主没给就没有重试入口。
    *  写成函数属性而不是方法简写：面板把它原样当「重试」钮的动作交给下面，不当方法解出来用。 */
   reloadMessages?: () => void;
@@ -336,6 +340,11 @@ export interface DockPanelMount {
   Component: ComponentType<{ ctx: SessionKernelContext }>;
   /** 首次启用时的默认停靠槽位（此后跟随用户布局记忆）。 */
   defaultSlot: DockSlot;
+  /** v0.10.3 需求13 批次04（用户裁决「停靠这个功能就不应该保留」）：悬浮
+   * 专属面板——声明后不进停靠槽：默认槽位恒 float，行为键归所（ui.slot
+   * 的 left/right/sidebar）不覆写；悬浮形态标题栏本就不可拖靠，三条口全堵。
+   * 底座的停靠能力与通用让位代码留给别的面板。 */
+  floatOnly?: boolean;
   /** v0.9.5 需求13 三轮：胶囊信息缩略渲染（缩小态与能力中心按钮并排）——
    * 插件自定义缩略格式（如待办 done/total）；缺省 fallback 图标+标题。 */
   CapsuleComponent?: ComponentType<{ ctx: SessionKernelContext }>;
