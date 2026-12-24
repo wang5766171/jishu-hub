@@ -37,7 +37,7 @@ import {
 } from "./slash-command";
 import { open } from "@tauri-apps/plugin-dialog";
 import { formatInteractionReply } from "@/lib/conversation-interaction";
-import { pushInputHistory, useInputHistory } from "@/lib/input-history";
+import { pushInputHistory, useInputHistory, useSessionAttachments, type AttachedFile } from "@/lib/input-history";
 import { devLog } from "@/lib/dev-log";
 import { fuzzyRank } from "@/lib/fuzzy-match";
 import { useProjectFiles } from "@/lib/project-files";
@@ -145,15 +145,6 @@ function renderMirrorText(text: string, tools: SessionTool[]) {
   return parts;
 }
 
-interface AttachedFile {
-  id: string;
-  data: string;           // base64 for uploads, empty for local project files
-  filename: string;
-  label: string;
-  isImage: boolean;
-  localPath?: string;     // set when file is inside project directory
-}
-
 type StagedMessageUpdater = StagedMessage[] | ((prev: StagedMessage[]) => StagedMessage[]);
 
 /** 待发送区为空时的共享空数组（引用稳定，下游 memo 不必因空数组重算）。 */
@@ -254,6 +245,9 @@ interface ChatInputProps {
   /** 新对话的第一句发出去以后会话号才出来，在途里接着打的字要跟着会话号走：输入框把这份草稿交出来，
   *  由外面记到新会话号名下（旧键下那份同时清掉）。只在「同一个对话换了个号」时叫，切到别的对话不叫。 */
   onDraftCarried?: (text: string) => void;
+  /** 需求28：同一事件点的附件随迁——输入框认出「自己发的流解析出的会话号」时叫（无条件，
+  *  不管在途里有没有接着打的字），外面把旧键名下的附件随迁到新会话号（取走式、幂等）。 */
+  onAttachmentsCarried?: () => void;
   /** 渲染在发送按钮左侧同一行的控件（v0.7.3 需求2：模型选择器+水位圆环）。 */
   trailingControls?: ReactNode;
   onDraftChange?: (value: string) => void;
@@ -351,6 +345,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   onModelGuard,
   onStagedStranded,
   onDraftCarried,
+  onAttachmentsCarried,
   trailingControls,
   onDraftChange,
   onBeforeSend,
@@ -381,7 +376,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
   // 空依赖暴露，须读最新草稿而非挂载期闭包值。
   const messageRef = useRef(message);
   messageRef.current = message;
-  const [files, setFiles] = useState<AttachedFile[]>([]);
+  // 需求28：附件与文字同一份按会话的草稿存储（同一把键 <项目>:<会话号或 new>，
+  // 与 chat-page 的 draftSessionKey 同构——selectedSession === "new" 时上面传的
+  // sessionId 就是 null，两边天然一致）。键变化快照自动跟着走——切会话隔离即成；
+  // 卸载不清缓存（模块级），重挂原样恢复。
+  const attachmentKey = historyScope ? `${historyScope}:${sessionId ?? "new"}` : null;
+  const { files: storedFiles, setFiles: setStoredFiles } = useSessionAttachments(attachmentKey);
+  // 键空（没给 historyScope）退回组件内 state：文字键空只是不落库、字还在框里；
+  // 附件的显示就靠这份账，不能跟着键空一起被静默吃掉——不持久，行为同键空文字（不跨切页）。
+  const [unkeyedFiles, setUnkeyedFiles] = useState<AttachedFile[]>([]);
+  const files = attachmentKey ? storedFiles : unkeyedFiles;
+  const setFiles = attachmentKey ? setStoredFiles : setUnkeyedFiles;
   const [sending, setSending] = useState(false);
   const [interactionSubmitting, setInteractionSubmitting] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -456,10 +461,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
     //（真机上会话号比发送调用先回来，所以不看发送返回值）。typedSince 保持为真：新会话号的草稿异步读回来是空的，也不补填。
     const ownStream = activeSessionId ? streamStore.getState(activeSessionId) : null;
     const renamedFromOwnSend = ownStream !== null && ownStream !== undefined && ownStream.resolvedId === sessionId;
-    if (renamedFromOwnSend && typedSinceSessionSwitchRef.current && messageRef.current.trim().length > 0) {
-      typedSinceSessionSwitchRef.current = true;
-      onDraftCarried?.(messageRef.current);
-      return;
+    if (renamedFromOwnSend) {
+      // 需求28：附件随迁与文字 carry 同事件点，无条件（在途里补挂的附件没有文字条件也要跟着会话号走）。
+      onAttachmentsCarried?.();
+      if (typedSinceSessionSwitchRef.current && messageRef.current.trim().length > 0) {
+        typedSinceSessionSwitchRef.current = true;
+        onDraftCarried?.(messageRef.current);
+        return;
+      }
     }
     typedSinceSessionSwitchRef.current = false;
     setMessage(initialDraftRef.current ?? "");
@@ -589,7 +598,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         textarea?.focus();
       });
     },
-    [closeSuggestions, message, onDraftChange, projectPath],
+    [closeSuggestions, message, onDraftChange, projectPath, setFiles],
   );
   // stagedApiRef 的方法（挂载时建一次）按会话键直接读写上面的真源——不必是
   // 当前查看的会话：后台会话的回合在用户看着别的对话时结束，它的暂存照样
@@ -1244,7 +1253,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, ChatInputProps>(function ChatI
         reader.readAsDataURL(file);
       }
     },
-    [allowFiles, files.length, projectPath, t]
+    [allowFiles, files.length, projectPath, t, setFiles],
   );
 
   const handleFileSelect = async () => {
