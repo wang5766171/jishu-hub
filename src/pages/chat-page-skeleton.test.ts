@@ -1,0 +1,71 @@
+// 需求27 批次01 R27-1：会话页骨架占位的源码契约（真会话页在 jsdom 里挂不起来，接线按源码守，
+// 同 command-center-start.test.tsx 的先例）。
+// 守四件事：①跳转在途不算空会话（发起屏只留给真·新空会话）；②头部骨架分支；
+// ③覆盖层挂在消息区包裹层里、滚动容器外（需求8 链路零接触）；④加载态单一来源接进画面。
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const source = readFileSync(join(__dirname, "chat-page.tsx"), "utf8");
+const lines = source.split("\n");
+
+describe("页面分步渲染骨架占位（需求27 批次01）· chat-page 接线", () => {
+  it("跳转在途不算空会话：pendingSessionOpen 判定在、showStartComposer 排除它（发起屏只留给真空会话）", () => {
+    const pendingLine = lines.find((l) => l.includes("const pendingSessionOpen ="));
+    expect(pendingLine).toBeTruthy();
+    expect(pendingLine).toContain("!!navigateToSession && !selectedSession && !launchPending");
+    const composerLine = lines.find((l) => l.includes("const showStartComposer ="));
+    expect(composerLine).toContain('(!selectedSession || selectedSession === "new") && !launchPending');
+    expect(composerLine).toContain("&& !pendingSessionOpen");
+  });
+
+  it("骨架可见性 = 跳转在途 或 选中且首屏消息在读——加载态单一来源接进画面（别处不再各算一套）", () => {
+    const line = lines.find((l) => l.includes("const sessionSkeletonVisible ="));
+    expect(line).toContain("pendingSessionOpen || (hasSelectedSession && messagesLoading)");
+    // messagesLoading 来自 use-session-selection（打开链收口点置位 / 消息上屏出口复位）——页面不自算
+    const selectionImport = lines.find((l) => l.includes("from \"./use-session-selection\""));
+    expect(selectionImport).toBeTruthy();
+  });
+
+  it("头部骨架分支在链上：在途时不再落到「新对话」头部", () => {
+    expect(source).toContain("<SessionHeaderSkeleton />");
+    // 骨架分支插在完整会话头之后、「新对话」头部之前
+    const headerSkeletonAt = source.indexOf(") : sessionSkeletonVisible ? (");
+    const newChatAt = source.indexOf('>{t("sessions.newChat")}</span>');
+    expect(headerSkeletonAt).toBeGreaterThan(-1);
+    expect(newChatAt).toBeGreaterThan(headerSkeletonAt);
+  });
+
+  it("覆盖层挂在消息区包裹层里、滚动容器外：不进 messageAreaRef 的滚动内容、不改 scrollHeight（需求8 链路零接触）", () => {
+    const overlayAt = source.indexOf("<SessionSkeletonOverlay active={sessionSkeletonVisible} />");
+    expect(overlayAt).toBeGreaterThan(-1);
+    // 滚动容器（ref={messageAreaRef}）的关闭发生在覆盖层之前；覆盖层在 SessionArtifactContext.Provider 之后
+    const providerCloseAt = source.indexOf("</SessionArtifactContext.Provider>");
+    const scrollerOpenAt = source.indexOf("ref={messageAreaRef}");
+    expect(providerCloseAt).toBeGreaterThan(scrollerOpenAt);
+    expect(overlayAt).toBeGreaterThan(providerCloseAt);
+    // 骨架件自身不接滚动容器（组件源码里没有 scroll / overflow-y）
+    const skeletonSource = readFileSync(join(__dirname, "../components/sessions/session-skeleton.tsx"), "utf8");
+    expect(skeletonSource).not.toContain("overflow-y");
+    expect(skeletonSource).not.toContain("scrollContainer");
+  });
+
+  it("覆盖层不带 z-index：停靠面板 / 侧边栏层（z-20）在其上不受影响（需求13 面板不背盖）", () => {
+    const skeletonSource = readFileSync(join(__dirname, "../components/sessions/session-skeleton.tsx"), "utf8");
+    const overlayClass = /data-session-skeleton-overlay=""[^;]*?className=\{\s*cn\(\s*"([^"]*)"/.exec(skeletonSource)?.[1] ?? "";
+    expect(overlayClass).not.toMatch(/z-\d/);
+  });
+
+  it("胶囊位置占位：悬浮位空且骨架可见时补一条骨架胶囊；真实胶囊的接线（data-composer-above 与预留账）零改动", () => {
+    expect(source).toContain('data-composer-above-skeleton=""');
+    expect(source).toContain('data-composer-above=""');
+    // 占位条件：只在悬浮位空时补位，不与真实胶囊同现
+    const pillLine = lines.find((l) => l.includes("composerAbove == null && sessionSkeletonVisible"));
+    expect(pillLine).toBeTruthy();
+  });
+
+  it("发起屏对真·新空会话照旧：发起屏分支（品牌区 + 居中输入框）与 launchPending 契约的既有断言同源", () => {
+    expect(source).toContain("<StartComposerBrand");
+    expect(source).toMatch(/\{launchPending \? \(/);
+  });
+});

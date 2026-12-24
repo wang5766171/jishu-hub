@@ -43,6 +43,9 @@ import {
 import type { LeadSessionInfo } from "../types";
 import { LeadActionStreamShield } from "../lead-action-stream";
 import { InlineNotice } from "./inline-notice";
+// 需求27（页面分步渲染骨架占位）：读取期骨架——不再画居中「加载中」文字，
+// 和接下来挂上来的会话页（骨架 → 内容淡入）视觉连续。
+import { SessionHeaderSkeleton, SessionMessagesSkeleton } from "@/components/sessions/session-skeleton";
 import { LeadTaskContext, type LeadTaskContextValue } from "./plan-card";
 import { LeadPlanFloating } from "./plan-capsule";
 import { LeadFirstMessageEcho } from "./lead-first-message-echo";
@@ -477,12 +480,14 @@ export function LeadConversation({
   }
   if (!info && !launching) {
     // 会话信息还在读：那句话（待交接的第一句）照画——主区在详情到达那一刻就把发起中的那一份交过来了，
-    // 这里不画会空一下。
+    // 这里不画会空一下。需求27：读取期画骨架（头部条 + 消息行，和挂上来的会话页形状衔接），
+    // 不再画居中「加载中」文字——「先有大概位置，再平滑渲染出内容」。
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {echo !== null && <LeadFirstMessageEcho text={echo} />}
-        <div className={centered}>
-          <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+        <SessionHeaderSkeleton />
+        <div className="min-h-0 flex-1">
+          <SessionMessagesSkeleton />
         </div>
       </div>
     );

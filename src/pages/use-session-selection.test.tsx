@@ -17,7 +17,7 @@ import type { Message, Session } from "@/types";
 import { deleteCachedSessionMessages, getCachedSessionMessages, setCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
 import { devLog } from "@/lib/dev-log";
 import { streamStore } from "@/hooks/use-stream-store";
-import { useSessionSelection, type SelectSessionOptions } from "./use-session-selection";
+import { getMessagesLoading as messagesLoading, resetMessagesLoadingForTest, useSessionSelection, type SelectSessionOptions } from "./use-session-selection";
 
 const invokeCommand = vi.hoisted(() => vi.fn());
 
@@ -141,6 +141,8 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  // 需求27：加载态是模块级单例（不随用例自动清）——每条用例后归零。
+  resetMessagesLoadingForTest();
 });
 
 describe("useSessionSelection · 搜索态下的滚动位置", () => {
@@ -671,4 +673,65 @@ describe("useSessionSelection · 已有会话发出消息时那一行自己跟�
   });
 
 
+});
+
+describe("useSessionSelection · 加载态单一来源 messagesLoading（需求27 批次01）", () => {
+  it("读盘打开（没缓存）：置位 true，消息上屏后复位 false——骨架盖住的就是这一段", async () => {
+    const h = setup({ lensOn: null });
+    const { settle } = holdReads();
+    await act(async () => {
+      h.result.current.handleSelectSession("s1");
+    });
+    expect(messagesLoading(), "读盘期间在加载").toBe(true);
+    await settle(0, [msg("user", "读回来了")]);
+    expect(messagesLoading(), "消息上屏后不算在加载").toBe(false);
+    expect(h.setSessionMessages).toHaveBeenCalledWith([msg("user", "读回来了")]);
+  });
+
+  it("读失败：回退空列表也复位——「读完了但没消息」不是「还在读」", async () => {
+    const h = setup({ lensOn: null });
+    invokeCommand.mockImplementation((cmd: string) =>
+      cmd === "get_session_messages"
+        ? Promise.reject(new Error("读盘失败"))
+        : Promise.resolve(cmd === "chat_turn_active" ? false : []),
+    );
+    await open(h, "s1");
+    expect(messagesLoading()).toBe(false);
+  });
+
+  it("缓存命中：同步上屏，不置加载态（直接出内容，不闪骨架）", async () => {
+    const h = setup({ lensOn: null });
+    setCachedSessionMessages("s2", [msg("user", "缓存里的")]);
+    await open(h, "s2");
+    expect(messagesLoading()).toBe(false);
+    expect(readCalls().length, "缓存命中不读盘").toBe(0);
+  });
+
+  it("就地重读（reloadSessionMessagesRef 直调——刷新 / 方案落地重读 / 编辑回滚）：不置加载态，画面上旧内容不动读完原位替换", async () => {
+    const h = setup({ lensOn: null });
+    await open(h, "s1");
+    const { settle } = holdReads();
+    await act(async () => {
+      void h.result.current.reloadSessionMessagesRef.current("s1", null, true);
+    });
+    expect(messagesLoading(), "就地重读不算加载").toBe(false);
+    await settle(0, [msg("user", "最新一份")]);
+    expect(messagesLoading()).toBe(false);
+  });
+
+  it("切会话：新会话的读盘继续算加载；晚到的旧结果不干扰（show 只认还选中的会话）", async () => {
+    const h = setup({ lensOn: null });
+    const { settle } = holdReads();
+    await act(async () => {
+      h.result.current.handleSelectSession("s1");
+    });
+    await act(async () => {
+      h.result.current.handleSelectSession("s2");
+    });
+    expect(messagesLoading()).toBe(true);
+    await settle(0, [msg("user", "s1 晚到的结果")]);
+    expect(messagesLoading(), "s1 已不选中，它的结果不改变加载态").toBe(true);
+    await settle(1, [msg("user", "s2 的消息")]);
+    expect(messagesLoading()).toBe(false);
+  });
 });

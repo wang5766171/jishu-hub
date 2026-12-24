@@ -724,9 +724,10 @@ describe("发起页的思考档位（用户：「发起任务的时候，没法�
   // 2026-12-14 公司体验反馈第 6 条（用户：「就应该和普通会话一样，一发送直接就进入第三张图的效果」）。
   // 真会话页在 jsdom 里挂不起来（见 __fixtures__/start-page-stub.tsx），它这一段的接线按源码守。
   it("会话页的「会话还没建出来」画法：按会话页布局画、标题栏写任务名；不发也不能选档位", () => {
+    // 新会话那一屏的居中布局让位：给了 launchPending 就按会话页布局画（输入框在底下、消息列在上面）；
+    // 需求27：跳转指令在途（pendingSessionOpen）也不算空会话——骨架顶上，发起屏只留给真·新空会话
     const page = readFileSync(join(__dirname, "chat-page.tsx"), "utf8");
-    // 新会话那一屏的居中布局让位：给了 launchPending 就按会话页布局画（输入框在底下、消息列在上面）
-    expect(page).toMatch(/const showStartComposer = !!projectId && \(!selectedSession \|\| selectedSession === "new"\) && !launchPending;/);
+    expect(page).toMatch(/const showStartComposer = !!projectId && \(!selectedSession \|\| selectedSession === "new"\) && !launchPending && !pendingSessionOpen;/);
     // 标题栏：发起态排在「完整会话头」前面（发起那一次当前会话是直播编号，先走完整会话头会把标题变成
     // 直播编号、还冒出一排对还不存在的会话没有定义的按钮——v0.10.2 需求2 第 3 件），给了 launchPending 写任务名
     expect(page).toMatch(/\{launchPending \? \(/);

@@ -42,6 +42,42 @@ import type { Message, Project, ReplyModel, Session } from "@/types";
  */
 export type ReloadSessionMessages = (sessionId: string, agentId: string | null, fresh?: boolean) => Message[] | Promise<Message[]>;
 
+// 需求27（页面分步渲染骨架占位）：加载态单一来源——「选中的会话首屏消息还在读」。
+// 打开链唯一收口点 handleSelectSession 里读盘（没缓存）时置位，消息上屏的唯一出口 show()
+// 里复位——「加载中」和「空」在这里分清，画面（骨架 / 发起屏）只认这一个布尔，别处不再各算一套。
+// 就地重读（刷新 / 方案落地重读 / 编辑回滚 / 流收口对账）不走打开函数，不置位——
+// 画面上旧内容不动、读完原位替换，不画骨架。
+// 存放在模块级（不进 hook 体内的 React state）：钩子被包在跟滚动记忆等共用一个渲染闭包的
+// 测试台里，钩子体内的 setState 会在读盘路径上多出中间渲染、扰乱挂定位指令的 useLayoutEffect
+// 时序（React 19 并发渲染下实测：离开位置的记录丢失）；外部 store + useSyncExternalStore
+// 是为外部单源设计的那条路，订阅方（chat-page）照常响应，钩子本体零渲染影响。
+let messagesLoadingValue = false;
+const messagesLoadingSubs = new Set<() => void>();
+
+/** 骨架画面订阅口（chat-page 用 useSyncExternalStore 接）。 */
+export function subscribeToMessagesLoading(onChange: () => void): () => void {
+  messagesLoadingSubs.add(onChange);
+  return () => {
+    messagesLoadingSubs.delete(onChange);
+  };
+}
+
+/** 读当前加载态（测试与画面同源）。 */
+export function getMessagesLoading(): boolean {
+  return messagesLoadingValue;
+}
+
+/** 测试复位（模块级单例不随用例自动清——afterEach 归零）。 */
+export function resetMessagesLoadingForTest(): void {
+  setMessagesLoading(false);
+}
+
+function setMessagesLoading(next: boolean): void {
+  if (messagesLoadingValue === next) return;
+  messagesLoadingValue = next;
+  for (const sub of messagesLoadingSubs) sub();
+}
+
 export interface SelectSessionOptions {
   /** 按完整视图打开——即使当前有搜索词、该会话有命中，也不落到命中处
    *（v0.9.8 需求23 补充轮「进入会话」：退出搜索并按平时的方式打开）。 */
@@ -198,6 +234,8 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
       }
     }
     setSessionMessages(messages);
+    // 需求27：首屏消息到位（或读失败回退空列表）——骨架可以撤了（覆盖层淡出、内容显现）。
+    setMessagesLoading(false);
   };
 
   /**
@@ -354,6 +392,9 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
       return;
     }
     // 等磁盘：屏幕上不放上一个会话的消息（消息区此刻已遮住），读回来直接落在最终位置。
+    // 需求27：等磁盘的这段是「加载中」不是「空」——置位，画面画骨架（缓存命中不走这里，
+    // 不闪骨架；show() 复位，就地重读不经这条打开函数、不置位）。
+    setMessagesLoading(true);
     setSessionMessages([]);
     const seq = ++openSeqRef.current;
     void loaded.then(() => {
