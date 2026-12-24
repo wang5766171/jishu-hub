@@ -2404,6 +2404,7 @@
     "dialogPanelTraceEmpty": "No injection records for this session yet — every injection is logged after a message is sent.",
     "dialogPanelTraceEntries": "{{count}} entries",
     "dialogPanelTraceOnlyFirst": "This agent receives memory only with the first message",
+    "dialogPanelTraceMemoryProject": "Memory taken from project {{project}}",
     "badgeMemoryTitle": "What the AI can see in this chat",
     "badgePinned": "Pinned content",
     "badgePinnedOverBudget": "Pinned content (over budget)",

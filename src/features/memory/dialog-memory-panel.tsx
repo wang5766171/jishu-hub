@@ -237,11 +237,17 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
 }
 
 /** 一笔注入追踪：时间 · 时机 · 带几条；点开看条目、钉住几条、这一块多少字。
- *  第三方智能体（非内置）的会话，最老那笔（第一笔注入）带标注。 */
+ *  第三方智能体（非内置）的会话，最老那笔（第一笔注入）带标注。主会话那一笔带 `memory_project_path`
+ *  （记忆取自任务项目、不是会话目录）时，展开多一行「记忆取自 …」。 */
 function TraceRow({ record, isOldest }: { record: InjectLogEntry; isOldest: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const thirdParty = isOldest && record.agent_id !== BUILTIN_AGENT_ID && record.agent_id !== "";
+  const memoryProject = record.memory_project_path?.trim() || null;
+  // 显示项目目录名（与记忆引导块里的项目名同一口径），全路径放 title。
+  const memoryProjectName = memoryProject
+    ? memoryProject.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || memoryProject
+    : null;
   return (
     <li className="rounded-md bg-fill px-2 py-1.5" data-memory-trace-row={record.at}>
       <button
@@ -265,6 +271,15 @@ function TraceRow({ record, isOldest }: { record: InjectLogEntry; isOldest: bool
       )}
       {open && (
         <div className="mt-1 border-t border-l1 pt-1" data-memory-trace-detail>
+          {memoryProject && memoryProjectName && (
+            <p
+              className="mb-1 text-2xs text-muted-foreground"
+              data-testid="memory-trace-memory-project"
+              title={memoryProject}
+            >
+              {t("memory.dialogPanelTraceMemoryProject", { project: memoryProjectName })}
+            </p>
+          )}
           {record.entries.length > 0 ? (
             <ul className="list-disc pl-4 text-2xs leading-relaxed text-muted-foreground">
               {record.entries.map((line, index) => (

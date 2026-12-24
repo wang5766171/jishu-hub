@@ -91,6 +91,9 @@ export interface InjectLogEntry {
   pinned_count: number;
   /** 注入时的项目根路径（v0.10.3 需求12）；旧记录没有这个字段为 null。 */
   project_path: string | null;
+  /** 记忆的项目层实际取自哪个项目（v0.10.3 需求12 批次02）：主会话跑在分派者目录、按任务的项目取，
+   *  与 project_path 不同时才有；普通会话与旧记录没有（缺省 / null）。 */
+  memory_project_path?: string | null;
 }
 
 /** memory_settings_get / memory_settings_set 的返回。 */

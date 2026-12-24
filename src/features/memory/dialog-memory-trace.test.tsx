@@ -136,4 +136,34 @@ describe("记忆追踪块（对话记忆面板）", () => {
     expect(screen.getByTestId("memory-inject-trace")).toHaveTextContent("这个会话还没有注入记录");
     expect(backend.lastCall("memory_inject_trace_get")).toEqual({ sessionId: "s-empty" });
   });
+
+  it("主会话那一笔（记忆取自任务项目）：展开多一行「记忆取自 …」；普通会话的笔不多这一行", async () => {
+    backend.seedTrace("lead-1", [
+      makeInjectLog({
+        at: 1_700_000_000_000,
+        timing: "first",
+        agent_id: "jishu-self",
+        project_path: "C:\\Users\\me\\.jishu-hub\\command-center\\dispatcher",
+        memory_project_path: "D:\\work\\jishu-hub",
+        entries: ["项目 · 约定.md · 提交用中文"],
+      }),
+      makeInjectLog({ at: 1_700_000_000_000 - 60_000, timing: "first", project_path: "D:\\work\\app" }),
+    ]);
+    render(<DialogMemoryPanelBody ctx={ctx("lead-1")} />);
+    await screen.findByTestId("memory-inject-trace");
+    const rows = document.querySelectorAll("[data-memory-trace-row]");
+    expect(rows).toHaveLength(2);
+    // 两笔都收着：展开前没有那一行
+    expect(document.querySelector("[data-memory-trace-memory-project]")).toBeNull();
+    // 主会话那笔：展开多一行，显示项目目录名、悬停看全路径
+    fireEvent.click(within(rows[0] as HTMLElement).getByTestId("memory-trace-toggle"));
+    const line = within(rows[0] as HTMLElement).getByTestId("memory-trace-memory-project");
+    expect(line).toHaveTextContent("记忆取自 jishu-hub");
+    expect(line).toHaveAttribute("title", "D:\\work\\jishu-hub");
+    expect(within(rows[0] as HTMLElement).getByText("项目 · 约定.md · 提交用中文")).toBeInTheDocument();
+    // 普通会话那笔（没有 memory_project_path）：展开也不多这一行
+    fireEvent.click(within(rows[1] as HTMLElement).getByTestId("memory-trace-toggle"));
+    expect(within(rows[1] as HTMLElement).queryByTestId("memory-trace-memory-project")).toBeNull();
+    expect(within(rows[1] as HTMLElement).getByText("全局 · 用户画像.md · Java 后端开发者")).toBeInTheDocument();
+  });
 });
