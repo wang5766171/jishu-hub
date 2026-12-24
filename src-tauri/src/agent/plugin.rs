@@ -542,6 +542,11 @@ pub fn builtin_session_plugin_specs() -> &'static [(&'static str, &'static str)]
         // v0.10.0 公司实测反馈轮装包后第二轮：主智能体给引擎的动作块（代码块语言 jishu-action）在
         // 会话里写成一行「它的决定」。收口批评审 R-B P1-3 从内核渲染组件挪成插件条目，同样要登记。
         ("session.command-center-action-note", "主智能体的决定"),
+        // v0.10.3 需求2 批次02 反馈（装包后往来卡露原生 JSON 的根因）：往来卡片（代码块语言
+        // jishu-interaction 的渲染件）——批次01 只登记了前端描述符，漏了这里；启用判定与清单
+        // 取交集，清单外永不启用，卡片照普通代码块画、JSON 原样露出。登记纪律（前端实现
+        // 未落地不登记）满足：前端实现在批次01 已落地。
+        ("session.command-center-interaction", "往来卡片"),
         // v0.10.0 公司实测反馈轮第 3 条（需求1）：会话头「对话记忆」入口 + 悬浮窗（记忆库摘要、
         // 本会话钉住的内容、进入记忆菜单；写入后自动弹开）。同样要登记，不然启用过滤会摘掉它。
         ("session.dialog-memory", "对话记忆"),
@@ -1677,6 +1682,31 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), total, "插件清单存在重复 id");
+    }
+
+    /// v0.10.3 需求2 批次02 反馈（装包后往来卡露原生 JSON 的根因）：指挥台三张卡（方案 / 决定行 /
+    /// 往来卡片）都是前端 builtin 描述符 + 后端统一清单登记的双登记件——启用判定与后端清单取
+    /// 交集（registry.ts enabledSessionPluginIds），清单外的 id 被摘掉、块渲染器永不接管。
+    /// 往来卡片就是批次01 漏了后端那条（方案卡 / 决定行都登记了，就它没有），三条钉在这。
+    /// （待办卡不在此钉：它经 SESSION_PLUGIN_PROXY 代理到 pi-todo，pi-todo 是随包 manifest
+    /// 工具件、经 load_tool_plugins 进清单，不在本函数的两个静态清单里。）
+    #[test]
+    fn builtin_session_specs_register_every_frontend_builtin() {
+        let specs: Vec<&str> = builtin_session_plugin_specs()
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        for id in [
+            "session.command-center-plan-card",
+            "session.command-center-action-note",
+            // 批次02 反馈钉主：这条漏了往来卡就照普通代码块露 JSON。
+            "session.command-center-interaction",
+        ] {
+            assert!(
+                specs.iter().any(|s| *s == id),
+                "后端清单缺 {id}——前端启用集会被摘掉，插件永不生效"
+            );
+        }
     }
 
     /// v0.9.5 需求5：packages 注册同步纯函数——启用归一化钉定源（含旧
