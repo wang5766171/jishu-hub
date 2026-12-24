@@ -20,6 +20,18 @@ import { cn } from "@/lib/utils";
 /** 落位变体：stack = 悬浮列列首（任务会话）；free = 输入框正上方绝对定位居中（普通会话）。 */
 export type ScrollToBottomVariant = "stack" | "free";
 
+/**
+ * 任务会话消息区底部的预留高度（v0.10.3 需求8 批次03 反馈）＝悬浮列常驻高 + 一档间距：
+ * 滚到底按钮 h-8（32px）+ 按钮→胶囊 mb-2（8px）+ 方案胶囊 ≈34px（plan-capsule.tsx:11，
+ * py-1.5 + text-sm；胶囊样式改了这里的账要跟着对账）＝ 74px，再加消息到悬浮列顶一档
+ * mb-2（8px）＝ 82px。chat-page 把它作为任务会话（composerAbove 非空、非发起屏）消息
+ * 滚动容器的 padding-bottom——滚到底后最后一条消息落在悬浮列上方一档间距处，不再紧贴 /
+ * 被胶囊盖住；普通会话与发起屏不加。chat-page 里写的是静态字面量 pb-[82px]（Tailwind
+ * 扫源码文本生成类，动态拼串扫不到），chat-page-bottom-reserve.test.ts 用本常量拼串对账
+ * ——改这里的数要同步 chat-page 的字面量，测试会拦两处漂移。
+ */
+export const MESSAGE_AREA_BOTTOM_RESERVE_PX = 82;
+
 /** 落位无关的那张皮：圆、描边、底色、hover、尺寸。改皮只改这一处。 */
 const BUTTON_SKIN =
   "flex h-8 w-8 items-center justify-center rounded-full border border-l1 bg-background/80 text-muted-foreground shadow-sm backdrop-menu transition-all hover:bg-hover hover:text-foreground hover:border-l3 hover:shadow-md opacity-60 hover:opacity-100";

@@ -2205,7 +2205,18 @@ export function ChatPage({
                     底数要扣掉滚动条；输入区在外面，右边让出同样的宽度（见下面输入区外壳），两边才同宽。 */}
                 <div
                   ref={messageAreaRef}
-                  className="h-full overflow-y-auto pl-[var(--jishu-panel-dock-left,0px)] pr-[var(--jishu-panel-dock-right,0px)] [scrollbar-gutter:stable]"
+                  className={[
+                    "h-full overflow-y-auto pl-[var(--jishu-panel-dock-left,0px)] pr-[var(--jishu-panel-dock-right,0px)] [scrollbar-gutter:stable]",
+                    // 需求8 批次03 反馈：任务会话（输入框上方悬浮着方案胶囊那条列）时，消息区底部
+                    // 预留一条悬浮列（滚到底按钮 h-8 32px + mb-2 8px + 胶囊≈34px = 74px）再加一档
+                    // 间距 mb-2 8px = 82px（账与常量 MESSAGE_AREA_BOTTOM_RESERVE_PX 单源在
+                    // scroll-to-bottom-button.tsx，chat-page-bottom-reserve.test.ts 对账）——滚到底后
+                    // 最后一条消息落在悬浮列上方一档间距处，不再紧贴 / 被胶囊盖住（改前底部留白只有
+                    // 内层列表的 py-3 = 12px）。预留计入 scrollHeight，滚到底后离底 = 0：贴底跟随、
+                    // 复核补滚、按钮 100px 显示阈值都不受影响（82 < 100，到底后按钮照旧消失）。
+                    // 普通会话（不传 composerAbove）与发起屏（showStartComposer）不加，留白不变。
+                    composerAbove != null && !showStartComposer ? "pb-[82px]" : "",
+                  ].join(" ")}
                 >
                 {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
                   // v0.9.1 需求5：data-turn-scope="main" 圈定主会话列表——横杠
