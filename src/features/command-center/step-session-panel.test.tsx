@@ -111,7 +111,7 @@ describe("任务导航面板内容件", () => {
     expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();
   });
 
-  it("没有正看步骤（主会话）时，已完成批次默认收起；多批次才出批次行（R25-5）", async () => {
+  it("没有正看步骤（主会话）时：全完成 → 最后一批默认展开、其余照旧收起；多批次才出批次行（R25-5 / R25B-5）", async () => {
     installBackend(invokeMock, {
       stepForSession: { "sess-lead": null },
       leadTaskForSession: {
@@ -137,12 +137,18 @@ describe("任务导航面板内容件", () => {
     });
     const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-lead")} />);
     expect(await screen.findByText("给登录页加验证码")).toBeInTheDocument();
-    // 两个批次都已完成：都默认收起，只留批次行。
+    // 两个批次都已完成：第 1 批照批次01 默认收起；最后一批（第 2 批）默认展开（批次02：最后的结果不收掉）。
     const toggle = container.querySelector('[data-panel-batch-toggle="1"]') as HTMLElement;
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(container.querySelector('[data-panel-batch-toggle="2"]')).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText(/步骤 1 · 写验证码组件/)).toBeNull();
-    // 点开见步骤。
+    const lastToggle = container.querySelector('[data-panel-batch-toggle="2"]') as HTMLElement;
+    expect(lastToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/步骤 3 · 补测试/)).toBeInTheDocument();
+    // 手动收起最后一批：能记住（记忆优先于默认）。
+    fireEvent.click(lastToggle);
+    expect(lastToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/步骤 3 · 补测试/)).toBeNull();
+    // 点开第 1 批见步骤。
     fireEvent.click(toggle);
     expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();
   });

@@ -8,7 +8,8 @@
  * - 手动展开 / 收起的记忆：模块级单例、按任务记（Map<taskId, Map<batchNo, expanded>>），
  *   本次应用会话内有效、不落盘（纯显示层缓存，代定 E(需求25)-2：localStorage 新使用点会添
  *   guard 新违规；指挥台「看板 / 会话模式」也是会话级不落盘的既定先例）。重启回到默认——
- *   已完成批次收起、其余展开。
+ *   已完成批次收起、其余展开；任务所有批次都完成时最后一批保持展开（批次02，用户 2026-12-24
+ *   晚反馈：「如果所有批次都完成了，则最后一个完成批次不要折叠」）。
  */
 import { useCallback, useSyncExternalStore } from "react";
 import { isLiveStep } from "./labels";
@@ -46,6 +47,21 @@ export function batchDefaultExpanded(steps: readonly BatchStepLike[]): boolean {
   return !isBatchCompleted(steps);
 }
 
+/**
+ * 批次02（用户 2026-12-24 晚反馈）：任务所有批次都已全部完成时，最后一个（最后完成的）批次默认保持
+ * 展开——默认折叠不该把最后的结果也收掉；返回该保持展开的那一批的批次号。
+ * 「最后一个完成批次」的认定：批次是顺序执行的（安排下一批的前提是上一批走完），全部完成时排在
+ * 最后的那一批就是最后完成的批次，按批次顺序取最后一段即可。
+ * 任一批未完成（进行中 / 待开始 / 空批次 / 带注意标记 / 失败受阻，即 `isBatchCompleted` 不过）→
+ * 返回 `null`，规则不触发，三处照批次01 默认。`sections` 按批次顺序（看板按批次号升序、方案卡 /
+ * 任务卡按步骤首次出现顺序，同一顺序）。
+ */
+export function lastBatchNoIfAllCompleted(sections: readonly BatchSectionLike[]): number | null {
+  if (sections.length === 0) return null;
+  if (!sections.every((section) => isBatchCompleted(section.steps))) return null;
+  return sections[sections.length - 1]!.no;
+}
+
 // ── 记忆（模块级单例，订阅式）──────────────────────────────────────────
 
 const overrides = new Map<string, Map<number, boolean>>();
@@ -69,21 +85,25 @@ function getVersion(): number {
 }
 
 /**
- * 这一批现在该不该展开：手动覆盖 ?? （正看的步骤在这一批里 → 强制展开）?? 默认。
+ * 这一批现在该不该展开：手动覆盖 ?? （正看的步骤在这一批里 → 强制展开）?? （全完成时的最后一批 →
+ * 保持展开）?? 默认。
  * `activeStepId` 是任务卡里「人正看着的那一步」——它所在的批次默认不能被收掉（E(需求25)-3）；
- * 人手动收过的仍算数（覆盖优先）。
+ * `allDoneLastNo` 是批次02 的任务级规则（`lastBatchNoIfAllCompleted` 的结果，`null` = 不触发）；
+ * 人手动收过 / 展过的仍最优先（覆盖在最上面）。
  */
 export function getBatchExpanded(
   taskId: string | null,
   no: number,
   steps: readonly BatchStepLike[],
   activeStepId?: string | null,
+  allDoneLastNo?: number | null,
 ): boolean {
   if (taskId !== null) {
     const override = overrides.get(taskId)?.get(no);
     if (override !== undefined) return override;
   }
   if (activeStepId != null && steps.some((s) => s.id === activeStepId)) return true;
+  if (allDoneLastNo != null && no === allDoneLastNo) return true;
   return batchDefaultExpanded(steps);
 }
 
@@ -107,8 +127,9 @@ export function toggleBatchExpanded(
   no: number,
   steps: readonly BatchStepLike[],
   activeStepId?: string | null,
+  allDoneLastNo?: number | null,
 ): void {
-  setBatchExpanded(taskId, no, !getBatchExpanded(taskId, no, steps, activeStepId));
+  setBatchExpanded(taskId, no, !getBatchExpanded(taskId, no, steps, activeStepId, allDoneLastNo));
 }
 
 /** 测试复位。 */
@@ -148,10 +169,14 @@ export function useBatchExpanded(
   no: number,
   steps: readonly BatchStepLike[],
   activeStepId?: string | null,
+  allDoneLastNo?: number | null,
 ): { open: boolean; toggle: () => void } {
   useSyncExternalStore(subscribe, getVersion);
-  const open = getBatchExpanded(taskId, no, steps, activeStepId);
-  const toggle = useCallback(() => toggleBatchExpanded(taskId, no, steps, activeStepId), [taskId, no, steps, activeStepId]);
+  const open = getBatchExpanded(taskId, no, steps, activeStepId, allDoneLastNo);
+  const toggle = useCallback(
+    () => toggleBatchExpanded(taskId, no, steps, activeStepId, allDoneLastNo),
+    [taskId, no, steps, activeStepId, allDoneLastNo],
+  );
   return { open, toggle };
 }
 
@@ -165,17 +190,19 @@ export function useBatchExpandedState(
   options: { activeStepId?: string | null } = {},
 ): { expanded: ReadonlyMap<number, boolean>; toggle: (no: number) => void } {
   useSyncExternalStore(subscribe, getVersion);
+  // 批次02：任务所有批次都完成时最后一批默认保持展开——hook 自己有全部批次，在这里算一次。
+  const allDoneLastNo = lastBatchNoIfAllCompleted(sections);
   const expanded = new Map<number, boolean>();
   for (const section of sections) {
-    expanded.set(section.no, getBatchExpanded(taskId, section.no, section.steps, options.activeStepId));
+    expanded.set(section.no, getBatchExpanded(taskId, section.no, section.steps, options.activeStepId, allDoneLastNo));
   }
   const toggle = useCallback(
     (no: number) => {
       const mine = sections.find((section) => section.no === no);
       if (mine === undefined) return;
-      toggleBatchExpanded(taskId, no, mine.steps, options.activeStepId);
+      toggleBatchExpanded(taskId, no, mine.steps, options.activeStepId, allDoneLastNo);
     },
-    [taskId, sections, options.activeStepId],
+    [taskId, sections, options.activeStepId, allDoneLastNo],
   );
   return { expanded, toggle };
 }
