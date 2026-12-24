@@ -287,3 +287,72 @@ describe("方向图标（批次03 反馈）", () => {
     }
   });
 });
+
+/**
+ * 批次04 反馈（2026-12-24 晚装包 2026-12-24-06 后）：折叠行行首的方向图标和右侧
+ * 文字基线不齐——有的偏高、有的偏低，三种方向的图标各不一样。根因：图标盒子在
+ * items-start 行里顶对齐（比首行行盒中心系统性偏高 ≈1.25px）+ 三枚 lucide 图标
+ * 墨迹在 24 视口里的质心不同（Send 偏上 ≈1.9u、Inbox 偏下 ≈1.9u、CircleDashed 居中）。
+ * jsdom 不算布局——契约用对齐容器与位移类名盖住（R2D-1 ~ R2D-3）。
+ */
+describe("方向图标与文字对齐（批次04 反馈）", () => {
+  const cardOf = (direction: string) =>
+    card({
+      v: 1,
+      direction,
+      kind: "message",
+      title: "给 codex 发送了 1 条消息（第 3 步）",
+      entries: [{ id: 1, at: 100, detail: "dispatch", summary: "派活（第 3 步）", content: "把登录页做好" }],
+    });
+
+  it("R2D-1 折叠行行首图标统一套首行高对齐容器（h-4 + items-center），三向同款", () => {
+    for (const direction of ["to_executor", "from_executor", "none"]) {
+      const { container, unmount } = render(<InteractionCard code={cardOf(direction)} />);
+      const row = (container.querySelector("[data-interaction-card]") as HTMLElement)
+        .firstElementChild as HTMLElement;
+      const wrap = row.querySelector("[data-interaction-direction-icon]") as HTMLElement;
+      expect(wrap).not.toBeNull();
+      // 首行行高一致的对齐容器：h-4（16px ≈ text-xs 行盒），容器内 items-center 垂直居中到首行中心。
+      expect(wrap).toHaveClass("h-4", "items-center");
+      // 图标本体仍是 14×14（需求16 图标规矩），在容器里面。
+      const icon = wrap.querySelector('svg[role="img"]') as Element;
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveClass("h-3.5", "w-3.5");
+      unmount();
+    }
+  });
+
+  it("R2D-2 三向光学对齐：Send 下移 1px、Inbox 上移 1px、中性不位移（证据：lucide 1.16.0 墨迹质心 Send 偏上 ≈1.9u / Inbox 偏下 ≈1.9u / CircleDashed 居中）", () => {
+    // 三向各查各的（不写分支——lint 的 no-conditional-expect 不给过）：
+    // Send 墨迹偏上 → 往下压 1px；Inbox 墨迹偏下 → 往上提 1px；中性居中 → 无位移。
+    const iconOf = (direction: string) => {
+      const { container, unmount } = render(<InteractionCard code={cardOf(direction)} />);
+      const icon = (
+        container.querySelector("[data-interaction-direction-icon]") as HTMLElement
+      ).querySelector("svg");
+      unmount();
+      return icon as Element;
+    };
+    expect(iconOf("to_executor")).toHaveClass("translate-y-[1px]");
+    expect(iconOf("to_executor")).not.toHaveClass("-translate-y-[1px]");
+    expect(iconOf("from_executor")).toHaveClass("-translate-y-[1px]");
+    expect(iconOf("from_executor")).not.toHaveClass("translate-y-[1px]");
+    expect(iconOf("none")).not.toHaveClass("translate-y-[1px]");
+    expect(iconOf("none")).not.toHaveClass("-translate-y-[1px]");
+  });
+
+  it("R2D-3 展开后条目行首同款对齐容器（与折叠行同一套）", () => {
+    const { container } = render(<InteractionCard code={cardOf("to_executor")} />);
+    fireEvent.click(screen.getByRole("button", { name: "展开" }));
+    const entries = container.querySelector("[data-interaction-entries]") as HTMLElement;
+    const list = [...entries.querySelectorAll("[data-interaction-entry]")];
+    expect(list.length).toBeGreaterThan(0);
+    for (const entry of list) {
+      const wrap = entry.querySelector("[data-interaction-direction-icon]") as HTMLElement;
+      expect(wrap).not.toBeNull();
+      expect(wrap).toHaveClass("h-4", "items-center");
+      const icon = wrap.querySelector('svg[role="img"]') as Element;
+      expect(icon).toHaveClass("h-3.5", "w-3.5");
+    }
+  });
+});
