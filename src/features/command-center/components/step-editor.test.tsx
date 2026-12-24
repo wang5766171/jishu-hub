@@ -1,6 +1,6 @@
 /**
  * 直接调整方案（v0.10.2 需求15 批次01 第 2、4、5 条）：追加 / 插入 / 编辑共用的一张表单（step-editor），
- * 步骤的「…」菜单（step-adjust），「＋ 追加步骤」，以及「已暂缓」的暂缓 / 取消暂缓。
+ * 步骤的「…」菜单（step-adjust），「追加步骤」（加号由图标承担，文案不带字面「＋」——v0.10.3 需求3 批次03），以及「已暂缓」的暂缓 / 取消暂缓。
  * 对应设计里的五句话：小调整不经过主智能体、点下去就完成；入口按任务与步骤两道门守着，不可用时置灰
  * 并写明原因；删除两步确认。
  */
@@ -161,12 +161,12 @@ describe("直接调整的门（纯函数，和后端 command_center_*_step 命�
   });
 });
 
-describe("「＋ 追加步骤」与追加表单", () => {
+describe("「追加步骤」与追加表单", () => {
   it("任务进行中：点开表单，标题和内容必填，项目默认任务的主项目；保存调 appendStep（接在最后）", async () => {
     const task = unifiedTask();
     const steps = stepsOf(2);
     const { container } = mountAppend(task, steps);
-    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    fireEvent.click(screen.getByRole("button", { name: "追加步骤" }));
     const editor = container.querySelector('[data-step-editor="append"]') as HTMLElement;
     expect(editor).not.toBeNull();
     // 执行者那一栏每个任务都有（v0.10.3 需求1：执行者方式退休）。
@@ -183,7 +183,7 @@ describe("「＋ 追加步骤」与追加表单", () => {
     const task = unifiedTask();
     const steps = stepsOf(2);
     const { container } = mountAppend(task, steps);
-    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    fireEvent.click(screen.getByRole("button", { name: "追加步骤" }));
     const editor = container.querySelector('[data-step-editor="append"]') as HTMLElement;
     fillAppendForm(editor);
     fireEvent.click(editor.querySelector('[data-step-editor-placement="after"]') as HTMLInputElement);
@@ -202,7 +202,7 @@ describe("「＋ 追加步骤」与追加表单", () => {
     const steps = stepsOf(2);
     const first = mountAppend(task, steps);
     const container = first.container;
-    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    fireEvent.click(screen.getByRole("button", { name: "追加步骤" }));
     const editor = container.querySelector('[data-step-editor="append"]') as HTMLElement;
     // 默认执行者是内置智能体：模型下拉在，第一项「跟任务（智谱 · glm-5.3）」——任务没定格模型，写这家此刻的激活模型。
     const modelPicker = editor.querySelector('[data-picker="step-editor-model"]') as HTMLElement;
@@ -226,7 +226,7 @@ describe("「＋ 追加步骤」与追加表单", () => {
         <AppendStepControl task={task} steps={steps} />
       </CommandCenterContext.Provider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    fireEvent.click(screen.getByRole("button", { name: "追加步骤" }));
     const second = reopen.container.querySelector('[data-step-editor="append"]') as HTMLElement;
     const agentPicker = second.querySelector('[data-picker="step-editor-agent"]') as HTMLElement;
     fireEvent.click(agentPicker);
@@ -249,7 +249,7 @@ describe("「＋ 追加步骤」与追加表单", () => {
       ["done", "任务已结束，不能改步骤"],
     ] as Array<[TaskStatus, string]>) {
       const view = mountAppend(unifiedTask({ status }), stepsOf(2));
-      const button = screen.getByRole("button", { name: "＋ 追加步骤" });
+      const button = screen.getByRole("button", { name: "追加步骤" });
       expect(button).toBeDisabled();
       expect(screen.getByText(reason)).toBeInTheDocument();
       view.unmount();
@@ -535,7 +535,7 @@ describe("沿用会话与克隆", () => {
       makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed", session_id: "native-1" }),
     ];
     const { container } = mountAppend(task, steps);
-    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    fireEvent.click(screen.getByRole("button", { name: "追加步骤" }));
     const editor = container.querySelector('[data-step-editor="append"]') as HTMLElement;
     fillAppendForm(editor);
     fireEvent.click(editor.querySelector('[data-picker="step-editor-session"]') as HTMLElement);

@@ -234,7 +234,7 @@ describe("方案胶囊（默认折叠、点了在胶囊上方展开、Esc 收起
     expect(document.querySelector("[data-plan-card]")).toBeNull();
   });
 
-  it("点胶囊展开：面板里是那张方案卡的全部（标题、步骤、「＋ 追加步骤」）；Esc 收起，动效走完才从页面上拿掉", async () => {
+  it("点胶囊展开：面板里是那张方案卡的全部（标题、步骤、「追加步骤」）；Esc 收起，动效走完才从页面上拿掉", async () => {
     mountFloating({});
     await openPanel();
     expect(capsule()).toHaveAttribute("aria-expanded", "true");

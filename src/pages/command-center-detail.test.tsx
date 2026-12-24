@@ -285,13 +285,13 @@ describe("任务详情：步骤动作", () => {
     expect(within(card("s-completed")).getByText("已完成")).toBeInTheDocument();
   });
 
-  it("步骤区底部「＋ 追加步骤」：进行中点开表单、保存走 command_center_append_step；分派中置灰写明原因（v0.10.2 需求15 第 2 条）", async () => {
+  it("步骤区底部「追加步骤」（加号由图标承担）：进行中点开表单、保存走 command_center_append_step；分派中置灰写明原因（v0.10.2 需求15 第 2 条）", async () => {
     const steps = [
       makeStep({ id: "task-1-s1", status: "queued", session_id: null }),
       makeStep({ id: "task-1-s2", position: 2, status: "running", session_id: "sess-2" }),
     ];
     const view = await openDetail(steps);
-    fireEvent.click(screen.getByRole("button", { name: "＋ 追加步骤" }));
+    fireEvent.click(screen.getByRole("button", { name: "追加步骤" }));
     const editor = view.container.querySelector('[data-step-editor="append"]') as HTMLElement;
     expect(editor).not.toBeNull();
     fireEvent.change(editor.querySelector("[data-step-editor-title]")!, { target: { value: "补一份说明文档" } });
@@ -315,7 +315,7 @@ describe("任务详情：步骤动作", () => {
     const second = render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} focusTask={{ taskId: "task-1", key: 1 }} />);
     await showBoard("task-1");
     await waitFor(() => expect(second.container.querySelector("li[data-step-id]")).not.toBeNull());
-    const blocked = screen.getByRole("button", { name: "＋ 追加步骤" });
+    const blocked = screen.getByRole("button", { name: "追加步骤" });
     expect(blocked).toBeDisabled();
     expect(screen.getByText("等主智能体出完方案")).toBeInTheDocument();
     fireEvent.click(blocked);
