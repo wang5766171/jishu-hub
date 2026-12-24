@@ -334,7 +334,9 @@ pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     id: "task-replan",
     // v5（v0.10.3 需求3 第 2 件）：depends_on 也认任务里已有步骤的显示序号 / 方案 id /
     // 完整 id（【当前方案】的步骤行带上了序号），调整规则同步。
-    version: 5,
+    // v6（2026-12-24 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名
+    // 不写、写错退回），输出格式样例带上这两个字段。
+    version: 6,
     body: include_str!("../../resources/prompts/task-replan.md"),
 };
 
@@ -343,7 +345,9 @@ pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
 /// 裁剪片段 `{{#corrective}}`、`{{#worktree_format}}` / `{{#plain_format}}`（同上）。
 pub const PROMPT_TASK_BATCH: VersionedPrompt = VersionedPrompt {
     id: "task-batch",
-    version: 4,
+    // v5（2026-12-24 批次02 反馈）：【安排要求】加第 8 条（provider / model 成对写、没点名
+    // 不写、写错退回），输出格式样例带上这两个字段。
+    version: 5,
     body: include_str!("../../resources/prompts/task-batch.md"),
 };
 
@@ -543,7 +547,9 @@ pub const PROMPT_TASK_AGENTS: VersionedPrompt = VersionedPrompt {
 /// （v0.10.2 需求16：开了 Worktree 模式的任务多一条「划树」的规则；没开的一字不减）。
 pub const PROMPT_TASK_SPLIT_RULES: VersionedPrompt = VersionedPrompt {
     id: "task-split-rules",
-    version: 3,
+    // v4（2026-12-24 批次02 反馈）：加第 7 条（provider / model 成对写、没点名不写、
+    // 写错退回）；划树那条顺延为第 8 条。
+    version: 4,
     body: include_str!("../../resources/prompts/task-split-rules.md"),
 };
 
@@ -552,7 +558,8 @@ pub const PROMPT_TASK_SPLIT_RULES: VersionedPrompt = VersionedPrompt {
 /// `worktree` 字段；没开的和从前逐字相同）。
 pub const PROMPT_TASK_PLAN_FORMAT: VersionedPrompt = VersionedPrompt {
     id: "task-plan-format",
-    version: 2,
+    // v3（2026-12-24 批次02 反馈）：样例带上 provider / model 两个字段（空串 = 没点名）。
+    version: 3,
     body: include_str!("../../resources/prompts/task-plan-format.md"),
 };
 
