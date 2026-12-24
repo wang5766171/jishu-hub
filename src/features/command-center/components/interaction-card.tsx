@@ -14,6 +14,7 @@
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { CircleDashed, Inbox, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** 卡片 JSON 里的一条往来（后端 `interaction_cards.rs` 的 CardEntry，camelCase 对前端）。 */
@@ -37,6 +38,34 @@ interface CardDoc {
 }
 
 const RESULT_STATES = new Set(["pending", "ok", "failed"]);
+
+/**
+ * 方向图标（批次03 反馈）：发送 / 接收 / 中性三向映射——`to_executor` 主会话给执行者
+ * 发送 / 派活 / 带话用发送类（Send）、`from_executor` 收到执行者的结果上报用接收类
+ * （Inbox）、`none`（复核、调度动作等主智能体自己的事）用中性（CircleDashed）；未知
+ * direction 落中性。lucide-react 现有依赖，尺寸按需求16 图标规矩（h-3.5 w-3.5），
+ * 带可访问名（role="img" + aria-label）。占位 E(需求2)-15。
+ */
+const DIRECTION_SPECS = {
+  to_executor: { icon: Send, labelKey: "commandCenter.interactionCard.dirToExecutor" },
+  from_executor: { icon: Inbox, labelKey: "commandCenter.interactionCard.dirFromExecutor" },
+  none: { icon: CircleDashed, labelKey: "commandCenter.interactionCard.dirInternal" },
+} as const;
+
+function DirectionIcon({ direction }: { direction: unknown }) {
+  const { t } = useTranslation();
+  const spec =
+    (typeof direction === "string" && DIRECTION_SPECS[direction as keyof typeof DIRECTION_SPECS]) ||
+    DIRECTION_SPECS.none;
+  const Icon = spec.icon;
+  return (
+    <Icon
+      role="img"
+      aria-label={t(spec.labelKey)}
+      className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+    />
+  );
+}
 
 /** 解卡片 JSON；不是一张卡（认不出 direction / title）返回 null。 */
 export function parseInteractionCard(code: string): CardDoc | null {
@@ -88,8 +117,17 @@ function EntryResult({ state, note }: { state: string; note?: string }) {
   );
 }
 
-/** 往来卡片：折叠一行灰底小字，右上角「展开 / 收起」，展开后限高框滚动。 */
-export function InteractionCard({ code }: { code: string }) {
+/**
+ * 往来卡片：折叠一行灰底小字，右上角「展开 / 收起」，展开后限高框滚动。
+ *
+ * `reserveCopyZone`（批次03 反馈）：会话里卡片外面套代码块外壳（`CodeBlockShell`，
+ * v0.10.2 需求12）——右下角钉一颗 absolute 复制按钮；折叠后只剩一行的卡片，那颗按钮
+ * （z-10）正好盖在贴行右缘的「展开」上、还先吃点击。开启后头行让出复制按钮的占位
+ * （pr-8 > 按钮 24px + 右缩进 6px），两颗都可见可点，不藏任何一颗。只在会话插件的
+ * 挂载件上开（回放与直播同经外壳，两路同构）；看板动态 / 步骤卡直挂组件、外面没有
+ * 外壳，不缩进、像素不动。占位 E(需求2)-14。
+ */
+export function InteractionCard({ code, reserveCopyZone = false }: { code: string; reserveCopyZone?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const doc = parseInteractionCard(code);
@@ -106,11 +144,15 @@ export function InteractionCard({ code }: { code: string }) {
       data-interaction-kind={doc.kind}
       className="my-1 rounded-md border border-l2 bg-fill px-2.5 py-1.5 text-xs text-muted-foreground"
     >
-      {/* 折叠行 + 右上角的「展开 / 收起」：固定在卡片右上角（确认19），字样醒目、好点。 */}
-      <div className="flex items-start justify-between gap-2">
-        <p className="min-w-0 flex-1 break-words leading-snug" data-interaction-title="">
-          {doc.title}
-        </p>
+      {/* 折叠行 + 右上角的「展开 / 收起」：固定在卡片右上角（确认19），字样醒目、好点；
+          行首方向图标（批次03 反馈，折叠行就能看出这组往来是发给谁 / 收自谁）。 */}
+      <div className={cn("flex items-start justify-between gap-2", reserveCopyZone && "pr-8")}>
+        <div className="flex min-w-0 flex-1 items-start gap-1.5">
+          <DirectionIcon direction={doc.direction} />
+          <p className="min-w-0 flex-1 break-words leading-snug" data-interaction-title="">
+            {doc.title}
+          </p>
+        </div>
         {entries.length > 0 && (
           <button
             type="button"
@@ -140,11 +182,17 @@ export function InteractionCard({ code }: { code: string }) {
                 key={typeof entry.id === "number" ? entry.id : index}
                 data-interaction-entry={typeof entry.detail === "string" ? entry.detail : "unknown"}
               >
-                {summary && <p className="font-medium text-foreground/80">{summary}</p>}
-                {content && (
-                  <p className="mt-0.5 whitespace-pre-wrap break-words leading-snug">{content}</p>
-                )}
-                {state && <EntryResult state={state} note={note} />}
+                {/* 条目行首同款方向图标（批次03 反馈：展开后的组内条目也看得出方向）。 */}
+                <div className="flex items-start gap-1.5">
+                  <DirectionIcon direction={doc.direction} />
+                  <div className="min-w-0 flex-1">
+                    {summary && <p className="font-medium text-foreground/80">{summary}</p>}
+                    {content && (
+                      <p className="mt-0.5 whitespace-pre-wrap break-words leading-snug">{content}</p>
+                    )}
+                    {state && <EntryResult state={state} note={note} />}
+                  </div>
+                </div>
               </div>
             );
           })}
