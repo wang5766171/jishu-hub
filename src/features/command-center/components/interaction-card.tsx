@@ -45,11 +45,30 @@ const RESULT_STATES = new Set(["pending", "ok", "failed"]);
  * （Inbox）、`none`（复核、调度动作等主智能体自己的事）用中性（CircleDashed）；未知
  * direction 落中性。lucide-react 现有依赖，尺寸按需求16 图标规矩（h-3.5 w-3.5），
  * 带可访问名（role="img" + aria-label）。占位 E(需求2)-15。
+ *
+ * 对齐（批次04 反馈）：三枚图标的墨迹在 24×24 视口里质心不同（Send 航线偏上 y≈10.1、
+ * Inbox 托盘沉底 y≈13.9、CircleDashed 居中 y=12.0，描边长度加权实测），而图标盒子在
+ * items-start 行里顶对齐——14px 盒中心比首行行盒中心（text-xs 16 / 16.5px）系统性
+ * 偏高 ≈1.25px，叠上墨迹偏差就成了「有的偏高、有的偏低、三向各不一样」。修法：
+ * 统一套一套首行高对齐容器（h-4 ≈ 行盒，容器内 items-center 垂直居中到首行中心，
+ * 行容器保持 items-start——标题可换行 / 条目多行，图标贴首行）；Send / Inbox 按墨迹
+ * 质心各补 1px 光学位移（`optical`，有证据才补、集中在下表）。占位 E(需求2)-16 ~ E(需求2)-17。
  */
 const DIRECTION_SPECS = {
-  to_executor: { icon: Send, labelKey: "commandCenter.interactionCard.dirToExecutor" },
-  from_executor: { icon: Inbox, labelKey: "commandCenter.interactionCard.dirFromExecutor" },
-  none: { icon: CircleDashed, labelKey: "commandCenter.interactionCard.dirInternal" },
+  // Send 墨迹质心 y≈10.1（视口中心 12）→ 偏上 ≈1.1px @14px，往下压 1px。
+  to_executor: {
+    icon: Send,
+    labelKey: "commandCenter.interactionCard.dirToExecutor",
+    optical: "translate-y-[1px]",
+  },
+  // Inbox 托盘沉底（质心 y≈13.9）→ 偏下 ≈1.1px，往上提 1px。
+  from_executor: {
+    icon: Inbox,
+    labelKey: "commandCenter.interactionCard.dirFromExecutor",
+    optical: "-translate-y-[1px]",
+  },
+  // CircleDashed 八段等分圆弧，质心居中，不补位移。
+  none: { icon: CircleDashed, labelKey: "commandCenter.interactionCard.dirInternal", optical: "" },
 } as const;
 
 function DirectionIcon({ direction }: { direction: unknown }) {
@@ -59,11 +78,13 @@ function DirectionIcon({ direction }: { direction: unknown }) {
     DIRECTION_SPECS.none;
   const Icon = spec.icon;
   return (
-    <Icon
-      role="img"
-      aria-label={t(spec.labelKey)}
-      className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
-    />
+    <span data-interaction-direction-icon="" className="flex h-4 w-3.5 shrink-0 items-center">
+      <Icon
+        role="img"
+        aria-label={t(spec.labelKey)}
+        className={cn("h-3.5 w-3.5 text-muted-foreground/70", spec.optical)}
+      />
+    </span>
   );
 }
 
