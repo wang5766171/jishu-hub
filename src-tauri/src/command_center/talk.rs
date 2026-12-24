@@ -985,6 +985,22 @@ fn has_visible_text(message: &Message) -> bool {
         .any(|block| matches!(block, ContentBlock::Text { text, .. } if !text.trim().is_empty()))
 }
 
+/// 压缩点标记消息（需求26）：pi_session 的 JSONL compaction 条目投影（
+/// `agent/jishu_self/pi_session.rs`，v0.8.0 需求10）——role=assistant、content
+/// 纯 PhaseDivider(compaction)（可带压缩花费 Notice），不挑 title（已压缩 /
+/// 已取消 / 失败三态同形状）。只认纯标记：拼着正文 / 工具卡的混合消息不算。
+fn is_compaction_divider_message(message: &Message) -> bool {
+    message.role == "assistant"
+        && !message.content.is_empty()
+        && message.content.iter().all(|block| {
+            matches!(block, ContentBlock::PhaseDivider { phase, .. } if phase == "compaction")
+                || matches!(block, ContentBlock::Notice { .. })
+        })
+        && message.content.iter().any(|block| {
+            matches!(block, ContentBlock::PhaseDivider { phase, .. } if phase == "compaction")
+        })
+}
+
 /// 分派者回答人的那一轮：把动作块的围栏理整齐（只动 `jishu-action` 这一种）——引擎认得出没另起一行、
 /// 没收尾的动作块（[`read_lead_action`]），界面上的「主智能体的决定」也要画得出来，不然会话里是一大段原文。
 ///
@@ -1593,6 +1609,11 @@ pub(crate) fn project_lead_engine_turns(
     // 正在引擎轮次里：Some(标记里的 kind)。
     let mut turn: Option<String> = None;
     for (position, message) in messages.into_iter().enumerate() {
+        // 压缩点标记（需求26）：pi_session 的 compaction 条目投影（读盘回放）。
+        // 压缩发生在引擎空闲时，压缩点常落在最后一个引擎轮次之后、中间没有人在
+        // 说话——不认出来就按轮次尾巴整轮吞掉，压缩完成后分隔线从此不见。只
+        // 放行消息本身，轮次作用域不动（它后面的引擎轮次照旧按各自的 kind 处理）。
+        let compaction_marker = is_compaction_divider_message(&message);
         if message.role == "user" {
             if let Some(kind) = engine_turn_kind(&message) {
                 turn = Some(kind);
@@ -1631,6 +1652,10 @@ pub(crate) fn project_lead_engine_turns(
             continue;
         };
         if !is_plan_turn_kind(kind) {
+            // 压缩点标记放行（需求26）：在轮次作用域内只推消息本身，其它照旧吞。
+            if compaction_marker {
+                out.push(message);
+            }
             continue;
         }
         if message.role != "assistant" {
@@ -2707,5 +2732,242 @@ mod tests {
             vec!["user", "assistant"],
             "只留人和分派者的对话"
         );
+    }
+
+    /// 压缩点标记消息（pi_session 的 JSONL compaction 条目投影，需求26）：
+    /// role=assistant、content 纯 PhaseDivider(compaction)（可带压缩花费 Notice）。
+    fn compaction_divider(title: &str, with_notice: bool) -> Message {
+        let mut content = vec![ContentBlock::PhaseDivider {
+            phase: "compaction".into(),
+            title: title.into(),
+        }];
+        if with_notice {
+            content.push(ContentBlock::Notice {
+                notice: crate::session::SessionNotice::new(
+                    crate::session::NoticeKind::CompactionCost,
+                ),
+            });
+        }
+        Message {
+            role: "assistant".into(),
+            content,
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        }
+    }
+
+    #[test]
+    fn compaction_divider_survives_lead_projection() {
+        // 需求26：压缩点标记消息落在最后一个引擎轮次之后（中间没有人在说话）时
+        // 不能被投影吞掉——压缩完成后压缩点要留「已压缩」分隔线，读盘回放也在。
+        let user = |text: &str| Message {
+            role: "user".into(),
+            content: vec![ContentBlock::Text {
+                text: text.into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        };
+        let assistant = |text: &str| Message {
+            role: "assistant".into(),
+            content: vec![ContentBlock::Text {
+                text: text.into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        };
+        let engine_prompt = format!(
+            "{LEAD}kind=review{CLOSE}\n这一步做完了吗",
+            LEAD = crate::agent::internal_prompts::LEAD_TURN_OPEN,
+            CLOSE = crate::agent::internal_prompts::LEAD_TURN_CLOSE
+        );
+        let messages = vec![
+            user("现在到哪了？"),
+            assistant("在第 1 步。"),
+            user(&engine_prompt),
+            assistant("{\"verdict\": \"done\"}"),
+            compaction_divider("上下文已压缩", true),
+            user("下一批开发"),
+            assistant("好的。"),
+        ];
+        let kept = hide_lead_engine_turns(messages);
+        assert_eq!(
+            kept.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
+            vec!["user", "assistant", "assistant", "user", "assistant"],
+            "压缩点分隔线保留在引擎轮次之后、人机对话照旧"
+        );
+        assert!(
+            kept[2].content.iter().any(|block| matches!(block,
+                ContentBlock::PhaseDivider { phase, .. } if phase == "compaction")),
+            "第 3 条是压缩点分隔线"
+        );
+        assert!(
+            kept[2]
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Notice { .. })),
+            "压缩花费提示跟着分隔线保留"
+        );
+        // 失败 / 取消三态（title 不同、形状相同）同样保留。
+        let messages = vec![
+            user(&engine_prompt),
+            assistant("{\"verdict\": \"done\"}"),
+            compaction_divider("上下文压缩失败", false),
+        ];
+        let kept = hide_lead_engine_turns(messages);
+        assert_eq!(kept.len(), 1, "失败态的分隔线同样保留");
+    }
+
+    #[test]
+    fn compaction_divider_does_not_break_engine_turn_scope() {
+        // 分隔线夹在两个引擎轮次中间：保留、但不打断轮次作用域——
+        // 它后面的引擎轮次照旧按各自的 kind 处理（review 轮照旧吞）。
+        let user = |text: &str| Message {
+            role: "user".into(),
+            content: vec![ContentBlock::Text {
+                text: text.into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        };
+        let assistant = |text: &str| Message {
+            role: "assistant".into(),
+            content: vec![ContentBlock::Text {
+                text: text.into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        };
+        let review_prompt = |text: &str| {
+            format!(
+                "{LEAD}kind=review{CLOSE}\n{text}",
+                LEAD = crate::agent::internal_prompts::LEAD_TURN_OPEN,
+                CLOSE = crate::agent::internal_prompts::LEAD_TURN_CLOSE
+            )
+        };
+        let messages = vec![
+            user(&review_prompt("第一轮")),
+            assistant("{\"verdict\": \"done\"}"),
+            compaction_divider("上下文已压缩", false),
+            user(&review_prompt("第二轮")),
+            assistant("{\"verdict\": \"rework\"}"),
+            user("人在说话"),
+        ];
+        let kept = hide_lead_engine_turns(messages);
+        assert_eq!(
+            kept.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
+            vec!["assistant", "user"],
+            "分隔线保留；后续引擎轮次照旧吞，人在说话照旧"
+        );
+        assert!(
+            kept[0].content.iter().any(|block| matches!(block,
+                ContentBlock::PhaseDivider { phase, .. } if phase == "compaction")),
+            "保留的那条 assistant 是压缩点分隔线"
+        );
+    }
+
+    #[test]
+    fn compaction_marker_detection_does_not_swallow_mixed_content() {
+        // 判定不误伤：PhaseDivider 拼着正文 / 工具卡的混合消息不算压缩标记——
+        // 在非 plan 轮次里照旧按轮次尾巴吞（不能因含分隔线块就整条放行）。
+        let user = |text: &str| Message {
+            role: "user".into(),
+            content: vec![ContentBlock::Text {
+                text: text.into(),
+                tool_ids: Vec::new(),
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        };
+        let mixed = Message {
+            role: "assistant".into(),
+            content: vec![
+                ContentBlock::PhaseDivider {
+                    phase: "compaction".into(),
+                    title: "上下文已压缩".into(),
+                },
+                ContentBlock::Text {
+                    text: "后面还有话".into(),
+                    tool_ids: Vec::new(),
+                },
+            ],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        };
+        let engine_prompt = format!(
+            "{LEAD}kind=review{CLOSE}\n这一步做完了吗",
+            LEAD = crate::agent::internal_prompts::LEAD_TURN_OPEN,
+            CLOSE = crate::agent::internal_prompts::LEAD_TURN_CLOSE
+        );
+        let messages = vec![user(&engine_prompt), mixed];
+        let kept = hide_lead_engine_turns(messages);
+        assert_eq!(kept.len(), 0, "混合内容不算压缩标记，非 plan 轮次里照旧吞");
+
+        // 其它 phase 的分隔线混进压缩分隔线（非纯标记）：不算压缩标记——
+        // 引擎轮次里照旧按轮次尾巴吞，不因含一块 compaction 分隔线就整条放行。
+        let mixed_phase = Message {
+            role: "assistant".into(),
+            content: vec![
+                ContentBlock::PhaseDivider {
+                    phase: "compaction".into(),
+                    title: "上下文已压缩".into(),
+                },
+                ContentBlock::PhaseDivider {
+                    phase: "custom_stage".into(),
+                    title: "某阶段".into(),
+                },
+            ],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        };
+        let messages = vec![user(&engine_prompt), mixed_phase];
+        let kept = hide_lead_engine_turns(messages);
+        assert_eq!(kept.len(), 0, "混入其它 phase 分隔线不算纯压缩标记，照旧吞");
+
+        // 纯提示消息（只有 Notice、没有分隔线）也不是压缩标记——照旧吞。
+        let notice_only = Message {
+            role: "assistant".into(),
+            content: vec![ContentBlock::Notice {
+                notice: crate::session::SessionNotice::new(
+                    crate::session::NoticeKind::CompactionCost,
+                ),
+            }],
+            timestamp: None,
+            unsent: None,
+            provider: None,
+            model: None,
+            origin: None,
+        };
+        let messages = vec![user(&engine_prompt), notice_only];
+        let kept = hide_lead_engine_turns(messages);
+        assert_eq!(kept.len(), 0, "纯 Notice 消息不是压缩标记，照旧吞");
     }
 }
