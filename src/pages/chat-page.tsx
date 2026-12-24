@@ -10,7 +10,7 @@
 // chat-sidebar。
 // 剩余为「核心视图 JSX + 会话编排薄壳」——按架构裁决（会话内核+插件宿主+
 // 薄壳）不再强拆；后续触碰本文件的新需求仍应先评估能否在钩子层承接。
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from "react";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
 import { useDismiss } from "@/hooks/use-dismiss";
 import { buildHubCapabilities } from "@/features/session-kernel/plugins/hub-capabilities";
@@ -27,12 +27,15 @@ import {
 import { closeSteerQueueOnLocalDrop } from "@/features/session-kernel/kernel/steer-resend";
 import { reconcileStreamingSessions } from "@/features/session-kernel/kernel/stream-reconcile";
 import { devLog } from "@/lib/dev-log";
-import { useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { MessageView } from "@/components/sessions/message-view";
 import { ScrollToBottomButton } from "@/components/sessions/scroll-to-bottom-button";
 import { SessionArtifactContext } from "@/components/sessions/artifact-link";
 import { StartComposerBrand } from "@/components/sessions/start-composer-brand";
+// 需求27（页面分步渲染骨架占位）：加载期骨架件——头部条 / 淡出覆盖层（消息行骨架由覆盖层内置；
+// lead-conversation 读取期单独用 SessionMessagesSkeleton）。
+import { SessionHeaderSkeleton, SessionSkeletonOverlay } from "@/components/sessions/session-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SessionPanelLayer } from "@/features/session-kernel/plugins/mounts/session-panel-layer";
 import { MenuPageHost } from "@/features/session-kernel/plugins/mounts/menu-page-host";
 import { SessionSidebarLayer } from "@/features/session-kernel/plugins/mounts/session-sidebar-layer";
@@ -105,7 +108,7 @@ import { AgentSwitcher, CapabilitySet, useAgent } from "@/agents";
 import { useAccessMode } from "./use-access-mode";
 import { ChatSidebar } from "./chat-sidebar";
 import { sessionListArgs } from "./session-list-args";
-import { useSessionSelection, type ReloadSessionMessages } from "./use-session-selection";
+import { useSessionSelection, getMessagesLoading, subscribeToMessagesLoading, type ReloadSessionMessages } from "./use-session-selection";
 import { useRememberedNavigation } from "./use-remembered-navigation";
 import { useDeferredSessionOpen } from "./use-deferred-session-open";
 import { LEAVE_NEW } from "@/components/titlebar/use-project-tabs";
@@ -801,7 +804,19 @@ export function ChatPage({
     displaySessions = uniqueSessionsById([...optimisticSessions, ...displaySessions]);
   }
 
-  const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new") && !launchPending;
+  // 需求27（页面分步渲染骨架占位）：跳转指令在途（会话给了、还没选中、也不是发起态）不算「空会话」——
+  // 这段时间按真实布局画骨架，不再闪空发起屏（根因：showStartComposer 只看「有没有选中会话」，
+  // 「还没加载完」被当成了「空」）。发起屏只留给真正的新空会话；选中之后骨架由 messagesLoading
+  // 接管（打开链收口点置位、消息上屏复位），两段衔接不断档。加载态单一来源见 use-session-selection。
+  const pendingSessionOpen = !!navigateToSession && !selectedSession && !launchPending;
+  const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new") && !launchPending && !pendingSessionOpen;
+  const hasSelectedSession = Boolean(selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER);
+  // 骨架可见 = 跳转在途（还没选中）或选中了但首屏消息在读。真正的新空会话两者都不满足，
+  // 照旧显示发起屏（不动的：发起屏本身、需求5 deferred open 的时序）。messagesLoading 是
+  // use-session-selection 的模块级单源（打开链收口点置位 / 消息上屏出口复位），外部 store +
+  // useSyncExternalStore 订阅——画面只认这一个布尔，别处不再各算一套。
+  const messagesLoading = useSyncExternalStore(subscribeToMessagesLoading, getMessagesLoading);
+  const sessionSkeletonVisible = pendingSessionOpen || (hasSelectedSession && messagesLoading);
   // M3：访问/权限模式域已上移 use-access-mode（permissionModes 定义处）。
   // 需求9 #3：离开保存——下面两个重置 effect 把选中态置 null，离开位置随之记下
   //（记录挂在选中态的变化上，见 use-session-selection；二轮评审 R3 之前这里要手动补存）。
@@ -1055,7 +1070,7 @@ export function ChatPage({
   const handleDismissUnsent = useUnsentMessageDismiss({ selectedSessionRef, setSessionMessages });
 
   // ── 斜杠命令面板（A2）：GUI 本地命令注册表，不透传给 agent ──────────────
-  const hasSelectedSession = Boolean(selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER);
+  // v0.10.3 需求27：hasSelectedSession 上移到 showStartComposer 旁（骨架可见性同用），这里只消费。
   // v0.8.0 需求1 A5：会话分支（capability SESSION_FORK；仅 jishu-self）。
   const supportsFork = capabilities?.has("SESSION_FORK") ?? false;
   // 需求7 补充（2026-11-22 用户裁决二轮）：/ 命令清单不 hub 写死——
@@ -2164,6 +2179,10 @@ export function ChatPage({
                 pluginItems={pluginMenu.items}
                 pluginConfirmNode={pluginMenu.confirmNode}
               />
+            ) : sessionSkeletonVisible ? (
+              // 需求27：会话正在打开（跳转在途 / 首屏消息在读）——头部画骨架条，不落到「新对话」
+              // 头部（选中态还没到，真实会话名 / 智能体位等读到了随真实会话头一起出）。
+              <SessionHeaderSkeleton />
             ) : (
               <div className="px-5 h-[44px] flex items-center justify-between border-b border-l1" style={{ background: "var(--color-layer-1)" }}>
                 <span className="font-medium text-sm text-muted-foreground">{t("sessions.newChat")}</span>
@@ -2334,6 +2353,10 @@ export function ChatPage({
               })()}
                 </div>
                 </SessionArtifactContext.Provider>
+                {/* 需求27：会话正在打开（跳转在途 / 首屏消息在读）——骨架覆盖层盖在消息区上（不进滚动容器、
+                    不改 scrollHeight，需求8 滚动链路零接触；不带 z-index，停靠面板 / 侧边栏层 z-20 在其上）。
+                    内容就绪时覆盖层淡出、内容在下层原位显现（交叉溶解、不跳版）。 */}
+                <SessionSkeletonOverlay active={sessionSkeletonVisible} />
               </div>
           </>
         )}
@@ -2368,6 +2391,13 @@ export function ChatPage({
                   <ScrollToBottomButton variant="stack" onClick={handleScrollToBottom} title={t("sessions.scrollToBottom", "滚动到底部")} />
                 )}
                 {composerAbove}
+              </div>
+            )}
+            {/* 需求27：骨架期顶部方案胶囊位置占位（悬浮位空时补位——任务会话的真实胶囊由 LeadPlanFloating
+                自己管渲染时机，占位只在没东西时顶上；高度取胶囊 ≈34px 那一档，chat-page-bottom-reserve.test 的账）。 */}
+            {composerAbove == null && sessionSkeletonVisible && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-2 flex flex-col items-center" data-composer-above-skeleton="">
+                <Skeleton className="h-[34px] w-64 rounded-full" />
               </div>
             )}
             {showStartComposer ? (

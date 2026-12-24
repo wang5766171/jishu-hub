@@ -31,7 +31,7 @@ import zh from "@/i18n/zh.json";
 import en from "@/i18n/en.json";
 import type { Message } from "@/types";
 
-const { mounts, reloads, leadSession, leadWorkspace } = vi.hoisted(() => ({
+const { mounts, reloads, leadSession, leadWorkspace, holdLeadSession } = vi.hoisted(() => ({
   mounts: [] as Array<{ key: string | null; includeLeadSessions?: boolean }>,
   // 会话页登记进来的「就地重读」被调用时的会话号（一次一个）。
   reloads: [] as Array<string | null>,
@@ -41,6 +41,8 @@ const { mounts, reloads, leadSession, leadWorkspace } = vi.hoisted(() => ({
   // 发起页读到过的分派者会话所在目录（`lastLeadWorkspaceValue` 的替身）：默认没有；「发起中、会话还没建出来」
   // 的用例给上——那一屏靠它顶着画。
   leadWorkspace: { current: null as { project_path: string; project_encoded: string } | null },
+  // 需求27 R27-4：置 true 时 getLeadSession 永不返回——替身卡在「读取中」那一拍。
+  holdLeadSession: { current: false },
 }));
 
 vi.mock("@/pages/chat-page", () => ({
@@ -82,13 +84,17 @@ vi.mock("@/pages/chat-page", () => ({
   },
 }));
 vi.mock("../api", () => ({
-  getLeadSession: async (taskId: string) => ({
-    task_id: taskId,
-    session_id: leadSession.byTask ? (leadSession.byTask[taskId] ?? null) : leadSession.session_id,
-    project_path: "",
-    project_encoded: "",
-    agent_id: "jishu-self",
-  }),
+  getLeadSession: async (taskId: string) => {
+    // 需求27 R27-4：卡在「读取中」——骨架用例用。
+    if (holdLeadSession.current) return new Promise<never>(() => {});
+    return {
+      task_id: taskId,
+      session_id: leadSession.byTask ? (leadSession.byTask[taskId] ?? null) : leadSession.session_id,
+      project_path: "",
+      project_encoded: "",
+      agent_id: "jishu-self",
+    };
+  },
   lastLeadWorkspaceValue: () => leadWorkspace.current,
   // v0.10.2 需求15：主会话输入排的只读「执行设置」读模型的显示名（use-model-label）；方案卡上的
   // 调整记录读历次方案——候选与历次方案都按空清单答（界面降级成只写「第 N 版」）。
@@ -143,10 +149,25 @@ describe("会话页签", () => {
     leadSession.session_id = "sess-lead";
     leadSession.byTask = null;
     leadWorkspace.current = null;
+    holdLeadSession.current = false;
     resetLeadFirstMessageForTests();
   });
 
   const rootTextarea = () => document.querySelector("[data-chat-page] textarea") as HTMLTextAreaElement | null;
+
+  // 需求27 批次01 R27-4：读取期不再画居中「加载中」文字——按真实布局画骨架（头部条 + 消息行），
+  // 和接下来挂上来的会话页（骨架 → 内容淡入）视觉连续，整条「打开任务会话」的路不再空发起屏 / 空文字。
+  it("读取期画骨架不画「加载中」文字：会话号还没读回来时头部条 + 消息行占位（先有大概位置，再平滑渲染出内容）", async () => {
+    holdLeadSession.current = true;
+    const view = mount("task-1", "active");
+    // 会话页还没挂上来（getLeadSession 没返回）
+    expect(mounts.length).toBe(0);
+    // 骨架在：头部条 + 消息行；居中「加载中」文字不在
+    expect(view.container.querySelector("[data-session-header-skeleton]")).not.toBeNull();
+    expect(view.container.querySelector("[data-session-messages-skeleton]")).not.toBeNull();
+    expect(view.container.textContent).not.toContain("加载中");
+    view.unmount();
+  });
 
   it("EA-G1 任务还没有方案：会话上方没有飘着的「不填验收标准」——会话页签里除了会话页本身什么都没挂（任何状态下都是）", async () => {
     const statuses: TaskStatus[] = ["pending", "dispatching", "confirming", "active", "attention", "done", "cancelled"];
