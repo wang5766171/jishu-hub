@@ -134,6 +134,7 @@ fn plan_worktree_values_are_validated_when_the_mode_is_on() {
         task_id: "t",
         steps: Box::leak(Vec::new().into_boxed_slice()),
         default_executor: Some(EXECUTOR),
+        model_options: None,
     };
     let parse = |worktree: &str| {
         let text = format!(

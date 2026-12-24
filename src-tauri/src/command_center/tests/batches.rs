@@ -1346,6 +1346,8 @@ fn batch_landing_copies_session_tree_and_writes_the_inherit_line() {
         redo: false,
         worktree: WorktreeUse::Own,
         session: SessionPlan::Inherit("t1-s1".into()),
+        provider: None,
+        model: None,
     };
     let steps = steps_from_plan(
         "t1",
@@ -1443,4 +1445,70 @@ fn history_lines_carry_executor_and_turns_with_the_long_session_hint() {
     let text = history_lines(&batch);
     assert!(!text.contains("已跑"), "{text}");
     assert_eq!(LONG_SESSION_TURNS, 60, "确认44 的数：先按 60 轮");
+}
+
+// ── 2026-12-24 批次02 反馈：批次步骤的 model / provider 要么生效要么报错，不再静默丢 ──
+
+/// 批次步骤 JSON 里写了 provider / model 的：落到步骤行、时间线记「模型用 …」；没写的照旧
+/// 默认一个字段都不动；agent / role / agent_source 与模型同批落地互不干扰（R3B-01 / 02 / 08）。
+/// 以前 PlanStep 没有这两项，serde 把它们悄悄丢掉——步骤照默认模型跑、时间线什么都没有。
+#[tokio::test]
+async fn a_batch_step_with_model_lands_on_the_row_and_the_timeline() {
+    let h = Harness::new();
+    let task = done_task(&h).await;
+    let adding = spawn_add_batch(&h, &task.id, "点名一步用别的模型，其余照旧");
+    h.await_dispatcher(3).await;
+    h.dispatcher_reply(
+        3,
+        &format!(
+            r#"{{"title": "登录功能", "steps": [
+                {{"id": "s1", "title": "点名模型的", "instruction": "执行：点名模型的", "project": "{PROJECT_A}", "depends_on": [], "agent": "{EXECUTOR}", "role": "实现", "agent_source": "named", "provider": "zhipu", "model": "glm-5.4"}},
+                {{"id": "s2", "title": "默认模型的", "instruction": "执行：默认模型的", "project": "{PROJECT_A}", "depends_on": ["s1"]}}]}}"#
+        ),
+    )
+    .await;
+    adding.await.unwrap().unwrap();
+    let steps = h.steps(&task.id);
+    let named = steps
+        .iter()
+        .find(|s| s.title == "点名模型的")
+        .expect("写了模型的步骤");
+    let plain = steps
+        .iter()
+        .find(|s| s.title == "默认模型的")
+        .expect("没写模型的步骤");
+    // 行上：写了的带上模型；没写的一个字段都不动（R3B-02）。
+    let model = named.own_model_ref().unwrap_or_else(|| {
+        panic!(
+            "模型没落到步骤行上：{:?}",
+            (named.provider.clone(), named.model.clone())
+        )
+    });
+    assert_eq!(
+        (model.provider.as_str(), model.model.as_str()),
+        ("zhipu", "glm-5.4")
+    );
+    assert!(plain.own_model_ref().is_none(), "没写的照旧默认");
+    assert_eq!(
+        named.role_tag.as_deref(),
+        Some("实现"),
+        "role 同批落地（R3B-08）"
+    );
+    assert_eq!(named.agent_id.as_deref(), Some(EXECUTOR));
+    // 时间线：带模型的各记一句「模型用 …」（R3B-01）；没写的不记。
+    assert!(
+        h.has_event(&format!(
+            "步骤 {}「点名模型的」的模型用「zhipu · glm-5.4」",
+            named.position
+        )),
+        "时间线上要有「模型用 …」：{:?}",
+        h.texts()
+    );
+    assert!(h.has_kind("step_model_set"));
+    assert!(
+        !h.texts()
+            .iter()
+            .any(|t| t.contains(&format!("步骤 {}「默认模型的」的模型用", plain.position))),
+        "没写模型的不记「模型用 …」"
+    );
 }

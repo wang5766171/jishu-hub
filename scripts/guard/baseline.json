@@ -785,7 +785,12 @@
         "src-tauri/src/window_lifecycle.rs::log::error!(\"[window] 退出确认请求发不出去，这次退出取消: {e}\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 没有应用图标，托盘图标换不了\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 读不到「需要你处理」的任务，托盘提示没改：{e}\");",
-        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");"
+        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");",
+        "src-tauri/src/command_center/reply_parse.rs::\"步骤「{id}」的模型要 provider（服务商）和 model（模型 id）成对写，只写了 provider（\\\"{value}\\\"）；不要写就两个都不写\"",
+        "src-tauri/src/command_center/reply_parse.rs::\"步骤「{id}」的模型要 provider（服务商）和 model（模型 id）成对写，只写了 model（\\\"{value}\\\"）；不要写就两个都不写\"",
+        "src-tauri/src/command_center/reply_parse.rs::\"步骤「{step_id}」选的模型「{provider}/{model}」不在执行者「{who}」的候选里：换一个模型，或把 provider / model 两个字段都去掉\"",
+        "src-tauri/src/command_center/reply_parse.rs::\"步骤「{step_id}」选的模型「{provider}/{model}」，但找不到执行者「{who}」的候选清单\"",
+        "src-tauri/src/commands/command_center/candidates.rs::format!(\"「{agent_id}」不是内置智能体，步骤选不了模型（选了也不生效）\")"
       ]
     },
     "e2e-palette-selector": {

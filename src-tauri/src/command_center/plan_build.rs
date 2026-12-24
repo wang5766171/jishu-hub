@@ -223,6 +223,34 @@ pub(super) fn check_session_dependencies(
 
 /// 时间线：沿用会话的步骤各记一句「沿用第 N 步「标题」的会话」（这一步时间线的开头一句）。
 /// `steps` 是刚落地 / 刚改过的步骤，`rows` 是任务里全部步骤行（拿被沿用那步的序号与标题）。
+/// 带模型的步骤各记一句「模型用 …」（2026-12-24 批次02 反馈）：新步骤落地
+/// 的时间线一笔，与「沿用会话」那句并排；文案与单步动作（set_step_agent）同款。
+pub(super) fn model_set_events(steps: &[Step]) -> Vec<NewEvent> {
+    steps
+        .iter()
+        .filter_map(|step| {
+            let model = step.own_model_ref()?;
+            Some(NewEvent::new(
+                &step.task_id,
+                Some(&step.id),
+                super::step_agent::STEP_MODEL_SET_EVENT,
+                format!(
+                    "{}的模型用「{} · {}」",
+                    step.label(),
+                    model.provider,
+                    model.model
+                ),
+                Some(serde_json::json!({
+                    "step_id": step.id,
+                    "provider": model.provider,
+                    "model": model.model,
+                })),
+                step.created_at,
+            ))
+        })
+        .collect()
+}
+
 pub(super) fn session_inherit_events(steps: &[Step], rows: &[Step]) -> Vec<NewEvent> {
     steps
         .iter()
@@ -277,6 +305,10 @@ pub(super) fn steps_from_plan(
             step.batch_no = batch_no;
             // 这一步担的角色（v0.10.3 需求1）：主智能体在方案里写的，数据集与换人记账按它记。
             step.role_tag = p.role.clone();
+            // 这一步自己记的模型（2026-12-24 批次02 反馈）：方案写了就带上，发起回合
+            // 时它优先（`executor_mode::launch_model`）；没写的照任务规则。
+            step.provider = p.provider.clone();
+            step.model = p.model.clone();
             // 落地时定下树的名字和分支（v0.10.2 需求16）：分支名也是「这一步要一棵树」的标记，
             // 第一次派发前引擎按它备树、写路径与基点。
             let (branch, group) = plan_worktree_columns(task_id, &p.id, batch_no, &p.worktree);
@@ -358,10 +390,16 @@ pub(super) struct ReplanMerge {
     /// 对已完成 / 失败的步骤写了、没有采用的改动（时间线里明说）。
     pub(super) changes_dropped: Vec<String>,
     pub(super) events: Vec<NewEvent>,
-    /// 这次调整改掉了哪一步的执行者（v0.10.1 需求4 S9：主智能体按用户的要求改的也记一条时间线）：
-    /// (更新后的步骤, 改之前的执行者；空 = 原先是默认, 新方案写的来源——数据集按它记账)。
-    /// 新方案没写执行者的沿用原指定（T4），不在里面。
-    pub(super) executor_changes: Vec<(Step, Option<String>, super::agent_dataset::DispatchSource)>,
+    /// 这次调整改掉了哪一步的执行者 / 自己的模型（v0.10.1 需求4 S9：主智能体按用户的要求改的也记一条
+    /// 时间线；模型是 2026-12-24 批次02 反馈加进来的，）：(更新后的步骤, 改之前的执行者；
+    /// 空 = 原先是默认, 改之前的模型, 新方案写的来源——数据集按它记账)。执行者与模型都没变的
+    /// 不在里面（新方案没写的沿用原指定，T4）；只改了模型的也在里面（时间线写模型那句）。
+    pub(super) executor_changes: Vec<(
+        Step,
+        Option<String>,
+        Option<ModelRef>,
+        super::agent_dataset::DispatchSource,
+    )>,
     /// 换执行者重做的步骤（v0.10.1 需求6 H14）：已完成的步骤在方案里标了 `redo`。
     /// (落库前的旧行, 重做后的新行——行还是这一行，回到排队中)。
     pub(super) redone: Vec<(Step, Step)>,
@@ -380,13 +418,25 @@ fn effective_agent_unchanged(p: &PlannedStep, e: &Step) -> bool {
         .is_none_or(|a| Some(a) == e.agent_id.as_deref())
 }
 
-/// 内容比对（需求3 第 1 件）：标题、指令、项目、实效执行者四样都一样才算同一步。
+/// 方案里一步对「模型」的实效写法（2026-12-24 批次02 反馈）：没写 = 不变
+/// （沿用行上已有的）；写了且不同 = 变了。内容比对（需求3 第 1 件）用它：在跑的步骤写了
+/// 不同的模型 = 内容变了，停下来重来（回来按新模型跑）。
+fn effective_model_unchanged(p: &PlannedStep, e: &Step) -> bool {
+    match p.model_ref() {
+        Some(wanted) => Some(wanted) == e.own_model_ref(),
+        None => true,
+    }
+}
+
+/// 内容比对（需求3 第 1 件）：标题、指令、项目、实效执行者、实效模型五样都一样才算同一步
+/// （模型是 2026-12-24 批次02 反馈加进的第五样——在跑的步骤换了模型要停下来重来才生效）。
 /// 依赖不进比对——改依赖是安排的事，在跑的步骤不受它影响。
 fn content_unchanged(p: &PlannedStep, e: &Step) -> bool {
     p.title == e.title
         && p.instruction == e.instruction
         && p.project_path == e.project_path
         && effective_agent_unchanged(p, e)
+        && effective_model_unchanged(p, e)
 }
 
 /// 重派 / 停下重来的行（需求3）：行还是这一行——标题、指令、项目、依赖、执行者
@@ -408,6 +458,11 @@ fn redispatched_row(
     next.depends_on = deps;
     next.agent_id = p.agent_id.clone().or_else(|| e.agent_id.clone());
     next.role_tag = p.role.clone().or_else(|| e.role_tag.clone());
+    // 模型（2026-12-24 批次02 反馈）：方案写了就带新模型，没写沿用（同执行者的 T4 口径）。
+    if let Some(model) = p.model_ref() {
+        next.provider = Some(model.provider);
+        next.model = Some(model.model);
+    }
     if next.worktree_path.is_none() {
         let plan_id = plan_id_of(e, task_id).unwrap_or_default().to_string();
         let (branch, group) = plan_worktree_columns(task_id, &plan_id, batch_no, &p.worktree);
@@ -536,14 +591,21 @@ pub(super) fn merge_replan(
     // 而这一步之前已经指定了的，沿用原来的指定；新方案写了别的，以新方案为准。
     let mut update: Vec<Step> = Vec::new();
     let mut rewritten = 0usize;
-    // (在 `update` 里的位置, 改之前的执行者；空 = 原先是默认, 新方案写的来源)。
-    let mut executor_before: Vec<(usize, Option<String>, super::agent_dataset::DispatchSource)> =
-        Vec::new();
+    // (在 `update` 里的位置, 改之前的执行者；空 = 原先是默认, 改之前的模型（2026-12-24 批次02
+    // 反馈）, 新方案写的来源)。执行者与模型各记各的「改之前的」，事件在落地处合成。
+    let mut executor_before: Vec<(
+        usize,
+        Option<String>,
+        Option<ModelRef>,
+        super::agent_dataset::DispatchSource,
+    )> = Vec::new();
     for (e, p) in matched {
         let deps: Vec<String> = p.depends_on.iter().map(|d| real_id_of(d)).collect();
         let agent = p.agent_id.clone().or_else(|| e.agent_id.clone());
         // 角色（v0.10.3 需求1）：方案写了才算改；没写沿用这一行原有的。
         let role = p.role.clone().or_else(|| e.role_tag.clone());
+        // 模型（2026-12-24 批次02 反馈）：方案写了才算改；没写沿用这一行原有的。
+        let model = p.model_ref().or_else(|| e.own_model_ref());
         // 会话（v0.10.3 需求10）：方案写了才算改；没写不动这一行原有的会话安排。
         let session_changed = match &p.session {
             SessionPlan::NotWritten => false,
@@ -556,6 +618,7 @@ pub(super) fn merge_replan(
             && e.depends_on == deps
             && agent == e.agent_id
             && role == e.role_tag
+            && model == e.own_model_ref()
             && !session_changed;
         if unchanged {
             continue;
@@ -566,11 +629,20 @@ pub(super) fn merge_replan(
         next.instruction = p.instruction.clone();
         next.project_path = p.project_path.clone();
         next.depends_on = deps;
-        if next.agent_id != agent {
-            executor_before.push((update.len(), e.agent_id.clone(), p.source));
+        let agent_changed = next.agent_id != agent;
+        let model_changed = next.own_model_ref() != model;
+        if agent_changed || model_changed {
+            executor_before.push((
+                update.len(),
+                e.agent_id.clone(),
+                e.own_model_ref(),
+                p.source,
+            ));
         }
         next.agent_id = agent;
         next.role_tag = role;
+        next.provider = model.as_ref().map(|m| m.provider.clone());
+        next.model = model.as_ref().map(|m| m.model.clone());
         // 工作树（v0.10.2 需求16）：树还没备好（路径为空）的，按新方案重定分支名与组；备好的不动——
         // 重派复用同一棵树。
         if next.worktree_path.is_none() {
@@ -646,6 +718,11 @@ pub(super) fn merge_replan(
             base.project_path = p.project_path.clone();
             base.depends_on = p.depends_on.iter().map(|d| real_id_of(d)).collect();
             base.role_tag = p.role.clone().or_else(|| before.role_tag.clone());
+            // 模型（2026-12-24 批次02 反馈）：方案写了就带新模型，没写沿用（同执行者 T4）。
+            if let Some(model) = p.model_ref() {
+                base.provider = Some(model.provider);
+                base.model = Some(model.model);
+            }
             let wanted = p.agent_id.clone().or_else(|| before.agent_id.clone());
             let changed = (wanted != before.agent_id).then_some(wanted).flatten();
             (
@@ -810,11 +887,11 @@ pub(super) fn merge_replan(
         dispatch_records,
         executor_changes: executor_before
             .into_iter()
-            .filter_map(|(index, before, source)| {
+            .filter_map(|(index, before, model_before, source)| {
                 update
                     .get(index)
                     .cloned()
-                    .map(|step| (step, before, source))
+                    .map(|step| (step, before, model_before, source))
             })
             .collect(),
         insert,
@@ -1051,8 +1128,15 @@ pub(super) fn replan_landing(
     // 主智能体按用户的要求改了哪一步的执行者：各记一条时间线（v0.10.1 需求4 S9），和方案在同一个
     // 事务里落地。「改之前的」取的是这一步此刻的执行者——出方案期间人在面板上改过，就从改过的那个算起。
     // 真的换了人的，数据集也各记一笔（v0.10.3 需求1，来源按新方案写的）。
-    for (step, before, source) in &executor_changes {
-        if super::agent_dataset::dispatch_worth_recording(step.agent_id.as_deref()) {
+    // 主智能体按用户的要求改了哪一步的执行者 / 模型：各记一条时间线（v0.10.1 需求4 S9；模型
+    // 是 2026-12-24 批次02 反馈加进来的），和方案在同一个事务里落地。「改之前的」取的是这一步此刻的
+    // 执行者与模型——出方案期间人在面板上改过，就从改过的那个算起。真的换了人的，数据集也各记一笔
+    // （v0.10.3 需求1，来源按新方案写的）；只改了模型的不记台账（人没换）。
+    for (step, before, model_before, source) in &executor_changes {
+        let agent_changed = step.agent_id != *before;
+        let model_changed = step.own_model_ref() != *model_before;
+        if agent_changed && super::agent_dataset::dispatch_worth_recording(step.agent_id.as_deref())
+        {
             merge_records.push(super::agent_dataset::NewDispatchRecord {
                 task_id: step.task_id.clone(),
                 step_id: Some(step.id.clone()),
@@ -1064,27 +1148,58 @@ pub(super) fn replan_landing(
                 source: *source,
             });
         }
-        let text = super::step_agent::executor_change_text(
-            step,
-            before.as_deref(),
-            step.agent_id.as_deref(),
-            &next,
-            agent_name,
-            true,
-        );
         let data = serde_json::json!({
             "step_id": step.id,
             "agent_id": step.agent_id,
+            "provider": step.provider,
+            "model": step.model,
         });
-        all_events.push(NewEvent::new(
-            &step.task_id,
-            Some(&step.id),
-            super::step_agent::STEP_AGENT_CHANGED_EVENT,
-            text,
-            Some(data),
-            now,
-        ));
+        if agent_changed {
+            let mut text = super::step_agent::executor_change_text(
+                step,
+                before.as_deref(),
+                step.agent_id.as_deref(),
+                &next,
+                agent_name,
+                true,
+            );
+            // 执行者与模型都动的合一条：执行者变化句后面接「模型用 …」（与 set_step_agent 同款）。
+            if model_changed {
+                if let Some(model) = step.own_model_ref() {
+                    text.push_str(&format!("，模型用「{} · {}」", model.provider, model.model));
+                }
+            }
+            all_events.push(NewEvent::new(
+                &step.task_id,
+                Some(&step.id),
+                super::step_agent::STEP_AGENT_CHANGED_EVENT,
+                text,
+                Some(data),
+                now,
+            ));
+        } else if model_changed {
+            // 只改了模型：单独一条「模型用 …」。
+            let Some(model) = step.own_model_ref() else {
+                continue;
+            };
+            all_events.push(NewEvent::new(
+                &step.task_id,
+                Some(&step.id),
+                super::step_agent::STEP_MODEL_SET_EVENT,
+                format!(
+                    "{}的模型用「{} · {}」",
+                    step.label(),
+                    model.provider,
+                    model.model
+                ),
+                Some(data),
+                now,
+            ));
+        }
     }
+    // 新插入的步骤里带模型的各记一句「模型用 …」（2026-12-24 批次02 反馈），
+    // 与「沿用会话」那句并排。
+    all_events.extend(model_set_events(&insert));
     // 整行覆盖：原地更新的、标为跳过的、重做后的、重派 / 停下重来的（编号都换成了重排后的）。
     let overwritten: Vec<Step> = update
         .iter()

@@ -665,6 +665,8 @@ fn planned(id: &str, agent: Option<&str>, redo: bool) -> PlannedStep {
         redo,
         worktree: WorktreeUse::None,
         session: prompts_session(),
+        provider: None,
+        model: None,
     }
 }
 
@@ -980,4 +982,219 @@ fn replan_adopts_rows_with_their_manual_executor_and_session() {
         "内容没变不用改写：{:?}",
         merged.update
     );
+}
+
+// ── 2026-12-24 批次02 反馈：调整方案里步骤的 model / provider ──
+
+/// 带模型的方案步骤（模型用例用）。
+fn planned_with_model(id: &str, provider: Option<&str>, model: Option<&str>) -> PlannedStep {
+    PlannedStep {
+        provider: provider.map(str::to_string),
+        model: model.map(str::to_string),
+        ..planned_content(id, "集成各步产出", "把各步的提交合进集成分支")
+    }
+}
+
+/// 方案写了模型的才算改：没写沿用行上已有的、写了且不同才改行（T4 同款）；
+/// 只改了模型的行也在 executor_changes 里（事件在落地处合成）。
+#[test]
+fn replan_rewrites_a_step_model_only_when_written() {
+    let now = BASE_MS;
+    let mut queued = existing("t1-s1", StepStatus::Queued, None, None);
+    queued.title = "集成各步产出".to_string();
+    queued.instruction = "把各步的提交合进集成分支".to_string();
+    queued.provider = Some("zhipu".to_string());
+    queued.model = Some("glm-5.3-flash".to_string());
+    let steps = vec![queued];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    // 没写模型：沿用行上已有的，行不动。
+    let merged = merge_replan(
+        "t1",
+        &steps,
+        &[planned_with_model("s1", None, None)],
+        &steps,
+        &ids,
+        3,
+        now,
+    );
+    assert!(
+        merged.update.is_empty(),
+        "没写模型 = 沿用，行不动：{:?}",
+        merged.update
+    );
+    assert!(merged.executor_changes.is_empty());
+    // 写了且相同：也不动。
+    let merged = merge_replan(
+        "t1",
+        &steps,
+        &[planned_with_model(
+            "s1",
+            Some("zhipu"),
+            Some("glm-5.3-flash"),
+        )],
+        &steps,
+        &ids,
+        3,
+        now,
+    );
+    assert!(
+        merged.update.is_empty(),
+        "写了且相同 = 不动：{:?}",
+        merged.update
+    );
+    // 写了且不同：改行，executor_changes 带着改之前的模型。
+    let merged = merge_replan(
+        "t1",
+        &steps,
+        &[planned_with_model("s1", Some("zhipu"), Some("glm-5.4"))],
+        &steps,
+        &ids,
+        3,
+        now,
+    );
+    assert_eq!(merged.update.len(), 1);
+    let model = merged.update[0].own_model_ref().expect("新模型落到行上");
+    assert_eq!(
+        (model.provider.as_str(), model.model.as_str()),
+        ("zhipu", "glm-5.4")
+    );
+    assert_eq!(
+        merged.executor_changes.len(),
+        1,
+        "只改了模型的也在变更名单里"
+    );
+    assert_eq!(
+        merged.executor_changes[0].1, None,
+        "执行者没动（改之前的 = 原先没有指定）"
+    );
+    assert_eq!(
+        merged.executor_changes[0]
+            .2
+            .as_ref()
+            .and_then(|m| Some(m.model.as_str())),
+        Some("glm-5.3-flash"),
+        "改之前的模型带着，时间线据此写「由 … 改 …」的那一半"
+    );
+}
+
+/// 在跑的步骤写了不同模型 = 内容变了：停下重来（回来按新模型跑）；写了相同模型 = 没变，继续跑。
+#[test]
+fn replan_stops_a_running_step_only_when_its_model_actually_changed() {
+    let now = BASE_MS;
+    let mut running = running_step("t1-s7", "集成各步产出", "把各步的提交合进集成分支");
+    running.provider = Some("zhipu".to_string());
+    running.model = Some("glm-5.3-flash".to_string());
+    let steps = vec![running];
+    // 写了相同模型：内容没变，原样保留继续跑。
+    let merged = merge_replan(
+        "t1",
+        &steps,
+        &[planned_with_model(
+            "s7",
+            Some("zhipu"),
+            Some("glm-5.3-flash"),
+        )],
+        &steps,
+        &steps.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+        3,
+        now,
+    );
+    assert!(
+        merged.abort_running.is_empty() && merged.redispatch.is_empty(),
+        "写了相同模型不算内容变了：{:?}",
+        merged.abort_running
+    );
+    // 写了不同模型：停下重来，行带新模型回排队中。
+    let merged = merge_replan(
+        "t1",
+        &steps,
+        &[planned_with_model("s7", Some("zhipu"), Some("glm-5.4"))],
+        &steps,
+        &steps.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+        3,
+        now,
+    );
+    assert!(
+        merged.abort_running.iter().any(|id| id == "t1-s7"),
+        "在跑的步骤换了模型要停下来重来：{:?}",
+        merged.abort_running
+    );
+    let redone = merged
+        .redispatch
+        .iter()
+        .find(|step| step.id == "t1-s7")
+        .expect("行还是这一行");
+    let model = redone.own_model_ref().expect("新模型跟着行走");
+    assert_eq!(model.model, "glm-5.4");
+}
+
+/// 时间线的写法（）：只改模型记「模型用 …」一条；执行者与模型都变合一条。
+#[test]
+fn replan_model_events_compose_with_executor_changes() {
+    use crate::command_center::plan_build::replan_landing;
+    let now = BASE_MS;
+    let task = sample_task("t1", TaskStatus::Active);
+    // 只改模型：单独一条 step_model_set。
+    let mut queued = existing("t1-s1", StepStatus::Queued, None, None);
+    queued.title = "集成各步产出".to_string();
+    queued.instruction = "把各步的提交合进集成分支".to_string();
+    let steps = vec![queued];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let plan = vec![planned_with_model("s1", Some("zhipu"), Some("glm-5.4"))];
+    let landed = replan_landing(&task, &steps, &plan, None, now, &|id| id.to_string());
+    let model_events: Vec<_> = landed
+        .events
+        .iter()
+        .filter(|e| e.text.contains("模型用"))
+        .collect();
+    assert_eq!(
+        model_events.len(),
+        1,
+        "只有一条「模型用 …」：{:?}",
+        landed
+            .events
+            .iter()
+            .map(|e| e.text.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(model_events[0].kind, "step_model_set");
+    assert!(
+        model_events[0].text.contains("模型用「zhipu · glm-5.4」"),
+        "{}",
+        model_events[0].text
+    );
+    assert!(
+        !model_events[0].text.contains("执行者"),
+        "没换执行者的不写执行者句：{}",
+        model_events[0].text
+    );
+    // 执行者与模型都变：合一条（执行者句 + 「，模型用 …」），不写两条。
+    let steps = vec![existing("t1-s1", StepStatus::Queued, None, None)];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let mut plan = planned_with_model("s1", Some("zhipu"), Some("glm-5.4"));
+    plan.title = "换个标题".to_string();
+    plan.agent_id = Some("other-agent".to_string());
+    let landed = replan_landing(&task, &steps, &[plan], None, now, &|id| id.to_string());
+    let changed: Vec<_> = landed
+        .events
+        .iter()
+        .filter(|e| e.text.contains("执行者由") || e.text.contains("模型用"))
+        .collect();
+    assert_eq!(
+        changed.len(),
+        1,
+        "合一条，不写两条：{:?}",
+        landed
+            .events
+            .iter()
+            .map(|e| e.text.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(changed[0].text.contains("执行者由"), "{}", changed[0].text);
+    assert!(
+        changed[0].text.contains("，模型用「zhipu · glm-5.4」"),
+        "{}",
+        changed[0].text
+    );
+    assert_eq!(changed[0].kind, "step_agent_changed");
 }

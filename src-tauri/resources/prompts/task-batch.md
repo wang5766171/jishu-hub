@@ -14,11 +14,12 @@
 5. id 用 s1、s2、s3……本批内不能重复。depends_on 里只能写本批的 id，不能形成循环依赖。
 6. 每个步骤只在一个项目里进行；要跨项目就拆成多个步骤。
 7. 接着前面某一步的结果往下做的步骤，写 "session" 沿用那一步的会话（写前面清单里那一步的序号，如 "session": 3）；写 "new" 或不写 = 新会话。只有已经开跑过（清单里带「已跑 N 轮」）的步骤能被沿用；沿用要求同一个项目、同一个执行者、那一步现在不在跑；同一批里两个步骤沿用同一个会话时，它们之间必须有先后依赖。接着前面做、且不换执行者的步骤才写；新的方向、或换了执行者，就新开会话。
+8. 用户点名要哪一步用特定模型跑的，那几步写 "provider"（服务商）和 "model"（模型 id），成对出现（如 "provider": "zhipu", "model": "glm-5.4"）；用户没点名的步骤不要写这两个字段（照任务的模型跑）。只写一半、或写了那家执行者没有的模型，整份方案会被退回。
 
 {{worktree}}{{projects}}【执行智能体】
 {{agents}}【输出格式】
-{{#worktree_format}}{"steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": "", "worktree": "own"}]}
-{{/worktree_format}}{{#plain_format}}{"steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": ""}]}
+{{#worktree_format}}{"steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": "", "worktree": "own", "provider": "", "model": ""}]}
+{{/worktree_format}}{{#plain_format}}{"steps": [{"id": "s1", "title": "步骤标题", "instruction": "给执行者的完整指令", "project": "项目路径", "depends_on": [], "agent": "", "provider": "", "model": ""}]}
 {{/plain_format}}{{#corrective}}
 
 【注意】上一次的输出有问题：{{reason}}。请重新只输出一个符合上述格式的 JSON 对象。

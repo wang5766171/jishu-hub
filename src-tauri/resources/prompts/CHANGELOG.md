@@ -10,6 +10,11 @@
 
 ## 台账
 
+- 2026-12-24 v0.10.3 需求3 批次02 反馈（方案步骤的 model / provider 要么生效要么报错）：
+  task-split-rules v4（拆分要求加第 7 条：provider / model 成对写、没点名不写、写错退回；
+  划树顺延第 8 条）；task-plan-format v3（样例带 provider / model 两个字段）；task-batch v5
+  （安排要求加第 8 条 + 样例带字段）；task-replan v6（调整规则加第 8 条 + 样例带字段 +
+  括注「没点名就不要写」）。
 - 2026-12-24 v0.10.3 需求2 后半（「问」的工具接提问卡）：task-escalate v3（不再「转述 + 放处理面板」
   ——主智能体自己用提问工具出卡、带建议，拿到用户答复后回 `decision` 决定格式；新增裁剪片段
   `{{#high_risk}}`（全托管高风险说明 + `{{category}}`），高风险同卷）；task-handle v4（加「把事带到
@@ -306,8 +311,8 @@
 
 | task-dispatch | 2 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`；裁剪片段 `{{#corrective}}` | command_center::prompts::dispatcher_exam（分派者·首次出方案） |
 | task-worktree | 2 | `{{integration_branch}}` | command_center::prompts::worktree_mode_seg（【Worktree 模式】段，v0.10.2 需求16：开了模式的任务给主智能体的每一份话术都带；也填进说明块 `talk::talk_context_block_with`） |
-| task-replan | 5 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案）。v5（2026-12-23，需求3 第 2 件）：depends_on 也认任务里已有步骤的序号 / 方案 id / 完整 id（调整规则 5、当前方案行带「第 N 步」）；调整规则 3 同步新口径——在跑且内容变了的停下重来、停着的归位重派 |
-| task-batch | 4 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批） |
+| task-replan | 6 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案）。v5（2026-12-23，需求3 第 2 件）：depends_on 也认任务里已有步骤的序号 / 方案 id / 完整 id（调整规则 5、当前方案行带「第 N 步」）；调整规则 3 同步新口径——在跑且内容变了的停下重来、停着的归位重派。v6（2026-12-24，需求3 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段 |
+| task-batch | 5 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批）。v5（2026-12-24，需求3 批次02 反馈）：安排要求加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段 |
 | task-review | 3 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步）。v3（2026-12-23，需求3 第 3 件）：「受阻」口径改「这一步停下来、由分派者处置」；结论可带可选的 release 数组（复核轮的放行出口） |
 | task-handle | 4 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`、`{{rule_ask}}`（v4）；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}`、`{{#manual_review}}`（v4） | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
 | task-decide | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}`、`{{choice_values}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
@@ -326,9 +331,9 @@
 | task-goal | 1 | `{{goal}}`、`{{acceptance}}`；裁剪片段 `{{#filled}}`/`{{#blank}}`（验收标准填了 / 未填，互斥） | command_center::prompts::goal_seg（【任务目标】【验收标准】块，各轮共用） |
 | task-projects | 2 | `{{project_lines}}`、`{{omitted_count}}`；裁剪片段 `{{#locked}}`/`{{#unlocked}}`（两种标题句互斥）、`{{#auto_register}}`、`{{#capped}}`（没列出来的那句） | command_center::prompts::projects_seg（【可用项目】块，考卷与对话里出方案的材料共用；v2：没限定范围时清单带上限，02 第 7 节） |
 | task-agents | 2 | `{{default_executor}}`、`{{others}}`；裁剪片段 `{{#has_others}}`/`{{#no_others}}` | command_center::prompts::agents_seg（【执行智能体】块）。v2（v0.10.3 需求1）：「统一 / 分步指定」两段合成一段「你自己配」，写明四级顺序（你点名的 → 你以前说的 → 按推荐 → 默认）与 role / agent_source 的写法 |
-| task-split-rules | 3 | 裁剪片段 `{{#worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务多一条划树的规则） | command_center::prompts::split_rules_seg（【拆分要求】，考卷与材料共用） |
+| task-split-rules | 4 | 裁剪片段 `{{#worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务多一条划树的规则） | command_center::prompts::split_rules_seg（【拆分要求】，考卷与材料共用）。v4（2026-12-24，需求3 批次02 反馈）：加第 7 条（provider / model 成对写、没点名不写、写错退回），划树顺延第 8 条 |
 | task-agent-recommendations | 1 | `{{recommendation_lines}}`（代码拼好的数据行）；裁剪片段 `{{#has_recommendations}}`（没有可推荐的整段不出） | command_center::prompts::agent_recommendations_seg（【执行者推荐】段，v0.10.3 需求1：考卷与对话里出方案的材料共用） |
-| task-plan-format | 2 | 裁剪片段 `{{#worktree}}`/`{{#plain}}`（开了 Worktree 模式的任务，样例行多一个 `worktree` 字段） | command_center::prompts::plan_format_seg（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用） |
+| task-plan-format | 3 | 裁剪片段 `{{#worktree}}`/`{{#plain}}`（开了 Worktree 模式的任务，样例行多一个 `worktree` 字段） | command_center::prompts::plan_format_seg（方案 JSON 样例行，考卷【输出格式】与材料【每一步怎么写】共用）。v3（2026-12-24，需求3 批次02 反馈）：样例带 provider / model 两个字段 |
 | task-completion | 2 | `{{tool}}`；裁剪片段 `{{#tool}}`（调 jishu_step_result 工具上报，含报不成回明文的兜底）/ `{{#text}}`（回复最后一行写 STEP_RESULT 行）。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::completion_seg（执行者收尾约定，按收尾方式二选一） |
 | task-reminder | 2 | （无；渲染后不带换行收尾——拼在短轮模板最后一行里）；裁剪片段 `{{#tool}}` / `{{#text}}`。v2 = 并档口径补账（见台账），正文未动 | command_center::prompts::reminder_seg（一轮结尾提醒，同上二选一） |
 | task-request | 2 | `{{approval_lines}}`、`{{question}}`、`{{options_block}}`、`{{custom}}`（代码拼好的数据行）；裁剪片段 `{{#approval}}`/`{{#interaction}}` | command_center::prompts::request_seg（三档审批共用的请求块） |

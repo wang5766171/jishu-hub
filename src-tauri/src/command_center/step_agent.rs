@@ -23,6 +23,11 @@ use super::task_state::immediate;
 /// 时间线事件：某一步的执行者变了（人改的，或主智能体按人的要求改的）。`data` 带 `step_id` 与新的 `agent_id`。
 pub(crate) const STEP_AGENT_CHANGED_EVENT: &str = "step_agent_changed";
 
+/// 时间线事件：某一步自己的模型定了 / 改了（2026-12-24 批次02 反馈）：新步骤
+/// 落地带模型、调整方案只改了模型的各记一条；执行者与模型都变的合在 `STEP_AGENT_CHANGED_EVENT`
+/// 那一条里（不写两条）。`data` 带 `step_id` / `provider` / `model`。
+pub(crate) const STEP_MODEL_SET_EVENT: &str = "step_model_set";
+
 /// 叫不出显示名时时间线上的写法（不露内部代号）。
 const UNKNOWN_AGENT: &str = "未知智能体";
 
