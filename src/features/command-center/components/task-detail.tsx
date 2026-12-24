@@ -46,6 +46,7 @@ import { planStatusOf } from "../executor-mode";
 import { useModelLabel } from "../use-model-label";
 import type { ModelRef } from "../types";
 import { groupStepsByBatches, isEndedTask, isLiveStep, isSettledTask } from "../labels";
+import { lastBatchNoIfAllCompleted } from "../batch-collapse";
 import type { TaskBatch, Tier } from "../types";
 import { AddBatch } from "./add-batch";
 import { AppendStepControl } from "./step-adjust";
@@ -147,6 +148,9 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 批次分组。任务还没有任何步骤（第 1 批还没出方案）时不分组——那说明一句话就够。
   // 待确认方案时最新那一批在「分派方案」面板里，步骤区只列前面的批次（历史）。
   const groups = steps.length > 0 ? groupStepsByBatches(detail.batches, steps) : [];
+  // 任务所有批次都已完成时，最后一批默认保持展开（批次02）：用任务的全部批次算（含待确认方案里的
+  // 那一批——它没完成就不会触发），算好一个值传给每个批次行，判定不各算一套。
+  const allDoneLastNo = lastBatchNoIfAllCompleted(groups);
   const pendingGroup = confirming ? groups[groups.length - 1] : undefined;
   const shownGroups = confirming ? groups.slice(0, -1) : groups;
   // 步骤区里哪一批算「最新的一批」（最新一批不画状态徽标：标题栏的任务条上已经写着任务状态）。
@@ -396,6 +400,7 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                         allSteps={steps}
                         events={events}
                         interactionCards={detail.interaction_cards}
+                        allDoneLastNo={allDoneLastNo}
                         latest={group.no === latestShownBatchNo}
                         onOpenSession={onOpenSession}
                       />

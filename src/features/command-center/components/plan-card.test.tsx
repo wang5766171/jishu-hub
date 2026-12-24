@@ -224,6 +224,28 @@ describe("方案卡片：画出来什么", () => {
     expect(section.querySelector('[data-plan-card-step="task-1-s1"]')).toBeNull();
   });
 
+  it("全部批次都完成：最后一批默认展开、其余照旧收起；手动收起最后一批能记住（R25B-4，批次02）", () => {
+    const allDoneSteps = (): CommandCenterStep[] => [
+      makeStep({ id: "task-1-s1", position: 1, title: "接口与测试", status: "completed", project_path: "D:\\work\\jishu-hub" }),
+      makeStep({ id: "task-1-b2-s1", position: 2, batch_no: 2, title: "登录页", status: "completed", project_path: "D:\\work\\jishu-hub" }),
+    ];
+    mount(card({ batch_no: 2 }), { status: "done", steps: allDoneSteps() });
+    const section = screen.getByRole("region", { name: "第 2 批方案" });
+    const firstRow = section.querySelector('[data-plan-card-batch-toggle="1"]') as HTMLElement;
+    const lastRow = section.querySelector('[data-plan-card-batch-toggle="2"]') as HTMLElement;
+    // 全部完成：第 1 批照批次01 收起；最后一批（第 2 批）默认展开，最后的结果不收掉。
+    expect(firstRow).toHaveAttribute("aria-expanded", "false");
+    expect(section.querySelector('[data-plan-card-step="task-1-s1"]')).toBeNull();
+    expect(lastRow).toHaveAttribute("aria-expanded", "true");
+    expect(section.querySelector('[data-plan-card-step="task-1-b2-s1"]')).not.toBeNull();
+    // 手动收起最后一批：能记住（记忆优先于默认）。
+    fireEvent.click(lastRow);
+    expect(lastRow).toHaveAttribute("aria-expanded", "false");
+    expect(section.querySelector('[data-plan-card-step="task-1-b2-s1"]')).toBeNull();
+    // 第 1 批不受影响。
+    expect(firstRow).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("CP-U2 待确认方案：有「开始执行」，点了调用 startTask", () => {
     const { startTask } = mount(card());
     const section = screen.getByRole("region", { name: "分派方案" });

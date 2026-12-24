@@ -8,6 +8,7 @@ import type { Attention, StepStatus } from "./types";
 import {
   getBatchExpanded,
   isBatchCompleted,
+  lastBatchNoIfAllCompleted,
   resetBatchCollapseForTests,
   setBatchExpanded,
   toggleBatchExpanded,
@@ -124,5 +125,72 @@ describe("hooks：订阅记忆变化（R25-2）", () => {
     // 正看步骤所在批次强制展开。
     const { result: withActive } = renderHook(() => useBatchExpandedState("task-1", sections, { activeStepId: "s1" }));
     expect(withActive.current.expanded.get(1)).toBe(true);
+  });
+});
+
+describe("全部完成时最后一批默认展开（R25B-1 / R25B-2，批次02）", () => {
+  // 两批都已完成（第 2 批混了一个已跳过，仍是完成）；按批次顺序第 2 批排最后。
+  const allDone = [
+    { no: 1, steps: [step()] },
+    { no: 2, steps: [step({ id: "s2" }), step({ id: "s3", status: "skipped" })] },
+  ];
+
+  it("lastBatchNoIfAllCompleted：全部批次完成 → 最后一批的批次号；有空批次 / 进行中 / 待开始 / 未完成批任一 → null", () => {
+    expect(lastBatchNoIfAllCompleted(allDone)).toBe(2);
+    expect(lastBatchNoIfAllCompleted([])).toBe(null);
+    // 有未完成的批次：规则不触发（空批次、未结束步骤、混跳过带标记、失败分别验；
+    // 注意全完成带残留标记仍算完成——E102 口径，不算「未完成」）。
+    expect(lastBatchNoIfAllCompleted([...allDone, { no: 3, steps: [] }])).toBe(null);
+    expect(lastBatchNoIfAllCompleted([...allDone, { no: 3, steps: [step({ id: "s4", status: "queued" })] }])).toBe(null);
+    expect(lastBatchNoIfAllCompleted([...allDone, { no: 3, steps: [step({ id: "s4", status: "paused" })] }])).toBe(null);
+    expect(lastBatchNoIfAllCompleted([{ no: 1, steps: [step({ status: "skipped", attention: "stuck" })] }, { no: 2, steps: [step({ id: "s2" })] }])).toBe(null);
+    expect(lastBatchNoIfAllCompleted([{ no: 1, steps: [step({ status: "failed" })] }, { no: 2, steps: [step({ id: "s2" })] }])).toBe(null);
+  });
+
+  it("getBatchExpanded：全完成时最后一批默认展开、其余已完成批次照旧收起；手动收掉最后一批照旧算数", () => {
+    resetBatchCollapseForTests();
+    // allDoneLastNo = 2：第 2 批是最后一批 → 展开；第 1 批已完成照批次01 收起。
+    expect(getBatchExpanded("task-1", 2, allDone[1]!.steps, null, 2)).toBe(true);
+    expect(getBatchExpanded("task-1", 1, allDone[0]!.steps, null, 2)).toBe(false);
+    // 手动收掉最后一批：记忆优先于新默认。
+    setBatchExpanded("task-1", 2, false);
+    expect(getBatchExpanded("task-1", 2, allDone[1]!.steps, null, 2)).toBe(false);
+    // allDoneLastNo 为 null（规则不触发）时照批次01：已完成批次收起。
+    expect(getBatchExpanded("task-1", 2, allDone[1]!.steps, null, null)).toBe(false);
+  });
+
+  it("正看步骤所在批强制展开照旧（E104 在新优先级里）：与 allDoneLastNo 同给时不冲突", () => {
+    resetBatchCollapseForTests();
+    // 正看的步骤在第 1 批（已完成、非最后一批）：E104 强制展开，与全完成规则互不干扰。
+    expect(getBatchExpanded("task-1", 1, allDone[0]!.steps, "task-1-s1", 2)).toBe(true);
+    expect(getBatchExpanded("task-1", 2, allDone[1]!.steps, "s9", 2)).toBe(true);
+  });
+
+  it("useBatchExpandedState：全完成 → 最后一批 true、其余 false；toggle 最后一批能收起；有进行中批次 → 规则不触发", () => {
+    resetBatchCollapseForTests();
+    const { result } = renderHook(() => useBatchExpandedState("task-1", allDone));
+    expect(result.current.expanded.get(1)).toBe(false);
+    expect(result.current.expanded.get(2)).toBe(true);
+    // 手动收起最后一批能记住。
+    act(() => result.current.toggle(2));
+    expect(result.current.expanded.get(2)).toBe(false);
+    // 有进行中的批次：规则不触发，照批次01 默认（已完成收、其余开）。
+    const live = [...allDone, { no: 3, steps: [step({ id: "s4", status: "running" })] }];
+    const { result: withLive } = renderHook(() => useBatchExpandedState("task-1", live));
+    expect(withLive.current.expanded.get(1)).toBe(false);
+    expect(withLive.current.expanded.get(2)).toBe(false);
+    expect(withLive.current.expanded.get(3)).toBe(true);
+  });
+
+  it("useBatchExpanded（看板单批入口）：全完成时最后一批 open=true；toggle 走覆盖", () => {
+    resetBatchCollapseForTests();
+    const steps = [step()];
+    const { result } = renderHook(() => useBatchExpanded("task-1", 2, steps, null, 2));
+    expect(result.current.open).toBe(true);
+    act(() => result.current.toggle());
+    expect(result.current.open).toBe(false);
+    // 非最后一批照旧收起。
+    const { result: other } = renderHook(() => useBatchExpanded("task-1", 1, steps, null, 2));
+    expect(other.current.open).toBe(false);
   });
 });

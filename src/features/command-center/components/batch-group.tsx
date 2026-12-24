@@ -29,6 +29,12 @@ export interface BatchGroupViewProps {
   /** 任务的往来卡片（v0.10.3 需求2 后半）：透传给步骤卡的「最近一条往来」。 */
   interactionCards?: readonly InteractionCardDoc[];
   /**
+   * 任务所有批次都已完成时该保持展开的那一批的批次号（批次02，`lastBatchNoIfAllCompleted` 的结果；
+   * `null` / 缺省 = 规则不触发）。本组件只看得到自己那批，判定由调用方用任务的全部批次算好传来，
+   * 默认口径不各算一套。
+   */
+  allDoneLastNo?: number | null;
+  /**
    * 是不是最新的一批。最新一批的状态和任务状态是同一个写点写出来的、永远一样，所以不再画状态徽标——
    * 标题栏的任务条上已经写着任务状态（用户 2026-12-04：「很多重复信息显示…不要重复显示」）。
    * 前面的批次是它们还是最新批次时的状态，和现在的任务状态不是一回事，照画。必填：由调用方按
@@ -46,12 +52,14 @@ export function BatchGroupView({
   allSteps,
   events,
   interactionCards,
+  allDoneLastNo = null,
   latest,
   onOpenSession,
 }: BatchGroupViewProps) {
   const { t } = useTranslation();
   // 开合走三处共用的判定 + 记忆（需求25）：全部完成的批次默认收起，点开才展开；手动选择按任务记。
-  const { open, toggle } = useBatchExpanded(task?.id ?? batch.task_id, batch.no, steps);
+  // 任务所有批次都完成时最后一批保持展开（批次02）：allDoneLastNo 由 task-detail 用任务全部批次算好传下来。
+  const { open, toggle } = useBatchExpanded(task?.id ?? batch.task_id, batch.no, steps, null, allDoneLastNo);
   const label = t("commandCenter.batch.named", { no: batch.no });
   return (
     <div
