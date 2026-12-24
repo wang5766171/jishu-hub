@@ -1,6 +1,7 @@
-//! 任务完成后的主会话汇报（v0.10.2 需求15 批次08，02 的 25 节；批次11 评审修复 R2 改形态）：
-//! 任务**首次**进入 Done、至少跑过一个步骤、是这次运行里完成的（完成时刻不早于这次运行接管
-//! 档案的时刻，批次13）时触发一次——
+//! 任务完成后的主会话汇报（v0.10.2 需求15 批次08，02 的 25 节；批次11 评审修复 R2 改形态；
+//! v0.10.3 需求24 改口径）：任务**每一次**进入 Done、至少跑过一个步骤、是这次运行里完成的
+//! （完成时刻不早于这次运行接管档案的时刻，批次13）时各触发**一次**——加批重开再完成也再汇报
+//! （用户 2026-12-24「为何第一批发了，后面的就没发」）；同一次完成不重报——
 //! hub 把「任务已完成」连同保底摘要的事实行作为一条普通消息经正常说话路径送进主会话
 //! （引子 + 后缀话术块，回放剥离后用户气泡只剩引子），主会话用它正常的回话汇报一次；
 //! 主会话没回成时不另落小结（引子自带，批次13）。只汇报**这次运行里**完成的任务（批次13：
@@ -274,6 +275,104 @@ fn only_tasks_finished_in_this_run_are_reported() {
             .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
             .unwrap(),
         vec!["t-new".to_string()]
+    );
+}
+
+/// 需求24（用户 2026-12-24：「为何第一批发了，后面的就没发」）：汇报过一次的任务不是永远
+/// 不再是候选——加批重开、再完成时候选判定要翻回来。v0.10.2 需求15 按任务去重
+/// （`NOT EXISTS (… e.kind = ?1)`），把第二次完成挡在了候选之外；改成按每一次完成去重后：
+/// 同一次完成（事件 at ≥ finished_at）不重报，下一次完成（新的 finished_at 晚于旧事件）又是
+/// 候选，第二次汇报过后又不是。`since` 界原样（应用重启不补发旧完成）。
+#[test]
+fn a_task_reported_once_becomes_a_candidate_again_after_it_finishes_once_more() {
+    let (store, _dir, _keep) = temp_db();
+    let since = BASE_MS;
+    // 第一次完成：在候选里。
+    let mut task = sample_task("t-re", TaskStatus::Done);
+    task.finished_at = Some(BASE_MS + 1_000);
+    store.insert_task(&task, &TaskContext::default()).unwrap();
+    let mut step = sample_step("t-re-s1", "t-re", StepStatus::Completed);
+    step.started_at = Some(BASE_MS);
+    store.insert_step(&step).unwrap();
+    assert_eq!(
+        store
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
+            .unwrap(),
+        vec!["t-re".to_string()]
+    );
+    // 汇报事件写在完成之后（真实链路里 run_completion_report 发送前先写）：
+    // 同一次完成不再重报。
+    store
+        .add_event(&NewEvent::new(
+            "t-re",
+            None,
+            COMPLETION_REPORTED_EVENT,
+            "任务完成，已请主会话汇报".to_string(),
+            None,
+            BASE_MS + 2_000,
+        ))
+        .unwrap();
+    assert!(
+        store
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
+            .unwrap()
+            .is_empty(),
+        "同一次完成（事件 at 晚于 finished_at）不重报"
+    );
+    // 加批重开：第 2 批的步骤落地（排队中）——insert_step 顺手的 refresh_task_status 把任务
+    // 带回「进行中」、finished_at 清空（add_batch 落地后的真实口径，store.rs insert_step 链路）。
+    let mut step2 = sample_step("t-re-b2-s1", "t-re", StepStatus::Queued);
+    step2.batch_no = 2;
+    step2.updated_at = BASE_MS + 3_000;
+    store.insert_step(&step2).unwrap();
+    let reopened = store.get_task("t-re").unwrap();
+    assert_eq!(reopened.status, TaskStatus::Active, "加批落地，任务重开");
+    assert_eq!(reopened.finished_at, None, "非完成态 finished_at 清空");
+
+    // 第 2 批的步骤跑完（真实链路里 update_step 落行并重算任务状态）：任务再转完成，
+    // finished_at 写新时刻（store.rs refresh_task_status）。
+    let mut done2 = sample_step("t-re-b2-s1", "t-re", StepStatus::Completed);
+    done2.batch_no = 2;
+    done2.started_at = Some(BASE_MS + 4_000);
+    done2.finished_at = Some(BASE_MS + 5_000);
+    done2.updated_at = BASE_MS + 5_000;
+    store.update_step(&done2).unwrap();
+    let refinished = store.get_task("t-re").unwrap();
+    assert_eq!(refinished.status, TaskStatus::Done, "第二次完成");
+    assert_eq!(refinished.finished_at, Some(BASE_MS + 5_000));
+    assert_eq!(
+        store
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
+            .unwrap(),
+        vec!["t-re".to_string()],
+        "加批再完成（新 finished_at 晚于上次汇报事件）又是候选——按任务去重时这里是空"
+    );
+    // 第二次汇报发起：事件 at 恰等于 finished_at（同毫秒退化局面）也算「这次完成已汇报」
+    // ——>= 的方向（再晚更是）；这个方向的另一面（事件更早）上面第 2 步已盖。
+    store
+        .add_event(&NewEvent::new(
+            "t-re",
+            None,
+            COMPLETION_REPORTED_EVENT,
+            "任务完成，已请主会话汇报".to_string(),
+            None,
+            BASE_MS + 5_000,
+        ))
+        .unwrap();
+    assert!(
+        store
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, since)
+            .unwrap()
+            .is_empty(),
+        "第二次完成汇报过后也不再是候选"
+    );
+    // `since` 界原样：接管时刻晚于完成时刻的不补发。
+    assert!(
+        store
+            .completion_report_candidates(COMPLETION_REPORTED_EVENT, BASE_MS + 10_000)
+            .unwrap()
+            .is_empty(),
+        "应用重启不补发旧完成（批次13 的界不动）"
     );
 }
 
@@ -945,4 +1044,80 @@ async fn nothing_from_a_previous_run_is_reported_after_a_restart() {
     );
     assert!(again.has_kind(COMPLETION_REPORTED_EVENT));
     assert!(again.has_kind(STOP_REPORTED_EVENT));
+}
+
+/// 需求24（用户 2026-12-24：「为何第一批发了，后面的就没发」）：settled 任务加批、新一批
+/// 跑完再完成——巡检再一次发起汇报，第一次的汇报不挡第二次（造法参考 batches.rs BU-4 ~
+/// BU-6：加批 → 方案落地 → 跑完复核 → 任务再 done）。
+#[tokio::test]
+async fn a_reopened_task_reports_again_when_the_next_batch_finishes() {
+    let h = Harness::new();
+    // 第一次完成（分派者用掉两次调用：拆步、复核），汇报照发。
+    let (task, _key, _review) = done_task(&h).await;
+    h.store
+        .set_task_dispatcher_session(&task.id, "lead-fixture")
+        .expect("落主会话号");
+    h.script_lead_replies(vec![Some(LEAD_REPORT), Some(LEAD_REPORT)]);
+    h.tick_now().await;
+    h.settle().await;
+    assert_eq!(h.lead_messages().len(), 1, "第一次完成的汇报已发起");
+
+    // 安排第 2 批（分派者第 3 次调用出方案）：落地后新步骤排队、任务回「进行中」。
+    let adding = {
+        let me = h.svc.clone();
+        let id = task.id.clone();
+        tokio::spawn(async move { me.add_batch(&id, "把成果整理成说明").await })
+    };
+    h.await_dispatcher(3).await;
+    h.dispatcher_reply(3, &plan(&[("s2", "写说明", PROJECT_A, &[])]))
+        .await;
+    adding.await.unwrap().unwrap();
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Active,
+        "加批落地，任务重开"
+    );
+    // 夹具时钟不自动走：把它拨过第一次汇报事件的时刻，第二次完成的 finished_at 才晚于旧事件
+    // （真实链路里这两件事隔着整个加批流程；同毫秒的退化局面由 R24-1 的界断言另盖）。
+    h.clock.advance_secs(60);
+    let second_step = h
+        .steps(&task.id)
+        .into_iter()
+        .find(|s| s.title == "写说明")
+        .expect("第 2 批的步骤落地");
+
+    // 新步骤跑完、复核通过：任务第二次转完成。
+    h.tick().await;
+    let key = h.step_key(&second_step).await;
+    let n = h.dispatcher_calls() + 1;
+    h.push(
+        &key,
+        vec![text_event("写完了\nSTEP_RESULT: done"), complete_event()],
+    );
+    h.tick_now().await;
+    h.dispatcher_reply(n, DONE).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done, "第二次完成");
+
+    // 巡检再一次发起汇报：第一条汇报不挡第二条。
+    h.tick_now().await;
+    h.settle().await;
+    let msgs = h.lead_messages();
+    assert_eq!(msgs.len(), 2, "每完成一次汇报一次：{:?}", msgs);
+    assert!(
+        msgs[1].contains("写说明"),
+        "第二条引子带第二次完成的步骤：{}",
+        msgs[1]
+    );
+    let reported = h
+        .events
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|ev| ev.task_id == task.id && ev.kind == COMPLETION_REPORTED_EVENT)
+        .count();
+    assert_eq!(reported, 2, "时间线两条汇报事件");
+    // 巡检再跑：同一次完成不重发。
+    h.tick().await;
+    h.settle().await;
+    assert_eq!(h.lead_messages().len(), 2, "不重复汇报");
 }
