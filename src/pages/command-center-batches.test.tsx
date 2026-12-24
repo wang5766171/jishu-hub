@@ -9,7 +9,11 @@ import { CommandCenterPage } from "./command-center-page";
 import { argsOf, installBackend } from "@/features/command-center/__fixtures__/mock-backend";
 import { showBoard } from "@/features/command-center/__fixtures__/show-board";
 import { resetCenterViewForTests } from "@/features/command-center/command-center-view";
-afterEach(() => resetCenterViewForTests());
+import { resetBatchCollapseForTests } from "@/features/command-center/batch-collapse";
+afterEach(() => {
+  resetCenterViewForTests();
+  resetBatchCollapseForTests();
+});
 import { makeBatch, makeDetail, makeStep, makeTask } from "@/features/command-center/__fixtures__/test-data";
 import { attentionScopeSteps, deriveAttentionItems } from "@/features/command-center/attention-items";
 import { groupStepsByBatches, isSettledTask, stripCommandCenterErrorPrefix } from "@/features/command-center/labels";
@@ -111,23 +115,30 @@ describe("任务批次：纯函数", () => {
 describe("任务批次：详情的步骤区", () => {
   beforeEach(() => installBackend(invokeMock));
 
-  it("两个批次各成一组：标题、状态、要求、步数；步骤落在各自的组里（BF-3）", async () => {
+  it("两个批次各成一组：标题、状态、要求、步数；全部完成时默认收起、点开见步骤（BF-3 / R25-3）", async () => {
     const { container } = await openDetail(detailOf("done"));
     const groups = [...container.querySelectorAll("[data-batch]")];
     expect(groups.map((group) => group.getAttribute("data-batch"))).toEqual(["1", "2"]);
+    // 任务已完成、两个批次都走完：默认收起，只留标题行（批次名、状态徽标、步数都在），步骤卡不渲染。
     const firstToggle = groups[0]!.querySelector("[data-batch-toggle]") as HTMLElement;
-    expect(firstToggle).toHaveAttribute("aria-expanded", "true");
-    // 标题行上：批次名、状态徽标、步数；第 1 批没有单独的要求。
+    expect(firstToggle).toHaveAttribute("aria-expanded", "false");
     expect(within(firstToggle).getByText("第 1 批")).toBeInTheDocument();
     expect(within(firstToggle).getByText("已完成")).toBeInTheDocument();
     expect(within(firstToggle).getByText("2 步")).toBeInTheDocument();
     expect(within(firstToggle).queryByText(/这一批的要求/)).toBeNull();
+    expect(groups[0]!.querySelectorAll("li[data-step-id]").length).toBe(0);
+    // 点开见步骤。
+    fireEvent.click(firstToggle);
+    expect(firstToggle).toHaveAttribute("aria-expanded", "true");
     expect(groups[0]!.querySelectorAll("li[data-step-id]").length).toBe(2);
     const secondToggle = groups[1]!.querySelector("[data-batch-toggle]") as HTMLElement;
     expect(within(secondToggle).getByText("这一批的要求：把上一批的两个文件合并成 all.txt")).toBeInTheDocument();
     expect(within(secondToggle).getByText("1 步")).toBeInTheDocument();
-    // 最新一批不画状态徽标：它的状态就是任务状态，标题栏的任务条上已经写着。
+    // 最新一批不画状态徽标：它的状态就是任务状态，标题栏的任务条上已经写着；收起态步骤也不渲染。
     expect(within(secondToggle).queryByText("已完成")).toBeNull();
+    expect(secondToggle).toHaveAttribute("aria-expanded", "false");
+    expect(groups[1]!.querySelectorAll("li[data-step-id]").length).toBe(0);
+    fireEvent.click(secondToggle);
     expect(groups[1]!.querySelectorAll("li[data-step-id]").length).toBe(1);
     expect(groups[1]!.querySelector("li[data-step-id]")!.getAttribute("data-step-id")).toBe("task-1-b2-s1");
     // 步骤区标题旁的整体进度按全部步骤算。
@@ -188,11 +199,11 @@ describe("任务批次：详情的步骤区", () => {
       expect(argsOf(invokeMock, "command_center_add_batch")).toEqual([{ taskId: "task-1", instruction: "再写一份使用说明" }]),
     );
     await waitFor(() => expect(composer()).toBeNull());
-    // 安排中的新批次：标题在、还没有步骤。
+    // 安排中的新批次：标题在、还没有步骤；前面两批已全部完成、默认收起（需求25），所以整屏看不到步骤卡。
     const pending = container.querySelector('[data-batch="3"]');
     expect(pending).not.toBeNull();
     expect(within(pending as HTMLElement).getByText("分派者正在安排这一批的步骤")).toBeInTheDocument();
-    expect(container.querySelectorAll("li[data-step-id]").length).toBe(3);
+    expect(container.querySelectorAll("li[data-step-id]").length).toBe(0);
   });
 
   it("还有没结束的步骤时提示「会先停下它们」（BF-5）", async () => {
@@ -201,6 +212,10 @@ describe("任务批次：详情的步骤区", () => {
     expect(composer()).not.toBeNull();
     expect(document.querySelector("[data-add-batch-live]")).toHaveAttribute("data-add-batch-live", "1");
     expect(screen.getByText("当前批次还有 1 步没结束，安排下一批会先停下它们")).toBeInTheDocument();
+    // 执行中的步骤卡带呼吸点（需求25，三处同一套）；徽标里的旋转图标照旧。
+    const runningCard = document.querySelector('li[data-step-id="task-1-s1"]') as HTMLElement;
+    expect(runningCard.querySelector("[data-running-pulse]")).not.toBeNull();
+    expect(runningCard.querySelector(".animate-spin")).not.toBeNull();
   });
 
   it("后端拒绝（任务还没走完）：页面内提示后端给的那句话，不带前缀", async () => {
@@ -211,15 +226,16 @@ describe("任务批次：详情的步骤区", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("点批次标题：收起 / 展开，其它组不受影响（BF-6）", async () => {
+  it("点批次标题：展开 / 收起，其它组不受影响；全部完成的批次默认收起（BF-6 / R25-3）", async () => {
     const { container } = await openDetail(detailOf("done"));
     const toggle = container.querySelector('[data-batch-toggle="1"]') as HTMLElement;
-    fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(container.querySelector('[data-batch="1"]')!.querySelectorAll("li[data-step-id]").length).toBe(0);
-    expect(container.querySelector('[data-batch="2"]')!.querySelectorAll("li[data-step-id]").length).toBe(1);
     fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(container.querySelector('[data-batch="1"]')!.querySelectorAll("li[data-step-id]").length).toBe(2);
+    expect(container.querySelector('[data-batch="2"]')!.querySelectorAll("li[data-step-id]").length).toBe(0);
+    fireEvent.click(toggle);
+    expect(container.querySelector('[data-batch="1"]')!.querySelectorAll("li[data-step-id]").length).toBe(0);
   });
 
   it("待确认方案：面板标题「第 2 批方案」、只列第 2 批的步骤；第 1 批的步骤列在下面的历史里（BF-7）", async () => {
@@ -231,12 +247,15 @@ describe("任务批次：详情的步骤区", () => {
     expect(panel.querySelectorAll("li[data-step-id]").length).toBe(1);
     expect(panel.querySelector("li[data-step-id]")!.getAttribute("data-step-id")).toBe("task-1-b2-s1");
     // 历史批次照旧列着，而且带着它自己的状态徽标：它的状态（已完成）和任务现在的状态（待确认）不是
-    // 一回事，不算重复（评审修复：此前把它当成「最新一批」，徽标被藏掉了）。
+    // 一回事，不算重复（评审修复：此前把它当成「最新一批」，徽标被藏掉了）；
+    // 已完成的历史批次默认收起（需求25）：点开才看到它里面的步骤。
     const history = container.querySelector('[data-detail-steps="history"]') as HTMLElement;
     expect(history).not.toBeNull();
-    expect(history.querySelectorAll("li[data-step-id]").length).toBe(2);
     const historyToggle = history.querySelector("[data-batch-toggle]") as HTMLElement;
     expect(within(historyToggle).getByText("已完成")).toBeInTheDocument();
+    expect(history.querySelectorAll("li[data-step-id]").length).toBe(0);
+    fireEvent.click(historyToggle);
+    expect(history.querySelectorAll("li[data-step-id]").length).toBe(2);
     expect(composer()).toBeNull();
   });
 

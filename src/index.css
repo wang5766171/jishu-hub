@@ -532,6 +532,14 @@ select option {
   animation: breathing 2.5s ease-in-out infinite;
 }
 
+/* 进行中步骤的呼吸点（需求25）复用上面的动画；系统开了「减少动效」时静止在完全不透明——
+   文件头那条全站规则会把动画压到近零、停在半透明末帧，这里显式关掉免得看不见。 */
+@media (prefers-reduced-motion: reduce) {
+  .animate-breathing {
+    animation: none;
+  }
+}
+
 /* 主会话方案胶囊的面板（`plan-capsule.tsx`）：从胶囊上方放大展开、收起时缩回去。锚点是面板底边上正对胶囊竖中线的
    那一点（组件把「离面板左沿多远」写进 --plan-panel-origin-x）。
    只动 transform 和 opacity（不触发重排）。展开时透明度 160ms 先到位，放大途中不出半透明重影；收起时放慢到

@@ -30,15 +30,18 @@
  */
 import { createContext, memo, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MessageSquareMore } from "lucide-react";
+import { ChevronDown, MessageSquareMore } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { openStepSession } from "@/lib/command-center-nav";
+import { cn } from "@/lib/utils";
+import { setBatchExpanded, groupByBatchNo, useBatchExpandedState } from "../batch-collapse";
 import { CommandCenterContext } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { canAdjustStep, canSwitchExecutor } from "../executor-mode";
 import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { useActionState } from "../use-action-state";
 import { AttentionBadge } from "./status-badge";
+import { StepRunningPulse } from "./step-running-pulse";
 import { PlanRevisionsArea } from "./plan-revisions";
 import { AppendStepControl, StepAdjustMenu } from "./step-adjust";
 import { StepEditor } from "./step-editor";
@@ -298,7 +301,7 @@ interface PlanCardStepTileProps {
   /** 全部步骤的「id:次序」清单：挪动 / 增删会变，只有内容变的步骤不算。 */
   orderKey: string;
   executorAgentId: string | null;
-  onOpenEditor: (stepId: string, kind: "edit" | "insert") => void;
+  onOpenEditor: (stepId: string, kind: "edit" | "insert", batchNo: number) => void;
 }
 
 /**
@@ -332,6 +335,8 @@ const PlanCardStepTile = memo(function PlanCardStepTile({
         {step.title}
       </p>
       <p className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
+        {/* 执行中带呼吸点（需求25，三处同一套）；其它状态只有文字，照旧。 */}
+        {step.status === "running" && <StepRunningPulse className="bg-primary" />}
         <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[step.status] ?? "commandCenter.unknown.status")}</span>
         {step.attention !== "none" && <AttentionBadge attention={step.attention} />}
         <span className="truncate" title={step.project_path}>
@@ -386,8 +391,8 @@ const PlanCardStepTile = memo(function PlanCardStepTile({
             step={step}
             task={task}
             steps={steps}
-            onEdit={() => onOpenEditor(step.id, "edit")}
-            onInsertAfter={() => onOpenEditor(step.id, "insert")}
+            onEdit={() => onOpenEditor(step.id, "edit", step.batch_no)}
+            onInsertAfter={() => onOpenEditor(step.id, "insert", step.batch_no)}
           />
         </div>
       )}
@@ -421,9 +426,19 @@ function PlanCardStepGrid({
   const { t } = useTranslation();
   // 「…」里开了哪一张小表单（编辑哪一步 / 在哪一步后面插入）；null = 没开。
   const [editor, setEditor] = useState<{ kind: "edit" | "insert"; stepId: string } | null>(null);
-  const openEditor = useCallback((stepId: string, kind: "edit" | "insert") => {
-    setEditor({ kind, stepId });
-  }, []);
+  // 批次开合走三处共用的判定 + 记忆（需求25）：全部完成的批次默认收起。Hook 放在提前返回之前：
+  // 没有任务详情时同样占一个钩位。分组用原始步骤（判定只读状态与注意标记，不需要稳定引用）。
+  const sections = groupByBatchNo(steps ?? []);
+  const { expanded, toggle } = useBatchExpandedState(task?.id ?? null, sections);
+  const openEditor = useCallback(
+    (stepId: string, kind: "edit" | "insert", batchNo: number) => {
+      // 开表单前先把那一步所在批次展开（E(需求25)-3 的同款保险）：批次在表单开着的时候被收掉、
+      // 表单跟着消失，是没人预期的行为。
+      setBatchExpanded(task?.id ?? null, batchNo, true);
+      setEditor({ kind, stepId });
+    },
+    [task?.id],
+  );
   // 上一次画网格时用的步骤与任务（批次03 F1）：详情每变一次都是新对象，但内容没变的步骤沿用旧对象，
   // memo 的卡就不会重画。写进 ref 而不是 state：这只是一份「上次用到哪份对象」的备忘。
   const lastRef = useRef<{ steps: readonly CommandCenterStep[]; task: CommandCenterTask } | null>(null);
@@ -444,45 +459,62 @@ function PlanCardStepGrid({
   const stableTask = last !== null && planTaskEqual(last.task, task) ? last.task : task;
   lastRef.current = { steps: stableSteps, task: stableTask };
   const orderKey = stableSteps.map((step) => `${step.id}:${step.position}`).join("|");
-  // 和右上角「任务」面板同一个规矩：安排过多个批次时，批次之间有一行「第 N 批」。
+  // 和右上角「任务」面板同一个规矩：安排过多个批次时，批次之间有一行「第 N 批」；多批次时
+  // 批次行是可折叠的（需求25）：全部完成的批次默认收起，点开才展开（渲染分组用稳定引用的步骤，
+  // 开合表来自上面那个 hook——同一批原始步骤分出来的段，段序一致）。
   const multiBatch = new Set(stableSteps.map((step) => step.batch_no)).size > 1;
+  const renderSections = groupByBatchNo(stableSteps);
   return (
     <div className="flex w-full flex-col gap-2">
       <div className="grid grid-cols-1 items-stretch gap-1.5 @2xl:grid-cols-2 @4xl:grid-cols-3" data-plan-card-steps="">
-        {stableSteps.flatMap((step, index, all) => {
-          const startsBatch = index === 0 || all[index - 1]!.batch_no !== step.batch_no;
+        {renderSections.flatMap((section) => {
+          // 单批次不出批次行、也不折叠：没有批次行就没有展开入口，卡照常全列（需求25 口径）。
+          const isOpen = multiBatch ? (expanded.get(section.no) ?? true) : true;
           return [
-            ...(multiBatch && startsBatch
+            ...(multiBatch
               ? [
-                  <p
-                    key={`batch-${step.batch_no}`}
-                    className="col-span-full text-2xs font-medium text-muted-foreground"
-                    data-plan-card-batch={step.batch_no}
+                  <button
+                    key={`batch-${section.no}`}
+                    type="button"
+                    data-plan-card-batch={section.no}
+                    data-plan-card-batch-toggle={section.no}
+                    aria-expanded={isOpen}
+                    onClick={() => toggle(section.no)}
+                    className="col-span-full flex items-center gap-1.5 rounded text-left text-2xs font-medium text-muted-foreground transition-fast hover:text-foreground"
                   >
-                    {t("commandCenter.batch.named", { no: step.batch_no })}
-                  </p>,
+                    <ChevronDown
+                      aria-hidden
+                      className={cn("size-3 shrink-0 transition-transform", !isOpen && "-rotate-90")}
+                    />
+                    <span>{t("commandCenter.batch.named", { no: section.no })}</span>
+                    <span className="tabular-nums">{t("commandCenter.batch.stepCount", { count: section.steps.length })}</span>
+                  </button>,
                 ]
               : []),
-            <PlanCardStepTile
-              key={step.id}
-              step={step}
-              task={stableTask}
-              steps={stableSteps}
-              orderKey={orderKey}
-              executorAgentId={executorAgentId}
-              onOpenEditor={openEditor}
-            />,
-            // 「…」里开的表单：单独占一整行（这一步的下面）。
-            ...(editor !== null && editor.stepId === step.id
-              ? [
-                  <div key={`editor-${step.id}`} className="col-span-full">
-                    {editor.kind === "edit" ? (
-                      <StepEditor mode="edit" task={stableTask} steps={stableSteps} step={step} omitExecutor onDone={() => setEditor(null)} />
-                    ) : (
-                      <StepEditor mode="insert" task={stableTask} steps={stableSteps} afterStepId={step.id} onDone={() => setEditor(null)} />
-                    )}
-                  </div>,
-                ]
+            ...(isOpen
+              ? section.steps.flatMap((step) => [
+                  <PlanCardStepTile
+                    key={step.id}
+                    step={step}
+                    task={stableTask}
+                    steps={stableSteps}
+                    orderKey={orderKey}
+                    executorAgentId={executorAgentId}
+                    onOpenEditor={openEditor}
+                  />,
+                  // 「…」里开的表单：单独占一整行（这一步的下面）。
+                  ...(editor !== null && editor.stepId === step.id
+                    ? [
+                        <div key={`editor-${step.id}`} className="col-span-full">
+                          {editor.kind === "edit" ? (
+                            <StepEditor mode="edit" task={stableTask} steps={stableSteps} step={step} omitExecutor onDone={() => setEditor(null)} />
+                          ) : (
+                            <StepEditor mode="insert" task={stableTask} steps={stableSteps} afterStepId={step.id} onDone={() => setEditor(null)} />
+                          )}
+                        </div>,
+                      ]
+                    : []),
+                ])
               : []),
           ];
         })}

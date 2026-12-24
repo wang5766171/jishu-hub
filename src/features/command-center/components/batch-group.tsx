@@ -9,6 +9,7 @@
 import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import { useBatchExpanded } from "../batch-collapse";
 import { TASK_STATUS_LABEL_KEY } from "../labels";
 import type { CommandCenterStep, CommandCenterTask, InteractionCardDoc, TaskBatch, TaskEvent } from "../types";
 import { StepCard } from "./step-card";
@@ -35,8 +36,6 @@ export interface BatchGroupViewProps {
    */
   latest: boolean;
   onOpenSession?: OpenSessionFn;
-  open: boolean;
-  onToggle: () => void;
 }
 
 export function BatchGroupView({
@@ -49,10 +48,10 @@ export function BatchGroupView({
   interactionCards,
   latest,
   onOpenSession,
-  open,
-  onToggle,
 }: BatchGroupViewProps) {
   const { t } = useTranslation();
+  // 开合走三处共用的判定 + 记忆（需求25）：全部完成的批次默认收起，点开才展开；手动选择按任务记。
+  const { open, toggle } = useBatchExpanded(task?.id ?? batch.task_id, batch.no, steps);
   const label = t("commandCenter.batch.named", { no: batch.no });
   return (
     <div
@@ -64,7 +63,7 @@ export function BatchGroupView({
       <button
         type="button"
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={toggle}
         data-batch-toggle={batch.no}
         className="group flex min-h-(--row-h) w-full items-center gap-2 rounded-md px-2 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >

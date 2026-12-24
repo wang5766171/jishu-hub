@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { ATTENTION_LABEL_KEY, STEP_STATUS_LABEL_KEY, TASK_STATUS_LABEL_KEY } from "../labels";
 import type { Attention, StepStatus, TaskStatus } from "../types";
+import { StepRunningPulse } from "./step-running-pulse";
 
 type BadgeVariant = "default" | "secondary" | "destructive" | "outline";
 
@@ -73,7 +74,13 @@ export function StepStatusBadge({ status, className }: { status: StepStatus; cla
   const { t } = useTranslation();
   return (
     <Badge variant={STEP_STATUS_VARIANT[status]} className={cn("shrink-0", STEP_STATUS_CLASS[status], className)}>
-      {status === "running" && <Loader2 className="animate-spin" aria-hidden />}
+      {/* 进行中：呼吸点（需求25，三处同一套）+ 既有的旋转图标照旧；其它状态不加动效。 */}
+      {status === "running" && (
+        <>
+          <StepRunningPulse className="bg-primary-foreground" />
+          <Loader2 className="animate-spin" aria-hidden />
+        </>
+      )}
       {t(STEP_STATUS_LABEL_KEY[status] ?? "commandCenter.unknown.status")}
     </Badge>
   );

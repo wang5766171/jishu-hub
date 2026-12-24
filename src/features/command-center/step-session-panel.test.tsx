@@ -8,7 +8,8 @@
  * 鼠标放上显示进入任务看板。点击后进入任务看板页面」。
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetBatchCollapseForTests } from "./batch-collapse";
 import { CommandCenterStepPanelBody } from "./components/step-session-panel";
 import { commandCenterStepPanelPlugin } from "@/features/session-kernel/plugins/builtin/command-center-step-panel";
 import { listSessionPlugins } from "@/features/session-kernel/plugins/registry";
@@ -64,6 +65,106 @@ function anotherTaskInTheArchive() {
 
 describe("任务导航面板内容件", () => {
   beforeEach(() => installBackend(invokeMock));
+  afterEach(() => resetBatchCollapseForTests());
+
+  it("多批次：已完成批次默认收起只留批次行，点开见步骤；正看步骤所在批次强制展开；批次行可再收起（R25-5）", async () => {
+    installBackend(invokeMock, {
+      stepForSession: {
+        // 正看第 1 批的第 1 步（已完成）；第 1 批两步都已完成；第 2 批有排队中的步骤。
+        "sess-step": makeStepInfo({
+          step_id: "task-1-s1",
+          step_status: "completed",
+          steps: [
+            { ...makeStepInfo().steps[0], status: "completed" },
+            { ...makeStepInfo().steps[1], id: "task-1-s2x", position: 2, title: "接入登录页二", status: "completed", session_id: "sess-4" },
+            {
+              id: "task-1-b2-s1",
+              position: 3,
+              batch_no: 2,
+              title: "补测试",
+              status: "queued",
+              attention: "none",
+              project_path: "D:\\work\\jishu-hub",
+              session_id: null,
+              agent_id: null,
+              suspected_stuck: false,
+            },
+          ],
+        }),
+      },
+    });
+    const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-step")} />);
+    expect(await screen.findByText("给登录页加验证码")).toBeInTheDocument();
+    // 正看的步骤在第 1 批（全部完成）：强制默认展开（E(需求25)-3）。
+    const firstToggle = container.querySelector('[data-panel-batch-toggle="1"]') as HTMLElement;
+    expect(firstToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();
+    // 第 2 批有未完成步骤：照旧展开；执行中 / 排队中的呼吸点只跟状态走。
+    expect(container.querySelector('[data-panel-batch-toggle="2"]')).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/步骤 3 · 补测试/)).toBeInTheDocument();
+    // 手动收起第 1 批：步骤行收走，批次行还在；再点展开。
+    fireEvent.click(firstToggle);
+    expect(firstToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/步骤 1 · 写验证码组件/)).toBeNull();
+    expect(screen.queryByText(/步骤 3 · 补测试/)).toBeInTheDocument();
+    fireEvent.click(firstToggle);
+    expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();
+  });
+
+  it("没有正看步骤（主会话）时，已完成批次默认收起；多批次才出批次行（R25-5）", async () => {
+    installBackend(invokeMock, {
+      stepForSession: { "sess-lead": null },
+      leadTaskForSession: {
+        "sess-lead": makeLeadInfo({
+          steps: [
+            { ...makeStepInfo().steps[0], status: "completed" },
+            { ...makeStepInfo().steps[1], id: "task-1-s2x", position: 2, title: "接入登录页二", status: "completed", session_id: null },
+            {
+              id: "task-1-b2-s1",
+              position: 3,
+              batch_no: 2,
+              title: "补测试",
+              status: "completed",
+              attention: "none",
+              project_path: "D:\\work\\jishu-hub",
+              session_id: null,
+              agent_id: null,
+              suspected_stuck: false,
+            },
+          ],
+        }),
+      },
+    });
+    const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-lead")} />);
+    expect(await screen.findByText("给登录页加验证码")).toBeInTheDocument();
+    // 两个批次都已完成：都默认收起，只留批次行。
+    const toggle = container.querySelector('[data-panel-batch-toggle="1"]') as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector('[data-panel-batch-toggle="2"]')).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/步骤 1 · 写验证码组件/)).toBeNull();
+    // 点开见步骤。
+    fireEvent.click(toggle);
+    expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();
+  });
+
+  it("单批次的任务不出批次行、也不折叠：全部步骤照常列（没有批次行就没有展开入口）", async () => {
+    installBackend(invokeMock, {
+      stepForSession: { "sess-lead": null },
+      leadTaskForSession: {
+        "sess-lead": makeLeadInfo({
+          steps: [
+            { ...makeStepInfo().steps[0], status: "completed" },
+            { ...makeStepInfo().steps[1], id: "task-1-s2x", position: 2, title: "接入登录页二", status: "completed", session_id: null },
+          ],
+        }),
+      },
+    });
+    const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-lead")} />);
+    expect(await screen.findByText("给登录页加验证码")).toBeInTheDocument();
+    expect(container.querySelector("[data-panel-batch-toggle]")).toBeNull();
+    expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();
+    expect(screen.getByText(/步骤 2 · 接入登录页二/)).toBeInTheDocument();
+  });
 
   it("普通会话里打开：显示空态（标题 / 说明 / 打开指挥台），不收起面板（用户：「打开会一闪而逝，应该是有一个空态的展示」）", async () => {
     const ctx = makeCtx("sess-plain");
@@ -206,6 +307,31 @@ describe("任务导航面板内容件", () => {
     rerender(<CommandCenterStepPanelBody ctx={ctxPlain} />);
     await waitFor(() => expect(ctxPlain.closePanel).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("给登录页加验证码")).toBeNull();
+  });
+
+  it("执行中的步骤行带呼吸点，其它状态没有；「本步骤」徽标同套（R25-6）", async () => {
+    installBackend(invokeMock, {
+      stepForSession: {
+        // 步骤会话：正看的这一步在执行中；清单里第一步执行中、第二步排队中。
+        "sess-step": makeStepInfo({
+          step_status: "running",
+          steps: [
+            { ...makeStepInfo().steps[0], status: "running" },
+            { ...makeStepInfo().steps[1], id: "task-1-s2x", position: 2, title: "接入登录页二", status: "queued", session_id: null },
+          ],
+        }),
+      },
+    });
+    const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-step")} />);
+    expect(await screen.findByText("给登录页加验证码")).toBeInTheDocument();
+    const rows = [...container.querySelectorAll("li")];
+    const runningRow = rows.find((row) => row.textContent?.includes("写验证码组件")) as HTMLElement;
+    expect(runningRow.querySelector("[data-running-pulse]")).not.toBeNull();
+    const queuedRow = rows.find((row) => row.textContent?.includes("接入登录页二")) as HTMLElement;
+    expect(queuedRow.querySelector("[data-running-pulse]")).toBeNull();
+    // 「本步骤」块的状态徽标（StepStatusBadge）里也带同一枚点。
+    const currentSection = screen.getByText("本步骤").closest("section") as HTMLElement;
+    expect(currentSection.querySelector("[data-running-pulse]")).not.toBeNull();
   });
 
   it("点一步就进它的会话：带会话号的步骤都能点——包括在别的项目里的；没有会话号的不能点", async () => {
