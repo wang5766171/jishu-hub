@@ -108,6 +108,11 @@ fn active_model_supports_image() -> bool {
 /// 层）——`memory_inject::compose_suffix` 自己判定时机、读数据、记状态，任何
 /// 存储故障都只返回空后缀，不阻塞发送。`agent_id` 只进注入记录。
 ///
+/// `memory_project`（v0.10.3 需求12 批次02 反馈）：记忆的项目层按哪个项目取——主会话
+/// （分派者会话）跑在 hub 自己的目录里，那一层永远空着，改按任务的项目取；普通会话传
+/// `None` = 按 `project_path`。它只影响记忆块与记录里的「记忆取自哪个项目」，`project_path`
+/// 仍是会话自己的项目（记录 `project_path`、设置页跳转依据不变）。
+///
 /// `equip_block`：这一条消息要附的可装插件目录（v0.10.1 需求5）。它是联网预检索
 /// 之后的结果，由调用方在进这里之前经 [`compose_equip_block`] 异步算好传进来
 ///（本函数是同步的，不在这里等网络）；空串 = 不附。
@@ -116,6 +121,7 @@ fn compose_tool_message(
     state: &tauri::State<'_, Mutex<AppState>>,
     session_id: &str,
     project_path: &str,
+    memory_project: Option<&str>,
     agent_id: &str,
     message: String,
     lead_block: &str,
@@ -170,9 +176,28 @@ fn compose_tool_message(
     out.push_str(&crate::memory_inject::compose_suffix(
         session_id,
         project_path,
+        memory_project,
         agent_id,
     ));
     out
+}
+
+/// 这一条消息的记忆按哪个项目取（v0.10.3 需求12 批次02 反馈）：主会话（分派者会话）跑在 hub
+/// 自己的目录里，按那个目录取记忆三层全空、一条消息都没被注入过——它该带的是**任务项目**的记忆。
+/// 只在会话的项目就是分派者目录时问一次指挥台（按会话号认任务：引擎预分配的临时键 / 真实号、
+/// 人在主会话说话都认）；查不到 → `None` 照旧按会话目录；普通会话（项目不在分派者目录）不进来，
+/// 不多一次库查询。引擎那条路与人在主会话说话都经 [`send_turn`]，所以这里不区分谁发的。
+async fn lead_memory_project_for_send(
+    app: &AppHandle,
+    session_id: Option<&str>,
+    project_path: &str,
+) -> Option<String> {
+    match session_id {
+        Some(sid) if crate::agent_runtime::is_lead_workspace(project_path) => {
+            crate::commands::command_center::lead_memory_project(app, sid).await
+        }
+        _ => None,
+    }
 }
 
 /// 这一条消息要附的可装插件目录（v0.10.1 需求5）：判定与预检索在
@@ -365,6 +390,9 @@ pub(crate) async fn send_turn(
     };
     // v0.9.7 需求5 E2：project_root 兜底换算（空 → 默认空间；正常路径不受影响）。
     let project_path = crate::project::resolve_project_root_or_default(&project_path);
+    // v0.10.3 需求12 批次02 反馈：主会话的记忆项目（见 [`lead_memory_project_for_send`]）。
+    let memory_project =
+        lead_memory_project_for_send(&app, session_id.as_deref(), &project_path).await;
     // v0.9.7 需求14：会话级模型注入——显式 override（调用方指定）优先，其次
     // 会话锁定模型（新会话/transient 无记录回落全局 active）。
     let model_override = crate::session_models::resolve_override(
@@ -509,6 +537,7 @@ pub(crate) async fn send_turn(
                     &state,
                     sid,
                     &project_path,
+                    memory_project.as_deref(),
                     &agent_id,
                     noticed,
                     lead_block,
@@ -597,6 +626,7 @@ pub(crate) async fn send_turn(
         &state,
         &pending_session_id,
         &project_path,
+        memory_project.as_deref(),
         &agent_id,
         message,
         lead_block,

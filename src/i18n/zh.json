@@ -2393,6 +2393,7 @@
     "dialogPanelTraceEmpty": "这个会话还没有注入记录——发消息后，每次带记忆都记一笔。",
     "dialogPanelTraceEntries": "带 {{count}} 条",
     "dialogPanelTraceOnlyFirst": "这家智能体只有第一条消息带",
+    "dialogPanelTraceMemoryProject": "记忆取自 {{project}}",
     "badgeMemoryTitle": "这个对话里 AI 能看到的记忆",
     "badgePinned": "钉住内容",
     "badgePinnedOverBudget": "钉住内容（已超出预算）",

@@ -804,10 +804,21 @@ pub fn water_of_row(row: Option<&crate::usage_store::SessionUsageRow>) -> WaterI
 /// 失败 → 记日志、返回空后缀，这一条不带记忆块，状态不动（下一条重试）。
 /// 注入内容已定之后，写回状态或记注入记录失败只记日志——块照常注入，最坏
 /// 结果是下一条多注入一次。
-pub fn compose_suffix(session_id: &str, project_path: &str, agent_id: &str) -> String {
+///
+/// `memory_project`（v0.10.3 需求12 批次02 反馈）：记忆的项目层按哪个项目取。主会话
+/// （分派者会话）跑在 hub 自己的目录里、那一层永远空着，发送入口改按任务的项目传进来；
+/// `None` = 按 `project_path`（普通会话）。`project_path` 始终是会话自己的项目——记录的
+/// `project_path`（设置页跳转依据）按它写，记忆项目不同时另记 `memory_project_path`。
+pub fn compose_suffix(
+    session_id: &str,
+    project_path: &str,
+    memory_project: Option<&str>,
+    agent_id: &str,
+) -> String {
     compose_suffix_with(
         session_id,
         project_path,
+        memory_project,
         agent_id,
         crate::usage_store::get_optional,
     )
@@ -817,6 +828,7 @@ pub fn compose_suffix(session_id: &str, project_path: &str, agent_id: &str) -> S
 fn compose_suffix_with(
     session_id: &str,
     project_path: &str,
+    memory_project: Option<&str>,
     agent_id: &str,
     water_of: impl FnOnce(&str) -> Result<Option<crate::usage_store::SessionUsageRow>, String>,
 ) -> String {
@@ -830,7 +842,7 @@ fn compose_suffix_with(
             }
         }
     };
-    match render_send(session_id, project_path, agent_id, &water) {
+    match render_send(session_id, project_path, memory_project, agent_id, &water) {
         Ok(Some(send)) => {
             if let Err(e) = apply_plan_for_session(session_id, &send.plan, &water) {
                 log::warn!("[memory-inject] 写回会话注入状态失败 {session_id}：{e}");
@@ -850,6 +862,11 @@ fn compose_suffix_with(
                 send.log_entry.entries.len(),
                 send.log_entry.pinned_count
             );
+            // 分支决策（v0.10.3 需求12 批次02 反馈）：主会话的记忆取自任务项目、不是会话目录——写明，
+            // 真机排障时「这笔的项目层为什么不是会话项目」从这里对。
+            if let Some(from) = send.log_entry.memory_project_path.as_deref() {
+                log::info!("[memory-inject] 记忆取自任务项目 {from}（会话 {session_id}）");
+            }
             send.text
         }
         Ok(None) => String::new(),
@@ -875,6 +892,7 @@ struct SendSuffix {
 fn render_send(
     session_id: &str,
     project_path: &str,
+    memory_project: Option<&str>,
     agent_id: &str,
     water: &WaterInfo,
 ) -> Result<Option<SendSuffix>, String> {
@@ -885,6 +903,10 @@ fn render_send(
     let state = states.get(session_id).cloned().unwrap_or_default();
     let pinned = crate::session_pinned::list(session_id);
     let plan = plan(&state, water, &settings, !pinned.is_empty());
+    // 记忆的项目层按哪个项目取（v0.10.3 需求12 批次02 反馈）：主会话按任务项目，普通会话按会话项目。
+    let memory_root = memory_project
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or(project_path);
 
     let mut parts: Vec<String> = Vec::new();
     let mut block_chars = 0;
@@ -913,7 +935,7 @@ fn render_send(
     let mut memory: Option<Rendered> = None;
     if let Some(timing) = plan.memory {
         let global = MemoryLayer::global();
-        let project = MemoryLayer::project(std::path::Path::new(project_path));
+        let project = MemoryLayer::project(std::path::Path::new(memory_root));
         let global_overview = crate::memory_files::overview_body(&global)?;
         let project_overview = crate::memory_files::overview_body(&project)?;
         let global_root = global.root()?;
@@ -925,7 +947,7 @@ fn render_send(
             timing,
             &global_overview,
             &global_root.to_string_lossy(),
-            &project_name_of(std::path::Path::new(project_path)),
+            &project_name_of(std::path::Path::new(memory_root)),
             &project_overview,
             &project_root.to_string_lossy(),
             &instructions,
@@ -957,6 +979,8 @@ fn render_send(
         // v0.10.3 需求12：项目根进记录——设置页「注入记录」表「点一下进那个会话」
         // 的跳转依据（旧记录没有这个字段，缺省 None，旧行只显示、跳不动）。
         project_path: Some(project_path.to_string()),
+        // v0.10.3 需求12 批次02 反馈：记忆取自别的项目（主会话按任务项目取）时写明；普通会话 None。
+        memory_project_path: (memory_root != project_path).then(|| memory_root.to_string()),
         agent_id: agent_id.to_string(),
         timing: timing.map(Timing::as_str).unwrap_or_default().to_string(),
         water_percent: water.used_percent,
@@ -2058,7 +2082,7 @@ mod tests {
         project_path: &str,
         water: impl FnOnce(&str) -> Result<Option<crate::usage_store::SessionUsageRow>, String>,
     ) -> String {
-        compose_suffix_with(session_id, project_path, "agent-x", water)
+        compose_suffix_with(session_id, project_path, None, "agent-x", water)
     }
 
     fn add_memory(layer: &MemoryLayer, file: &str, summary: &str, content: &str) {
@@ -2160,6 +2184,8 @@ mod tests {
         assert!(entry.at > 0);
         // v0.10.3 需求12：项目根路径进记录（设置页「点一下进那个会话」的跳转依据）。
         assert_eq!(entry.project_path.as_deref(), Some(project_path.as_str()));
+        // v0.10.3 需求12 批次02 反馈：普通会话的记忆项目就是会话项目，不另记。
+        assert_eq!(entry.memory_project_path, None);
 
         // v0.10.3 需求12：按会话存的追踪同笔落库（面板「记忆追踪」的数据源），
         // 内容与全局表同一条。
@@ -2176,6 +2202,89 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// 主会话（v0.10.3 需求12 批次02 反馈）：会话跑在分派者目录里——按会话目录取记忆三层全空，
+    /// 一笔都不带、不写状态、不记追踪（反馈里「没有注入记录」的真相）。改按任务的项目取：块里是
+    /// 任务项目的条目与项目名；记录 `project_path` 仍是会话项目（跳转依据）、`memory_project_path`
+    /// 记记忆项目；状态与追踪按会话号照常记。
+    #[test]
+    fn compose_suffix_lead_session_takes_task_project_memory_and_records_both_projects() {
+        let _home = HubHome::new();
+        let session_project = tempfile::tempdir().unwrap();
+        let task_project = tempfile::tempdir().unwrap();
+        let session_path = session_project.path().to_string_lossy().to_string();
+        let task_path = task_project.path().to_string_lossy().to_string();
+        add_memory(
+            &MemoryLayer::project(task_project.path()),
+            "约定.md",
+            "提交用中文",
+            "提交说明一律中文",
+        );
+
+        // 从前的主会话：按会话目录取 → 没有（项目层空、全局空、指令空）
+        assert_eq!(
+            compose_suffix_with("lead-1", &session_path, None, "jishu-self", no_usage),
+            "",
+            "按分派者目录取不到记忆，什么都不带"
+        );
+        assert!(state_of("lead-1").is_none(), "不带就不写状态");
+        assert!(
+            crate::memory_settings::session_injections("lead-1")
+                .unwrap()
+                .is_empty(),
+            "不带就不记追踪"
+        );
+
+        // 改按任务项目取：块里有任务项目的条目、项目名与根目录，没有会话目录
+        let with_task = compose_suffix_with(
+            "lead-1",
+            &session_path,
+            Some(&task_path),
+            "jishu-self",
+            no_usage,
+        );
+        let guide_at = with_task.find(MEMORY_GUIDE_OPEN).expect("带了记忆引导块");
+        let guide = &with_task[guide_at..];
+        assert!(guide.contains("约定.md | 提交用中文"));
+        assert!(guide.contains(&format!(
+            "「{}」项目记忆",
+            task_project.path().file_name().unwrap().to_string_lossy()
+        )));
+        assert!(guide.contains(&task_path));
+        assert!(!with_task.contains(&session_path), "会话自己的目录不进块");
+        assert!(!with_task.contains("定期同步"), "首轮不带状态行");
+
+        // 记录：会话项目与记忆项目各记各的；状态、追踪按会话号
+        let state = state_of("lead-1").unwrap();
+        assert!(state.first_done && !state.pinned_dirty);
+        let trace = crate::memory_settings::session_injections("lead-1").unwrap();
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0].timing, "first");
+        assert_eq!(
+            trace[0].project_path.as_deref(),
+            Some(session_path.as_str())
+        );
+        assert_eq!(
+            trace[0].memory_project_path.as_deref(),
+            Some(task_path.as_str()),
+            "记忆取自任务项目——写明"
+        );
+        assert_eq!(trace[0].entries, ["项目 · 约定.md · 提交用中文"]);
+        assert_eq!(inject_log()[0], trace[0], "全局表同一笔");
+
+        // 传了记忆项目但与它一样（普通会话经发送入口传 None 的等价情形）：不写 memory_project_path
+        add_memory(&MemoryLayer::global(), "画像.md", "独立开发者", "偏好 Rust");
+        let same = compose_suffix_with(
+            "lead-2",
+            &task_path,
+            Some(task_path.as_str()),
+            "jishu-self",
+            no_usage,
+        );
+        assert!(same.contains(MEMORY_GUIDE_OPEN));
+        let same_trace = crate::memory_settings::session_injections("lead-2").unwrap();
+        assert_eq!(same_trace[0].memory_project_path, None);
     }
 
     /// 阈值模式：过线补发一次（带状态行）、同周期不再补、压缩后再补；切到
