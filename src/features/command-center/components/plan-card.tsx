@@ -41,6 +41,7 @@ import { canAdjustStep, canSwitchExecutor } from "../executor-mode";
 import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { useActionState } from "../use-action-state";
 import { AttentionBadge } from "./status-badge";
+import { StepRunningPulse } from "./step-running-pulse";
 import { PlanRevisionsArea } from "./plan-revisions";
 import { AppendStepControl, StepAdjustMenu } from "./step-adjust";
 import { StepEditor } from "./step-editor";
@@ -334,6 +335,8 @@ const PlanCardStepTile = memo(function PlanCardStepTile({
         {step.title}
       </p>
       <p className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
+        {/* 执行中带呼吸点（需求25，三处同一套）；其它状态只有文字，照旧。 */}
+        {step.status === "running" && <StepRunningPulse className="bg-primary" />}
         <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[step.status] ?? "commandCenter.unknown.status")}</span>
         {step.attention !== "none" && <AttentionBadge attention={step.attention} />}
         <span className="truncate" title={step.project_path}>

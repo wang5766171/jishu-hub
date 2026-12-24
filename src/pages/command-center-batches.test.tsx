@@ -212,6 +212,10 @@ describe("任务批次：详情的步骤区", () => {
     expect(composer()).not.toBeNull();
     expect(document.querySelector("[data-add-batch-live]")).toHaveAttribute("data-add-batch-live", "1");
     expect(screen.getByText("当前批次还有 1 步没结束，安排下一批会先停下它们")).toBeInTheDocument();
+    // 执行中的步骤卡带呼吸点（需求25，三处同一套）；徽标里的旋转图标照旧。
+    const runningCard = document.querySelector('li[data-step-id="task-1-s1"]') as HTMLElement;
+    expect(runningCard.querySelector("[data-running-pulse]")).not.toBeNull();
+    expect(runningCard.querySelector(".animate-spin")).not.toBeNull();
   });
 
   it("后端拒绝（任务还没走完）：页面内提示后端给的那句话，不带前缀", async () => {

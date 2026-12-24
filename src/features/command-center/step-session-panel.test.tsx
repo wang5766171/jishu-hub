@@ -99,7 +99,7 @@ describe("任务导航面板内容件", () => {
     const firstToggle = container.querySelector('[data-panel-batch-toggle="1"]') as HTMLElement;
     expect(firstToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();
-    // 第 2 批有未完成步骤：照旧展开。
+    // 第 2 批有未完成步骤：照旧展开；执行中 / 排队中的呼吸点只跟状态走。
     expect(container.querySelector('[data-panel-batch-toggle="2"]')).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(/步骤 3 · 补测试/)).toBeInTheDocument();
     // 手动收起第 1 批：步骤行收走，批次行还在；再点展开。
@@ -307,6 +307,31 @@ describe("任务导航面板内容件", () => {
     rerender(<CommandCenterStepPanelBody ctx={ctxPlain} />);
     await waitFor(() => expect(ctxPlain.closePanel).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("给登录页加验证码")).toBeNull();
+  });
+
+  it("执行中的步骤行带呼吸点，其它状态没有；「本步骤」徽标同套（R25-6）", async () => {
+    installBackend(invokeMock, {
+      stepForSession: {
+        // 步骤会话：正看的这一步在执行中；清单里第一步执行中、第二步排队中。
+        "sess-step": makeStepInfo({
+          step_status: "running",
+          steps: [
+            { ...makeStepInfo().steps[0], status: "running" },
+            { ...makeStepInfo().steps[1], id: "task-1-s2x", position: 2, title: "接入登录页二", status: "queued", session_id: null },
+          ],
+        }),
+      },
+    });
+    const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-step")} />);
+    expect(await screen.findByText("给登录页加验证码")).toBeInTheDocument();
+    const rows = [...container.querySelectorAll("li")];
+    const runningRow = rows.find((row) => row.textContent?.includes("写验证码组件")) as HTMLElement;
+    expect(runningRow.querySelector("[data-running-pulse]")).not.toBeNull();
+    const queuedRow = rows.find((row) => row.textContent?.includes("接入登录页二")) as HTMLElement;
+    expect(queuedRow.querySelector("[data-running-pulse]")).toBeNull();
+    // 「本步骤」块的状态徽标（StepStatusBadge）里也带同一枚点。
+    const currentSection = screen.getByText("本步骤").closest("section") as HTMLElement;
+    expect(currentSection.querySelector("[data-running-pulse]")).not.toBeNull();
   });
 
   it("点一步就进它的会话：带会话号的步骤都能点——包括在别的项目里的；没有会话号的不能点", async () => {

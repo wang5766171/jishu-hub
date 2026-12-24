@@ -191,11 +191,16 @@ describe("方案卡片：画出来什么", () => {
         button.getAttribute("aria-expanded"),
       ];
     });
-    // 两批都带着未完成的步骤（执行中 / 排队中）：都默认展开。
+    // 两批都带着未完成的步骤（执行中 / 排队中）：都默认展开；执行中的步骤带呼吸点，排队中没有。
     expect(rows).toEqual([
       ["1", "第 1 批", "2 步", "true"],
       ["2", "第 2 批", "1 步", "true"],
     ]);
+    const runningTile = section.querySelector('[data-plan-card-step="task-1-s2"]') as HTMLElement;
+    expect(runningTile.querySelector("[data-running-pulse]")).not.toBeNull();
+    const queuedTile = section.querySelector('[data-plan-card-step="task-1-s3"]') as HTMLElement;
+    expect(queuedTile).not.toBeNull();
+    expect(queuedTile.querySelector("[data-running-pulse]")).toBeNull();
   });
 
   it("全部完成的批次默认收起：只留批次行，点开见步骤卡；进行中的批次照旧展开（R25-4）", () => {

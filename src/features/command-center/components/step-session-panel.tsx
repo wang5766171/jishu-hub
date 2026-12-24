@@ -34,6 +34,7 @@ import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { isStepInfo, useCommandCenterStepForSession } from "../use-command-center";
 import type { Attention, StepBrief, StepInfo, StepStatus } from "../types";
 import { AttentionBadge, StepStatusBadge } from "./status-badge";
+import { StepRunningPulse } from "./step-running-pulse";
 import { StepExecutorText } from "./step-executor";
 // v0.10.1 需求6：这一步换过执行者时写着之前是谁（没换过的不画）。
 import { StepPreviousExecutor } from "@/features/session-handoff/components/step-handoff";
@@ -67,7 +68,9 @@ function StepRow({
       onClick={onOpen}
     >
       <StepRowLabel label={label} executorId={executorId} active={active} />
-      <span className="shrink-0 text-muted-foreground">
+      <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+        {/* 执行中带呼吸点（需求25，三处同一套）；其它状态只有文字，照旧。 */}
+        {status === "running" && <StepRunningPulse className="bg-primary" />}
         {t(STEP_STATUS_LABEL_KEY[status] ?? "commandCenter.unknown.status")}
       </span>
       {attention !== "none" && <AttentionBadge attention={attention} />}
@@ -111,7 +114,10 @@ function PendingStepRow({
       ) : (
         <StepRowLabel label={label} executorId={executorId} />
       )}
-      <span className="shrink-0">{t(STEP_STATUS_LABEL_KEY[status] ?? "commandCenter.unknown.status")}</span>
+      <span className="flex shrink-0 items-center gap-1">
+        {status === "running" && <StepRunningPulse className="bg-primary" />}
+        {t(STEP_STATUS_LABEL_KEY[status] ?? "commandCenter.unknown.status")}
+      </span>
       {attention !== "none" && <AttentionBadge attention={attention} />}
     </div>
   );
