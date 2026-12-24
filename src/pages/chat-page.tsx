@@ -30,6 +30,7 @@ import { devLog } from "@/lib/dev-log";
 import { useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { MessageView } from "@/components/sessions/message-view";
+import { ScrollToBottomButton } from "@/components/sessions/scroll-to-bottom-button";
 import { SessionArtifactContext } from "@/components/sessions/artifact-link";
 import { StartComposerBrand } from "@/components/sessions/start-composer-brand";
 import { SessionPanelLayer } from "@/features/session-kernel/plugins/mounts/session-panel-layer";
@@ -87,13 +88,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { FolderOpen, ArrowLeftRight, ChevronDown, Cpu,
+import { FolderOpen, ArrowLeftRight, Cpu,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useFileViewer } from "@/components/file-viewer";
-import { cn } from "@/lib/utils";
 import { projectDisplayName as resolveProjectDisplayName } from "@/lib/project-display-name";
 import { openFloatingSession } from "@/lib/floating-window";
 import {
@@ -2345,9 +2345,17 @@ export function ChatPage({
               "relative shrink-0 ml-[var(--jishu-panel-dock-left,0px)] mr-[calc(var(--jishu-panel-dock-right,0px)+var(--classic-scrollbar-w,0px))]"
           }>
             {/* 输入框正上方、居中的悬浮位（v0.10.2 需求15 批次03：主会话的方案胶囊）：浮在消息区上、
-                不挤占它。本身不接指针（里头的东西自己接），免得挡住底下消息的点击。 */}
+                不挤占它。本身不接指针（里头的东西自己接），免得挡住底下消息的点击。
+                「滚到底」按钮也落在这条列里（需求8 批次02 反馈）：悬浮位有东西（任务会话的方案胶囊）时
+                按钮在列首、悬浮在胶囊正上方，mb-2 与列到输入框的间距同档——不再让到右边贴缘（v0.10.2
+                「上方有悬浮的一排就让到右边」的口径随这轮反馈退役）；悬浮位空（普通会话）保持输入框
+                正上方居中的老位置。方案卡面板的落位按这条列的顶自动让位（胶囊上方那组浮动物），
+                按钮入组后面板让到按钮上方，不用这里管。 */}
             {composerAbove != null && (
               <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-2 flex flex-col items-center" data-composer-above="">
+                {!showStartComposer && isAwayFromBottom && (
+                  <ScrollToBottomButton variant="stack" onClick={handleScrollToBottom} title={t("sessions.scrollToBottom", "滚动到底部")} />
+                )}
                 {composerAbove}
               </div>
             )}
@@ -2355,18 +2363,8 @@ export function ChatPage({
               // 新会话那一屏顶上的标题。指挥台发起后「那句话画在顶上」的老做法没有了：发起页当场换成会话页的
               // 样子（launchPending），那句话在消息列第一行。
               <StartComposerBrand heading={startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })} />
-            ) : isAwayFromBottom ? (
-              <button
-                onClick={handleScrollToBottom}
-                // 上方有悬浮的一排（方案胶囊）时让到右边，不和它叠在一起。
-                className={cn(
-                  "absolute -top-10 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-l1 bg-background/80 text-muted-foreground shadow-sm backdrop-menu transition-all hover:bg-hover hover:text-foreground hover:border-l3 hover:shadow-md opacity-60 hover:opacity-100",
-                  composerAbove != null ? "right-2" : "left-1/2 -translate-x-1/2",
-                )}
-                title={t("sessions.scrollToBottom", "滚动到底部")}
-              >
-                <ChevronDown className="h-4 w-4" strokeWidth={2.5} />
-              </button>
+            ) : composerAbove == null && isAwayFromBottom ? (
+              <ScrollToBottomButton variant="free" onClick={handleScrollToBottom} title={t("sessions.scrollToBottom", "滚动到底部")} />
             ) : null}
             <ChatInput
               ref={chatInputRef}
