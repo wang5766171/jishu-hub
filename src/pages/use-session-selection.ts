@@ -51,7 +51,15 @@ export type ReloadSessionMessages = (sessionId: string, agentId: string | null, 
 // 测试台里，钩子体内的 setState 会在读盘路径上多出中间渲染、扰乱挂定位指令的 useLayoutEffect
 // 时序（React 19 并发渲染下实测：离开位置的记录丢失）；外部 store + useSyncExternalStore
 // 是为外部单源设计的那条路，订阅方（chat-page）照常响应，钩子本体零渲染影响。
+//
+// 需求27 批次02（切回会话区闪发起屏反馈）：同一份单源再添一个布尔——「恢复期挂起还在」。
+// 跳转指令上层约 500ms 就撤（app 层 jumpToSession），而 deferred open 的挂起自己记着、
+// 等清单落定才开——指令撤掉之后到打开之前这段窗口，pendingSessionOpen（只认指令）已经
+// 翻 false、会话还没选中，发起屏判定把恢复期当成「空会话」闪出（骨架 → 空发起屏 → 内容）。
+// 恢复态由持有挂起的 use-deferred-session-open 写（置位 / 复位都在它那里，别处不写），
+// 与 messagesLoading 共用同一份订阅集合——仍是同一套单一来源，不是第二套 store。
 let messagesLoadingValue = false;
+let sessionRecoveryValue = false;
 const messagesLoadingSubs = new Set<() => void>();
 
 /** 骨架画面订阅口（chat-page 用 useSyncExternalStore 接）。 */
@@ -62,14 +70,32 @@ export function subscribeToMessagesLoading(onChange: () => void): () => void {
   };
 }
 
+/** 恢复期订阅口（chat-page 用 useSyncExternalStore 接；与 messagesLoading 同一份订阅集合）。 */
+export function subscribeToSessionRecovery(onChange: () => void): () => void {
+  return subscribeToMessagesLoading(onChange);
+}
+
 /** 读当前加载态（测试与画面同源）。 */
 export function getMessagesLoading(): boolean {
   return messagesLoadingValue;
 }
 
+/** 读当前恢复期（测试与画面同源）。 */
+export function getSessionRecovery(): boolean {
+  return sessionRecoveryValue;
+}
+
+/** 恢复期置位 / 复位（持有挂起的 use-deferred-session-open 写，别处不写）。 */
+export function setSessionRecovery(next: boolean): void {
+  if (sessionRecoveryValue === next) return;
+  sessionRecoveryValue = next;
+  for (const sub of messagesLoadingSubs) sub();
+}
+
 /** 测试复位（模块级单例不随用例自动清——afterEach 归零）。 */
 export function resetMessagesLoadingForTest(): void {
   setMessagesLoading(false);
+  setSessionRecovery(false);
 }
 
 function setMessagesLoading(next: boolean): void {

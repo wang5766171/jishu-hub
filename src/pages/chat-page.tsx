@@ -108,7 +108,7 @@ import { AgentSwitcher, CapabilitySet, useAgent } from "@/agents";
 import { useAccessMode } from "./use-access-mode";
 import { ChatSidebar } from "./chat-sidebar";
 import { sessionListArgs } from "./session-list-args";
-import { useSessionSelection, getMessagesLoading, subscribeToMessagesLoading, type ReloadSessionMessages } from "./use-session-selection";
+import { useSessionSelection, getMessagesLoading, subscribeToMessagesLoading, subscribeToSessionRecovery, getSessionRecovery, type ReloadSessionMessages } from "./use-session-selection";
 import { useRememberedNavigation } from "./use-remembered-navigation";
 import { useDeferredSessionOpen } from "./use-deferred-session-open";
 import { LEAVE_NEW } from "@/components/titlebar/use-project-tabs";
@@ -809,14 +809,23 @@ export function ChatPage({
   // 「还没加载完」被当成了「空」）。发起屏只留给真正的新空会话；选中之后骨架由 messagesLoading
   // 接管（打开链收口点置位、消息上屏复位），两段衔接不断档。加载态单一来源见 use-session-selection。
   const pendingSessionOpen = !!navigateToSession && !selectedSession && !launchPending;
-  const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new") && !launchPending && !pendingSessionOpen;
+  // 需求27 批次02（切回会话区闪发起屏反馈）：恢复期（切回会话区后、上次选中会话落定之前）——
+  // 跳转指令上层约 500ms 就撤掉（app 层 jumpToSession），deferred open 的挂起自己记着、等清单
+  // 落定才开；指令撤掉之后到打开之前这段窗口，pendingSessionOpen 已经翻 false、会话还没选中，
+  // 发起屏的判定把它当成「空会话」——这就是反馈里「骨架 → 空发起屏 → 内容」的中段。恢复期纳入
+  // 同一份加载态单源（use-session-selection 的模块级 store，由持有挂起的 use-deferred-session-open
+  // 置位 / 复位）：没有选中会话的恢复期不算「空会话」，骨架续住、不闪发起屏；人自己在等待期选了
+  // 别的（会话 / 新对话）以人选的为准（recoveryWaiting 随选中态落空）。
+  const sessionRecoveryPending = useSyncExternalStore(subscribeToSessionRecovery, getSessionRecovery);
+  const recoveryWaiting = sessionRecoveryPending && !selectedSession && !launchPending;
+  const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new") && !launchPending && !pendingSessionOpen && !recoveryWaiting;
   const hasSelectedSession = Boolean(selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER);
   // 骨架可见 = 跳转在途（还没选中）或选中了但首屏消息在读。真正的新空会话两者都不满足，
   // 照旧显示发起屏（不动的：发起屏本身、需求5 deferred open 的时序）。messagesLoading 是
   // use-session-selection 的模块级单源（打开链收口点置位 / 消息上屏出口复位），外部 store +
   // useSyncExternalStore 订阅——画面只认这一个布尔，别处不再各算一套。
   const messagesLoading = useSyncExternalStore(subscribeToMessagesLoading, getMessagesLoading);
-  const sessionSkeletonVisible = pendingSessionOpen || (hasSelectedSession && messagesLoading);
+  const sessionSkeletonVisible = pendingSessionOpen || (hasSelectedSession && messagesLoading) || recoveryWaiting;
   // M3：访问/权限模式域已上移 use-access-mode（permissionModes 定义处）。
   // 需求9 #3：离开保存——下面两个重置 effect 把选中态置 null，离开位置随之记下
   //（记录挂在选中态的变化上，见 use-session-selection；二轮评审 R3 之前这里要手动补存）。

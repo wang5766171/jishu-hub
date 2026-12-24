@@ -69,3 +69,29 @@ describe("页面分步渲染骨架占位（需求27 批次01）· chat-page 接�
     expect(source).toMatch(/\{launchPending \? \(/);
   });
 });
+
+// 需求27 批次02：恢复期（切回会话区闪发起屏反馈）——跳转指令上层约 500ms 就撤掉（app.tsx:370），
+// deferred open 的挂起自己记着、等清单落定才开；指令撤掉之后到打开之前这段窗口，批次01 的两个加载态
+// （pendingSessionOpen 只认指令、messagesLoading 只盖选中之后）都不为真，发起屏判定把恢复期当成
+// 「新空会话」闪出（骨架 → 空发起屏 → 内容，2026-12-24 晚反馈）。恢复期纳入同一份加载态单源。
+describe("页面分步渲染骨架占位（需求27 批次02）· 恢复期接线", () => {
+  it("恢复期不算空会话：showStartComposer 排除 recoveryWaiting（骨架续住、不闪发起屏）", () => {
+    const composerLine = lines.find((l) => l.includes("const showStartComposer ="));
+    expect(composerLine).toContain("&& !pendingSessionOpen && !recoveryWaiting");
+    // 恢复期只在「没有选中会话、非发起态」时算数：人自己在等待期选了别的（会话 / 新对话）以人选的为准
+    const recoveryLine = lines.find((l) => l.includes("const recoveryWaiting ="));
+    expect(recoveryLine).toContain("sessionRecoveryPending && !selectedSession && !launchPending");
+  });
+
+  it("骨架可见性含恢复期：指令撤掉后、清单落定打开之前，骨架续住不闪断", () => {
+    const line = lines.find((l) => l.includes("const sessionSkeletonVisible ="));
+    expect(line).toContain("|| recoveryWaiting");
+  });
+
+  it("恢复态来自加载态单一来源 store（use-session-selection，与 messagesLoading 同一份订阅），页面不自算", () => {
+    const subLine = lines.find((l) => l.includes("useSyncExternalStore(subscribeToSessionRecovery"));
+    expect(subLine).toBeTruthy();
+    const importLine = lines.find((l) => l.includes("subscribeToSessionRecovery") && l.includes("from \"./use-session-selection\""));
+    expect(importLine).toBeTruthy();
+  });
+});
