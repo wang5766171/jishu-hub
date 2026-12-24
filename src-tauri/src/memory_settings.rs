@@ -132,6 +132,11 @@ pub struct InjectLogEntry {
     /// 依据）。旧记录没有这个字段，缺省 None——旧行只显示、跳不动。
     #[serde(default)]
     pub project_path: Option<String>,
+    /// 记忆的项目层实际取自哪个项目（v0.10.3 需求12 批次02 反馈）：只在它与 `project_path`
+    /// 不同时写——主会话跑在分派者目录里、那一层永远空着，改按任务的项目取；普通会话与旧记录
+    /// 缺省 None。`project_path` 仍是会话自己的项目（跳转依据不换）。
+    #[serde(default)]
+    pub memory_project_path: Option<String>,
 }
 
 /// `memory-settings.json` 的文件形态。
@@ -664,6 +669,7 @@ mod tests {
             instructions_chars: 0,
             pinned_count: 0,
             project_path: None,
+            memory_project_path: None,
         }
     }
 

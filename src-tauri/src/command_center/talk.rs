@@ -80,6 +80,34 @@ pub struct LeadWorkspace {
     pub project_encoded: String,
 }
 
+/// 主会话（分派者会话）注入记忆该看哪个项目（v0.10.3 需求12 批次02 反馈，E(需求12)-4）。
+///
+/// 主会话跑在 hub 自己的分派者目录里（[`LeadWorkspace`]），记忆按「全局 + 当前项目」取时项目层
+/// 永远是空的——它一条消息都没被注入过（2026-12-24 反馈核出）。它该带的是**任务的项目**的记忆：
+/// - 任务限定了项目范围（`project_scope` 非空）→ 范围里的第一个（空白串跳过）；
+/// - 范围不限 → 任务建档时记下的已知项目里**第一个不是默认空间的**（默认空间不是真项目）；
+/// - 都没有 → `None`，调用方照旧按会话自己的目录（也就是从前的行为）。
+///
+/// 全局层、指令、会话钉住不按项目走，不在这里管；多项目只带一个（带几个等用户定，D(需求12)-1）。
+pub(crate) fn lead_memory_project(
+    project_scope: &[String],
+    known_projects: &[KnownProject],
+) -> Option<String> {
+    if let Some(scoped) = project_scope
+        .iter()
+        .map(|p| p.trim())
+        .find(|p| !p.is_empty())
+    {
+        return Some(scoped.to_string());
+    }
+    known_projects
+        .iter()
+        .map(|known| known.path.trim())
+        .filter(|p| !p.is_empty() && !crate::project::is_default_workspace(std::path::Path::new(p)))
+        .map(str::to_string)
+        .next()
+}
+
 /// 回答里引擎认的动作块的语言标记。
 pub(crate) const ACTION_BLOCK_LANGUAGE: &str = "jishu-action";
 

@@ -25,6 +25,13 @@ pub(crate) async fn begin_lead_turn(
     service.begin_lead_turn(session_id).await
 }
 
+/// 主会话注入记忆该看哪个项目（v0.10.3 需求12 批次02 反馈）：发送本体在分派者目录的会话上问一次
+/// （`chat::send_turn`）——主会话按任务的项目取记忆，不按它自己跑的分派者目录。引擎那条路与人在
+/// 主会话说话都经发送本体，所以这里不区分谁发的。指挥台没起来 / 不是主会话 → `None`，照旧。
+pub(crate) async fn lead_memory_project(app: &AppHandle, session_key: &str) -> Option<String> {
+    service_of(app)?.lead_memory_project_for(session_key).await
+}
+
 /// 人的那一轮没发出去：把发言权还回去。
 pub(crate) fn release_lead_turn(app: &AppHandle, task_id: &str) {
     let Some(cc) = app.try_state::<CommandCenterState>() else {
