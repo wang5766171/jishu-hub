@@ -1,8 +1,9 @@
 //! 任务完成后的主会话汇报（v0.10.2 需求15 批次08，02 的 25 节；批次11 改形态，批次13 收口）。
 //!
-//! 任务**首次**进入 `TaskStatus::Done`（`derive_task_status` 由步骤推得、`refresh_task_status`
+//! 任务**每一次**进入 `TaskStatus::Done`（`derive_task_status` 由步骤推得、`refresh_task_status`
 //! 写进档案库）、至少跑过一个步骤、且是**这次运行里**完成的（完成时刻不早于这次运行接管档案的
-//! 时刻 [`CommandCenterService::resumed_at`]，批次13）时触发**一次**：hub 把「任务已完成」连同
+//! 时刻 [`CommandCenterService::resumed_at`]，批次13）时各触发**一次**（v0.10.3 需求24：加批
+//! 重开再完成也再汇报，用户 2026-12-24「为何第一批发了，后面的就没发」；同一次完成不重报）：hub 把「任务已完成」连同
 //! 保底摘要的事实行（[`completion_summary_of`]，确定性、不依赖模型）作为**一条普通消息**经
 //! 「用户在主会话里说话」的正常路径（`send_lead_messages`，与停住转告同一条路）送进主会话，
 //! 汇报要求话术包在 `<JISHU-TASK-COMPLETION-REPORT>` 标记对里附在同一条消息的后缀位（按注入
@@ -13,11 +14,13 @@
 //!   结构 [`CompletionReportData`]，前端 `features/command-center/completion.ts` 镜像）——
 //!   **不升档案库版本、不加列**（02 的 25.1）。
 //! - 触发判定每轮巡检查一次（`store.rs` 的 `completion_report_candidates`：已完成、没归档、
-//!   跑过至少一步、时间线里还没有汇报事件、这次运行里完成的）；同一轮应用生命周期里正在汇报的
-//!   任务记在内存（`Runtime::completion_reporting`）——汇报那几分钟里巡检不重复发起。事件写
-//!   成功之后判定天然为假，重开应用、重新读库都不再触发；**应用启动以后不自动去问主会话**
-//!   （批次13，用户 2026-12-21：「启动没完成的任务、失败的任务不要重新执行了」）——上一次运行
-//!   里完成、没来得及汇报的不补发。
+//!   跑过至少一步、该任务最近一条汇报事件早于这次的完成时刻 `finished_at`、这次运行里完成的）；
+//!   同一轮应用生命周期里正在汇报的任务记在内存（`Runtime::completion_reporting`）——汇报那几分钟里
+//!   巡检不重复发起。事件写在完成之后，它的 `at` ≥ 这次的 `finished_at`，所以同一次完成
+//!   永不重报（事件写成成功后判定天然为假），重开应用、重新读库都不再触发；任务加批重开、
+//!   再完成时 `finished_at` 是新时刻，旧事件不再挡——第二次完成也汇报（需求24）。
+//!   **应用启动以后不自动去问主会话**（批次13，用户 2026-12-21：「启动没完成的任务、失败的任务
+//!   不要重新执行了」）——上一次运行里完成、没来得及汇报的不补发。
 //! - 汇报那一轮的消息照「引擎请模型做事」的话术纪律：正文只存话术目录
 //!   （`resources/prompts/task-completion-report.md`，登记 `internal_prompts`），按注入硬边界
 //!   （架构文档「注入与标记的硬边界」）包上 `<JISHU-TASK-COMPLETION-REPORT>` 标记对走在消息的
@@ -274,6 +277,7 @@ impl CommandCenterService {
             }
         };
         for task_id in candidates {
+            log::info!("[command-center] completion: 任务 {task_id} 本次完成未汇报，发起");
             // 同一轮应用生命周期里只发起一次：汇报那几分钟里巡检不再重复。事件写成功后
             // 库里的判定也翻成假；写事件之前退出的，这次运行里不再汇报（引子没送出去）。
             if !self.lock_rt().completion_reporting.insert(task_id.clone()) {
@@ -300,10 +304,21 @@ impl CommandCenterService {
         if detail.task.status != super::model::TaskStatus::Done {
             // 巡检发现它到汇报这一刻之间任务又被动了（重新分派回 Active 之类）：
             // 不送也不写事件——下一次它再完成时候选判定还会选中它。
+            log::info!(
+                "[command-center] completion: 任务 {task_id} 汇报前状态已变（{}），不送",
+                detail.task.status.label()
+            );
             self.lock_rt().completion_reporting.remove(&task_id);
             return;
         }
         let summary = completion_summary_of(&detail.task, &detail.steps, self.now());
+        // 「第几次完成的汇报」——诊断数据，只是条 COUNT；查不到就报 0，不影响主流程。
+        let prior_reports = {
+            let task_id = task_id.clone();
+            self.db(move |s| s.count_task_events_of_kind(&task_id, COMPLETION_REPORTED_EVENT))
+                .await
+                .unwrap_or(0)
+        };
         // 先写去重事件再发送（同停住转告）：发送失败只丢这一次汇报、不重试到死；写不进去
         // （档案库这一刻写不了）就放行重试——下一轮巡检还会选中它（内存标记这里清掉）。
         let event = super::model::NewEvent::new(
@@ -321,6 +336,11 @@ impl CommandCenterService {
         }
         let message = completion_report_message(&summary);
         self.send_lead_messages(&task_id, vec![message]);
+        log::info!(
+            "[command-center] completion: 任务 {task_id} 汇报已送主会话（第 {} 次，finished_at={:?}）",
+            prior_reports + 1,
+            detail.task.finished_at
+        );
         self.lock_rt().completion_reporting.remove(&task_id);
         self.task_changed(&task_id);
     }

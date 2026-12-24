@@ -797,13 +797,17 @@ impl Store {
         )
     }
 
-    /// 该请主会话做完成汇报的任务（v0.10.2 需求15 批次08，02 的 25.1）：任务已完成（没归档——
-    /// 归档是人收过的，不再打扰）、至少跑过一个步骤（`started_at` 有值；防「建了没跑」的空任务
-    /// ——那类是已取消，到不了这里，全跳过的也没跑过）、时间线里还没有汇报事件（
-    /// `reported_event_kind`，即 `task_completion_reported`——首次的判定依据，重开应用、重新读库
-    /// 都不再触发）、完成时刻不早于 `since`（批次13：`since` 是这次运行接管档案的时刻——应用启动
-    /// 以后不自动去问主会话，上一次运行里完成的、没来得及汇报的一律不补发；`finished_at` 由任务
-    /// 转完成时写定，完成的任务都有）。巡检每轮查一次；候选一般是空的。
+    /// 该请主会话做完成汇报的任务（v0.10.2 需求15 批次08，02 的 25.1；v0.10.3 需求24 改口径）：
+    /// 任务已完成（没归档——归档是人收过的，不再打扰）、至少跑过一个步骤（`started_at` 有值；
+    /// 防「建了没跑」的空任务——那类是已取消，到不了这里，全跳过的也没跑过）、**这一次完成**
+    /// 还没被汇报过——去重按【每一次完成】而不是按任务：任务名下没有「时刻晚于 `finished_at`」
+    /// 的 `reported_event_kind` 事件才算候选（`task_completion_reported`；事件写在完成之后，
+    /// `e.at >= finished_at` 恒含同毫秒界，同一次完成永不重报；任务经加批重开、再完成时
+    /// `finished_at` 是新时刻，旧事件不再挡，第二次完成也汇报——用户 2026-12-24：
+    /// 「为何第一批发了，后面的就没发」）、完成时刻不早于 `since`（批次13：`since` 是这次运行
+    /// 接管档案的时刻——应用启动以后不自动去问主会话，上一次运行里完成的、没来得及汇报的
+    /// 一律不补发；`finished_at` 由任务转完成时写定、非完成态清空，完成的任务都有）。巡检每轮
+    /// 查一次；候选一般是空的。
     pub fn completion_report_candidates(
         &self,
         reported_event_kind: &str,
@@ -815,7 +819,8 @@ impl Store {
             "SELECT t.id FROM tasks t \
              WHERE t.status = 'done' AND t.archived = 0 \
                AND EXISTS (SELECT 1 FROM steps s WHERE s.task_id = t.id AND s.started_at IS NOT NULL) \
-               AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ?1) \
+               AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ?1 \
+                 AND e.at >= t.finished_at) \
                AND t.finished_at >= ?2 \
              ORDER BY t.updated_at, t.id",
             params![reported_event_kind, since],
@@ -981,6 +986,20 @@ impl Store {
             .query_row(
                 "SELECT COUNT(*) FROM events WHERE task_id = ?1 AND step_id = ?2 AND kind = ?3",
                 params![task_id, step_id, kind],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        Ok(n.max(0) as usize)
+    }
+
+    /// 一个任务在时间线上有多少条某种事件（诊断用：完成汇报日志里报「第几次完成的汇报」，
+    /// 需求24——事件不带 step_id，[`Self::count_step_events`] 数不到它们）。
+    pub fn count_task_events_of_kind(&self, task_id: &str, kind: &str) -> Result<usize, String> {
+        let conn = self.connect()?;
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE task_id = ?1 AND kind = ?2",
+                params![task_id, kind],
                 |r| r.get(0),
             )
             .map_err(db_err)?;
