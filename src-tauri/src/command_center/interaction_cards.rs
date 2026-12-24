@@ -70,7 +70,101 @@ fn uniform_step(entries: &[&Interaction]) -> Option<i64> {
         .then_some(first)
 }
 
-/// 卡片的折叠行：按方向与类型、单条或多条分别合成（口径见模块注释）。
+/// 折叠行的「· 分类」标签：按落库子类（`detail`）给一个说法（批次02 反馈：卡片要有描述内容，
+/// 折叠时也看得出这是什么——「给 Jishu Agent 发送了一条消息（第 42 步）· 派活」）。
+/// 认不出的子类不标（以后加新落点忘了配标签也不出乱字）。与 `interactions.rs` 模块注释里
+/// 的子类清单一一对应；两处新增子类时同步。
+fn detail_label(detail: &str) -> &'static str {
+    match detail {
+        "dispatch" => "派活",
+        "nudge" => "补话",
+        "interrupt" => "打断换做法",
+        "rework" => "返工指令",
+        "relay" => "转达",
+        "verdict_reply" => "裁决答复",
+        "verdict_tool" => "裁决审批",
+        "tool_request" => "请求用工具",
+        "question" => "提问",
+        "report" => "结果上报",
+        "blocked" => "受阻",
+        "review" => "复核",
+        "handle_wait" => "处置：继续等",
+        "handle_advice" => "处置建议",
+        "handle_escalate" => "处置：转交用户",
+        // 调度动作族（含安排下一批）：照用户原话的样子「安排下一批 · 调度动作 · 已受理」。
+        "scheduling" | "add_batch" => "调度动作",
+        "replan" => "调整方案",
+        _ => "",
+    }
+}
+
+/// 折叠行的调度结果词（批次02 反馈：受理中 / 成功 / 失败及原因，折叠时也看得出成了没有）。
+/// 只有调度动作族带结果（`result`）；全组都是受理中「已受理」、全成功「成功」、全失败
+/// 「失败：原因（截 60 字，全文在展开后的条目行里）」、混合态按计数。没有结果的组返回空。
+fn result_word(entries: &[&Interaction]) -> String {
+    let mut pending = 0usize;
+    let mut ok = 0usize;
+    let mut failed = 0usize;
+    let mut failure_note = "";
+    for entry in entries {
+        if let Some(result) = &entry.result {
+            match result.state {
+                InteractionResultState::Pending => pending += 1,
+                InteractionResultState::Ok => ok += 1,
+                InteractionResultState::Failed => {
+                    failed += 1;
+                    if failure_note.is_empty() {
+                        failure_note = result.note.trim();
+                    }
+                }
+            }
+        }
+    }
+    let total = pending + ok + failed;
+    if total == 0 {
+        return String::new();
+    }
+    if pending == total {
+        return "已受理".to_string();
+    }
+    if ok == total {
+        return "成功".to_string();
+    }
+    if failed == total {
+        if failure_note.is_empty() {
+            return "失败".to_string();
+        }
+        let mut cut: String = failure_note.chars().take(60).collect();
+        if failure_note.chars().count() > 60 {
+            cut.push('…');
+        }
+        return format!("失败：{cut}");
+    }
+    let mut parts = Vec::new();
+    if ok > 0 {
+        parts.push(format!("{ok} 成功"));
+    }
+    if failed > 0 {
+        parts.push(format!("{failed} 失败"));
+    }
+    if pending > 0 {
+        parts.push(format!("{pending} 受理中"));
+    }
+    parts.join(" / ")
+}
+
+/// 「（第 N 步）」后缀：行头里已经写了「第 N 步」的不再补一遍
+/// （工具 / 复核类的单条行头就是「第 5 步：跳过」，再补成「第 5 步：跳过（第 5 步）」是重复）。
+fn step_suffix_for(step: Option<i64>, title_so_far: &str) -> String {
+    match step {
+        Some(no) if title_so_far.contains(&format!("第 {no} 步")) => String::new(),
+        Some(no) => format!("（第 {no} 步）"),
+        None => String::new(),
+    }
+}
+
+/// 卡片的折叠行：按方向与类型、单条或多条分别合成（口径见模块注释）；尾部追加「· 分类」
+/// 与调度结果词（批次02 反馈的描述内容口径，代定 E(需求2)-12 / E(需求2)-13）。
 fn card_title(
     direction: InteractionDirection,
     kind: InteractionKind,
@@ -84,7 +178,7 @@ fn card_title(
         .unwrap_or("执行者");
     let step = uniform_step(entries);
     let step_suffix = step.map(|no| format!("（第 {no} 步）")).unwrap_or_default();
-    match (direction, kind) {
+    let mut title = match (direction, kind) {
         // 消息：主智能体发出去的 / 收到的，按条数写（按往来卡片的归法）。
         (InteractionDirection::ToExecutor, InteractionKind::Message) => {
             let n = if count == 1 {
@@ -105,7 +199,11 @@ fn card_title(
         // 工具：调度动作单条照它自己的行（「第 N 步：跳过」），多条按计数写。
         (InteractionDirection::ToExecutor, InteractionKind::Tool) => {
             if count == 1 {
-                format!("{}{step_suffix}", entries[0].summary)
+                format!(
+                    "{}{}",
+                    entries[0].summary,
+                    step_suffix_for(step, &entries[0].summary)
+                )
             } else if step.is_some() {
                 format!("对第 {} 步做了 {count} 个调度动作", step.unwrap())
             } else {
@@ -114,7 +212,11 @@ fn card_title(
         }
         (InteractionDirection::FromExecutor, InteractionKind::Tool) => {
             if count == 1 {
-                format!("{}{step_suffix}", entries[0].summary)
+                format!(
+                    "{}{}",
+                    entries[0].summary,
+                    step_suffix_for(step, &entries[0].summary)
+                )
             } else if step.is_some() {
                 format!("第 {} 步收到 {count} 个工具请求", step.unwrap())
             } else {
@@ -123,7 +225,11 @@ fn card_title(
         }
         (InteractionDirection::ToExecutor, InteractionKind::Other) => {
             if count == 1 {
-                format!("{}{step_suffix}", entries[0].summary)
+                format!(
+                    "{}{}",
+                    entries[0].summary,
+                    step_suffix_for(step, &entries[0].summary)
+                )
             } else if step.is_some() {
                 format!("第 {} 步的 {count} 个处置决定", step.unwrap())
             } else {
@@ -132,7 +238,11 @@ fn card_title(
         }
         (InteractionDirection::FromExecutor, InteractionKind::Other) => {
             if count == 1 {
-                format!("{}{step_suffix}", entries[0].summary)
+                format!(
+                    "{}{}",
+                    entries[0].summary,
+                    step_suffix_for(step, &entries[0].summary)
+                )
             } else if step.is_some() {
                 format!("第 {} 步收到 {count} 次受阻报告", step.unwrap())
             } else {
@@ -161,7 +271,28 @@ fn card_title(
                 format!("{count} 条记录")
             }
         }
+    };
+    // 「· 分类」：全组子类一致才标（混组的计数行已说明这组是什么）；标题里已含该词的
+    // 不重复标（「第 2 步受阻」不再变「…受阻 · 受阻」）；未知子类不标。
+    let uniform = entries
+        .iter()
+        .all(|entry| entry.detail == entries[0].detail);
+    let label = if uniform {
+        detail_label(&entries[0].detail)
+    } else {
+        ""
+    };
+    if !label.is_empty() && !title.contains(label) {
+        title.push_str(" · ");
+        title.push_str(label);
     }
+    // 调度结果词（只有调度动作族带结果）：已受理 / 成功 / 失败：原因 / 混合按计数。
+    let result = result_word(entries);
+    if !result.is_empty() {
+        title.push_str(" · ");
+        title.push_str(&result);
+    }
+    title
 }
 
 /// 把一组相邻同向同类的记录合成一条卡片消息（只有一条 ```jishu-interaction 代码块的助手消息；
