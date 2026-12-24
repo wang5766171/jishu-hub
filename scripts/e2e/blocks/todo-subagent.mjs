@@ -1,10 +1,12 @@
 /** 
- * 积木：待办面板 · 子代理面（用例编号 R13C-TP1 ~ TP3）。
+ * 积木：待办面板 · 子代理面（用例编号 R13C-TP1 ~ TP3）——点子代理看过程
+ * 走右侧侧边栏（与产物中心看文件同一套外壳：挤压式右栏），不切面板内容。
  *
  * 需要模型（一律 flash；真实路径——真的让主智能体用 subagent 工具派子代理）：
- * - R13C-TP1  主会话派一个子代理做件小事：面板里出现子代理行（名字 + 「执行中」）→
- *             点行：面板切成它的过程（它说的话、调的工具、结果，从头滚到尾），
- *             还在跑时正文持续更新（两次抽样只增不减）→ 点「回到待办」回列表；
+ * - R13C-TP1  主会话派一个子代理做件小事：悬浮待办卡片里出现子代理行（名字 + 「执行中」）→
+ *             点行：右侧侧边栏打开它的过程（它说的话、调的工具、结果，从头滚到尾），
+ *             还在跑时正文持续更新（两次抽样只增不减）→ 点「回到待办」关侧栏、
+ *             回到悬浮卡片；悬浮卡片内容不切换（一直是待办列表，含子代理节）；
  *             全程对话区一直是主会话的（消息列与输入框不被换掉、不新开页面）；
  *             回合结束后子代理行翻「已完成」；切走再切回本会话，点它的行
  *             过程照常看得到（子会话落盘文件还在、主会话记录里的定位还在）。
@@ -12,7 +14,7 @@
  *             工具（前台子代理不继承环境扩展——实测确认），待办子节没有就
  *             不判红；「造一个带 todo 的子代理派单」的走查归手测清单（R13C-08）。
  * - R13C-TP3  步骤会话同装配：发起一个一次性任务跑一步 → 进它的步骤会话 →
- *             待办面板照常打开（同一块面板装配；没有子代理调用时空态照旧）。
+ *             待办卡片照常打开（同一块面板装配；没有子代理调用时空态照旧）。
  *
  * 不需要模型：
  * - （并入 TP1 收尾）历史重开看过程不另设用例。
@@ -27,12 +29,12 @@ import fs from "node:fs";
 const PANEL = '[data-panel-id="session.todo-board"]';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 打开待办面板（能力中心 → 待办；没开就点开，开着就复用）。 */
+/** 打开待办卡片（能力中心 → 待办；没开就点开，开着就复用）。 */
 async function openTodoPanel(page) {
   const panel = page.locator(PANEL);
   if ((await panel.count()) > 0) return panel;
   await page.locator('[data-session-hub-button]').first().click();
-  await page.locator('[data-plugin-action="session.todo-board"], [data-panel-action="session.todo-board"]').first().click();
+  await page.locator('[data-session-hub-entry="session.todo-board"]').first().click();
   await expect(panel).toBeVisible({ timeout: 10000 });
   return panel;
 }
@@ -56,12 +58,12 @@ async function sessionUsedSubagent(ctx) {
 export const todoSubagentCases = [
   {
     id: "R13C-TP1",
-    name: "子代理行进面板；点行看过程（跑动中持续更新）；回到待办；对话区不动；完成后历史重开还能看",
+    name: "子代理行进悬浮卡片；点行在右侧侧边栏看过程（跑动中持续更新）；回到待办；对话区不被换；完成后历史重开还能看",
     feature: "待办面板 · 子代理面",
     steps:
-      "新对话 → 发一句让主智能体用 subagent 工具（worker）派子代理做件小事并等它跑完 → 期间打开待办面板 → 核子代理行（名字 + 执行中）→ 点行：面板切成过程（有对话内容），隔几秒再抽一次样（只增不减）→ 点「回到待办」→ 核对话区没被换掉 → 等回合结束核行翻「已完成」→ 切走再切回本会话 → 点行：过程照常看得到 → 截图",
+      "新对话 → 发一句让主智能体用 subagent 工具（worker）派子代理做件小事并等它跑完 → 期间打开待办卡片 → 核子代理行（名字 + 执行中）→ 点行：右侧侧边栏打开它的过程（有对话内容），隔几秒再抽一次样（只增不减）→ 点「回到待办」关侧栏 → 核悬浮卡片还在、对话区没被换掉 → 等回合结束核行翻「已完成」→ 切走再切回本会话 → 点行：侧边栏过程照常看得到 → 截图",
     expect:
-      "子代理行带执行者名（worker）与状态；过程视图出现且内容随跑动增长（两次抽样非减）；「回到待办」切回列表；消息列与输入框一直是主会话的（没被换掉、没新开页面）；回合结束后行翻「已完成」；切走再切回后点行过程仍可看。智能体没派子代理时读会话落盘核对并如实跳过；子代理名下没有待办节不算红（见文件头说明）",
+      "子代理行带执行者名（worker）与状态；右侧侧边栏出现过程视图且内容随跑动增长（两次抽样非减，挤压式右栏与产物中心同一副外壳）；「回到待办」关侧栏、悬浮卡片仍是待办列表；消息列与输入框一直是主会话的（没被换掉、没新开页面）；回合结束后行翻「已完成」；切走再切回后点行过程仍可看。智能体没派子代理时读会话落盘核对并如实跳过；子代理名下没有待办节不算红（见文件头说明）",
     needs: "model",
     timeoutMs: 420000,
     run: async (ctx) => {
@@ -87,29 +89,31 @@ export const todoSubagentCases = [
       if (!row) {
         const used = await sessionUsedSubagent(ctx);
         if (used === false) ctx.skip("智能体这轮没派子代理（落盘里没有 subagent 调用），判据不适用");
-        throw new Error("回合已推进但面板里一直没有子代理行——面板认调用的路不对");
+        throw new Error("回合已推进但卡片里一直没有子代理行——面板认调用的路不对");
       }
       await expect(row).toContainText("worker");
       await ctx.shot("TP1-子代理行");
 
-      // 点行 → 过程视图；跑动中持续更新（两次抽样，正文长度非减）。
+      // 点行 → 右侧侧边栏打开它的过程（照产物中心的挂法）；跑动中持续更新（两次
+      // 抽样，正文长度非减）；悬浮卡片不切内容（子代理行还在卡片里）。
       await row.click();
       const transcript = page.locator("[data-subagent-transcript]").first();
       await expect(transcript).toBeVisible({ timeout: 10000 });
       await expect(transcript.locator("[data-subagent-back]")).toBeVisible();
+      await expect(page.locator(PANEL), "卡片不切内容（待办列表还在）").toBeVisible();
       const sampleLen = async () => (await transcript.textContent())?.length ?? 0;
       const firstSample = await sampleLen();
       await sleep(6000);
       const secondSample = await sampleLen();
       if (secondSample < firstSample) {
-        throw new Error(`过程视图在跑动中变短了（${firstSample} → ${secondSample}）：持续更新或拼接有问题`);
+        throw new Error(`侧边栏过程在跑动中变短了（${firstSample} → ${secondSample}）：持续更新或拼接有问题`);
       }
-      await ctx.shot("TP1-过程视图跑动中");
+      await ctx.shot("TP1-侧边栏过程跑动中");
 
-      // 回到待办；对话区不动（消息列的用户消息还在、输入框还在）。
+      // 回到待办：关侧栏，悬浮卡片是落点；对话区不动（消息列的用户消息还在、输入框还在）。
       await transcript.locator("[data-subagent-back]").click();
       await expect(page.locator("[data-subagent-transcript]")).toHaveCount(0);
-      await expect(page.locator('[data-panel-id="session.todo-board"]')).toBeVisible();
+      await expect(page.locator(PANEL), "回到待办后悬浮卡片还在（它是落点）").toBeVisible();
       await expect(app.composer(), "对话区输入框（对话区不因过程视图被换掉）").toBeVisible();
 
       // 等回合结束，子代理行翻「已完成」。
