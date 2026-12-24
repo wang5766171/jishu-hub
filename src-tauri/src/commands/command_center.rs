@@ -276,6 +276,9 @@ pub(crate) fn setup(app: &AppHandle) {
             service.set_step_result_tool_probe(Arc::new(step_result_tool_probe(app.clone())));
             // 时间线里写到执行者时用显示名（v0.10.1 需求4 分步执行）：引擎不认识任何一家智能体，由这里告诉它。
             service.set_agent_label_probe(Arc::new(agent_label_probe(app.clone())));
+            // 方案里写了模型的步骤校验候选（2026-12-24 批次02 反馈）：引擎不认识
+            // 登记簿，候选清单由这里交给它（和发起页模型下拉同源）。
+            service.set_model_options_probe(Arc::new(candidates::model_options_probe(app.clone())));
             // 「看一步」读执行者的会话（v0.10.2 需求15 批次02）：和界面上打开步骤会话同一条读法
             // （产物查询那一条），引擎不自己碰智能体的会话文件。
             {

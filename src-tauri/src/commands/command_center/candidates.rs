@@ -549,3 +549,28 @@ mod tests {
         );
     }
 }
+/// 「这家执行者有哪些模型候选」（2026-12-24 批次02 反馈）：内置智能体的
+/// `picker_options`（和发起页模型下拉同源），value 是「服务商/模型」拆成对；不是内置智能体 /
+/// 不支持选模型的给拒绝原因（原样进方案退回的话里）。与 [`ensure_builtin_executor`] /
+/// [`ensure_step_model_in_candidates`] 同一套守卫，只是把结果交给引擎（方案校验）用——
+/// 接入层建指挥台服务时经 `set_model_options_probe` 交给它。
+pub(crate) fn model_options_probe(
+    app: tauri::AppHandle,
+) -> impl Fn(&str) -> Result<Vec<(String, String)>, String> + Send + Sync {
+    move |agent_id: &str| {
+        let registry = super::registry_of(&app)?;
+        let agent = registry.require_agent(agent_id)?;
+        let store = agent.as_model_store().ok_or_else(|| {
+            format!("「{agent_id}」不是内置智能体，步骤选不了模型（选了也不生效）")
+        })?;
+        let options = store.picker_options()?;
+        Ok(options
+            .iter()
+            .filter_map(|option| {
+                // value 形如「provider/model」；拆不成对的不进候选（不会出现，防御一下）。
+                option.value.split_once('/')
+            })
+            .map(|(provider, model)| (provider.to_string(), model.to_string()))
+            .collect())
+    }
+}

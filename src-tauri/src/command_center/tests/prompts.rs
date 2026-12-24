@@ -80,6 +80,18 @@ fn ctx() -> prompts::PlanContext<'static> {
         task_id: "t",
         steps: Box::leak(Vec::new().into_boxed_slice()),
         default_executor: Some(EXECUTOR),
+        // 模型候选（2026-12-24 批次02 反馈）：默认没有探针——只做成对那道；要查候选的用例自己换
+        // （见 ctx_with_models）。
+        model_options: None,
+    }
+}
+
+/// 带模型候选的校验上下文（2026-12-24 批次02 反馈的用例用）：`catalog` 泄漏成 'static（与 ctx 同法）。
+fn ctx_with_models(catalog: prompts::ModelCatalog) -> prompts::PlanContext<'static> {
+    let base = ctx();
+    prompts::PlanContext {
+        model_options: Some(Box::leak(Box::new(catalog))),
+        ..base
     }
 }
 
@@ -93,6 +105,7 @@ fn ctx_with_steps(steps: Vec<Step>) -> prompts::PlanContext<'static> {
         known_agents: base.known_agents,
         projects_locked: base.projects_locked,
         default_executor: base.default_executor,
+        model_options: base.model_options,
     }
 }
 
@@ -164,6 +177,7 @@ fn validate_plan_rejects_bad_plans() {
         task_id: base.task_id,
         steps: base.steps,
         default_executor: base.default_executor,
+        model_options: base.model_options,
     };
     let parsed = prompts::parse_plan(&plan_text(&[("s1", "D:/elsewhere", &[])])).unwrap();
     let reason = prompts::validate_plan(&parsed, &locked, false).unwrap_err();
@@ -1116,4 +1130,158 @@ fn validate_plan_resolves_dependencies_written_against_existing_steps() {
     let reason =
         prompts::validate_plan(&prompts::parse_plan(&bad).unwrap(), &ctx, false).unwrap_err();
     assert!(reason.contains("不存在"), "{reason}");
+}
+
+// ── 2026-12-24 批次02 反馈：方案步骤的 model / provider 要么生效要么报错，不再静默丢 ──
+
+/// 执行者 → 那家的模型候选（模型用例用；键 = 实效执行者）。
+fn catalog_with(entries: Vec<(&str, prompts::ModelOptions)>) -> prompts::ModelCatalog {
+    entries
+        .into_iter()
+        .map(|(executor, options)| (executor.to_string(), options))
+        .collect()
+}
+
+/// 一个带额外字段的步骤 JSON（模型用例用）。
+fn step_doc_with(extra: &str) -> String {
+    format!(
+        r#"{{"steps": [{{"id": "s1", "title": "t", "instruction": "做", "project": "{PROJECT_A}"{extra}}}]}}"#
+    )
+}
+
+/// 只写一半（只有 model、或只有 provider）整份退回，报错指明哪一步、哪个字段、给了什么值；
+/// 以前没有成对校验——字段被静默丢掉，方案照落（验收 4）。
+#[test]
+fn plan_step_models_must_come_in_pairs() {
+    let only_model = prompts::validate_plan(
+        &prompts::parse_plan(&step_doc_with(r#", "provider": "", "model": "glm-5.4""#)).unwrap(),
+        &ctx(),
+        false,
+    )
+    .unwrap_err();
+    assert!(only_model.contains("成对写"), "{only_model}");
+    assert!(only_model.contains("s1"), "{only_model}");
+    assert!(only_model.contains("glm-5.4"), "{only_model}");
+    let only_provider = prompts::validate_plan(
+        &prompts::parse_plan(&step_doc_with(r#", "provider": "zhipu""#)).unwrap(),
+        &ctx(),
+        false,
+    )
+    .unwrap_err();
+    assert!(only_provider.contains("成对写"), "{only_provider}");
+    assert!(only_provider.contains("zhipu"), "{only_provider}");
+}
+
+/// 写全了且模型在那家执行者的候选里：落成 PlannedStep 的模型，没写的步骤照旧默认（验收 1 / 3）。
+#[test]
+fn plan_step_models_in_candidates_land_and_defaults_stay_default() {
+    let catalog = catalog_with(vec![(
+        EXECUTOR,
+        prompts::ModelOptions::Options(vec![("zhipu".into(), "glm-5.4".into())]),
+    )]);
+    let parsed = prompts::parse_plan(&format!(
+        r#"{{"steps": [{{"id": "s1", "title": "t", "instruction": "做", "project": "{PROJECT_A}", "provider": "zhipu", "model": "glm-5.4"}}, {{"id": "s2", "title": "t2", "instruction": "做", "project": "{PROJECT_A}"}}]}}"#
+    ))
+    .unwrap();
+    let plan = prompts::validate_plan(&parsed, &ctx_with_models(catalog), false).unwrap();
+    let model = plan[0].model_ref().expect("模型落成 PlannedStep");
+    assert_eq!(
+        (model.provider.as_str(), model.model.as_str()),
+        ("zhipu", "glm-5.4")
+    );
+    assert!(plan[1].model_ref().is_none(), "没写的照旧默认");
+    // 执行者按任务默认（步骤没写 agent）：候选键就是默认执行者。
+    assert_eq!(plan[0].agent_id, None);
+}
+
+/// 模型不在那家执行者的候选里：整份退回，报错带步骤、字段与原值，不静默回落默认（验收 4·核心）。
+#[test]
+fn a_model_outside_the_executors_candidates_rejects_the_whole_plan() {
+    let catalog = catalog_with(vec![(
+        EXECUTOR,
+        prompts::ModelOptions::Options(vec![("zhipu".into(), "glm-5.3-flash".into())]),
+    )]);
+    let reason = prompts::validate_plan(
+        &prompts::parse_plan(&step_doc_with(
+            r#", "provider": "zhipu", "model": "glm-5.4""#,
+        ))
+        .unwrap(),
+        &ctx_with_models(catalog),
+        false,
+    )
+    .unwrap_err();
+    assert!(reason.contains("s1"), "{reason}");
+    assert!(reason.contains("zhipu/glm-5.4"), "{reason}");
+    assert!(reason.contains("候选"), "{reason}");
+    // 没有候选清单（引擎没被告知探针）时只做成对那道：写了就收，落地后由运行时报错兜底。
+    let trusted = prompts::validate_plan(
+        &prompts::parse_plan(&step_doc_with(
+            r#", "provider": "zhipu", "model": "glm-5.4""#,
+        ))
+        .unwrap(),
+        &ctx(),
+        false,
+    );
+    assert!(trusted.is_ok(), "{:?}", trusted.err());
+}
+
+/// 执行者不是内置智能体（选不了模型）：退回，原因带上那家的拒绝理由与写的值（验收 4）。
+#[test]
+fn a_model_on_a_non_builtin_executor_is_refused() {
+    let reason_text = "「other-agent」不是内置智能体，步骤选不了模型（选了也不生效）";
+    let catalog = catalog_with(vec![(
+        "other-agent",
+        prompts::ModelOptions::Refused(reason_text.to_string()),
+    )]);
+    let reason = prompts::validate_plan(
+        &prompts::parse_plan(&step_doc_with(
+            r#", "agent": "other-agent", "provider": "zhipu", "model": "glm-5.4""#,
+        ))
+        .unwrap(),
+        &ctx_with_models(catalog),
+        false,
+    )
+    .unwrap_err();
+    assert!(reason.contains("s1"), "{reason}");
+    assert!(reason.contains("不是内置智能体"), "{reason}");
+    assert!(reason.contains("zhipu/glm-5.4"), "{reason}");
+}
+
+/// 类型怪异的值（数字）：解析这层收成串、校验按「不在候选里」退回且带上原值（验收 4；
+/// 和 session 的「解析这层不报错、校验统一退回」同一口径）。
+#[test]
+fn a_number_typed_model_is_rejected_with_the_value_shown() {
+    let catalog = catalog_with(vec![(
+        EXECUTOR,
+        prompts::ModelOptions::Options(vec![("zhipu".into(), "glm-5.4".into())]),
+    )]);
+    let reason = prompts::validate_plan(
+        &prompts::parse_plan(&step_doc_with(r#", "model": 5.3"#)).unwrap(),
+        &ctx_with_models(catalog),
+        false,
+    )
+    .unwrap_err();
+    assert!(reason.contains("5.3"), "{reason}");
+}
+
+/// model / provider 与 agent / role / agent_source 同一批落地互不干扰（验收 6）。
+#[test]
+fn models_land_alongside_agent_role_and_source() {
+    let catalog = catalog_with(vec![(
+        EXECUTOR,
+        prompts::ModelOptions::Options(vec![("zhipu".into(), "glm-5.4".into())]),
+    )]);
+    let parsed = prompts::parse_plan(&step_doc_with(
+        r#", "agent": "executor-agent", "role": "代码审核", "agent_source": "named", "provider": "zhipu", "model": "glm-5.4""#,
+    ))
+    .unwrap();
+    let plan = prompts::validate_plan(&parsed, &ctx_with_models(catalog), false).unwrap();
+    let model = plan[0].model_ref().expect("模型带上");
+    assert_eq!(model.model, "glm-5.4");
+    assert_eq!(plan[0].agent_id.as_deref(), Some(EXECUTOR));
+    assert_eq!(plan[0].role.as_deref(), Some("代码审核"));
+    assert_eq!(
+        plan[0].source,
+        crate::command_center::agent_dataset::DispatchSource::Named
+    );
 }

@@ -350,6 +350,14 @@ pub type StepResultToolProbe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// （[`CommandCenterService::set_agent_label_probe`]，见 `step_agent.rs`）：时间线里写到执行者时用显示名。
 pub type AgentLabelProbe = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
+/// 「这家执行者有哪些模型候选」的判定（2026-12-24 批次02 反馈）：收执行者号、
+/// 答候选清单（(服务商, 模型 id) 对，与发起页模型下拉同源）或拒绝原因（不是内置智能体 /
+/// 不支持选模型——原因原样进退回的话里）。由接入层建服务之后交给引擎
+/// （[`CommandCenterService::set_model_options_probe`]，见 `dispatch.rs`）：方案里写了
+/// model / provider 的步骤校验「在不在候选里」用；没告诉过 = 校验只做成对那道、不查候选。
+pub type ModelOptionsProbe =
+    Arc<dyn Fn(&str) -> Result<Vec<(String, String)>, String> + Send + Sync>;
+
 /// 指挥台服务。构造出来就是 `Arc`：后台任务各自持有一份。
 pub struct CommandCenterService {
     pub(super) store: Store,
@@ -389,6 +397,10 @@ pub struct CommandCenterService {
     /// 「这家智能体叫什么」——接入层建服务之后告诉引擎（[`Self::set_agent_label_probe`]，见 `step_agent.rs`）：
     /// 时间线里写到执行者时用显示名，不露内部代号；没告诉过 = 都叫不出名字。
     pub(super) agent_labels: Mutex<AgentLabelProbe>,
+    /// 「这家执行者有哪些模型候选」——接入层建服务之后告诉引擎（[`Self::set_model_options_probe`]，
+    /// 见 `dispatch.rs`；2026-12-24 批次02 反馈）：方案里写了模型的步骤校验候选用；
+    /// 没告诉过 = 不查候选（只做成对那道校验）。
+    model_options: Mutex<Option<ModelOptionsProbe>>,
     /// 「怎么读一个会话的消息」——接入层建服务之后告诉引擎（[`Self::set_session_reader`]）。
     /// `look`（看一步）用它读执行者的会话；没告诉过 = 读不到，回执里说明原因。
     session_reader: Mutex<Option<SessionReader>>,
@@ -472,6 +484,7 @@ impl CommandCenterService {
             lead_action_tool: Mutex::new(Arc::new(|_| false)),
             step_result_tool: Mutex::new(Arc::new(|_| false)),
             agent_labels: Mutex::new(Arc::new(|_| None)),
+            model_options: Mutex::new(None),
             session_reader: Mutex::new(None),
             lead_message_sender: Mutex::new(None),
             engine_stopper: Mutex::new(None),
@@ -533,6 +546,21 @@ impl CommandCenterService {
     /// 现在装着的会话读取器（没装过 → `None`）。
     pub(super) fn session_reader(&self) -> Option<SessionReader> {
         self.session_reader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 告诉引擎「这家执行者有哪些模型候选」（接入层在服务建好之后调用，2026-12-24 批次02
+    /// 反馈）：`probe` 收执行者号、答候选清单或拒绝原因。方案校验里写了
+    /// model / provider 的步骤查「在不在候选里」用它（`reply_parse::validate_plan` 的候选那道）。
+    pub fn set_model_options_probe(&self, probe: ModelOptionsProbe) {
+        *self.model_options.lock().unwrap_or_else(|e| e.into_inner()) = Some(probe);
+    }
+
+    /// 现在装着的模型候选探针（没装过 → `None`；单测 / 嵌入多半没装）。
+    pub(super) fn model_options_probe(&self) -> Option<ModelOptionsProbe> {
+        self.model_options
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()

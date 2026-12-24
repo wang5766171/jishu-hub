@@ -7,6 +7,8 @@
 //!
 //! 对外的名字从 `prompts` 原路径转出（`super::prompts::parse_plan` 这类调用点不用改）。
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::agent_dataset::{clean_role, DispatchSource};
@@ -153,6 +155,27 @@ pub struct PlanStep {
     /// 数字也不是本方案里存在的 id）时整份方案退回（[`validate_plan`]）。
     #[serde(default, deserialize_with = "lenient_session")]
     pub session: Option<String>,
+    /// 这一步指定的模型（2026-12-24 批次02 反馈）：`provider`（服务商）与 `model`（模型 id）
+    /// 成对才作数（成对与候选校验在 [`validate_plan`]）；没写 = 照任务规则。以前没这两项，
+    /// 分派者写了也被 serde 悄悄丢掉——本批起要么生效要么报错，不再静默。
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub provider: Option<String>,
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub model: Option<String>,
+}
+
+/// 模型字段的宽松收值（2026-12-24 批次02 反馈）：字符串去空白（空 = 没写）；null / 缺字段 =
+/// 没写；数字等别的形状先收成串——解析这层不报错，值怪不怪由 [`validate_plan`] 按「不在
+/// 候选里」指名道姓退回（和 `session` 的「解析这层不报错」同一个口径）。
+fn lenient_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => {
+            Some(text.trim().to_string()).filter(|text| !text.is_empty())
+        }
+        other => Some(other.to_string()),
+    })
 }
 
 /// `session` 字段「数字或字符串都收」（模型偶尔把序号写成数字）：收成去空白后的字符串；
@@ -374,6 +397,9 @@ pub struct PlanContext<'a> {
     /// 任务的默认执行智能体（v0.10.3 需求10，确认45）：沿用要求同一个执行者——步骤没指定执行者时
     /// 按它算「这一步的执行者」。
     pub default_executor: Option<&'a str>,
+    /// 模型候选（2026-12-24 批次02 反馈）：方案里写了模型的步骤查「在不在候选里」
+    /// 用；`None`（没注册探针）时只做成对那道校验。
+    pub model_options: Option<&'a ModelCatalog>,
 }
 
 /// 校验通过的一个步骤（`id` / `depends_on` 仍是方案里的 id）。
@@ -398,7 +424,36 @@ pub struct PlannedStep {
     pub worktree: WorktreeUse,
     /// 这一步对会话的安排（v0.10.3 需求10）：方案里写没写 `session`、写了的话经校验解析出来的结果。
     pub session: SessionPlan,
+    /// 这一步自己记的模型（2026-12-24 批次02 反馈，[`PlanStep::provider`] / [`PlanStep::model`]）：
+    /// 成对才作数（校验已保证）；`None` = 没写，照任务规则。
+    pub provider: Option<String>,
+    pub model: Option<String>,
 }
+
+impl PlannedStep {
+    /// 方案里写的模型成 [`ModelRef`]（校验已保证成对）：`None` = 没写（沿用行上已有的，
+    /// 与执行者的 T4 口径同一份）。
+    pub fn model_ref(&self) -> Option<ModelRef> {
+        Some(ModelRef {
+            provider: self.provider.clone()?,
+            model: self.model.clone()?,
+        })
+    }
+}
+
+/// 一家执行者的模型候选（2026-12-24 批次02 反馈）：`Options` 是候选清单
+/// （(服务商, 模型 id) 对，和发起页模型下拉同源）；`Refused` 是「这家选不了模型」的原因
+/// （不是内置智能体 / 不支持选模型）——原因原样进退回的话里。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelOptions {
+    Options(Vec<(String, String)>),
+    Refused(String),
+}
+
+/// 执行者号 → 那家的模型候选。校验前由调用方把接入层的探针按方案里出现的实效执行者
+/// 解析好传进来（探针的阻塞调用进阻塞线程）；`None`（没注册探针，单测 / 嵌入）时校验
+/// 只做成对那一道、不查候选。
+pub type ModelCatalog = HashMap<String, ModelOptions>;
 
 /// 方案里 `session` 字段经校验后的结果（v0.10.3 需求10）：没写 = 照旧（新步骤新会话，已有步骤不动）；
 /// 写了 `new` = 明确新会话；写了步骤 = 沿用那一步的会话（`Inherit` 里是解析好的步骤 id，
@@ -463,6 +518,9 @@ pub fn valid_tree_name(name: &str) -> bool {
 /// 自己、不成环；重复的去掉）。`agent` 不在可用清单里不算错，回落为默认执行智能体。
 /// `worktree`（v0.10.2 需求16）：任务开了 Worktree 模式才认——没写的按独占（D7 甲），取值认不出
 /// 整份退回；任务没开模式的一律当「不用」，模型写了也不理。
+/// `provider` / `model`（2026-12-24 批次02 反馈）：要成对写；写了就查这一步实效执行者的候选
+/// （[`ModelCatalog`]）——不成对、不在候选里、那家选不了模型，整份退回，
+/// 不静默回落默认（没写这两项的步骤照旧默认）。
 pub fn validate_plan(
     doc: &PlanDoc,
     ctx: &PlanContext<'_>,
@@ -545,6 +603,29 @@ pub fn validate_plan(
             .map(str::trim)
             .filter(|a| !a.is_empty() && known_agents.iter().any(|k| k.as_str() == *a))
             .map(str::to_string);
+        // 模型（2026-12-24 批次02 反馈）：成对写才作数；写了就查实效执行者的候选——
+        // 这一步真会由谁跑（写了且在清单里的执行者，否则任务默认）。
+        let (provider, model) = match (&step.provider, &step.model) {
+            (None, None) => (None, None),
+            (Some(provider), Some(model)) => (Some(provider.clone()), Some(model.clone())),
+            (Some(value), None) => {
+                return Err(format!(
+                    "步骤「{id}」的模型要 provider（服务商）和 model（模型 id）成对写，只写了 provider（\"{value}\"）；不要写就两个都不写"
+                ));
+            }
+            (None, Some(value)) => {
+                return Err(format!(
+                    "步骤「{id}」的模型要 provider（服务商）和 model（模型 id）成对写，只写了 model（\"{value}\"）；不要写就两个都不写"
+                ));
+            }
+        };
+        if let (Some(provider), Some(model)) = (&provider, &model) {
+            let executor = agent_id
+                .clone()
+                .or_else(|| ctx.default_executor.map(str::to_string))
+                .unwrap_or_default();
+            check_model_in_catalog(id, &executor, provider, model, ctx.model_options)?;
+        }
         let worktree = if worktree_mode {
             parse_worktree_use(step.worktree.as_deref().unwrap_or("own"))
                 .map_err(|reason| format!("步骤「{id}」的 {reason}"))?
@@ -568,9 +649,51 @@ pub fn validate_plan(
             redo: step.redo,
             worktree,
             session,
+            provider,
+            model,
         });
     }
     Ok(out)
+}
+
+/// 方案步骤写的模型在不在那家执行者的候选里（2026-12-24 批次02 反馈）：
+/// 没有候选清单（`catalog` = `None`，引擎没被告知探针）时跳过这一道；有清单时，这家拒绝
+/// （不是内置智能体 / 不支持选模型）或模型不在候选里都整份退回，原因带上哪一步、给了什么值。
+fn check_model_in_catalog(
+    step_id: &str,
+    executor: &str,
+    provider: &str,
+    model: &str,
+    catalog: Option<&ModelCatalog>,
+) -> Result<(), String> {
+    let Some(catalog) = catalog else {
+        return Ok(());
+    };
+    let who = if executor.trim().is_empty() {
+        "（任务没有默认执行者）"
+    } else {
+        executor
+    };
+    match catalog.get(executor) {
+        Some(ModelOptions::Options(options)) => {
+            if options
+                .iter()
+                .any(|(known_p, known_m)| known_p == provider && known_m == model)
+            {
+                Ok(())
+            } else {
+                Err(format!(
+                    "步骤「{step_id}」选的模型「{provider}/{model}」不在执行者「{who}」的候选里：换一个模型，或把 provider / model 两个字段都去掉"
+                ))
+            }
+        }
+        Some(ModelOptions::Refused(reason)) => Err(format!(
+            "步骤「{step_id}」的{reason}（写了 \"{provider}/{model}\"）；不要写 provider / model"
+        )),
+        None => Err(format!(
+            "步骤「{step_id}」选的模型「{provider}/{model}」，但找不到执行者「{who}」的候选清单"
+        )),
+    }
 }
 
 /// 解析一步方案里写的 `session`（v0.10.3 需求10）：没写 = [`SessionPlan::NotWritten`]；写 `new` =

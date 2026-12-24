@@ -542,6 +542,8 @@ impl CommandCenterService {
             )
         };
         let mut events = vec![NewEvent::new(&next.id, None, kind, text, None, now)];
+        // 带模型的步骤各记一句「模型用 …」（2026-12-24 批次02 反馈）。
+        events.extend(super::plan_build::model_set_events(&steps));
         events.extend(talk::plan_record_event(&next.id, record, now));
         // 记第 1 版方案修订（v0.10.2 需求15，02 第 7 条）：和 `plan_adopted` 在同一个事务里。
         let revision = super::plan_revisions::NewPlanRevision {
@@ -644,6 +646,11 @@ impl CommandCenterService {
         known_agents: &[String],
     ) -> Result<Vec<PlannedStep>, String> {
         self.admit_new_projects(task, doc, projects).await;
+        // 模型候选（2026-12-24 批次02 反馈）：方案里写了 model / provider 的步骤
+        // 查「在不在候选里」。按方案里出现的实效执行者把接入层的探针解析成普通映射
+        // （探针要看应用状态，阻塞调用进阻塞线程），解析好再进纯函数校验；没注册探针
+        // （单测 / 嵌入）传 `None`，校验只做成对那道。
+        let model_catalog = self.model_catalog_for(doc, task, known_agents).await?;
         let validated = prompts::validate_plan(
             doc,
             &prompts::PlanContext {
@@ -654,6 +661,7 @@ impl CommandCenterService {
                 task_id: &task.id,
                 steps,
                 default_executor: task.executor_agent_id.as_deref(),
+                model_options: model_catalog.as_ref(),
             },
             // v0.10.2 需求16：开了 Worktree 模式的任务才认方案里的 worktree 字段。
             task.worktree_mode,
@@ -662,6 +670,58 @@ impl CommandCenterService {
         // 步骤之间必须有先后依赖，不满足整份退回。
         super::plan_build::check_session_dependencies(&task.id, &validated, steps)?;
         Ok(validated)
+    }
+
+    /// 方案校验用的模型候选映射：键 = 方案步骤的实效执行者（写了且在清单里的
+    /// 执行者，否则任务的默认执行者），值 = 那家的候选清单或拒绝原因。接入层没交探针时返回
+    /// `None`（校验只做成对那道，不查候选）。探针的阻塞调用进阻塞线程。
+    async fn model_catalog_for(
+        &self,
+        doc: &prompts::PlanDoc,
+        task: &Task,
+        known_agents: &[String],
+    ) -> Result<Option<prompts::ModelCatalog>, String> {
+        let Some(probe) = self.model_options_probe() else {
+            return Ok(None);
+        };
+        let mut executors: Vec<String> = Vec::new();
+        for step in &doc.steps {
+            let agent = step
+                .agent
+                .as_deref()
+                .map(str::trim)
+                .filter(|a| !a.is_empty() && known_agents.iter().any(|k| k.as_str() == *a));
+            let executor = agent
+                .map(str::to_string)
+                .or_else(|| task.executor_agent_id.clone())
+                .unwrap_or_default();
+            if !executors.contains(&executor) {
+                executors.push(executor);
+            }
+        }
+        let resolved = tokio::task::spawn_blocking(move || {
+            executors
+                .into_iter()
+                .map(|executor| {
+                    let options = probe(&executor);
+                    (executor, options)
+                })
+                .collect::<Vec<(String, Result<Vec<(String, String)>, String>)>>()
+        })
+        .await
+        .map_err(|e| format!("后台操作异常结束：{e}"))?;
+        Ok(Some(
+            resolved
+                .into_iter()
+                .map(|(executor, options)| {
+                    let value = match options {
+                        Ok(pairs) => prompts::ModelOptions::Options(pairs),
+                        Err(reason) => prompts::ModelOptions::Refused(reason),
+                    };
+                    (executor, value)
+                })
+                .collect(),
+        ))
     }
 
     /// 对话里交上来的方案落地（工具调用当场校验落地、回复文字里的动作块，同一条路；

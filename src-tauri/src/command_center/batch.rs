@@ -213,6 +213,9 @@ impl CommandCenterService {
         events.extend(super::plan_build::session_inherit_events(
             &inherited, existing,
         ));
+        // 带模型的步骤各记一句「模型用 …」（2026-12-24 批次02 反馈）：
+        // 方案里写了模型的那几步，时间线上看得见。
+        events.extend(super::plan_build::model_set_events(&steps));
         events.extend(super::talk::plan_record_event(&next.id, record, now));
         // 记一版方案修订（v0.10.2 需求15，02 第 7 条）：reason 是人对这一批的要求；快照是整个任务
         // 当时的完整方案（前面的批次 + 这一批，编号重排后）。

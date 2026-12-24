@@ -954,8 +954,8 @@ pub fn executor_turn_prompt(
 // 模型回话的解析与方案校验在 `reply_parse.rs`（那边是纯读法，不拼话术）；名字从这里按原路径转出，调用点不用改。
 pub use super::reply_parse::{
     extract_json_object, parse_decision, parse_json, parse_plan, parse_relay, parse_step_marker,
-    parse_verdict, validate_plan, PlanContext, PlanDoc, PlanStep, PlannedStep, StepMarker, Verdict,
-    VerdictKind,
+    parse_verdict, validate_plan, ModelCatalog, ModelOptions, PlanContext, PlanDoc, PlanStep,
+    PlannedStep, StepMarker, Verdict, VerdictKind,
 };
 
 /// 方案校验没过时回给分派者的原因：步骤写的项目不在可用项目清单里（话术 `task-reasons`，任务限定 /
