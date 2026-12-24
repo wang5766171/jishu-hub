@@ -35,7 +35,11 @@ serde_json = "1.0"
 regex = "1"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.13.0", features = ["protocol-asset", "tray-icon"] }
+# v0.10.3 需求29：右侧网页面板的内容承载从沙箱 iframe 换成 Tauri 子 webview（同一窗口里的第二个
+# webview，WebView2 顶层文档不受 CSP frame-src / 站点 X-Frame-Options 约束）。
+# 多 webview API（Window::add_child / Webview::set_bounds / navigate / close）在 tauri 2.x 全程
+# 门在 unstable 特性后（编译期特性，只解锁 API 面，不改既有行为）——命令层在 commands/web_panel.rs。
+tauri = { version = "2.13.0", features = ["protocol-asset", "tray-icon", "unstable"] }
 tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
 chrono = { version = "0.4", features = ["serde"] }
