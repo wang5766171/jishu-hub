@@ -3265,7 +3265,8 @@
   },
   "webPanel": {
     "title": "Web page",
-    "openInBrowser": "Open in default browser"
+    "openInBrowser": "Open in default browser",
+    "loadFailedTitle": "Failed to open in the built-in panel"
   },
   "window": {
     "closeTitle": "Close Jishu Hub?",
