@@ -146,15 +146,29 @@ afterEach(() => {
 
 describe("胶囊摘要（纯函数）", () => {
   const t = (key: string, options?: Record<string, string>) => i18n.t(key, options);
-  it("任务名 · 完成数/总数 · 进行中 n · 需要你处理 n（是 0 的那段不写）；方案待确认只写那一句", async () => {
+  it("任务名 · 了结数/总数 · 状态段全列（进行中 / 排队 / 跳过 / 需要你处理，是 0 的段不写；R25C-3）；方案待确认只写那一句", async () => {
     await i18n.changeLanguage("zh");
     const detail = makeDetail({ task: makeTask({ title: "给登录页加验证码", status: "active" }), steps: defaultSteps() });
-    expect(capsuleSummaryOf(t, detail)).toBe("给登录页加验证码 · 1/3 · 进行中 1");
+    // 1 完成 + 1 进行中 + 1 排队：排队段新出现（原「进行中 1」后面没有排队——批次03 反馈）。
+    expect(capsuleSummaryOf(t, detail)).toBe("给登录页加验证码 · 1/3 · 进行中 1 · 排队 1");
+    // 含跳过（本批反馈的场景小样）：2 完成 + 1 跳过 + 1 进行中 + 2 排队 = 6 → 3/6，剩余一眼 = 进行中 + 排队。
+    const skipped = makeDetail({
+      task: makeTask({ title: "给登录页加验证码", status: "active" }),
+      steps: [
+        makeStep({ id: "task-1-s1", position: 1, title: "写接口", status: "completed", session_id: "sess-1" }),
+        makeStep({ id: "task-1-s2", position: 2, title: "写测试", status: "skipped" }),
+        makeStep({ id: "task-1-s3", position: 3, title: "收尾", status: "completed", session_id: "sess-3" }),
+        makeStep({ id: "task-1-s4", position: 4, title: "合并", status: "running" }),
+        makeStep({ id: "task-1-s5", position: 5, title: "打包", status: "queued" }),
+        makeStep({ id: "task-1-s6", position: 6, title: "复制", status: "queued" }),
+      ],
+    });
+    expect(capsuleSummaryOf(t, skipped)).toBe("给登录页加验证码 · 3/6 · 进行中 1 · 排队 2 · 跳过 1");
     const attention = makeDetail({
       task: makeTask({ title: "给登录页加验证码", status: "attention" }),
       steps: [makeStep({ status: "failed", attention: "failed" }), makeStep({ id: "task-1-s2", position: 2, status: "queued" })],
     });
-    expect(capsuleSummaryOf(t, attention)).toBe("给登录页加验证码 · 0/2 · 需要你处理 1");
+    expect(capsuleSummaryOf(t, attention)).toBe("给登录页加验证码 · 0/2 · 排队 1 · 需要你处理 1");
     const awaiting = makeDetail({ task: makeTask({ status: "confirming" }), steps: defaultSteps() });
     expect(capsuleSummaryOf(t, awaiting)).toBe("方案待确认 · 点开确认");
   });
@@ -229,7 +243,7 @@ describe("方案胶囊（默认折叠、点了在胶囊上方展开、Esc 收起
     expect(button).toHaveAttribute("data-lead-plan-capsule", "");
     expect(button).toHaveAttribute("data-plan-state", "running");
     expect(button).toHaveAttribute("aria-expanded", "false");
-    expect(button.textContent).toBe("给登录页加验证码 · 1/3 · 进行中 1");
+    expect(button.textContent).toBe("给登录页加验证码 · 1/3 · 进行中 1 · 排队 1");
     expect(panel()).toBeNull();
     expect(document.querySelector("[data-plan-card]")).toBeNull();
   });
@@ -241,7 +255,8 @@ describe("方案胶囊（默认折叠、点了在胶囊上方展开、Esc 收起
     const section = panel()?.querySelector("[data-plan-card]") as HTMLElement;
     expect(section).toHaveAttribute("data-plan-card-state", "running");
     expect(section).toHaveTextContent("步骤 1 · 写接口");
-    expect(section).toHaveTextContent("共 3 步");
+    // 展开里的文字口径一致（R25C-6 同源）：头部是同一份进度串，不再是「共 3 步」。
+    expect(section).toHaveTextContent("1/3 · 进行中 1 · 排队 1");
     expect(panel()?.querySelector('[data-step-append]')).not.toBeNull();
     // Esc：先换成收起的样子（动效倒着走），面板还在页面上。
     fireEvent.keyDown(window, { key: "Escape" });

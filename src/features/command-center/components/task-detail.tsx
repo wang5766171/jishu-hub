@@ -46,7 +46,7 @@ import { planStatusOf } from "../executor-mode";
 import { useModelLabel } from "../use-model-label";
 import type { ModelRef } from "../types";
 import { groupStepsByBatches, isEndedTask, isLiveStep, isSettledTask } from "../labels";
-import { lastBatchNoIfAllCompleted } from "../batch-collapse";
+import { lastBatchNoIfAllCompleted, stepProgressSummary } from "../batch-collapse";
 import type { TaskBatch, Tier } from "../types";
 import { AddBatch } from "./add-batch";
 import { AppendStepControl } from "./step-adjust";
@@ -144,7 +144,6 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   const ended = isEndedTask(task.status);
   const confirming = task.status === "confirming";
   const shownTier = tierOverride && tierOverride.taskId === task.id ? tierOverride.tier : task.tier;
-  const completed = steps.filter((step) => step.status === "completed").length;
   // 批次分组。任务还没有任何步骤（第 1 批还没出方案）时不分组——那说明一句话就够。
   // 待确认方案时最新那一批在「分派方案」面板里，步骤区只列前面的批次（历史）。
   const groups = steps.length > 0 ? groupStepsByBatches(detail.batches, steps) : [];
@@ -362,8 +361,9 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
                 <div className="flex items-center gap-2">
                   <h3 className="text-xs font-medium text-muted-foreground">{t("commandCenter.detail.steps")}</h3>
                   {steps.length > 0 && (
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {t("commandCenter.list.progress", { completed, total: steps.length })}
+                    <span className="text-xs tabular-nums text-muted-foreground" data-detail-progress="">
+                      {/* 统一进度串（批次03，R25C-4）：跳过算了结、状态数列全，与胶囊 / 任务卡同一份计算。 */}
+                      {stepProgressSummary(t, steps)}
                     </span>
                   )}
                 </div>

@@ -153,6 +153,39 @@ describe("任务导航面板内容件", () => {
     expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();
   });
 
+  it("「全部步骤」标题旁显示统一进度串：跳过算了结、状态数列全（R25C-5，原处不报进度）；批次行步数照旧", async () => {
+    installBackend(invokeMock, {
+      stepForSession: { "sess-lead": null },
+      leadTaskForSession: {
+        "sess-lead": makeLeadInfo({
+          steps: [
+            { ...makeStepInfo().steps[0], status: "completed" },
+            { ...makeStepInfo().steps[1], id: "task-1-s2x", position: 2, title: "接入登录页二", status: "skipped", session_id: null },
+            {
+              id: "task-1-b2-s1",
+              position: 3,
+              batch_no: 2,
+              title: "补测试",
+              status: "running",
+              attention: "none",
+              project_path: "D:\\work\\jishu-hub",
+              session_id: "sess-5",
+              agent_id: null,
+              suspected_stuck: false,
+            },
+          ],
+        }),
+      },
+    });
+    const { container } = render(<CommandCenterStepPanelBody ctx={makeCtx("sess-lead")} />);
+    expect(await screen.findByText("给登录页加验证码")).toBeInTheDocument();
+    // 与胶囊收起行 / 看板表头同一份计算同一串（1 完成 + 1 跳过 + 1 进行中 = 3 → 2/3）。
+    const progress = container.querySelector("[data-panel-progress]") as HTMLElement;
+    expect(progress.textContent).toBe("2/3 · 进行中 1 · 跳过 1");
+    // 批次行步数是批内总数（无完成口径），照旧。
+    expect(container.querySelector('[data-panel-batch="1"]')).toHaveTextContent("2 步");
+  });
+
   it("单批次的任务不出批次行、也不折叠：全部步骤照常列（没有批次行就没有展开入口）", async () => {
     installBackend(invokeMock, {
       stepForSession: { "sess-lead": null },

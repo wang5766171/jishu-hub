@@ -1,6 +1,6 @@
 /**
- * 批次折叠的共用模块（v0.10.3 需求25）：任务模式三处呈现（看板、会话正上方的方案卡、右上角任务卡）
- * 共用的两件事——
+ * 批次折叠与进度口径的共用模块（v0.10.3 需求25）：任务模式三处呈现（看板、会话正上方的方案卡、右上角任务卡）
+ * 共用的三件事——
  * - 「批次是否全部完成」的判定：按批次自己的步骤推，结果对齐后端 `batch_status_of`
  *   （`rust:command_center/batches.rs`；后端每次写步骤重算、事务内写档案库）。前端不读后端
  *   批次状态：方案卡与任务卡拿到的只有步骤（`StepBrief` 上只有 `batch_no`），看板徽标照旧画
@@ -60,6 +60,96 @@ export function lastBatchNoIfAllCompleted(sections: readonly BatchSectionLike[])
   if (sections.length === 0) return null;
   if (!sections.every((section) => isBatchCompleted(section.steps))) return null;
   return sections[sections.length - 1]!.no;
+}
+
+// ── 进度口径（批次03，用户 2026-12-25 反馈：「70/76 给人感觉还有6个步骤要做」）──────────────
+
+/**
+ * 三处呈现共用的进度计数（纯计数，不含文案）。
+ * 批次03 的口径：已跳过（连同已取消——封存的取消等同跳过，对齐 `isBatchCompleted` 规则 5）
+ * 算「已了结」，进度显示「已了结 / 总数」，让人一眼看出剩余 = 进行中 + 排队；
+ * 状态数列全：进行中 / 排队（含就绪）/ 暂缓 / 跳过 / 需要你处理，有才显示。
+ */
+export interface StepProgressCounts {
+  /** 全部步骤数。 */
+  total: number;
+  /** 已了结 = 已完成 + 已跳过 + 已取消。 */
+  settled: number;
+  /** 执行中。 */
+  running: number;
+  /** 排队 = 排队中 + 就绪（还没开跑的）。 */
+  waiting: number;
+  /** 已暂缓（有意压住的，单列一段）。 */
+  paused: number;
+  /** 跳过段 = 已跳过 + 已取消。 */
+  skipped: number;
+  /** 带注意标记（attention ≠ none）。 */
+  attention: number;
+}
+
+export function stepProgressCounts(steps: readonly BatchStepLike[]): StepProgressCounts {
+  const counts: StepProgressCounts = {
+    total: steps.length,
+    settled: 0,
+    running: 0,
+    waiting: 0,
+    paused: 0,
+    skipped: 0,
+    attention: 0,
+  };
+  for (const s of steps) {
+    switch (s.status) {
+      case "completed":
+        counts.settled += 1;
+        break;
+      case "skipped":
+      case "cancelled":
+        // 封存的取消等同跳过（E(需求25)-k-a，对齐 isBatchCompleted 规则 5）。
+        counts.settled += 1;
+        counts.skipped += 1;
+        break;
+      case "running":
+        counts.running += 1;
+        break;
+      case "queued":
+      case "ready":
+        counts.waiting += 1;
+        break;
+      case "paused":
+        counts.paused += 1;
+        break;
+      default:
+        // 失败 / 停住 / 受阻不设段（E(需求25)-k-b）：带注意标记时走「需要你处理」，不带时步骤行自会显示状态字。
+        break;
+    }
+    if (s.attention !== "none") counts.attention += 1;
+  }
+  return counts;
+}
+
+/** `stepProgressSummary` 吃的翻译函数形状（react-i18next 的 t 满足）。 */
+export type ProgressTranslate = (key: string, options?: Record<string, string>) => string;
+
+/**
+ * 进度串（一处拼文案，三处 + 展开面板同一串，代定 E(需求25)-k-c / k-d）：
+ * 头段「已了结/总数」，全部了结时写「已完成」；后面按序接「进行中 N · 排队 N · 暂缓 N · 跳过 N · 需要你处理 N」
+ * （为 0 的段不写）。空任务返回空串（各入口自己有 steps.length 门）。
+ */
+export function stepProgressSummary(t: ProgressTranslate, steps: readonly BatchStepLike[]): string {
+  const c = stepProgressCounts(steps);
+  if (c.total === 0) return "";
+  const head =
+    c.settled === c.total
+      ? t("commandCenter.progress.allSettled")
+      : t("commandCenter.progress.fraction", { done: String(c.settled), total: String(c.total) });
+  return [
+    head,
+    ...(c.running > 0 ? [t("commandCenter.progress.running", { n: String(c.running) })] : []),
+    ...(c.waiting > 0 ? [t("commandCenter.progress.queued", { n: String(c.waiting) })] : []),
+    ...(c.paused > 0 ? [t("commandCenter.progress.paused", { n: String(c.paused) })] : []),
+    ...(c.skipped > 0 ? [t("commandCenter.progress.skipped", { n: String(c.skipped) })] : []),
+    ...(c.attention > 0 ? [t("commandCenter.progress.attention", { n: String(c.attention) })] : []),
+  ].join(" · ");
 }
 
 // ── 记忆（模块级单例，订阅式）──────────────────────────────────────────

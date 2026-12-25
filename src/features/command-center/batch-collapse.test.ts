@@ -4,6 +4,7 @@
  */
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import zh from "@/i18n/zh.json";
 import type { Attention, StepStatus } from "./types";
 import {
   getBatchExpanded,
@@ -11,6 +12,8 @@ import {
   lastBatchNoIfAllCompleted,
   resetBatchCollapseForTests,
   setBatchExpanded,
+  stepProgressCounts,
+  stepProgressSummary,
   toggleBatchExpanded,
   useBatchExpanded,
   useBatchExpandedState,
@@ -192,5 +195,66 @@ describe("全部完成时最后一批默认展开（R25B-1 / R25B-2，批次02�
     // 非最后一批照旧收起。
     const { result: other } = renderHook(() => useBatchExpanded("task-1", 1, steps, null, 2));
     expect(other.current.open).toBe(false);
+  });
+});
+
+describe("进度口径：跳过算了结、状态数列全（R25C-1 / R25C-2，批次03）", () => {
+  // 断言真实中文词表（不另造一份假话术，避免测试与 zh.json 脱节）。
+  const dig = (key: string): string =>
+    key.split(".").reduce<unknown>((cur, part) => (cur as Record<string, unknown> | undefined)?.[part], zh) as string;
+  const t = (key: string, options?: Record<string, string>) => {
+    let text = dig(key);
+    // 词表里只用这三个占位名；静态正则，不拼动态 RegExp。
+    return text
+      .replace(/\{\{done\}\}/g, options?.done ?? "")
+      .replace(/\{\{total\}\}/g, options?.total ?? "")
+      .replace(/\{\{n\}\}/g, options?.n ?? "");
+  };
+  // 反馈里的那个任务小样：70 完成 + 3 跳过 + 1 进行中 + 2 排队 = 76。
+  const feedbackTask = (): ReturnType<typeof step>[] => [
+    ...Array.from({ length: 70 }, (_, i) => step({ id: `done-${i}` })),
+    ...Array.from({ length: 3 }, (_, i) => step({ id: `skip-${i}`, status: "skipped" })),
+    step({ id: "run-1", status: "running" }),
+    step({ id: "queue-1", status: "queued" }),
+    step({ id: "queue-2", status: "queued" }),
+  ];
+
+  it("stepProgressCounts：跳过算了结（76 = 70 完成 + 3 跳过 + 1 进行中 + 2 排队 → settled 73）；取消一并；就绪归排队、暂缓单列；无跳过照旧（R25C-1）", () => {
+    expect(stepProgressCounts(feedbackTask())).toEqual({
+      total: 76,
+      settled: 73,
+      running: 1,
+      waiting: 2,
+      paused: 0,
+      skipped: 3,
+      attention: 0,
+    });
+    // 已取消同样进了结与跳过段（封存的取消等同跳过，E(需求25)-k-a）。
+    expect(stepProgressCounts([step({ status: "cancelled" }), step({ id: "s2", status: "completed" })])).toMatchObject({
+      total: 2,
+      settled: 2,
+      skipped: 1,
+    });
+    // 就绪归排队段；已暂缓单列一段。
+    expect(stepProgressCounts([step({ status: "ready" }), step({ id: "s2", status: "paused" })])).toMatchObject({
+      waiting: 1,
+      paused: 1,
+      settled: 0,
+    });
+    // 无跳过的任务照旧：settled = 已完成数，跳过段为 0。
+    expect(stepProgressCounts([step(), step({ id: "s2", status: "running" })])).toMatchObject({ total: 2, settled: 1, skipped: 0 });
+  });
+
+  it("stepProgressSummary：73/76 · 进行中 1 · 排队 2 · 跳过 3；为 0 的段不写；全了结 → 已完成；空任务 → 空串（R25C-2）", () => {
+    expect(stepProgressSummary(t, feedbackTask())).toBe("73/76 · 进行中 1 · 排队 2 · 跳过 3");
+    // 全了结：头段显示「已完成」，不再显示分数；跳过段照常列出（状态数列全，E(需求25)-k-d）。
+    expect(stepProgressSummary(t, [step(), step({ id: "s2", status: "skipped" })])).toBe("已完成 · 跳过 1");
+    expect(
+      stepProgressSummary(t, [step({ attention: "stuck" }), step({ id: "s2", status: "skipped", attention: "stuck" })]),
+    ).toBe("已完成 · 跳过 1 · 需要你处理 2");
+    // 暂缓段、段序（进行中 · 排队 · 暂缓 · 跳过 · 需要你处理）；无一了结照写分数。
+    expect(stepProgressSummary(t, [step({ status: "paused" }), step({ id: "s2", status: "queued" })])).toBe("0/2 · 排队 1 · 暂缓 1");
+    // 空任务：空串（入口各自有 steps.length 门，不会拿它画）。
+    expect(stepProgressSummary(t, [])).toBe("");
   });
 });

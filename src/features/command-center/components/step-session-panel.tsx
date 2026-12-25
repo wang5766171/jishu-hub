@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { openCommandCenter, openStepSession } from "@/lib/command-center-nav";
 import { openCommandCenterAtAttention } from "../attention-jump";
 import { cn } from "@/lib/utils";
-import { groupByBatchNo, useBatchExpandedState } from "../batch-collapse";
+import { groupByBatchNo, stepProgressSummary, useBatchExpandedState } from "../batch-collapse";
 import type { SessionKernelContext } from "@/features/session-kernel/plugins/types";
 import { STEP_STATUS_LABEL_KEY } from "../labels";
 import { isStepInfo, useCommandCenterStepForSession } from "../use-command-center";
@@ -222,7 +222,15 @@ export function CommandCenterStepPanelBody({ ctx }: { ctx: SessionKernelContext 
       )}
 
       <section className="flex flex-col gap-1.5">
-        <h4 className="text-2xs font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.allSteps")}</h4>
+        <div className="flex items-baseline justify-between gap-2">
+          <h4 className="text-2xs font-medium text-muted-foreground">{t("commandCenter.stepSessionPanel.allSteps")}</h4>
+          {/* 统一进度串（批次03，R25C-5）：跳过算了结、状态数列全，与胶囊 / 看板同一份计算同一串。 */}
+          {info.steps.length > 0 && (
+            <span className="shrink-0 text-2xs tabular-nums text-muted-foreground" data-panel-progress="">
+              {stepProgressSummary(t, info.steps)}
+            </span>
+          )}
+        </div>
         <StepList
           taskId={info.task_id}
           steps={info.steps}
