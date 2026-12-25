@@ -238,6 +238,8 @@ pub fn mark_pinned_dirty(session_id: &str) {
 /// 的更新；这里在锁内重读整表、只对这一个会话套用 `apply_plan`（纯函数，
 /// 结果只取决于当前状态、计划与水位），其余会话的状态原样保留。
 /// 空 / 临时会话号：临时号照常进暂存区（见模块头），空号无操作。
+/// 不带集合的写回（单测用；发送路径走 [`apply_plan_for_session_with_projects`]）。
+#[cfg(test)]
 pub fn apply_plan_for_session(
     session_id: &str,
     plan: &InjectPlan,
@@ -469,6 +471,9 @@ pub struct ProjectMemoryView {
 }
 
 /// 单项目层的记忆引导块（普通会话；主会话集合里只有一个项目时同此）。见 [`render_memory_guide_layers`]。
+/// 发送路径现在直接走多层形态；这一层只给既有单测用。
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn render_memory_guide(
     timing: Timing,
     global_overview: &str,
@@ -2508,7 +2513,7 @@ mod tests {
         assert!(state.first_done && !state.pinned_dirty);
         assert_eq!(
             state.projects_injected,
-            [task_path.clone()],
+            std::slice::from_ref(&task_path),
             "首轮注入过的项目记下"
         );
         let trace = crate::memory_settings::session_injections("lead-1").unwrap();
@@ -2525,7 +2530,7 @@ mod tests {
         );
         assert_eq!(
             trace[0].memory_projects,
-            [task_path.clone()],
+            std::slice::from_ref(&task_path),
             "这一笔带的全部"
         );
         assert_eq!(
@@ -2616,7 +2621,7 @@ mod tests {
         let first = compose_suffix_with(
             "lead-set",
             &session_path,
-            &[a.clone()],
+            std::slice::from_ref(&a),
             "jishu-self",
             no_usage,
         );

@@ -81,7 +81,7 @@ fn lead_memory_projects_merges_scope_and_steps_dedup_and_skips_default_space_ste
     // 什么都没有 → 空集合（照旧不注入）
     assert_eq!(lead_memory_projects(&[], &[]), Vec::<String>::new());
     assert_eq!(
-        lead_memory_projects(&[], &[space.clone()]),
+        lead_memory_projects(&[], std::slice::from_ref(&space)),
         Vec::<String>::new(),
         "只有默认空间的步骤 → 空"
     );
