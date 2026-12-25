@@ -19,8 +19,6 @@ import type { SessionKernelContext, SidebarPanelProps } from "../types";
 import { dockPanelsOf, sidebarPanelsOf } from "../types";
 import { todoBoardPlugin } from "./todo-board";
 import { JISHU_SELF_AGENT_ID, resetTranscriptSelectionForTest } from "./todo-board-subagent";
-import { clearTodoStepSelection, openTodoStepTranscript, toTodoSteps } from "@/features/command-center/todo-task-steps";
-import type { LeadInfo } from "@/features/command-center/types";
 
 type HubMsg = Parameters<Parameters<NonNullable<SessionKernelContext["subscribe"]>["messages"]>[0]>[0];
 
@@ -112,56 +110,12 @@ const ctxWith = (msgs: HubMsg[]): { ctx: SessionKernelContext; spy: CtxSpy } => 
   return { ctx, spy };
 };
 
-/** 一个任务（主会话结论）：两步有会话号（一步跑完、一步在跑），一步还没开跑。 */
-const LEAD_INFO: LeadInfo = {
-  task_id: "task-1",
-  task_title: "待办演练",
-  executor_agent_id: "jishu-self",
-  executor_mode: "unified",
-  steps: [
-    {
-      id: "s1",
-      position: 1,
-      batch_no: 1,
-      title: "创建并完成两条待办后汇报",
-      status: "completed",
-      attention: "none",
-      project_path: "C:\\proj",
-      session_id: "sess-s1",
-      agent_id: null,
-      suspected_stuck: false,
-    },
-    {
-      id: "s2",
-      position: 2,
-      batch_no: 1,
-      title: "在跑的那步",
-      status: "running",
-      attention: "none",
-      project_path: "C:\\proj",
-      session_id: "sess-s2",
-      agent_id: null,
-      suspected_stuck: false,
-    },
-    { id: "s3", position: 3, batch_no: 1, title: "还没开跑", status: "queued", attention: "none", project_path: "C:\\proj", session_id: null, agent_id: null, suspected_stuck: false },
-  ],
-};
-
-const STEP_MESSAGES = [
-  { role: "user", content: [{ type: "text", text: "在项目里做一件小事…" }], timestamp: 1 },
-  { role: "assistant", content: [{ type: "text", text: "两条待办都完成了" }], timestamp: 2 },
-];
-
-function invokeRoutes(opts: { runs: unknown; messages: unknown[] | Error; lead?: LeadInfo | null }) {
+function invokeRoutes(opts: { runs: unknown; messages: unknown[] | Error }) {
   invokeMock.mockImplementation((command: string) => {
     if (command === "subagent_child_runs") return Promise.resolve(opts.runs);
     if (command === "subagent_child_messages") {
       return opts.messages instanceof Error ? Promise.reject(opts.messages) : Promise.resolve(opts.messages);
     }
-    // 批次05：会话属于哪个任务（先问属于哪一步，再问是不是主会话）与步骤会话正文。
-    if (command === "command_center_step_for_session") return Promise.resolve(null);
-    if (command === "command_center_lead_task_for_session") return Promise.resolve(opts.lead ?? null);
-    if (command === "command_center_step_session_messages") return Promise.resolve(STEP_MESSAGES);
     return Promise.reject(new Error(`unexpected command ${command}`));
   });
 }
@@ -177,7 +131,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   invokeMock.mockReset();
   resetTranscriptSelectionForTest();
-  clearTodoStepSelection();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -380,67 +333,78 @@ describe("批次05：后端命令用内置智能体的真号（子代理面此�
   });
 });
 
-describe("批次05：任务指挥台的步骤当子智能体列（主会话 / 步骤会话都认）", () => {
-  it("会话属于任务：卡片列有会话号的步骤（已完成 / 在跑都在、没会话号的不列），点行开右侧侧栏", async () => {
-    invokeRoutes({ runs: [], messages: [], lead: LEAD_INFO });
-    const { ctx, spy } = ctxWith([]);
-    const { container } = render(<Panel ctx={ctx} />);
+/** 没有待办的子会话正文（子代理只读了文件，没碰 todo）。 */
+const CHILD_NO_TODO = [
+  { role: "user", content: [{ type: "text", text: "Task: 读一下 README" }], timestamp: 1 },
+  { role: "assistant", content: [{ type: "text", text: "读完了" }], timestamp: 2 },
+];
+
+describe("批次06：待办只列真用了待办的子智能体——任务步骤与待办无关（用户裁决）", () => {
+  /** 两个子代理调用：s1 的子会话有待办（run-aaa），s2 的没有（run-bbb）。 */
+  function twoCallsRoutes() {
+    invokeMock.mockImplementation((command: string, args: { runId?: string }) => {
+      if (command === "subagent_child_runs") {
+        return Promise.resolve([RUN_A, { ...RUN_A, run_id: "run-bbb", task_preview: "Task: 读一下 README" }]);
+      }
+      if (command === "subagent_child_messages") {
+        return Promise.resolve(args.runId === "run-bbb" ? CHILD_NO_TODO : CHILD_MESSAGES);
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`));
+    });
+  }
+
+  it("子会话有待办的子智能体列行 + 它的待办；没有待办的不列（不占位、不画「子代理」兜底行）", async () => {
+    twoCallsRoutes();
+    // 两个调用都要进主会话流：拼一条消息序列（s1 已结束、run-aaa；s2 已结束、run-bbb）。
+    const msgs = [
+      { role: "assistant", blocks: [
+        { type: "tool_use", id: "s1", text: "subagent", input: { agent: "worker", task: "整理文档" } },
+        { type: "tool_use", id: "s2", text: "subagent", input: { agent: "worker", task: "读一下 README" } },
+      ] },
+      { role: "user", blocks: [
+        { type: "tool_result", id: "s1", isError: false, details: { runId: "run-aaa", results: [{ agent: "worker", exitCode: 0 }] } },
+        { type: "tool_result", id: "s2", isError: false, details: { runId: "run-bbb", results: [{ agent: "worker", exitCode: 0 }] } },
+      ] },
+    ] as unknown as HubMsg[];
+    const { container } = render(<Panel ctx={ctxWith(msgs).ctx} />);
     await flushTimers(10);
-    // 没有待办、没有子代理调用，但任务有步骤 → 不是空态，画任务步骤节。
-    expect(screen.queryByText(/暂无待办/)).toBeNull();
-    const rows = [...container.querySelectorAll("[data-todo-step-row]")];
-    expect(rows.map((r) => r.getAttribute("data-todo-step-row"))).toEqual(["s1", "s2"]);
-    expect(rows[0]!.getAttribute("data-todo-step-status")).toBe("completed");
-    expect(rows[0]!.textContent).toContain("第 1 步");
-    expect(rows[0]!.textContent).toContain("创建并完成两条待办后汇报");
-    // 概要头的「N 个子代理执行中」把在跑的步骤也算进去。
-    expect(container.textContent).toContain("1 个子代理执行中");
-    fireEvent.click(rows[0]!);
-    expect(spy.openPanel).toHaveBeenCalledWith("session.todo-board", { target: "sidebar" });
+    expect(container.querySelector('[data-subagent-section="s1"]')).toBeTruthy();
+    expect(container.querySelector('[data-subagent-section="s1"]')!.textContent).toContain("子任务A");
+    expect(container.querySelector('[data-subagent-section="s2"]')).toBeNull();
+    expect(container.querySelector('[data-subagent-row="s2"]')).toBeNull();
+    // 没有待办的子代理不画，待办主体仍是主会话的：这里主会话没有待办、只有 s1 有 → 画的是 s1 的节。
+    expect(container.textContent).not.toContain("暂无待办");
   });
 
-  it("普通会话（不属于任务）：不画任务步骤节，空态照旧", async () => {
-    invokeRoutes({ runs: [], messages: [] });
-    const { ctx } = ctxWith([]);
-    const { container } = render(<Panel ctx={ctx} />);
+  it("只有没待办的子代理时：空态照旧（不画子代理节、不画兜底行）", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "subagent_child_runs") return Promise.resolve([{ ...RUN_A, run_id: "run-bbb", task_preview: "Task: 读一下 README" }]);
+      if (command === "subagent_child_messages") return Promise.resolve(CHILD_NO_TODO);
+      return Promise.reject(new Error(`unexpected command ${command}`));
+    });
+    const msgs = [
+      { role: "assistant", blocks: [{ type: "tool_use", id: "s2", text: "subagent", input: { agent: "worker", task: "读一下 README" } }] },
+      { role: "user", blocks: [{ type: "tool_result", id: "s2", isError: false, details: { runId: "run-bbb", results: [{ agent: "worker", exitCode: 0 }] } }] },
+    ] as unknown as HubMsg[];
+    const { container } = render(<Panel ctx={ctxWith(msgs).ctx} />);
     await flushTimers(10);
-    expect(container.querySelector('[data-todo-steps-section=""]')).toBeNull();
+    expect(container.querySelector("[data-subagent-section]")).toBeNull();
+    expect(container.querySelector("[data-subagent-row]")).toBeNull();
     expect(screen.getByText(/暂无待办/)).toBeTruthy();
   });
 
-  it("侧栏：选中一步任务步骤时画它的会话（步骤会话正文 + MessageView 替身）；「回到待办」清选中只收侧栏", async () => {
-    invokeRoutes({ runs: [], messages: [], lead: LEAD_INFO });
-    const card = ctxWith([]);
-    const cardView = render(<Panel ctx={card.ctx} />);
+  it("任务步骤不进待办：待办卡片不再问指挥台这个会话属于哪个任务（零任务语义回到批次04 的样子）", async () => {
+    invokeRoutes({ runs: [RUN_A], messages: CHILD_MESSAGES });
+    const { ctx } = ctxWith([subagentCallMsg("s1", false)]);
+    render(<Panel ctx={ctx} />);
     await flushTimers(10);
-    fireEvent.click(cardView.container.querySelector('[data-todo-step-row="s1"]')!);
-    expect(card.spy.openPanel).toHaveBeenCalledWith("session.todo-board", { target: "sidebar" });
-    const side = ctxWith([]);
-    const sideView = render(<Sidebar ctx={side.ctx} requested />);
-    await flushTimers(10);
-    expect(invokeMock).toHaveBeenCalledWith("command_center_step_session_messages", { stepId: "s1" });
-    expect(sideView.container.querySelector('[data-subagent-transcript="step:s1"]')).toBeTruthy();
-    expect(sideView.container.textContent).toContain("第 1 步 · 创建并完成两条待办后汇报");
-    expect(screen.getByTestId("message-view-stub").textContent).toContain("2 条");
-    fireEvent.click(sideView.container.querySelector("[data-subagent-back]")!);
-    expect(side.spy.closePanel).toHaveBeenCalledWith({ target: "sidebar" });
-    expect(sideView.container.querySelector("[data-subagent-transcript]")).toBeNull();
-  });
-
-  it("两种选中互斥：点了任务步骤再点子代理行，侧栏画的是子代理那一路", async () => {
-    invokeRoutes({ runs: [RUN_A], messages: CHILD_MESSAGES, lead: LEAD_INFO });
-    const card = ctxWith([subagentCallMsg("s1", false)]);
-    const cardView = render(<Panel ctx={card.ctx} />);
-    await flushTimers(10);
-    fireEvent.click(cardView.container.querySelector('[data-todo-step-row="s1"]')!);
-    openTodoStepTranscript(card.ctx, toTodoSteps(LEAD_INFO)[0]!, "session.todo-board");
-    fireEvent.click(cardView.container.querySelector('[data-subagent-row="s1"]')!);
-    const side = ctxWith([subagentCallMsg("s1", false)]);
-    const sideView = render(<Sidebar ctx={side.ctx} requested />);
-    await flushTimers(10);
-    // 子代理行与第一步的 callId 都叫 s1：按前缀分得清——画的是子代理（无 step: 前缀）。
-    expect(sideView.container.querySelector('[data-subagent-transcript="s1"]')).toBeTruthy();
-    expect(sideView.container.querySelector('[data-subagent-transcript="step:s1"]')).toBeNull();
-    expect(sideView.container.textContent).toContain("worker");
+    const asked = invokeMock.mock.calls.some(([cmd]) => String(cmd).startsWith("command_center_"));
+    expect(asked, "待办面板不该再调指挥台的会话归属命令").toBe(false);
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const source = fs.readFileSync(path.join(__dirname, "todo-board.tsx"), "utf8");
+    expect(source).not.toContain("command-center/todo-task-steps");
+    expect(source).not.toContain("TodoStepsSection");
+    expect(source).not.toContain("useTodoSteps");
   });
 });

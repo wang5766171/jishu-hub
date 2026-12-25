@@ -11,7 +11,6 @@
  */
 import { invokeCommand } from "@/hooks/use-invoke";
 import type { ModelPickerOption } from "@/features/chat-core/use-model-picker";
-import type { Message } from "@/types";
 import type {
   AnswerValue,
   CommandCenterAgent,
@@ -458,12 +457,6 @@ export function getCommandCenterStepForSession(sessionId: string): Promise<StepI
 /** 某个会话是不是某个任务的主会话（分派者的会话）；不是 → null。 */
 export function getCommandCenterLeadTaskForSession(sessionId: string): Promise<LeadInfo | null> {
   return invokeCommand<LeadInfo | null>("command_center_lead_task_for_session", { sessionId });
-}
-
-/** 一步执行者会话的完整正文（与 get_session_messages 同形的 Message[]）：会话页待办面板把任务步骤
- *  当子智能体列、点开在右侧侧栏只读看它的会话用。步骤还没有会话号时后端如实报错。 */
-export function getCommandCenterStepSessionMessages(stepId: string): Promise<Message[]> {
-  return invokeCommand<Message[]>("command_center_step_session_messages", { stepId });
 }
 
 /** 需要你处理的任务数。 */

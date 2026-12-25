@@ -543,8 +543,6 @@ describe("跨端契约：任务指挥台命令（命令名 ↔ lib.rs 注册 ↔
       // v0.10.0 需求2 装包后第七轮反馈第 1 条：在会话里直接发起任务（默认值建任务，主智能体先对验收标准）。
       "command_center_start_task_from_conversation",
       "command_center_step_for_session",
-      // v0.10.3 需求13 批次05：会话页待办面板只读看一步执行者的会话（步骤会话正文，Message[]）。
-      "command_center_step_session_messages",
       // v0.10.2 需求15 批次04（D19）：这条会话是不是任务会话——主会话 / 步骤会话的访问权限按钮问它。
       "command_center_task_context",
       // v0.10.2 需求15 批次01：改一步还没开跑的内容（标题 / 内容 / 项目 / 执行者与模型 / 依赖）。
