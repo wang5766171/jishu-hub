@@ -9,6 +9,8 @@ import { attachWindowActivityTracking } from "@/features/session-kernel/window-a
 import { lazy, Suspense } from "react";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
 import { MigrationOverlay } from "@/components/migration-overlay";
+// 需求27 批次03：启动首屏骨架——onboarded 查询 / 首启读盘 / 懒块加载期画主布局骨架，不再出独立的 loading 画面。
+import { AppBootContentSkeleton, AppBootSkeleton, AppBootSkeletonOverlay } from "@/components/app-boot-skeleton";
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
 import { NewTabButton } from "@/components/titlebar/new-tab-button";
 import { TitleBar } from "@/components/titlebar/title-bar";
@@ -18,12 +20,10 @@ import { WindowLifecycleGuard } from "@/features/window-lifecycle/window-lifecyc
 import { LanguageSync } from "@/features/window-lifecycle/language-sync";
 import { CommandTaskBar } from "@/features/command-center/components/task-bar";
 import { useProjectTabs, tabToLandOn, landingAmongSurvivors, LEAVE_NEW } from "@/components/titlebar/use-project-tabs";
-import logoSvg from "@/assets/logo.svg";
-import logoLightSvg from "@/assets/logo-light.svg";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
-import { useTheme, ThemeProvider } from "@/hooks/use-theme";
+import { ThemeProvider } from "@/hooks/use-theme";
 import { usePluginTheme } from "@/features/theme/plugin-theme";
 // 需求14 M5（06-P2）：应用级浮层宿主（插件 app-overlay 挂载，跨页常驻）。
 import { AppOverlayHost } from "@/features/session-kernel/plugins/mounts/app-overlay-host";
@@ -76,27 +76,6 @@ const ChatPage = lazy(() => import("@/pages/chat-page").then(m => ({ default: m.
 const ManagePage = lazy(() => import("@/pages/manage-page").then(m => ({ default: m.ManagePage })));
 const CommandCenterPage = lazy(() => import("@/pages/command-center-page").then(m => ({ default: m.CommandCenterPage })));
 
-
-function LoadingOverlay({ label }: { label?: string }) {
-  const { theme } = useTheme();
-  const src = theme === "light" ? logoLightSvg : logoSvg;
-  return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/80 ">
-      <div className="flex flex-col items-center gap-3">
-        <div className="relative h-14 w-14">
-          <div className="absolute inset-0 rounded-full border-2 border-muted-foreground/20" />
-          <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-primary animate-spin" />
-          <img src={src} alt="" className="absolute inset-2 h-10 w-10 rounded-lg" />
-        </div>
-        {label && (
-          <div className="rounded-full border border-l2 bg-card/90 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-sm">
-            {label}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 /**
  * 会话页第一次画出来以后报一声。它的副作用等整棵子树都提交完才跑，所以报的时候会话页已经在页面上了——
@@ -177,7 +156,7 @@ function AppContent() {
   }), []);
   const [projectSessionsLoading, setProjectSessionsLoading] = useState(false);
   // 需求9 补充2 续（2026-11-10 用户反馈「一闪而过的加载动画」）：ChatPage
-  // 挂载过之后（含标签切换/进项目）不再全屏 LoadingOverlay——内容直出
+  // 挂载过之后（含标签切换/进项目）不再全屏加载层——内容直出（加载框需求27 批次03 退役）
   //（opencode 式）；overlay 仅限首启恢复项目的无内容窗口。
   // 「挂载过」由会话页自己报上来（ChatPageGate：它整棵子树第一次提交完才报），不在这里提前算。
   const [chatPageMounted, setChatPageMounted] = useState(false);
@@ -717,7 +696,8 @@ function AppContent() {
         {/* v0.9.7 需求1 T5：pi 版本变更横幅（软提示、无关闭按钮、不拦截会话） */}
         <AgentRuntimeBanner />
       <ViewerPushRow>
-        <Suspense fallback={<LoadingOverlay />}>
+        {/* 需求27 批次03：懒块加载（首次进设置 / 指挥台）不再出全屏转圈，内容区画骨架 */}
+        <Suspense fallback={<AppBootContentSkeleton />}>
           {currentPage === "chat"
             ? currentProject
               ? <ChatPageGate onMounted={markChatPageMounted}>
@@ -751,7 +731,7 @@ function AppContent() {
         <div className="h-6 flex items-center px-4 text-2xs text-muted-foreground/50 border-t border-l1">
           <span>{projects?.length ?? 0} projects</span>
         </div>
-        {blockingLoading && <LoadingOverlay />}
+        <AppBootSkeletonOverlay active={blockingLoading} />
         {/* 需求25 P2：混合插件安装确认卡（安全阀）——全局挂载，页面切换/
             项目切换不卸载；组件内部 createPortal 到 body，轮询
             plugin_confirm_pending，无待确认项时渲染 null。 */}
@@ -864,7 +844,8 @@ function AppContentWrapper() {
   }, []);
 
   if (onboarded === null) {
-    return null;
+    // 需求27 批次03：查询期不再整窗空白——首屏就按主布局画骨架（真实界面挂上后由 blockingLoading 覆盖层续住、就绪淡出）。
+    return <AppBootSkeleton />;
   }
 
   if (!onboarded) {
