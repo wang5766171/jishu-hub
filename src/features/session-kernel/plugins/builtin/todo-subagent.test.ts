@@ -13,6 +13,7 @@ import {
   childRunMatchesTask,
   deriveSubagentCalls,
   deriveTodoState,
+  isSubagentDispatch,
   matchChildRun,
   normalizeTaskText,
 } from "./todo-subagent";
@@ -45,6 +46,24 @@ describe("deriveSubagentCalls：主会话流里的 subagent 调用", () => {
       msg([{ type: "tool_use", id: "call-2", text: "subagent", input: { task: "x" } }]),
     ]);
     expect(calls[0].agentName).toBe("子代理");
+  });
+
+  it("批次05：管理动作（action: list / guide / status / get / update / eject / reset…）不算派单，不进清单；真机实测一轮 12 次调用里 6 次是它", () => {
+    const calls = deriveSubagentCalls([
+      msg([{ type: "tool_use", id: "m1", text: "subagent", input: { action: "list", capabilities: true } }]),
+      msg([{ type: "tool_use", id: "m2", text: "subagent", input: { action: "status", view: "fleet" } }]),
+      msg([{ type: "tool_use", id: "m3", text: "subagent", input: { action: "get", agent: "worker" } }]),
+      msg([
+        { type: "tool_use", id: "d1", text: "subagent", input: { agent: "worker", task: "整理文档", async: false } },
+        { type: "tool_result", id: "d1", isError: false, details: { results: [{ agent: "worker", exitCode: 0 }] } },
+      ]),
+      // action 是空白串 = 没写，仍算派单。
+      msg([{ type: "tool_use", id: "d2", text: "subagent", input: { agent: "worker", task: "写总结", action: "  " } }]),
+    ]);
+    expect(calls.map((c) => c.callId)).toEqual(["d1", "d2"]);
+    expect(isSubagentDispatch({ action: "guide" })).toBe(false);
+    expect(isSubagentDispatch({ agent: "worker" })).toBe(true);
+    expect(isSubagentDispatch(undefined)).toBe(true);
   });
 
   it("结束的调用：running 翻 false，details.results[0] 的 runId / agent / exitCode / finalOutput 进视图", () => {

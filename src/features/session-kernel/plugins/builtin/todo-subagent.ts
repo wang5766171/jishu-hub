@@ -115,7 +115,17 @@ export function matchChildRun(
   return { run: hits[0], ambiguous: hits.length > 1 };
 }
 
-/** 从主会话消息流推导 subagent 调用清单（出现顺序；纯函数便于测试）。 */
+/** 一次 subagent 工具调用是不是真的派了一个子智能体（批次05）：pi-subagents 的同一个工具也承担
+ * 管理动作（`action: list / guide / status / get / update / eject / reset / steer …`），这些调用没有
+ * 子会话、不是「谁在干活」，列进面板只是噪声（真机实测：一轮里 12 次调用有 6 次是管理动作，画成了
+ * 6 行「子代理」）。没有 `action` 的才是派单（单个子代理或 workflow）。纯函数便于测试。 */
+export function isSubagentDispatch(input: Record<string, unknown> | undefined): boolean {
+  const action = input?.action;
+  return !(typeof action === "string" && action.trim() !== "");
+}
+
+/** 从主会话消息流推导 subagent 调用清单（出现顺序；纯函数便于测试）。管理动作不算派单（见
+ * [`isSubagentDispatch`]）。 */
 export function deriveSubagentCalls(
   msgs: ReadonlyArray<{
     role: string;
@@ -139,6 +149,7 @@ export function deriveSubagentCalls(
       if (block.type === "tool_use" && block.text === "subagent" && block.id) {
         if (byId.has(block.id)) continue;
         const input = block.input ?? {};
+        if (!isSubagentDispatch(input)) continue;
         const call: SubagentCallView = {
           callId: block.id,
           agentName:
