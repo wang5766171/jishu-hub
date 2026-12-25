@@ -1187,6 +1187,8 @@ impl DispatcherTurn {
     pub const BATCH: &'static str = "batch";
     /// 处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么办。
     pub const HANDLE: &'static str = "handle";
+    /// 调整方案落地前的影响面确认（v0.10.3 需求3 批次06）：会停掉在跑步骤的调整，落地前先请分派者答 land / drop。
+    pub const REPLAN_CONFIRM: &'static str = "replan_confirm";
 }
 
 /// 主会话（分派者的会话）此刻忙不忙（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的
@@ -1197,7 +1199,7 @@ impl DispatcherTurn {
 pub struct LeadBusy {
     /// 引擎问着的那一轮还活着（这时人在主会话里发话 / 引导会排队）。
     pub busy: bool,
-    /// 那一轮是什么（`DispatcherTurn` 的 kind：dispatch / replan / review / decide / relay / batch / handle）。
+    /// 那一轮是什么（`DispatcherTurn` 的 kind：dispatch / replan / replan_confirm / review / decide / relay / ask / batch / handle）。
     pub kind: Option<String>,
     /// 引擎已经等到超时、不再等了（那一轮还在跑）。
     pub timed_out: bool,

@@ -87,6 +87,8 @@ pub(crate) mod interactions;
 // v0.10.3 需求2 前半：读会话时把往来记录合成往来卡片（相邻同向同类合成一组）。
 pub(crate) mod interaction_cards;
 mod plan_build;
+// v0.10.3 需求3 批次06：调整方案落地前的影响面回执与确认门（从 dispatch.rs 拆出，守它的千行上限）。
+mod replan_gate;
 // v0.10.2 需求15：方案修订记录（档案库 v10 的 `plan_revisions` 表）。
 mod plan_revisions;
 mod plan_turn;

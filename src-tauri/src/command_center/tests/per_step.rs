@@ -693,6 +693,7 @@ fn the_lead_is_told_to_pick_executors_itself_in_four_levels() {
     let per_step = crate::command_center::prompts::dispatcher_exam(
         crate::command_center::prompts::ExamKind::Initial,
         &crate::command_center::prompts::ExamArgs {
+            task_id: "t",
             goal: "目标",
             acceptance: None,
             instruction: "",
@@ -723,6 +724,7 @@ fn the_lead_is_told_to_pick_executors_itself_in_four_levels() {
     let alone = crate::command_center::prompts::dispatcher_exam(
         crate::command_center::prompts::ExamKind::Initial,
         &crate::command_center::prompts::ExamArgs {
+            task_id: "t",
             goal: "目标",
             acceptance: None,
             instruction: "",
@@ -746,6 +748,7 @@ fn the_lead_is_told_to_pick_executors_itself_in_four_levels() {
     let batch = crate::command_center::prompts::dispatcher_exam(
         crate::command_center::prompts::ExamKind::Batch,
         &crate::command_center::prompts::ExamArgs {
+            task_id: "t",
             goal: "目标",
             acceptance: None,
             instruction: "要求",
@@ -775,6 +778,7 @@ fn the_lead_is_told_to_pick_executors_itself_in_four_levels() {
     let replan = crate::command_center::prompts::dispatcher_exam(
         crate::command_center::prompts::ExamKind::Replan,
         &crate::command_center::prompts::ExamArgs {
+            task_id: "t",
             goal: "目标",
             acceptance: None,
             instruction: "第 2 步换成 Claude Code",
@@ -793,7 +797,7 @@ fn the_lead_is_told_to_pick_executors_itself_in_four_levels() {
         },
     );
     assert!(
-        replan.contains("t-s1「步骤 t-s1」 状态：已完成；项目："),
+        replan.contains("s1「步骤 t-s1」 状态：已完成；项目："),
         "{replan}"
     );
     assert!(
@@ -947,8 +951,8 @@ async fn an_executor_changed_while_the_lead_was_replanning_survives_the_landing(
 }
 
 /// 调整方案那一轮进行中，某一步刚起跑（等并行名额的步骤这时排上了）：落地时按它此刻的状态算。执行中的步骤
-/// 原样保留，不会被当成「还没开始」删掉重插（那会留下一个没人管的执行回合、步骤再做一遍）；新方案里对它
-/// 的改动没有采用，时间线上明说。
+/// 不会被当成「还没开始」删掉重插（那会留下一个没人管的执行回合、步骤再做一遍）；新方案里对它的改动
+/// **默认不打断**（2026-12-26 批次06）：新标题记在行上、这一轮照跑，时间线上明说；没标 restart 就不停。
 #[tokio::test]
 async fn a_step_that_started_while_the_lead_was_replanning_is_kept_as_it_runs() {
     let h = Harness::new();
@@ -984,8 +988,9 @@ async fn a_step_that_started_while_the_lead_was_replanning_is_kept_as_it_runs() 
     h.tick().await;
     assert_eq!(h.step(&task.id, "排队中").status, StepStatus::Running);
     assert_eq!(h.executor_sends().len(), 3);
+    let waiting_key = h.step_key(&waiting).await;
 
-    // 方案到了：第三步被改写（主智能体以为它还没开始）。
+    // 方案到了：第三步被改写（主智能体以为它还没开始）——没标 restart，在跑的默认不打断。
     h.dispatcher_reply(
         2,
         &plan(&[
@@ -997,24 +1002,28 @@ async fn a_step_that_started_while_the_lead_was_replanning_is_kept_as_it_runs() 
     .await;
     replan.await.unwrap().unwrap();
     h.settle().await;
-    // v0.10.3 需求3：在跑且内容变了的停下来重来——行还是这一行、标题换成新的，
-    // 旧的那轮被中止，巡检带着新内容重新派。
-    let redone = h
+    // 行还是这一行、标题换成新的（记在行上，下一次派发生效）；状态不动、那一轮不被中止。
+    let kept = h
         .steps(&task.id)
         .into_iter()
         .find(|step| step.id == waiting.id)
         .expect("行还是这一行");
     assert_eq!(
-        (redone.status, redone.title.as_str()),
-        (StepStatus::Queued, "排队中改")
+        (kept.status, kept.title.as_str()),
+        (StepStatus::Running, "排队中改")
     );
     assert!(
-        h.has_event("这些步骤正在执行、新方案改了它们的内容，已停下、带着新内容重来"),
+        h.has_event("这些步骤正在执行、新方案改了它们的内容但没标 restart，不打断"),
         "{}",
         h.texts().join(" | ")
     );
+    assert!(
+        !h.launcher.aborts().iter().any(|key| key == &waiting_key),
+        "没标 restart 不中止那一轮：{:?}",
+        h.launcher.aborts()
+    );
     h.tick().await;
-    until(|| h.executor_sends().len() == 4).await;
+    assert_eq!(h.executor_sends().len(), 3, "没有重新派发");
     assert_eq!(h.steps(&task.id).len(), 3);
     assert_eq!(h.svc.last_tick_error(), None);
 }

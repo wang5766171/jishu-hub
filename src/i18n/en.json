@@ -2786,7 +2786,8 @@
         "relay": "Relay",
         "ask": "Ask you",
         "batch": "Plan batch",
-        "handle": "Handle a stuck step"
+        "handle": "Handle a stuck step",
+        "replanConfirm": "Confirm plan impact"
       }
     },
     "interactionCard": {

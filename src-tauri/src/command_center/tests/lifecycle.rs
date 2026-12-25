@@ -1073,6 +1073,10 @@ async fn replan_rewrites_queued_steps_and_skips_omitted_running_ones() {
         ]),
     )
     .await;
+    // 会停掉在跑的「写文档」：落地前先过影响面确认门（2026-12-26 批次06），分派者答 land 才落地。
+    h.await_dispatcher(3).await;
+    assert!(h.has_event("落地前的影响面：将停掉 1 个在跑的步骤（第 3 步「写文档」）、新建 0 个、跳过 1 个、原地改 1 个"));
+    h.dispatcher_reply(3, r#"{"decision": "land"}"#).await;
     replan.await.unwrap().unwrap();
 
     let after = h.steps(&task.id);
@@ -1103,16 +1107,19 @@ async fn replan_rewrites_queued_steps_and_skips_omitted_running_ones() {
     );
     assert!(h.has_event("方案已调整：新增 0 步，改写 1 步，不再保留 1 步"));
     assert!(h.has_event("新方案不再包含这些步骤，已标记为跳过：3. 写文档"));
+    assert!(h.has_event("「写文档」正在执行，新方案不再包含它：已停掉"));
     assert_eq!(
         h.launcher.aborts(),
         vec![k3.clone()],
         "不再保留的执行中步骤先被中止"
     );
-    assert!(!h.svc.is_tracked(&k3), "被跳过的步骤不再追踪");
+    // 2026-12-26 批次06：追踪留到那一轮收场（不再当场撕），收场一到巡检清扫撤掉。
+    assert!(h.svc.is_tracked(&k3), "被跳过的步骤的追踪留到收场");
     assert!(h.svc.is_tracked(&k1), "保留的执行中步骤不受影响");
     // 迟到的回合结束不再影响它。
     h.push(&k3, vec![complete_event()]);
     h.tick().await;
+    assert!(!h.svc.is_tracked(&k3), "收场后被跳过的步骤不再追踪");
     assert_eq!(h.step(&task.id, "写文档").status, StepStatus::Skipped);
     assert_eq!(
         h.step(&task.id, "接口测试").status,

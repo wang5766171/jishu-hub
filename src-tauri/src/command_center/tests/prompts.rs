@@ -452,6 +452,7 @@ fn dispatch_prompt_lists_only_in_scope_projects_and_the_contract() {
     let prompt = prompts::dispatcher_exam(
         prompts::ExamKind::Initial,
         &prompts::ExamArgs {
+            task_id: "t",
             goal: &req.goal,
             acceptance: req.acceptance.as_deref(),
             instruction: "",
@@ -781,6 +782,7 @@ fn replan_prompt_shows_the_current_plan() {
     let prompt = prompts::dispatcher_exam(
         prompts::ExamKind::Replan,
         &prompts::ExamArgs {
+            task_id: "t",
             goal: &task.goal,
             acceptance: task.acceptance.as_deref(),
             instruction: "测试不用写了",
@@ -803,6 +805,16 @@ fn replan_prompt_shows_the_current_plan() {
     assert!(prompt.contains("接口写好了"));
     assert!(prompt.contains("排队中"));
     assert!(prompt.contains("\"steps\""));
+    // 【当前方案】每步列方案 id（短 id，2026-12-26 批次06）：分派者照抄回去就对得上号；不再给完整行 id。
+    assert!(prompt.contains("第 2 步 s1「写登录接口」"), "{}", prompt);
+    assert!(prompt.contains("第 3 步 s3「写测试」"));
+    assert!(!prompt.contains("t-s1「"), "完整行 id 不再出现");
+    // 规则对齐：默认不打断、restart、保留的步骤 id 写方案 id、不再教「或完整 id」。
+    assert!(prompt.contains("默认不打断"));
+    assert!(prompt.contains("\"restart\": true"));
+    assert!(prompt.contains("保留的步骤 id 写它在【当前方案】里的方案 id"));
+    assert!(!prompt.contains("或完整 id"));
+    assert!(prompt.contains("\"restart\": false"), "样例带 restart");
 }
 
 #[test]
@@ -1170,12 +1182,22 @@ fn validate_plan_resolves_dependencies_written_against_existing_steps() {
     );
     let parsed = prompts::parse_plan(&text).unwrap();
     let plan = prompts::validate_plan(&parsed, &ctx, false).unwrap();
-    assert_eq!(plan[0].depends_on, vec!["s5".to_string()], "序号 → 方案 id");
-    assert_eq!(plan[1].depends_on, vec!["s6".to_string()], "方案 id 照旧");
+    // 2026-12-26 批次06：最新批次（第 2 批）的行写方案 id、前面批次（第 1 批）的行写完整行 id——
+    // 方案 id 跨批次会撞名，以前一律写方案 id，换算落空变空串。
+    assert_eq!(
+        plan[0].depends_on,
+        vec!["t-s5".to_string()],
+        "序号 → 那一行（前面批次：完整 id）"
+    );
+    assert_eq!(
+        plan[1].depends_on,
+        vec!["s6".to_string()],
+        "最新批次的方案 id 照旧"
+    );
     assert_eq!(
         plan[2].depends_on,
-        vec!["s7".to_string(), "s6".to_string()],
-        "id 尾巴（带 ~n 的剥掉再认）与完整 id 都落到方案 id"
+        vec!["t-s7~1".to_string(), "s6".to_string()],
+        "id 尾巴（带 ~n 的剥掉再认）落到那一行的完整 id；最新批次的完整 id 落到方案 id"
     );
     // 认不出的写法照旧退回。
     let bad = format!(
@@ -1339,4 +1361,118 @@ fn models_land_alongside_agent_role_and_source() {
         plan[0].source,
         crate::command_center::agent_dataset::DispatchSource::Named
     );
+}
+
+// ── 2026-12-26 批次06 反馈：调整方案落地认完整 id、在跑默认续跑、影响面确认 ──
+
+/// 步骤行（批次06 的用例用）：`t-` 前缀的 id、给定序号 / 批次 / 状态。
+fn row(id: &str, position: u32, batch_no: u32, status: StepStatus) -> Step {
+    let mut step = Step::new(
+        id.into(),
+        "t",
+        position,
+        format!("步骤{id}"),
+        "做".into(),
+        PROJECT_A.into(),
+        vec![],
+        None,
+        1,
+    );
+    step.batch_no = batch_no;
+    step.status = status;
+    step
+}
+
+/// (a) 校验层规范化（验收 1）：分派者照旧考卷抄了完整行 id（`t-s5`）或带批次前缀的方案 id（`b2-s6`），
+/// `validate_plan` 把它改写成那一行的方案 id——后面落地对号、依赖换算都在同一个空间里算。
+/// 依赖里写完整 id 的也同样落到方案 id / 完整 id（按批次）。
+#[test]
+fn validate_plan_normalizes_step_ids_written_as_full_row_ids() {
+    let existing = vec![
+        row("t-s5", 5, 1, StepStatus::Running),
+        row("t-b2-s6", 6, 2, StepStatus::Queued),
+    ];
+    let ctx = ctx_with_steps(existing);
+    let text = format!(
+        "{{\"steps\": [{{\"id\": \"t-s5\", \"title\": \"t5\", \"instruction\": \"做5\", \"project\": \"{PROJECT_A}\", \"depends_on\": []}}, \
+          {{\"id\": \"b2-s6\", \"title\": \"t6\", \"instruction\": \"做6\", \"project\": \"{PROJECT_A}\", \"depends_on\": [\"t-s5\"]}}]}}"
+    );
+    let parsed = prompts::parse_plan(&text).unwrap();
+    let plan = prompts::validate_plan(&parsed, &ctx, false).unwrap();
+    assert_eq!(plan[0].id, "s5", "完整行 id → 方案 id");
+    assert_eq!(plan[1].id, "s6", "带批次前缀的方案 id → 方案 id");
+    // 依赖里的完整 id：t-s5 在第 1 批（前面批次）→ 完整 id；t-b2-s6 这种最新批次的会落到方案 id。
+    assert_eq!(
+        plan[1].depends_on,
+        vec!["t-s5".to_string()],
+        "前面批次的依赖写完整 id"
+    );
+    let text2 = format!(
+        "{{\"steps\": [{{\"id\": \"s7\", \"title\": \"t7\", \"instruction\": \"做7\", \"project\": \"{PROJECT_A}\", \"depends_on\": [\"t-b2-s6\", \"b2-s6\"]}}]}}"
+    );
+    let plan2 = prompts::validate_plan(&prompts::parse_plan(&text2).unwrap(), &ctx, false).unwrap();
+    assert_eq!(
+        plan2[0].depends_on,
+        vec!["s6".to_string()],
+        "最新批次的完整 id / 带前缀写法都落到方案 id（去重）"
+    );
+    assert_eq!(plan[1].restart, false, "没写 restart = 不打断");
+    // 两条 id 规范化后指向同一行：整份退回。
+    let dup = format!(
+        "{{\"steps\": [{{\"id\": \"s5\", \"title\": \"a\", \"instruction\": \"做\", \"project\": \"{PROJECT_A}\"}}, \
+          {{\"id\": \"t-s5\", \"title\": \"b\", \"instruction\": \"做\", \"project\": \"{PROJECT_A}\"}}]}}"
+    );
+    let reason =
+        prompts::validate_plan(&prompts::parse_plan(&dup).unwrap(), &ctx, false).unwrap_err();
+    assert!(
+        reason.contains("步骤 id「s5」与「t-s5」都指向同一步"),
+        "{reason}"
+    );
+    // 新步骤的 id 碰巧等于某行的方案 id：原有口径（会被当成那一步），规范化不动它；也不报错。
+    let fresh = plan_text(&[("s5", PROJECT_A, &[])]);
+    assert!(prompts::validate_plan(&prompts::parse_plan(&fresh).unwrap(), &ctx, false).is_ok());
+}
+
+/// (b) `restart` 宽松布尔（同 `redo`）：字符串 / 数字也认；写了 true 才停下来重来。
+#[test]
+fn plan_step_restart_is_a_lenient_bool() {
+    let text = format!(
+        "{{\"steps\": [{{\"id\": \"s1\", \"title\": \"t\", \"instruction\": \"做\", \"project\": \"{PROJECT_A}\", \"restart\": \"true\"}}, \
+          {{\"id\": \"s2\", \"title\": \"t\", \"instruction\": \"做\", \"project\": \"{PROJECT_A}\", \"restart\": 1, \"depends_on\": [\"s1\"]}}, \
+          {{\"id\": \"s3\", \"title\": \"t\", \"instruction\": \"做\", \"project\": \"{PROJECT_A}\", \"restart\": \"no\", \"depends_on\": [\"s2\"]}}]}}"
+    );
+    let plan = prompts::validate_plan(&prompts::parse_plan(&text).unwrap(), &ctx(), false).unwrap();
+    assert_eq!(
+        (plan[0].restart, plan[1].restart, plan[2].restart),
+        (true, true, false)
+    );
+}
+
+/// (c) 影响面确认的答复与考卷：`{"decision": "land"}` / `"drop"`（大小写、同义词也认），认不出 None；
+/// 考卷带四个计数、要停掉的名单与两种答法，没有要停掉的就不带那一段。
+#[test]
+fn replan_confirm_reply_and_exam() {
+    let parse = crate::command_center::reply_parse::parse_replan_confirm;
+    assert_eq!(parse("{\"decision\": \"land\"}"), Some(true));
+    assert_eq!(parse("```json\n{\"decision\": \"DROP\"}\n```"), Some(false));
+    assert_eq!(parse("{\"decision\": \"confirm\"}"), Some(true));
+    assert_eq!(parse("{\"decision\": \"放弃\"}"), Some(false));
+    assert_eq!(parse("{\"decision\": \"maybe\"}"), None);
+    assert_eq!(parse("好的"), None);
+    let exam = prompts::replan_confirm_prompt(
+        " 把测试去掉 ",
+        "将停掉 1 个在跑的步骤（第 2 步「写测试」）、新建 1 个、跳过 1 个、原地改 0 个",
+        &["第 2 步「写测试」".to_string()],
+    );
+    assert!(exam.contains("把测试去掉"));
+    assert!(exam.contains("将停掉 1 个在跑的步骤"));
+    assert!(exam.contains("【将停掉的在跑步骤】\n第 2 步「写测试」"));
+    assert!(exam.contains("\"decision\": \"land\"") && exam.contains("\"decision\": \"drop\""));
+    assert!(!exam.contains("{{"), "占位符都填掉：{exam}");
+    let calm = prompts::replan_confirm_prompt(
+        "x",
+        "不停掉任何在跑的步骤、新建 1 个、跳过 0 个、原地改 0 个",
+        &[],
+    );
+    assert!(!calm.contains("【将停掉的在跑步骤】"));
 }

@@ -372,6 +372,8 @@ pub enum ExamKind {
 pub struct ExamArgs<'a> {
     pub goal: &'a str,
     pub acceptance: Option<&'a str>,
+    /// 任务 id（replan 用，2026-12-26 批次06 反馈）：【当前方案】每步列的是方案 id（`plan_id_of` 要它）。
+    pub task_id: &'a str,
     /// 用户这次的要求 / 对这一批的要求（replan、batch 用）。
     pub instruction: &'a str,
     /// 现在的方案（replan 用；空 = 还没有任何步骤）。
@@ -418,7 +420,7 @@ pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
         String::new()
     };
     let instruction = args.instruction.trim();
-    let current_plan = current_plan_lines(args.current, args.default_executor);
+    let current_plan = current_plan_lines(args.current, args.default_executor, args.task_id);
     let history = super::batch_prompts::history_lines(args.history);
     let reason = args.corrective.unwrap_or_default();
     // 裁剪顺序有讲究：输出格式的两个互斥片段先裁，`corrective` 最后——`{{/plain_format}}` 贴着
@@ -464,13 +466,35 @@ pub fn dispatcher_exam(kind: ExamKind, args: &ExamArgs<'_>) -> String {
     render(prompt, &clips, &fills)
 }
 
-/// 「当前方案」的步骤行（replan 考卷的 `{{current_plan}}`）：每步一行 `id「标题」 状态：…`。
+/// 调整方案落地前的影响面确认考卷（v0.10.3 需求3 批次06 反馈）：校验通过的调整方案会停掉正在执行的步骤时，
+/// 落地前先交分派者核对——四个计数（`impact`，[`super::plan_build::ReplanImpact::summary`]）、要停掉的在跑步骤
+/// 名单（有才带）、答 land / drop。审批档同款的确认门（引擎出考卷、分派者答一个 JSON 决定）。
+pub fn replan_confirm_prompt(instruction: &str, impact: &str, stop_running: &[String]) -> String {
+    let json_only = json_only_seg();
+    render(
+        &internal_prompts::PROMPT_TASK_REPLAN_CONFIRM,
+        &[("stop_running", !stop_running.is_empty())],
+        &[
+            ("json_only", json_only.as_str()),
+            ("instruction", instruction.trim()),
+            ("impact", impact),
+            ("stop_running", &stop_running.join("、")),
+        ],
+    )
+}
+
+/// 「当前方案」的步骤行（replan 考卷的 `{{current_plan}}`）：每步一行 `方案 id「标题」 状态：…`。
 /// 写出现在的执行者（[`step_executor_note`]，v0.10.1 需求4 T2）：用户叫它换执行者时，它看得到、
-/// 也写得回（v0.10.3 需求1 起每个任务都写——执行者方式没了）。
-fn current_plan_lines(current: &[Step], default_executor: &str) -> String {
+/// 也写得回（v0.10.3 起每个任务都写——执行者方式没了）。
+///
+/// 列的是**方案 id**（短 id，`s5` / `b2-s5`；2026-12-26 需求3 批次06 反馈）：以前列完整行 id，分派者照抄
+/// 回去引擎对不上号（对号只认方案 id）——在跑的步骤被重建、旧行标跳过。现在考卷给的就是它该写回去的 id；
+/// 引擎两头都认（`reply_parse::find_step_by_plan_ref`），写完整 id 也对得上。
+fn current_plan_lines(current: &[Step], default_executor: &str, task_id: &str) -> String {
     current
         .iter()
         .map(|step| {
+            let plan_id = super::reply_parse::plan_id_of(step, task_id).unwrap_or(step.id.as_str());
             // 这一步的会话有多长（v0.10.3 需求10）：带会话号的写「已跑 N 轮」，超了加一句长会话
             // 提示——提示不强制，分派者据此判断沿用值不值得。
             let turns_note = match step
@@ -492,7 +516,7 @@ fn current_plan_lines(current: &[Step], default_executor: &str) -> String {
             format!(
                 "第 {} 步 {}「{}」 状态：{}；项目：{}{turns_note}；{}{}\n",
                 step.position,
-                step.id,
+                plan_id,
                 step.title,
                 step.status.label(),
                 step.project_path,

@@ -663,6 +663,7 @@ fn planned(id: &str, agent: Option<&str>, redo: bool) -> PlannedStep {
         role: None,
         source: crate::command_center::agent_dataset::DispatchSource::Recommended,
         redo,
+        restart: false,
         worktree: WorktreeUse::None,
         session: prompts_session(),
         provider: None,
@@ -724,12 +725,20 @@ fn merge_only_redoes_finished_steps_marked_redo() {
         (after.agent_id.as_deref(), after.session_id.as_deref()),
         (Some(B), Some("native-2"))
     );
-    // s3（还没开始）按普通改写走，不算重做；s4（执行中）原样保留。
+    // s3（还没开始）按普通改写走，不算重做；s4（执行中，方案里写的内容与行上不同、没标 restart）
+    // 默认不打断——新内容记在行上（2026-12-26 批次06），状态不动、不进中止名单。
     // v0.10.2 需求15（02 第 4 条第 6 点）：改写是原地更新——没有新插入的行，旧行也不删。
     assert_eq!(merged.insert.len(), 0, "没有新增的步骤");
-    assert_eq!(merged.update.len(), 1, "只有 s3 被原地改写");
+    assert_eq!(merged.update.len(), 2, "s3 原地改写、s4 在跑续跑记新内容");
     assert_eq!(merged.update[0].id, "t1-s3", "行还是这一行");
     assert_eq!(merged.update[0].status, StepStatus::Queued);
+    assert_eq!(merged.update[1].id, "t1-s4");
+    assert_eq!(
+        merged.update[1].status,
+        StepStatus::Running,
+        "在跑的状态不动"
+    );
+    assert!(merged.abort_running.is_empty(), "没标 restart 不中止");
     assert!(
         !merged
             .delete
@@ -793,8 +802,16 @@ fn shorthand_steps_expand_from_the_current_plan() {
             },
         ],
     };
-    let expanded = expand_kept_steps(&mut doc, &current, "t1");
-    assert_eq!(expanded, 3, "s1 / s2 / s3 三步简写展开");
+    // 写完整行 id 的简写也展开（2026-12-26 批次06：以前引擎报「缺少标题」）。
+    doc.steps.push(PlanStep {
+        id: "t1-s2".into(),
+        ..Default::default()
+    });
+    let expanded = expand_kept_steps(&mut doc, &current, &current, "t1");
+    assert_eq!(
+        expanded, 4,
+        "s1 / s2 / s3 三步简写展开，完整行 id 的那条也展开"
+    );
 
     let steps = &doc.steps;
     let s2 = &steps[1];
@@ -804,17 +821,29 @@ fn shorthand_steps_expand_from_the_current_plan() {
     );
     assert_eq!(s2.project, PROJECT_B, "项目取当前那一行");
     assert_eq!(s2.agent.as_deref(), Some(B), "执行者取当前那一行");
-    assert_eq!(s2.depends_on, vec!["s1".to_string()], "依赖换回方案 id");
+    // 依赖写回方案里该写的写法（批次06）：这个用例的 s1 在第 1 批、s3 在第 2 批，前面批次的行写完整 id
+    // （真实任务里【当前方案】只有最新批次，依赖落到前面批次时同样写完整 id）。
+    assert_eq!(
+        s2.depends_on,
+        vec!["t1-s1".to_string()],
+        "前面批次的依赖写完整 id"
+    );
     assert!(!s2.redo);
     // 批次前缀剥掉：s3 的简写也认得出，依赖换成方案 id。
     let s3 = &steps[2];
     assert_eq!(s3.title, "写文档");
-    assert_eq!(s3.depends_on, vec!["s2".to_string()]);
+    assert_eq!(s3.depends_on, vec!["t1-s2".to_string()], "同上");
     // 写全的、认不出的、标 redo 的：一个字段都不动。
     assert_eq!(steps[3].title, "部署");
     assert_eq!(steps[4].instruction, "", "不在方案里的简写不展开");
     assert_eq!(steps[5].title, "", "标 redo 的不算简写");
     assert!(steps[5].redo);
+    // 完整行 id 的简写：展开成那一行，id 改成方案 id（后面的校验、落地对号都在同一个空间里算）。
+    assert_eq!(steps[6].id, "s2");
+    assert_eq!(
+        (steps[6].title.as_str(), steps[6].instruction.as_str()),
+        ("写测试", "照接口写测试")
+    );
 }
 
 // ── v0.10.3 需求3：调整方案逐步对比，只动内容变了的步骤 ──────────
@@ -867,8 +896,9 @@ fn replan_keeps_running_steps_whose_content_is_unchanged_even_under_new_ids() {
     );
 }
 
-/// 第 1 件（验收 1 后半）：正在执行的步骤内容变了的才停下来重来——行还是这一行，
-/// 带新内容回到排队中，中止名单里记着它（落地后引擎去中止那一轮）。
+/// 第 1 件（验收 1 后半；2026-12-26 批次06 改口径）：正在执行的步骤**标了 `restart`** 的才停下来重来——
+/// 行还是这一行，带新内容回到排队中，中止名单里记着它（落地后引擎去中止那一轮）。没标的默认续跑
+/// （`replan_keeps_a_running_step_running_when_its_content_changed_without_restart`）。
 #[test]
 fn replan_stops_and_redoes_running_steps_whose_content_changed() {
     let now = BASE_MS;
@@ -880,15 +910,22 @@ fn replan_stops_and_redoes_running_steps_whose_content_changed() {
         running,
     ];
     let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
-    let plan = vec![
-        planned_content("s1", "步骤 s1", "做"),
-        planned_content("s7", "集成各步产出", "合并后跑一遍整库测试再收尾"),
-    ];
+    let mut restart = planned_content("s7", "集成各步产出", "合并后跑一遍整库测试再收尾");
+    restart.restart = true;
+    let plan = vec![planned_content("s1", "步骤 s1", "做"), restart];
     let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 5, now);
     assert!(
         merged.skipped.is_empty(),
         "内容变了的不是跳过：{:?}",
         merged.skipped
+    );
+    assert!(
+        merged
+            .events
+            .iter()
+            .any(|e| e.kind == "steps_restarted_by_replan" && e.text.contains("restart")),
+        "时间线写明是标了 restart 才停下重来：{:?}",
+        merged.events
     );
     assert!(
         merged.abort_running.iter().any(|id| id == "t1-s7"),
@@ -1077,7 +1114,8 @@ fn replan_rewrites_a_step_model_only_when_written() {
     );
 }
 
-/// 在跑的步骤写了不同模型 = 内容变了：停下重来（回来按新模型跑）；写了相同模型 = 没变，继续跑。
+/// 在跑的步骤写了不同模型 = 内容变了：没标 restart 不打断、新模型记在行上（下次派发生效）；标了 restart
+/// 才停下重来（回来按新模型跑）；写了相同模型 = 没变，继续跑。
 #[test]
 fn replan_stops_a_running_step_only_when_its_model_actually_changed() {
     let now = BASE_MS;
@@ -1104,7 +1142,7 @@ fn replan_stops_a_running_step_only_when_its_model_actually_changed() {
         "写了相同模型不算内容变了：{:?}",
         merged.abort_running
     );
-    // 写了不同模型：停下重来，行带新模型回排队中。
+    // 写了不同模型、没标 restart：不打断，新模型记在行上、状态不动。
     let merged = merge_replan(
         "t1",
         &steps,
@@ -1114,9 +1152,29 @@ fn replan_stops_a_running_step_only_when_its_model_actually_changed() {
         3,
         now,
     );
+    assert!(merged.abort_running.is_empty() && merged.redispatch.is_empty());
+    let row = merged
+        .update
+        .iter()
+        .find(|u| u.id == "t1-s7")
+        .expect("新模型记在行上");
+    assert_eq!(row.status, StepStatus::Running);
+    assert_eq!(row.own_model_ref().map(|m| m.model), Some("glm-5.4".into()));
+    // 标了 restart：停下重来，行带新模型回排队中。
+    let mut restart = planned_with_model("s7", Some("zhipu"), Some("glm-5.4"));
+    restart.restart = true;
+    let merged = merge_replan(
+        "t1",
+        &steps,
+        &[restart],
+        &steps,
+        &steps.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+        3,
+        now,
+    );
     assert!(
         merged.abort_running.iter().any(|id| id == "t1-s7"),
-        "在跑的步骤换了模型要停下来重来：{:?}",
+        "标了 restart 的在跑步骤换了模型要停下来重来：{:?}",
         merged.abort_running
     );
     let redone = merged
@@ -1141,7 +1199,7 @@ fn replan_model_events_compose_with_executor_changes() {
     let steps = vec![queued];
     let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
     let plan = vec![planned_with_model("s1", Some("zhipu"), Some("glm-5.4"))];
-    let landed = replan_landing(&task, &steps, &plan, None, now, &|id| id.to_string());
+    let landed = replan_landing(&task, &steps, &plan, None, now, &|id| id.to_string()).unwrap();
     let model_events: Vec<_> = landed
         .events
         .iter()
@@ -1174,7 +1232,7 @@ fn replan_model_events_compose_with_executor_changes() {
     let mut plan = planned_with_model("s1", Some("zhipu"), Some("glm-5.4"));
     plan.title = "换个标题".to_string();
     plan.agent_id = Some("other-agent".to_string());
-    let landed = replan_landing(&task, &steps, &[plan], None, now, &|id| id.to_string());
+    let landed = replan_landing(&task, &steps, &[plan], None, now, &|id| id.to_string()).unwrap();
     let changed: Vec<_> = landed
         .events
         .iter()
@@ -1197,4 +1255,270 @@ fn replan_model_events_compose_with_executor_changes() {
         changed[0].text
     );
     assert_eq!(changed[0].kind, "step_agent_changed");
+}
+
+// ── 2026-12-26 批次06 反馈：调整方案落地的对号与影响面 ─────────────────────
+
+/// (a) 对号认完整 id（验收 1）：分派者照【当前方案】抄回去的是完整行 id（`t1-s5`），指令文字
+/// 稍有出入也不该被当成新步骤重建、旧的在跑行被标跳过——对回那一行，在跑的默认续跑
+/// （内容记在行上，见下一组用例）。带批次前缀的方案 id（`b2-s5`）也对得上。
+#[test]
+fn replan_matches_steps_written_with_their_full_row_id() {
+    let now = BASE_MS;
+    let running = running_step("t1-s5", "集成各步产出", "把各步的提交合进集成分支");
+    let steps = vec![
+        existing("t1-s1", StepStatus::Completed, None, None),
+        running,
+    ];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let plan = vec![
+        planned_content("s1", "步骤 s1", "做"),
+        planned_content(
+            "t1-s5",
+            "集成各步产出",
+            "把各步的提交合进集成分支（合并后跑一遍整库测试）",
+        ),
+    ];
+    let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 5, now);
+    assert!(
+        merged.insert.is_empty(),
+        "写完整行 id 的步骤对回那一行，不当新步骤重建：{:?}",
+        merged.insert
+    );
+    assert!(
+        merged.skipped.is_empty() && merged.skipped_running.is_empty(),
+        "旧的在跑行不标跳过：{:?}",
+        merged.skipped
+    );
+    assert!(
+        merged.abort_running.is_empty(),
+        "没标 restart 的在跑步骤不打断：{:?}",
+        merged.abort_running
+    );
+    let row = merged
+        .update
+        .iter()
+        .find(|u| u.id == "t1-s5")
+        .expect("内容有出入：记在行上");
+    assert_eq!(row.status, StepStatus::Running, "状态不动");
+    assert!(
+        row.instruction.contains("整库测试"),
+        "新内容写进行里：{}",
+        row.instruction
+    );
+
+    // 第 2 批的步骤：方案 id 带批次前缀，照抄 `b2-s5` 也对得上。
+    let mut batch2 = running_step("t1-b2-s5", "写文档", "照模板写文档");
+    batch2.batch_no = 2;
+    batch2.position = 5;
+    let steps = vec![batch2];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let plan = vec![planned_content(
+        "b2-s5",
+        "写文档",
+        "照模板写文档（加上部署一节）",
+    )];
+    let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 6, now);
+    assert!(merged.insert.is_empty(), "{:?}", merged.insert);
+    assert!(merged.skipped.is_empty(), "{:?}", merged.skipped);
+    assert!(
+        merged
+            .update
+            .iter()
+            .any(|u| u.id == "t1-b2-s5" && u.status == StepStatus::Running),
+        "对回第 2 批的那一行、状态不动：{:?}",
+        merged.update
+    );
+}
+
+/// (b) 在跑的默认续跑（验收 3）：在跑的步骤内容变了、没标 restart → 不打断——状态 / 租约 /
+/// 会话号 / 起跑时间都不动，行上的标题 / 指令 / 依赖按新方案更新，不进中止名单。
+#[test]
+fn replan_keeps_a_running_step_running_when_its_content_changed_without_restart() {
+    let now = BASE_MS;
+    let mut running = running_step("t1-s7", "集成各步产出", "把各步的提交合进集成分支");
+    running.attempt = 2;
+    running.started_at = Some(now - 10);
+    running.lease_token = Some("lease-7".into());
+    running.lease_owner = Some("owner".into());
+    let steps = vec![
+        existing("t1-s1", StepStatus::Completed, None, None),
+        running,
+    ];
+    let ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let plan = vec![
+        planned_content("s1", "步骤 s1", "做"),
+        planned_content("s7", "集成各步产出", "合并后跑一遍整库测试再收尾"),
+    ];
+    let merged = merge_replan("t1", &steps, &plan, &steps, &ids, 5, now);
+    assert!(
+        merged.abort_running.is_empty(),
+        "没标 restart 就不打断：{:?}",
+        merged.abort_running
+    );
+    assert!(
+        merged.redispatch.is_empty(),
+        "不回排队中：{:?}",
+        merged.redispatch
+    );
+    assert!(merged.skipped.is_empty(), "{:?}", merged.skipped);
+    let row = merged
+        .update
+        .iter()
+        .find(|u| u.id == "t1-s7")
+        .expect("新内容记在行上");
+    assert_eq!(row.status, StepStatus::Running);
+    assert_eq!(row.lease_token.as_deref(), Some("lease-7"), "租约不动");
+    assert_eq!(row.session_id.as_deref(), Some("native-1"), "会话号不动");
+    assert_eq!(row.started_at, Some(now - 10), "起跑时间不动");
+    assert_eq!(row.attempt, 2, "尝试次数不动");
+    assert_eq!(row.instruction, "合并后跑一遍整库测试再收尾");
+}
+
+/// (a) 对不上整份退回并点名（验收 2）：方案里一条依赖既不是本方案里的 id、也对不上任务里已有的一步 →
+/// `check_replan_refs` 报「步骤「s9」依赖的「s3」对不上任务里的任何一步」；落地事务里 `replan_landing`
+/// 先查后并，什么都不算。以前 `real_id_of` 对不上静默变空串、收口步骤带着空依赖落库。
+#[test]
+fn replan_refs_that_match_nothing_reject_the_whole_plan_by_name() {
+    use crate::command_center::plan_build::{check_replan_refs, replan_landing};
+    let now = BASE_MS;
+    let steps = vec![
+        existing("t1-s1", StepStatus::Completed, None, None),
+        running_step("t1-s5", "集成各步产出", "把各步的提交合进集成分支"),
+    ];
+    // s9 依赖 s3：s3 既不在方案里，任务里也没有。
+    let mut orphan = planned_content("s9", "收口", "收口");
+    orphan.depends_on = vec!["s3".into()];
+    let plan = vec![
+        planned_content("s5", "集成各步产出", "把各步的提交合进集成分支"),
+        orphan,
+    ];
+    let reason = check_replan_refs("t1", &steps, &steps, &plan).unwrap_err();
+    assert!(
+        reason.contains("步骤「s9」依赖的「s3」对不上任务里的任何一步"),
+        "{reason}"
+    );
+    let task = sample_task("t1", TaskStatus::Active);
+    let reason = replan_landing(&task, &steps, &plan, None, now, &|id| id.to_string())
+        .err()
+        .expect("落地事务里同样退回，什么都不算");
+    assert!(reason.contains("s3"), "{reason}");
+    // 对得上的：方案里的 id、已有步骤的方案 id、前面批次的完整 id 都认。
+    let mut ok = planned_content("s9", "收口", "收口");
+    ok.depends_on = vec!["s1".into(), "s5".into()];
+    assert!(check_replan_refs(
+        "t1",
+        &steps,
+        &steps,
+        &[
+            planned_content("s5", "集成各步产出", "把各步的提交合进集成分支"),
+            ok
+        ]
+    )
+    .is_ok());
+}
+
+/// (b) 影响面四个计数（验收 5；代定 E(需求3)-11）：1 在跑标 restart + 1 在跑被丢弃 + 1 新建 + 1 停着归位 +
+/// 1 排队改写 → 停掉 2 / 新建 1 / 跳过 1 / 原地改 2；名单按序号排、带「第 N 步「标题」」；N = 0 的方案写「不停掉」。
+#[test]
+fn replan_impact_counts_stops_new_skips_and_rewrites() {
+    use crate::command_center::plan_build::replan_impact;
+    let now = BASE_MS;
+    let mut restart_me = running_step("t1-s1", "集成各步产出", "把各步的提交合进集成分支");
+    restart_me.position = 1;
+    let mut dropped = running_step("t1-s2", "写测试", "补测试");
+    dropped.position = 2;
+    let mut blocked = existing("t1-s3", StepStatus::Blocked, None, None);
+    blocked.title = "写文档".into();
+    blocked.instruction = "照模板写".into();
+    blocked.position = 3;
+    let mut queued = existing("t1-s4", StepStatus::Queued, None, None);
+    queued.title = "部署".into();
+    queued.instruction = "发版".into();
+    queued.position = 4;
+    let steps = vec![restart_me, dropped, blocked, queued];
+    let mut restart = planned_content("s1", "集成各步产出", "合并后跑一遍整库测试再收尾");
+    restart.restart = true;
+    let plan = vec![
+        restart,
+        planned_content("s3", "写文档", "照模板写（加部署一节）"),
+        planned_content("s4", "部署", "发版到预发"),
+        planned_content("s9", "收口", "收口"),
+    ];
+    let impact = replan_impact("t1", &steps, &plan, now);
+    assert_eq!(
+        impact.stop_running,
+        vec![
+            "第 1 步「集成各步产出」".to_string(),
+            "第 2 步「写测试」".to_string()
+        ],
+        "标 restart 的 + 被丢弃的，按序号排"
+    );
+    assert_eq!((impact.new, impact.skipped, impact.rewritten), (1, 1, 2));
+    assert_eq!(
+        impact.summary(),
+        "将停掉 2 个在跑的步骤（第 1 步「集成各步产出」、第 2 步「写测试」）、新建 1 个、跳过 1 个、原地改 2 个"
+    );
+    // 在跑的都留着（没标 restart）：不停掉任何在跑的步骤。
+    let plan = vec![
+        planned_content("s1", "集成各步产出", "把各步的提交合进集成分支"),
+        planned_content("s2", "写测试", "补测试"),
+    ];
+    let impact = replan_impact("t1", &steps, &plan, now);
+    assert!(impact.stop_running.is_empty());
+    assert!(impact.summary().starts_with("不停掉任何在跑的步骤、"));
+}
+
+/// (b) 在跑、内容有出入、没标 restart 的时间线（验收 3 后半）：`steps_kept_running_by_replan` 一条，
+/// 摘要写「N 步在跑续跑」；被丢弃的在跑步骤在 `steps_skipped_by_replan` 里点名「正在执行，已停掉」。
+#[test]
+fn replan_events_name_kept_running_and_dropped_running_steps() {
+    use crate::command_center::plan_build::replan_landing;
+    let now = BASE_MS;
+    let task = sample_task("t1", TaskStatus::Active);
+    let mut first = running_step("t1-s6", "集成各步产出", "把各步的提交合进集成分支");
+    first.position = 1;
+    let mut second = running_step("t1-s7", "写测试", "补测试");
+    second.position = 2;
+    let steps = vec![first, second];
+    let plan = vec![planned_content(
+        "s6",
+        "集成各步产出",
+        "把各步的提交合进集成分支（合并后跑一遍整库测试）",
+    )];
+    let landed = replan_landing(&task, &steps, &plan, None, now, &|id| id.to_string()).unwrap();
+    let kept = landed
+        .events
+        .iter()
+        .find(|e| e.kind == "steps_kept_running_by_replan")
+        .expect("在跑续跑记一条");
+    assert!(
+        kept.text.contains("第 1 步「集成各步产出」"),
+        "{}",
+        kept.text
+    );
+    assert!(kept.text.contains("没标 restart"), "{}", kept.text);
+    let skipped = landed
+        .events
+        .iter()
+        .find(|e| e.kind == "steps_skipped_by_replan")
+        .expect("被丢弃的在跑步骤按跳过收口");
+    assert!(
+        skipped
+            .text
+            .contains("第 2 步「写测试」正在执行，已停掉——已有产出保留"),
+        "{}",
+        skipped.text
+    );
+    let applied = landed
+        .events
+        .iter()
+        .find(|e| e.kind == "replan_applied")
+        .unwrap();
+    assert!(applied.text.contains("1 步在跑续跑"), "{}", applied.text);
+    assert_eq!(landed.skipped_running, vec!["t1-s7".to_string()]);
+    assert!(
+        landed.abort_running.is_empty(),
+        "没标 restart 的不进中止名单"
+    );
 }

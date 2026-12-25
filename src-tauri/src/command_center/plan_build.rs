@@ -20,32 +20,37 @@ use super::engine::settled_step;
 use super::model::*;
 use super::prompts::PlannedStep;
 use super::prompts::{reason_session, SessionReason};
-use super::reply_parse::{self, plan_id_of, SessionPlan};
+use super::reply_parse::{self, dep_ref_for_row, find_step_by_plan_ref, plan_id_of, SessionPlan};
 use super::store::Store;
 
 // 步骤 id 里方案用的那一段（`plan_id_of`）拏到了 `reply_parse`（v0.10.3 需求10：沿用校验也要把
 // 方案 id 对回真实步骤行，从这里出，落地与校验不抄两份）。
 
-/// 重出方案的简写展开（v0.10.2 需求15，02 第 7 节）：没改的步骤在输出里可以只写 `{"id": "d5"}`，
+/// 重出方案的简写展开（v0.10.2 需求15，02 第 7 节）：没改的步骤在输出里可以只写 `{{"id": "d5"}}`，
 /// 解析时按当前方案把它展开成完整的一步——标题、内容、项目、执行者都取当前那一行；依赖是真实
-/// 步骤号，换回方案 id（考卷上【当前方案】写的就是方案 id）。改了的、新增的写全，不动；不在当前
-/// 方案里的简写不展开（后面的校验会以「要给这一步写个标题」拦下）；标了 `redo` 的不算简写
-/// （那是显式的重做动作，字段得自己写全）。原地展开，返回展开了几步。
+/// 步骤号，换回方案里该写的写法（最新批次的行写方案 id、前面批次的写完整 id，[`dep_ref_for_row`]）。
+/// 改了的、新增的写全，不动；不在当前方案里的简写不展开（后面的校验会以「要给这一步写个标题」拦下）；
+/// 标了 `redo` / `restart` 的不算简写（那是显式动作，字段得自己写全）。
+///
+/// 写完整行 id 的简写也展开（2026-12-26 批次06 反馈：考卷以前列的是完整行 id，分派者照抄回来引擎却报
+/// 「缺少标题」——对号认两头之后「只写 id」才真正生效）。`current` 是最新批次的步骤（当前方案），
+/// `all_steps` 是任务全部步骤（依赖可能指到前面批次）。原地展开，返回展开了几步。
 pub(super) fn expand_kept_steps(
     doc: &mut reply_parse::PlanDoc,
     current: &[Step],
+    all_steps: &[Step],
     task_id: &str,
 ) -> usize {
-    let plan_id_of_dep = |real: &str| -> Option<String> {
-        current
+    let latest_batch = all_steps.iter().map(|s| s.batch_no).max().unwrap_or(1);
+    let dep_ref_of = |real: &str| -> Option<String> {
+        all_steps
             .iter()
             .find(|step| step.id == real)
-            .and_then(|step| plan_id_of(step, task_id))
-            .map(str::to_string)
+            .map(|step| dep_ref_for_row(step, task_id, latest_batch))
     };
     let mut expanded = 0;
     for step in &mut doc.steps {
-        // 简写：只有 id，别的都没给、也不是重做。
+        // 简写：只有 id，别的都没给、也不是重做 / 重来。
         let shorthand = !step.id.trim().is_empty()
             && step.title.trim().is_empty()
             && step.instruction.trim().is_empty()
@@ -55,14 +60,12 @@ pub(super) fn expand_kept_steps(
             && step.role.is_none()
             && step.agent_source.is_none()
             && step.worktree.is_none()
-            && !step.redo;
+            && !step.redo
+            && !step.restart;
         if !shorthand {
             continue;
         }
-        let Some(kept) = current
-            .iter()
-            .find(|existing| plan_id_of(existing, task_id) == Some(step.id.as_str()))
-        else {
+        let Some(kept) = find_step_by_plan_ref(current, task_id, &step.id) else {
             continue;
         };
         step.title = kept.title.clone();
@@ -72,8 +75,12 @@ pub(super) fn expand_kept_steps(
         step.depends_on = kept
             .depends_on
             .iter()
-            .filter_map(|real| plan_id_of_dep(real))
+            .filter_map(|real| dep_ref_of(real))
             .collect();
+        // 简写展开后的 id 改成方案 id：后面的校验、落地对号都在同一个空间里算。
+        step.id = plan_id_of(kept, task_id)
+            .unwrap_or(kept.id.as_str())
+            .to_string();
         expanded += 1;
     }
     expanded
@@ -171,9 +178,7 @@ pub(super) fn check_session_dependencies(
                 .find(|row| row.id == *source_id)
                 .and_then(|row| row.session_id.as_deref()),
             SessionPlan::New => None,
-            SessionPlan::NotWritten => existing
-                .iter()
-                .find(|row| plan_id_of(row, task_id) == Some(p.id.as_str()))
+            SessionPlan::NotWritten => find_step_by_plan_ref(existing, task_id, &p.id)
                 .and_then(|row| row.session_id.as_deref()),
         };
         session_of.insert(p.id.as_str(), session.filter(|s| !s.is_empty()));
@@ -382,7 +387,7 @@ pub(super) struct ReplanMerge {
     pub(super) skipped: Vec<Step>,
     /// 被标跳过时仍在执行的步骤（要先中止）。
     pub(super) skipped_running: Vec<String>,
-    /// 受阻 / 停住归位重派、在跑且内容变了的停下重来：这些行回到排队中（需求3；停着的步骤不许成为无人清的终态）。
+    /// 受阻 / 停住归位重派、在跑且标了 restart 停下重来：这些行回到排队中（需求3；停着的步骤不许成为无人清的终态）。
     /// 行还是这一行，内容带新方案的。
     pub(super) redispatch: Vec<Step>,
     /// `redispatch` 里在跑的那几步：落地后要先中止那一轮。
@@ -437,6 +442,15 @@ fn content_unchanged(p: &PlannedStep, e: &Step) -> bool {
         && p.project_path == e.project_path
         && effective_agent_unchanged(p, e)
         && effective_model_unchanged(p, e)
+}
+
+/// 方案对这一步写的会话安排与行上现有的不同（在跑不打断的行用：会话安排不动，时间线里点名）。
+fn session_arrangement_differs(p: &PlannedStep, e: &Step) -> bool {
+    match &p.session {
+        SessionPlan::NotWritten => false,
+        SessionPlan::New => e.session_id.is_some() || e.session_from.is_some(),
+        SessionPlan::Inherit(source) => e.session_from.as_deref() != Some(source.as_str()),
+    }
 }
 
 /// 重派 / 停下重来的行（需求3）：行还是这一行——标题、指令、项目、依赖、执行者
@@ -521,20 +535,27 @@ pub(super) fn merge_replan(
     next_position: u32,
     now: i64,
 ) -> ReplanMerge {
-    let find_existing = |id: &str| existing.iter().find(|e| plan_id_of(e, task_id) == Some(id));
+    // 对号（2026-12-26 批次06 反馈）：先按短方案 id，对不上再按完整行 id / 尾巴（`find_step_by_plan_ref`）——
+    // 分派者照考卷抄回完整 id 也对回那一行，不再被当成新步骤重建。
+    let find_existing = |id: &str| find_step_by_plan_ref(existing, task_id, id);
     let mut used: Vec<String> = all_ids.to_vec();
     let batch_no = existing.iter().map(|s| s.batch_no).max().unwrap_or(1);
     let mut fresh: Vec<PlannedStep> = Vec::new();
-    // 还没开始、方案里又有的：等新步骤的 id 定下来（依赖要按它换算）再比内容。
-    let mut matched: Vec<(&Step, &PlannedStep)> = Vec::new();
+    // 还没开始、方案里又有的（以及在跑、内容变了但没标 restart 的）：等新步骤的 id 定下来（依赖要按它换算）
+    // 再比内容。第三个分量 = 这一行在跑且不打断（状态 / 租约 / 会话不动，只记新内容）。
+    let mut matched: Vec<(&Step, &PlannedStep, bool)> = Vec::new();
     let mut delete: Vec<String> = Vec::new();
     // 已完成的步骤标了 redo（v0.10.1 需求6 H14）：换执行者重做。依赖里的 id 要等新步骤的 id 定下来才换算，
     // 所以先记下，循环之后再拼新行。
     let mut redo_wanted: Vec<(&Step, &PlannedStep)> = Vec::new();
-    // 停着仍要做的（受阻 / 停住归位）、在跑要停下重来的：都回排队中，行在下面拼。
+    // 停着仍要做的（受阻 / 停住归位）、在跑且标了 restart 要停下重来的：都回排队中，行在下面拼。
     let mut redispatch_wanted: Vec<(&Step, &PlannedStep)> = Vec::new();
-    // 已经被某个方案 id 对上号的行（按内容认步时不再重复认）。
+    // 已经被某个方案 id 对上号的行（按内容认步时不再重复认）；方案 id → 行 id（依赖换算用，
+    // 按内容认走的行以前换算落空变空串）。
     let mut claimed: HashSet<&str> = HashSet::new();
+    let mut claimed_ids: HashMap<String, String> = HashMap::new();
+    // 在跑且内容有出入、没标 restart 的：不打断，新内容记在行上（标签给时间线 / 摘要用）。
+    let mut kept_running: Vec<String> = Vec::new();
     for p in plan {
         // 一个 (行, 方案步骤) 怎么处置，按它此刻的状态定；按 id 对上和按内容认出走同一套。
         let target = match find_existing(&p.id) {
@@ -555,17 +576,29 @@ pub(super) fn merge_replan(
             continue;
         };
         claimed.insert(e.id.as_str());
+        claimed_ids.insert(p.id.clone(), e.id.clone());
         match e.status {
             // 还没开始：按内容比，没变的原行不动，变了的原地更新。
-            StepStatus::Queued | StepStatus::Ready => matched.push((e, p)),
+            StepStatus::Queued | StepStatus::Ready => matched.push((e, p, false)),
             // 已完成 + 标了 redo：换执行者重做（v0.10.1 需求6 H14），不再「原样保留」。
             StepStatus::Completed if p.redo => redo_wanted.push((e, p)),
             // 已完成 / 失败 / 已暂缓：原样保留。
             StepStatus::Completed | StepStatus::Failed | StepStatus::Paused => {}
-            // 正在执行：内容没变的原样保留、继续跑；内容变了的停下来重来。
+            // 正在执行：内容没变的原样保留、继续跑；标了 restart 的停下来重来（带着新内容回排队中）；
+            // 内容变了但没标 restart 的**不打断**（2026-12-26 批次06 反馈）——新内容记在行上，
+            // 这一轮收场后的下一次派发生效。
             StepStatus::Running => {
-                if !content_unchanged(p, e) {
+                if p.restart {
                     redispatch_wanted.push((e, p));
+                } else if !content_unchanged(p, e) {
+                    let mut label = format!("第 {} 步「{}」", e.position, e.title);
+                    if session_arrangement_differs(p, e) {
+                        label.push_str(
+                            "（方案对它写的会话安排没有采用：在跑的步骤要换会话得标 restart）",
+                        );
+                    }
+                    kept_running.push(label);
+                    matched.push((e, p, true));
                 }
             }
             // 受阻 / 停住：仍在方案里 = 还要它做，归位重派（终态必须有着落，不许挂着没人清）。
@@ -580,11 +613,21 @@ pub(super) fn merge_replan(
         let id = allocate_step_id(task_id, &p.id, &mut used, batch_no);
         fresh_ids.insert(p.id.clone(), id);
     }
+    // 依赖换算：本方案里的新步骤 → 分配的 id；按内容认走 / 对上号的行 → 行 id；最新批次的行按方案 id
+    // 或完整 id；前面批次的行按完整 id（校验层把跨批次依赖写成完整 id）。对不上不再静默变空串——
+    // [`check_replan_refs`] 在校验层与落地事务里各查一道，点名是哪一条；这里的兜底只给纯计算的单测用。
     let real_id_of = |plan_id: &str| -> String {
         fresh_ids
             .get(plan_id)
             .cloned()
+            .or_else(|| claimed_ids.get(plan_id).cloned())
             .or_else(|| find_existing(plan_id).map(|e| e.id.clone()))
+            .or_else(|| {
+                all_steps
+                    .iter()
+                    .find(|s| s.id == plan_id)
+                    .map(|s| s.id.clone())
+            })
             .unwrap_or_default()
     };
     // 按内容比（02 第 4 条第 6 点）。你手工改过的不丢（v0.10.1 需求4 T4）：新方案没写执行者、
@@ -599,19 +642,21 @@ pub(super) fn merge_replan(
         Option<ModelRef>,
         super::agent_dataset::DispatchSource,
     )> = Vec::new();
-    for (e, p) in matched {
+    for (e, p, keep_running) in matched {
         let deps: Vec<String> = p.depends_on.iter().map(|d| real_id_of(d)).collect();
         let agent = p.agent_id.clone().or_else(|| e.agent_id.clone());
         // 角色（v0.10.3 需求1）：方案写了才算改；没写沿用这一行原有的。
         let role = p.role.clone().or_else(|| e.role_tag.clone());
         // 模型（2026-12-24 批次02 反馈）：方案写了才算改；没写沿用这一行原有的。
         let model = p.model_ref().or_else(|| e.own_model_ref());
-        // 会话（v0.10.3 需求10）：方案写了才算改；没写不动这一行原有的会话安排。
-        let session_changed = match &p.session {
-            SessionPlan::NotWritten => false,
-            SessionPlan::New => e.session_id.is_some() || e.session_from.is_some(),
-            SessionPlan::Inherit(source) => e.session_from.as_deref() != Some(source.as_str()),
-        };
+        // 会话（v0.10.3 需求10）：方案写了才算改；没写不动这一行原有的会话安排。在跑不打断的行
+        // 不改会话安排（它的会话正被这一轮用着；要换会话得标 restart，已在时间线里点名）。
+        let session_changed = !keep_running
+            && match &p.session {
+                SessionPlan::NotWritten => false,
+                SessionPlan::New => e.session_id.is_some() || e.session_from.is_some(),
+                SessionPlan::Inherit(source) => e.session_from.as_deref() != Some(source.as_str()),
+            };
         let unchanged = e.title == p.title
             && e.instruction == p.instruction
             && e.project_path == p.project_path
@@ -652,18 +697,20 @@ pub(super) fn merge_replan(
             next.worktree_group = group;
         }
         // 会话（v0.10.3 需求10）：写 `new` 清掉沿用（树还没备的话按新方案的那棵）；写步骤把会话号与树
-        // 抩被沿用那步的；没写保持原样。
-        match &p.session {
-            SessionPlan::New => {
-                next.session_id = None;
-                next.session_from = None;
-            }
-            SessionPlan::Inherit(source_id) => {
-                if let Some(source) = all_steps.iter().find(|row| row.id == *source_id) {
-                    apply_inherited_session(&mut next, source);
+        // 抩被沿用那步的；没写保持原样。在跑不打断的行不动（见上）。
+        if !keep_running {
+            match &p.session {
+                SessionPlan::New => {
+                    next.session_id = None;
+                    next.session_from = None;
                 }
+                SessionPlan::Inherit(source_id) => {
+                    if let Some(source) = all_steps.iter().find(|row| row.id == *source_id) {
+                        apply_inherited_session(&mut next, source);
+                    }
+                }
+                SessionPlan::NotWritten => {}
             }
-            SessionPlan::NotWritten => {}
         }
         next.updated_at = now;
         update.push(next);
@@ -803,13 +850,28 @@ pub(super) fn merge_replan(
         .collect();
     let mut events = Vec::new();
     if !skipped_titles.is_empty() {
+        // 被丢弃时还在跑的那几步点名（2026-12-26 批次06 反馈）：分派者拿到的是明确的「已停掉」，
+        // 不是一句没有原因的「被系统中止」。
+        let running_labels: Vec<String> = skipped
+            .iter()
+            .filter(|s| skipped_running.iter().any(|id| *id == s.id))
+            .map(|s| format!("第 {} 步「{}」", s.position, s.title))
+            .collect();
         events.push(NewEvent::new(
             task_id,
             None,
             "steps_skipped_by_replan",
             format!(
-                "新方案不再包含这些步骤，已标记为跳过：{}",
-                skipped_titles.join("、")
+                "新方案不再包含这些步骤，已标记为跳过：{}{}",
+                skipped_titles.join("、"),
+                if running_labels.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "（其中{}正在执行，已停掉——已有产出保留）",
+                        running_labels.join("、")
+                    )
+                }
             ),
             None,
             now,
@@ -835,8 +897,22 @@ pub(super) fn merge_replan(
             None,
             "steps_restarted_by_replan",
             format!(
-                "这些步骤正在执行、新方案改了它们的内容，已停下、带着新内容重来：{}",
+                "这些步骤正在执行、新方案给它们标了 restart，已停下、带着新内容重来：{}",
                 redispatched_rewritten.join("、")
+            ),
+            None,
+            now,
+        ));
+    }
+    // 在跑、内容有出入、没标 restart 的：不打断，新内容记在行上（2026-12-26 批次06 反馈）。
+    if !kept_running.is_empty() {
+        events.push(NewEvent::new(
+            task_id,
+            None,
+            "steps_kept_running_by_replan",
+            format!(
+                "这些步骤正在执行、新方案改了它们的内容但没标 restart，不打断：新内容记在行上，这一轮收场后的下一次派发生效：{}",
+                kept_running.join("、")
             ),
             None,
             now,
@@ -854,6 +930,12 @@ pub(super) fn merge_replan(
     }
     if !redispatched_rewritten.is_empty() {
         summary.push_str(&format!("，{} 步停下重来", redispatched_rewritten.len()));
+    }
+    if !kept_running.is_empty() {
+        summary.push_str(&format!(
+            "，{} 步在跑续跑（新内容记在行上）",
+            kept_running.len()
+        ));
     }
     if !redone.is_empty() {
         summary.push_str(&format!("，{} 步换执行者重做", redone.len()));
@@ -907,6 +989,124 @@ pub(super) fn merge_replan(
     }
 }
 
+/// 调整方案落地前的影响面（2026-12-26 批次06 反馈）：对着任务此刻的行干跑一遍 [`merge_replan`]，
+/// 算出四个计数与要停掉的那几步——写进时间线回执；N > 0 时先交分派者确认（`dispatch.rs::run_dispatch`）
+/// 才落地。口径（代定 E(需求3)-11）：**停掉** = 标 restart 停下重来的 + 被方案丢弃的（在跑，按 id 去重）；
+/// **新建** = `insert`；**跳过** = `skipped`（未开始被丢弃的是删除，不计）；**原地改** = 排队中 / 就绪被改写的 +
+/// 停着归位重派的 + 在跑续跑记新内容的。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct ReplanImpact {
+    /// 将停掉的在跑步骤：「第 N 步「标题」」，按序号排。
+    pub stop_running: Vec<String>,
+    pub new: usize,
+    pub skipped: usize,
+    pub rewritten: usize,
+}
+
+impl ReplanImpact {
+    /// 回执里那一句：「将停掉 N 个在跑的步骤（…）、新建 M 个、跳过 K 个、原地改 R 个」。
+    pub fn summary(&self) -> String {
+        let head = if self.stop_running.is_empty() {
+            "不停掉任何在跑的步骤".to_string()
+        } else {
+            format!(
+                "将停掉 {} 个在跑的步骤（{}）",
+                self.stop_running.len(),
+                self.stop_running.join("、")
+            )
+        };
+        format!(
+            "{head}、新建 {} 个、跳过 {} 个、原地改 {} 个",
+            self.new, self.skipped, self.rewritten
+        )
+    }
+
+    pub(super) fn data(&self) -> serde_json::Value {
+        serde_json::json!({
+            "stop_running": self.stop_running,
+            "new": self.new,
+            "skipped": self.skipped,
+            "rewritten": self.rewritten,
+        })
+    }
+}
+
+/// 算一份校验过的方案落地前的影响面（见 [`ReplanImpact`]）。`steps` 是任务此刻的全部步骤。
+pub(super) fn replan_impact(
+    task_id: &str,
+    steps: &[Step],
+    plan: &[PlannedStep],
+    now: i64,
+) -> ReplanImpact {
+    let latest_no = steps.iter().map(|s| s.batch_no).max().unwrap_or(1);
+    let existing: Vec<Step> = steps
+        .iter()
+        .filter(|s| s.batch_no == latest_no)
+        .cloned()
+        .collect();
+    let all_ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    let next_position = steps.iter().map(|s| s.position).max().unwrap_or(0) + 1;
+    let merged = merge_replan(
+        task_id,
+        &existing,
+        plan,
+        steps,
+        &all_ids,
+        next_position,
+        now,
+    );
+    let mut stop_ids: Vec<&String> = merged.abort_running.iter().collect();
+    for id in &merged.skipped_running {
+        if !stop_ids.contains(&id) {
+            stop_ids.push(id);
+        }
+    }
+    let mut stop_running: Vec<(u32, String)> = stop_ids
+        .into_iter()
+        .filter_map(|id| steps.iter().find(|s| &s.id == id))
+        .map(|s| (s.position, format!("第 {} 步「{}」", s.position, s.title)))
+        .collect();
+    stop_running.sort();
+    ReplanImpact {
+        stop_running: stop_running.into_iter().map(|(_, label)| label).collect(),
+        new: merged.insert.len(),
+        skipped: merged.skipped.len(),
+        rewritten: merged.update.len() + merged.redispatch.len() - merged.abort_running.len(),
+    }
+}
+
+/// 方案里的每一条依赖都对得上（2026-12-26 批次06 反馈）：要么是本方案里的 id（新步骤或保留的），要么对得上
+/// 任务里已有的一步（最新批次的按方案 id / 完整 id，前面批次的按完整 id——校验层就是这么写的）。
+/// 对不上整份退回，**点名是哪一步的哪一条**；校验层（出方案的重试循环）与落地事务里各查一道，
+/// 以前换算落空静默变空串的「收口步骤带着空依赖开不了」不再发生。
+pub(super) fn check_replan_refs(
+    task_id: &str,
+    existing: &[Step],
+    all_steps: &[Step],
+    plan: &[PlannedStep],
+) -> Result<(), String> {
+    let plan_ids: HashSet<&str> = plan.iter().map(|p| p.id.as_str()).collect();
+    for p in plan {
+        for dep in &p.depends_on {
+            let dep = dep.trim();
+            if plan_ids.contains(dep) {
+                continue;
+            }
+            if find_step_by_plan_ref(existing, task_id, dep).is_some() {
+                continue;
+            }
+            if all_steps.iter().any(|s| s.id == dep) {
+                continue;
+            }
+            return Err(format!(
+                "步骤「{}」依赖的「{}」对不上任务里的任何一步：不是本方案里的 id，也不是任务里已有步骤的 id / 序号；保留的步骤 id 写它的方案 id，依赖写本方案里的 id 或已有步骤的方案 id / 序号",
+                p.id, dep
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// 改写方案落地的全部结果（[`replan_landing`]）：事务里要写的几份，和落库之后要做副作用的那几份。
 pub(super) struct ReplanLanding {
     /// 落库后的任务行。
@@ -939,6 +1139,8 @@ pub(super) struct ReplanLanding {
 /// 改写方案落地（v0.10.1 需求4 评审修复，D-P2-15）：按步骤**此刻**的样子并方案，算出任务状态、要写的行
 /// 和时间线。规则见 `CommandCenterService::apply_replan`。`steps` 是这个任务此刻的全部步骤（在落地的
 /// 事务里读出来的，不是出方案之前的那份快照）；`agent_name` 把智能体号换成给人看的名字（时间线用）。
+/// 方案里的依赖对着此刻的行对不上（[`check_replan_refs`]，2026-12-26 批次06 反馈）→ `Err` 点名是哪一条，
+/// 什么都不写。
 pub(super) fn replan_landing(
     task: &Task,
     steps: &[Step],
@@ -946,7 +1148,7 @@ pub(super) fn replan_landing(
     record: Option<&serde_json::Value>,
     now: i64,
     agent_name: &dyn Fn(&str) -> String,
-) -> ReplanLanding {
+) -> Result<ReplanLanding, String> {
     // 重新分派只动最新批次：给它看的、要它合并的都是最新批次的步骤；新步骤的 id 却不能和任何批次的撞
     // （任务批次）。序号接在任务里最大的序号后面（批次之后序号跨批次连续）。
     let latest_no = steps.iter().map(|s| s.batch_no).max().unwrap_or(1);
@@ -957,6 +1159,8 @@ pub(super) fn replan_landing(
         .collect();
     let all_ids: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
     let next_position = steps.iter().map(|s| s.position).max().unwrap_or(0) + 1;
+    // 落地前对着此刻的行再查一道依赖（校验层查过一次，那是对着出方案前的快照）。
+    check_replan_refs(&task.id, &existing, steps, plan)?;
     let ReplanMerge {
         insert,
         delete,
@@ -1222,7 +1426,7 @@ pub(super) fn replan_landing(
         plan_json: super::plan_revisions::plan_snapshot_json(&final_steps),
         settings_json: None,
     };
-    ReplanLanding {
+    Ok(ReplanLanding {
         stored: next,
         insert,
         delete,
@@ -1235,7 +1439,7 @@ pub(super) fn replan_landing(
         abort_running,
         skipped_ids,
         dispatch_records: merge_records,
-    }
+    })
 }
 
 /// 步骤不再执行（打断 / 跳过 / 被新方案移除）时作废它名下未完结的请求。返回

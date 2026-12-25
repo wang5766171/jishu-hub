@@ -2775,7 +2775,8 @@
         "relay": "转述与转达",
         "ask": "向你确认",
         "batch": "安排批次",
-        "handle": "处置状况"
+        "handle": "处置状况",
+        "replanConfirm": "调整方案·确认影响"
       }
     },
     "interactionCard": {

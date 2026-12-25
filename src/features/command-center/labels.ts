@@ -118,6 +118,7 @@ export const DISPATCHER_TURN_KIND_LABEL_KEY: Record<DispatcherTurnKind, string> 
   ask: "commandCenter.transcript.kind.ask",
   batch: "commandCenter.transcript.kind.batch",
   handle: "commandCenter.transcript.kind.handle",
+  replan_confirm: "commandCenter.transcript.kind.replanConfirm",
 };
 
 // ── 任务列表分组（v0.10.0 评审 R4 ①）─────────────────────────────────
