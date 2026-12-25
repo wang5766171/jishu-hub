@@ -884,6 +884,7 @@ fn resolve_source_ref(
                 // 批次05 起也认完整 id——模型照「当前方案」抄回完整 id 是最常见的写法，别让写法
                 // 本身把可沿用的行当成「新步骤」；批次06 起统一走 find_step_by_plan_ref（短方案
                 // id → 完整行 id → 去 ~n 后缀的行 id），已涵盖前者的两条匹配，不再各写一份。
+                let row = find_step_by_plan_ref(ctx.steps, ctx.task_id, raw);
                 match row {
                     Some(row) => {
                         let resumable = row
