@@ -1086,4 +1086,82 @@ describe("useChatScroll · 需求8：量高定位、复核补滚、贴底跟随�
     await scrollTo(h, LIST_TOP);
     expect(h.result.current.activeTurnIndex).toBe(0);
   });
+
+  // ── v0.10.3 需求8 批次04：贴底时导航条照样能定位 ────────────────
+  // 用户反馈（原话记批次 01）：贴底时点导航条定位不到中间，往上滚一下再点才行，
+  // 只有完全滚到最底才有。探针实测（vite + Playwright 本机 Edge）两条根因：
+  // ① 贴底跟随循环（「滚到底」/ 打开会话恢复到底之后 10 秒内逐帧在跑）每帧把
+  //   离底 >1px 的视图拉回底、当场掊掉刚起步的 smooth 滚动——scrollTo 发了四次，
+  //   scrollTop 一帧都没动；② 窗口外目标扩窗后只等单个双 rAF，长会话整表重
+  //   渲染赶不上就静默放弃——scrollTo 一次都没发。跳转（非最后一根）是明确的
+  //   离底意图：先把循环停掉、按「用户上翻」口径翻意图标记再起步；定位后不再
+  //   被拉回（用户再回底部自己滚 / 点「滚到底」，那条路会重新开循环）。
+  it("⑧ 贴底跟随开着时点导航条：循环立刻停，定位不被拉回底（跳转是离底意图）", () => {
+    const h = mountTurns(3);
+    h.rerender([message, message, message]);
+    recordAndLandScrollTo(h);
+    act(() => {
+      h.result.current.handleScrollToBottom(); // 到底：首滚 + 复核收尾接贴底跟随
+    });
+    expect(h.el.scrollTop).toBe(h.el.scrollHeight - h.el.clientHeight); // 800，在底
+    for (let i = 0; i < 4; i++) {
+      clock.now += 16;
+      runFrames();
+    }
+    expect(frames.length).toBeGreaterThan(0); // 贴底跟随循环还有帧在排队（10s 窗口内）
+    // 点中间那根（第 1 轮，非最后一根）——修复前这一帧会把视图拉回底
+    const jumpCalls = recordAndLandScrollTo(h);
+    act(() => {
+      h.result.current.handleJumpToTurn(1);
+    });
+    expect(jumpCalls).toHaveLength(1); // 定位指令发出（落点 = 行 1 顶对齐视口顶）
+    expect(h.el.scrollTop).toBe(LIST_TOP + ROW_HEIGHT); // 当场落到目标 500
+    runFrames(); // 跳转前排队的跟随帧跑完
+    expect(h.el.scrollTop).toBe(LIST_TOP + ROW_HEIGHT); // 不被拉回底
+    for (let i = 0; i < 6; i++) {
+      clock.now += 16;
+      runFrames();
+    }
+    expect(h.el.scrollTop).toBe(LIST_TOP + ROW_HEIGHT); // 复核收尾后仍停在目标
+    // 跳转按「用户上翻」口径翻意图标记：此刻离底判定为真（流式增量的拉底也停手）
+    expect(h.result.current.isAwayFromBottomRef.current).toBe(true);
+  });
+
+  it("⑨ 窗口外目标扩窗后行没赶上双 rAF：逐帧再找，行上树才定位；等不到就停，不无限找", () => {
+    const h = mountTurns(3);
+    h.rerender([message, message, message]);
+    // 目标行不在页面上（长会话渲染窗口外）：先把第 1 轮的行摘掉
+    const row1 = h.rows.get(1);
+    if (!row1) throw new Error("没搭出第 1 轮的行");
+    row1.remove();
+    const calls = recordAndLandScrollTo(h); // 落地式：首跳的复核量出差 0 就收，不留补滚尾巴
+    act(() => {
+      h.result.current.handleJumpToTurn(1);
+    });
+    expect(h.result.current.messageExpandSignal).toBe(1); // 扩窗信号已发
+    runFrames();
+    runFrames();
+    expect(calls).toHaveLength(0); // 双 rAF 时行还没上树（旧写法在这里静默放弃）
+    // 行随后才上树（React 提交完）——逐帧再找的下一帧把它接住
+    act(() => {
+      h.list.appendChild(row1);
+    });
+    runFrames();
+    expect(calls).toHaveLength(1); // 修复前这里永远是 0：一次都不滚
+    expect(calls[0]).toBe(LIST_TOP + ROW_HEIGHT); // 落点 = 行 1 顶对齐视口顶
+    // 等不到的兜底：行一直不上树，找不到最多等 1.5s 就停，不无限找
+    const row0 = h.rows.get(0);
+    if (!row0) throw new Error("没搭出第 0 轮的行");
+    row0.remove();
+    act(() => {
+      h.result.current.handleJumpToTurn(0);
+    });
+    const afterFirstJump = calls.length; // 首跳之后（复核补滚会按不落位的 smooth 补满三次）
+    for (let i = 0; i < 100; i++) {
+      clock.now += 16;
+      runFrames();
+    }
+    expect(frames).toHaveLength(0); // 1600ms > 1500ms：寻找循环已收场，帧排空
+    expect(calls.length).toBe(afterFirstJump); // 没找到就不硬拉
+  });
 });
