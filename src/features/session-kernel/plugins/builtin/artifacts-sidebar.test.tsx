@@ -282,18 +282,19 @@ describe("产物中心：会话消息还在读 / 读失败", () => {
     vi.restoreAllMocks();
     cleanup();
   });
-  const emptyLine = (container: HTMLElement) => container.querySelector("[data-artifact-empty]") as HTMLElement | null;
+  // 需求27 批次03：读取期改断言骨架容器（data-artifact-list-loading），不再读空态行的文字
 
-  it("消息还在读：空态写「正在读取会话消息…」，不写「尚未检测到」；读到之后才是结论", async () => {
+  it("消息还在读：清单位画骨架（需求27 批次03，不再写「正在读取会话消息…」文字），不下「尚未检测到」的结论；读到之后才是结论", async () => {
     const reading = { ...makeCtx("session-reading"), messages: [], messagesStatus: "loading" } as unknown as SessionKernelContext;
     const { rerender, container } = render(<ArtifactsSidebar ctx={reading} />);
     await act(async () => {});
-    expect(emptyLine(container)?.textContent).toContain("正在读取会话消息");
+    expect(container.querySelector("[data-artifact-list-loading] [data-slot=skeleton]")).toBeTruthy();
+    expect(container.textContent).not.toContain("正在读取会话消息");
     expect(container.textContent).not.toContain("尚未检测到本会话的产物文件");
     rerender(<ArtifactsSidebar ctx={{ ...reading, messagesStatus: "ready" } as SessionKernelContext} />);
     await act(async () => {});
     expect(container.textContent).toContain("尚未检测到本会话的产物文件");
-    expect(container.textContent).not.toContain("正在读取会话消息");
+    expect(container.querySelector("[data-artifact-list-loading]")).toBeNull();
   });
 
   it("消息读失败：说出来并给「重试」；点了重试经上下文重读，也不下「没有产物」的结论", async () => {
@@ -318,6 +319,7 @@ describe("产物中心：会话消息还在读 / 读失败", () => {
     const { container } = render(<ArtifactsSidebar ctx={ctx} />);
     await act(async () => {});
     expect(container.textContent).not.toContain("正在读取会话消息");
+    expect(container.querySelector("[data-artifact-list-loading]")).toBeNull();
   });
 });
 

@@ -33,6 +33,7 @@ import { useDismiss } from "@/hooks/use-dismiss";
 import { useReturnFocus } from "../../capabilities/renderers/use-return-focus";
 import { buildPathLedger, resolveLedgerPath } from "./artifacts-ledger";
 import { cn } from "@/lib/utils";
+import { SkeletonBar, SkeletonRows } from "./reading-skeleton";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
 import type { SessionPluginDescriptor, SidebarPanelProps } from "../types";
 
@@ -164,7 +165,8 @@ export function ArtifactsSidebar({ ctx, requested }: SidebarPanelProps) {
   // 读失败时的重试入口（retry）：宿主给了重读的命令才有
   const sourceState: ArtifactSourceState | undefined =
     messagesStatus === "loading"
-      ? { status: "loading", text: t("sessionPlugins.artifacts.messagesLoading", "正在读取会话消息…") }
+      ? // 需求27 批次03：读取期清单位画骨架（渲染处在下面），这里只带状态标记（自动关闭时序靠它），不再带「正在读取」文案
+        { status: "loading" }
       : messagesStatus === "error"
         ? {
             status: "error",
@@ -189,7 +191,8 @@ export function ArtifactsSidebar({ ctx, requested }: SidebarPanelProps) {
 /** 清单的来源（会话消息）还没读到 / 读不到时面板里的说法：给了它，面板就不下「一个文件都没有」的结论。 */
 interface ArtifactSourceState {
   status: "loading" | "error";
-  text: string;
+  /** 读取期不再带文案（需求27 批次03：清单位画骨架）；错误态必带说明。 */
+  text?: string;
   /** 读失败时的重试入口；宿主没给就没有。 */
   retry?: () => void;
 }
@@ -466,7 +469,15 @@ export function ArtifactsPanel({
               </div>
               {candidates.length === 0 ? (
                 <div className="px-2 py-1.5 text-2xs leading-relaxed text-muted-foreground/60">
-                  {sourceState?.text ?? emptyText}
+                  {sourceState?.status === "loading" ? (
+                    /* 需求27 批次03：会话消息读取期清单位画行骨架，不再写「正在读取…」文字；
+                        空态 / 错误态文案照旧（sourceState 的错误重试与自动关闭时序不动） */
+                    <div className="py-1" data-artifact-list-loading="">
+                      <SkeletonRows rows={3} />
+                    </div>
+                  ) : (
+                    sourceState?.text ?? emptyText
+                  )}
                 </div>
               ) : (
                 <div data-artifact-list-scroll className="mt-1 min-h-0 overflow-y-auto overscroll-contain">
@@ -668,7 +679,14 @@ function EmptyLine({
   const { t } = useTranslation();
   return (
     <span data-artifact-empty className="flex items-center gap-1.5 px-2 text-2xs text-muted-foreground/50">
-      {sourceState?.text ?? emptyText}
+      {sourceState?.status === "loading" ? (
+        /* 需求27 批次03：读取期画小骨架条，不再写「正在读取会话消息…」文字（错误态文案 + 重试照旧） */
+        <span data-artifact-list-loading="" className="inline-flex items-center">
+          <SkeletonBar className="h-3 w-32 rounded-md" />
+        </span>
+      ) : (
+        sourceState?.text ?? emptyText
+      )}
       {sourceState?.retry && (
         <button
           type="button"

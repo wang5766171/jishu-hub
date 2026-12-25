@@ -11,7 +11,7 @@
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { File, FileCode2, FileText, FolderOpen, Image as ImageIcon, Loader2, PanelRightOpen, RotateCw } from "lucide-react";
+import { File, FileCode2, FileText, FolderOpen, Image as ImageIcon,  PanelRightOpen, RotateCw } from "lucide-react";
 import type { ArtifactKind } from "@/features/session-kernel/plugins/builtin/artifact-preview";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { userFacingError } from "@/lib/user-facing-error";
@@ -20,6 +20,7 @@ import { useTaskArtifactsContext } from "../use-task-artifacts";
 import { InlineNotice } from "./inline-notice";
 import { useBoardArtifactCenter } from "./right-sidebar";
 import { StepStatusBadge } from "./status-badge";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 const KIND_ICON: Record<ArtifactKind, typeof File> = {
   html: FileCode2,
@@ -134,10 +135,10 @@ export function TaskArtifactsSection() {
         <InlineNotice tone="error">{t("commandCenter.artifacts.openFailed", { reason: actionError })}</InlineNotice>
       )}
       {error === null && loading && groups.length === 0 ? (
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-artifact-loading>
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-          {t("commandCenter.artifacts.loading")}
-        </p>
+        /* 需求27 批次03：读取期画行骨架，不再画转圈与「读取中」文字 */
+        <div data-artifact-loading className="flex flex-col gap-2 py-2">
+          <SkeletonLines lines={3} widths={["w-1/2", "w-2/3", "w-2/5"]} />
+        </div>
       ) : error === null && groups.length === 0 ? (
         <p className="text-xs text-muted-foreground" data-artifact-empty title={t("commandCenter.artifacts.emptyHint")}>
           {t("commandCenter.artifacts.empty")}

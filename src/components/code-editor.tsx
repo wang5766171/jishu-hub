@@ -11,9 +11,9 @@
 import { Suspense, useCallback, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { lazy } from "react";
-import { Loader2 } from "lucide-react";
 import i18n from "@/i18n";
 import { validateComponentJs } from "@/features/session-kernel/capabilities/composition/code-validate";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 const CodeMirror = lazy(() => import("@uiw/react-codemirror"));
 
@@ -101,9 +101,9 @@ export function CodeEditor({
       <div className="overflow-hidden rounded-md border border-border">
         <Suspense
           fallback={
-            <div className="flex h-[200px] items-center justify-center text-xs text-muted-foreground">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              {i18n.t("codeEditor.loading", { defaultValue: "" })}
+            /* 需求27 批次03：懒块加载期画块骨架，不再画转圈与「加载编辑器」文字 */
+            <div className="h-[200px] p-4" data-editor-loading="">
+              <SkeletonLines lines={6} widths={["w-1/3", "w-full", "w-full", "w-2/3", "w-full", "w-1/2"]} gapClass="gap-2.5" />
             </div>
           }
         >

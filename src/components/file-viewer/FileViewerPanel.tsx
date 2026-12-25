@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, FileText, FolderSearch, GitCompare, Loader2 } from "lucide-react";
+import { ExternalLink, FileText, FolderSearch, GitCompare } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import type { DiffPreview, DiffRow } from "@/lib/text-preview";
 import { clampPanelWidth, defaultPanelWidth, fitPanelWidth, loadPanelWidth, savePanelWidth } from "@/lib/panel-width";
 import { resolveViewerPath } from "./path-resolve";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 export type ViewerTarget =
   | { kind: "file"; path: string; line?: number }
@@ -225,9 +226,9 @@ export function FileViewerProvider({ children, projectPath }: { children: ReactN
             {tab === "diff" && target.kind === "diff" ? (
               diff ? <DiffTable diff={diff} /> : <EmptyState text={t("fileViewer.noDiff", "没有可展示的变更比对")} />
             ) : loading ? (
-              <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {t("fileViewer.loading", "正在读取文本...")}
+              /* 需求27 批次03：读取期画文本行骨架，不再画转圈与「正在读取」文字 */
+              <div className="flex h-full flex-col justify-center gap-2 px-6 py-4" data-file-loading="">
+                <SkeletonLines lines={5} widths={["w-1/2", "w-full", "w-full", "w-3/4", "w-2/3"]} gapClass="gap-2.5" />
               </div>
             ) : error ? (
               <EmptyState text={error} />

@@ -10,6 +10,7 @@ import { formatTokens } from "@/lib/format-tokens";
 import { devLog } from "@/lib/dev-log";
 import { HelpHint } from "../../capabilities/renderers/components/help-hint";
 import { SESSION_PLUGIN_CONTRACT_VERSION } from "../types";
+import { SkeletonLines } from "./reading-skeleton";
 import type { SessionPluginDescriptor, SessionKernelContext } from "../types";
 
 /**
@@ -224,7 +225,14 @@ function UsagePanelBody({ ctx }: { ctx: SessionKernelContext }) {
         </div>
       ) : (
         <div className="flex flex-1 items-center justify-center text-muted-foreground">
-          {loading ? t("sessionPlugins.usage.loading", "加载中…") : t("sessionPlugins.usage.empty", "暂无用量数据")}
+          {loading ? (
+            /* 需求27 批次03：读取期画行骨架，不再写「加载中…」文字（空态分支照旧） */
+            <div className="w-full p-4" data-usage-loading="">
+              <SkeletonLines lines={4} widths={["w-1/3", "w-full", "w-full", "w-2/3"]} />
+            </div>
+          ) : (
+            t("sessionPlugins.usage.empty", "暂无用量数据")
+          )}
         </div>
       )}
     </div>
