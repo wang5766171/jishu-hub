@@ -295,12 +295,13 @@ fn card_title(
     title
 }
 
-/// 把一组相邻同向同类的记录合成一条卡片消息（只有一条 ```jishu-interaction 代码块的助手消息；
-/// `timestamp` 取组里第一条的时刻，插回消息流时按它排）。
-fn card_message(entries: &[&Interaction]) -> Message {
+/// 一组相邻同向同类的往来 → 一张卡片的数据（会话消息与看板动态两个出口共用，
+/// 两边只差序列化方式——走查修复 B8：原先 `card_docs` 的 flush 闭包把这段抄了
+/// 一遍，两条路各拼各的容易漂移）。
+fn card_doc<'a>(entries: &[&'a Interaction]) -> CardDoc<'a> {
     let direction = entries[0].direction;
     let kind = entries[0].kind;
-    let doc = CardDoc {
+    CardDoc {
         v: 1,
         direction: direction.as_str(),
         kind: kind.as_str(),
@@ -326,63 +327,24 @@ fn card_message(entries: &[&Interaction]) -> Message {
                     .map(|r| r.note.as_str()),
             })
             .collect(),
-    };
-    let json = serde_json::to_string(&doc).unwrap_or_default();
-    Message {
-        role: "assistant".to_string(),
-        content: vec![ContentBlock::Text {
-            text: format!("```{INTERACTION_CARD_LANGUAGE}\n{json}\n```"),
-            tool_ids: Vec::new(),
-        }],
-        timestamp: Some(group_at(entries)),
-        unsent: None,
-        provider: None,
-        model: None,
-        origin: None,
     }
 }
 
-/// 一张卡片的 JSON 值（看板动态 / 步骤卡用；与会话里的卡片同一份数据、同一种形状，
-/// 前端同一个卡片组件画）。合组规则同 [`interaction_card_messages`]。
-pub(crate) fn card_docs(interactions: &[Interaction]) -> Vec<serde_json::Value> {
+/// 把攒着的相邻同组记录冲成一张卡片数据推进 `out`（合组循环的收尾动作）。
+fn flush_card_group<'a>(run: &mut Vec<&'a Interaction>, out: &mut Vec<(CardDoc<'a>, i64)>) {
+    if run.is_empty() {
+        return;
+    }
+    out.push((card_doc(run), group_at(run)));
+    run.clear();
+}
+
+/// 往来记录按「相邻同向同类」合组，每组出（卡片数据，组里第一条的时刻）。
+/// 两个出口共用这一段合组循环：会话消息（[`interaction_card_messages`]）序列化
+/// 进代码块，看板动态 / 步骤卡（[`card_docs`]）序列化成 JSON 值。
+fn card_doc_groups(interactions: &[Interaction]) -> Vec<(CardDoc<'_>, i64)> {
     let mut out = Vec::new();
     let mut run: Vec<&Interaction> = Vec::new();
-    let flush = |run: &mut Vec<&Interaction>, out: &mut Vec<serde_json::Value>| {
-        if run.is_empty() {
-            return;
-        }
-        let direction = run[0].direction;
-        let kind = run[0].kind;
-        let doc = CardDoc {
-            v: 1,
-            direction: direction.as_str(),
-            kind: kind.as_str(),
-            title: card_title(direction, kind, run),
-            entries: run
-                .iter()
-                .map(|entry| CardEntry {
-                    id: entry.id,
-                    at: entry.at,
-                    detail: &entry.detail,
-                    summary: &entry.summary,
-                    content: &entry.content,
-                    step_no: entry.step_no,
-                    result_state: entry.result.as_ref().map(|r| match r.state {
-                        InteractionResultState::Pending => "pending",
-                        InteractionResultState::Ok => "ok",
-                        InteractionResultState::Failed => "failed",
-                    }),
-                    result_note: entry
-                        .result
-                        .as_ref()
-                        .filter(|r| !r.note.is_empty())
-                        .map(|r| r.note.as_str()),
-                })
-                .collect(),
-        };
-        out.push(serde_json::to_value(&doc).unwrap_or(serde_json::Value::Null));
-        run.clear();
-    };
     for record in interactions {
         let same = run
             .first()
@@ -390,35 +352,43 @@ pub(crate) fn card_docs(interactions: &[Interaction]) -> Vec<serde_json::Value> 
         if same {
             run.push(record);
         } else {
-            flush(&mut run, &mut out);
+            flush_card_group(&mut run, &mut out);
             run.push(record);
         }
     }
-    flush(&mut run, &mut out);
+    flush_card_group(&mut run, &mut out);
     out
+}
+
+/// 一张卡片 JSON 值（看板动态 / 步骤卡用；与会话里的卡片同一份数据、同一种形状，
+/// 前端同一个卡片组件画）。合组规则同 [`interaction_card_messages`]。
+pub(crate) fn card_docs(interactions: &[Interaction]) -> Vec<serde_json::Value> {
+    card_doc_groups(interactions)
+        .into_iter()
+        .map(|(doc, _)| serde_json::to_value(&doc).unwrap_or(serde_json::Value::Null))
+        .collect()
 }
 
 /// 往来记录 → 卡片消息：按落库先后走一遍，方向和类型都一样的**相邻**记录合成一组。
 pub(crate) fn interaction_card_messages(interactions: &[Interaction]) -> Vec<Message> {
-    let mut out = Vec::new();
-    let mut run: Vec<&Interaction> = Vec::new();
-    for record in interactions {
-        let same = run
-            .first()
-            .is_some_and(|head| head.direction == record.direction && head.kind == record.kind);
-        if same {
-            run.push(record);
-        } else {
-            if !run.is_empty() {
-                out.push(card_message(&run));
+    card_doc_groups(interactions)
+        .into_iter()
+        .map(|(doc, at)| {
+            let json = serde_json::to_string(&doc).unwrap_or_default();
+            Message {
+                role: "assistant".to_string(),
+                content: vec![ContentBlock::Text {
+                    text: format!("```{INTERACTION_CARD_LANGUAGE}\n{json}\n```"),
+                    tool_ids: Vec::new(),
+                }],
+                timestamp: Some(at),
+                unsent: None,
+                provider: None,
+                model: None,
+                origin: None,
             }
-            run = vec![record];
-        }
-    }
-    if !run.is_empty() {
-        out.push(card_message(&run));
-    }
-    out
+        })
+        .collect()
 }
 
 /// 把卡片消息按时间插回会话消息流：每张卡插在「时刻比它晚的第一条消息」之前（都没有更晚的
