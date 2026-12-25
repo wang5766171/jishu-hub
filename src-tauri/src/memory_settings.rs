@@ -13,10 +13,15 @@
 //!   `[InstructionVersion]`（最近 5 版，新在前）。只存**被替换下来的旧版**，
 //!   当前版以正文文件为准。
 //!
-//! - `<hub_home>/memory-inject-trace.json`：`{ "sessions": { "会话号": […] } }`
-//!   ——按会话存的注入追踪（v0.10.3 需求12，确认54）：每会话一串、新在前、
-//!   每会话最多 200 条，是「对话记忆」面板「记忆追踪」块与「按会话查」命令
-//!   （`memory_inject_trace_get`）的数据源。旧的全局 20 条**不迁**、照旧写在
+//! - `<hub_home>/memory-inject-trace/`（目录，一会话一文件，v0.10.3 走查修复 B7）
+//!   ：`memory-inject-trace/<会话号>.json`，`{ "session_id": "…", "entries": [记录…] }
+//!   ——按会话存的注入追踪（需求12，确认54）：每会话一份、新在前、每会话最多 200
+//!   条；**只保留最近 500 个会话**（按文件写入时刻 LRU 淘汰最旧，会话数上限），
+//!   是「对话记忆」面板「记忆追踪」块与「按会话查」命令（`memory_inject_trace_get`）
+//!   的数据源。旧版整文件 `memory-inject-trace.json`（批次01 的 `{ "sessions": {…} }`
+//!   形态）**不再读写、不做历史迁移**（改数据结构不兼容历史，用户裁决
+//!   2026-12-25）：首次写入新结构时归档成 `memory-inject-trace.legacy.json`
+//!   （删不删这份归档等你定 → 决策清单 E(走查C)-a）。旧的全局 20 条照旧写在
 //!   `memory-settings.json`（设置页那张全局表不受影响）；临时会话号
 //!   （`pending-` / `new_session_`）的追踪与 memory_inject 的注入状态同一套
 //!   语义——不落盘、由进程内暂存区承接，会话号解析时整体搬到真实号下落盘。
@@ -49,11 +54,20 @@ pub const MAX_INJECT_THRESHOLD_PERCENT: u32 = 70;
 pub const INJECT_LOG_CAP: usize = 20;
 /// 按会话存的注入追踪：每个会话留最近 200 条（v0.10.3 需求12，确认54）。
 pub const INJECT_TRACE_CAP_PER_SESSION: usize = 200;
+/// 按会话存的注入追踪：只保留最近 500 个会话（v0.10.3 走查修复 B7，按文件
+/// 写入时刻 LRU 淘汰最旧；数估：一条记录几百字节、一个会话最多 200 条 ≈ 几十
+/// KB，500 个会话 ≈ 一二十 MB 量级，扫目录每次写入一次、开销微小）。
+pub const INJECT_TRACE_SESSION_CAP: usize = 500;
 /// 指令历史保留版本数。
 pub const INSTRUCTION_HISTORY_KEEP: usize = 5;
 
 const SETTINGS_FILE: &str = "memory-settings.json";
+/// 旧版追踪整文件（批次01 形态）：不再读写，首次写入新结构时归档成
+/// [`TRACE_LEGACY_FILE`]（文件名保留给归档逻辑用）。
 const TRACE_FILE: &str = "memory-inject-trace.json";
+const TRACE_LEGACY_FILE: &str = "memory-inject-trace.legacy.json";
+/// 按会话存的注入追踪的落盘目录（一会话一文件，v0.10.3 走查修复 B7）。
+const TRACE_DIR: &str = "memory-inject-trace";
 const INSTRUCTIONS_FILE: &str = "instructions.md";
 const INSTRUCTIONS_HISTORY_FILE: &str = "instructions.history.json";
 
@@ -148,12 +162,26 @@ pub struct MemorySettingsFile {
     pub inject_log: Vec<InjectLogEntry>,
 }
 
-/// `memory-inject-trace.json` 的文件形态：会话号 → 该会话的注入记录（新在前，
-/// 每会话最多 [`INJECT_TRACE_CAP_PER_SESSION`] 条）。临时会话号不落盘（见模块头）。
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+/// 一份会话追踪文件（`memory-inject-trace/<会话号>.json`）的形态。用对象壳不用
+/// 裸数组，给会话级元数据留位（需求12 批次03 若要加「记忆取自哪些项目 / 补充
+/// 还是全量」之类字段，落在这一层或 [`InjectLogEntry`] 的新可选字段上，serde
+/// 缺省字段向前兼容；字段名以那边为准、收口时对齐）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
-pub struct InjectTraceFile {
-    pub sessions: std::collections::BTreeMap<String, Vec<InjectLogEntry>>,
+pub struct SessionTraceFile {
+    /// 会话号原值（文件名是编码后的形态，真实号以内容为准）。
+    pub session_id: String,
+    /// 该会话的注入记录，新在前，最多 [`INJECT_TRACE_CAP_PER_SESSION`] 条。
+    pub entries: Vec<InjectLogEntry>,
+}
+
+impl Default for SessionTraceFile {
+    fn default() -> Self {
+        SessionTraceFile {
+            session_id: String::new(),
+            entries: Vec::new(),
+        }
+    }
 }
 
 /// 设置文件的落盘位置 `<hub_home>/memory-settings.json`。导入导出
@@ -162,9 +190,30 @@ pub fn settings_path() -> PathBuf {
     crate::agent::manifest::hub_home().join(SETTINGS_FILE)
 }
 
-/// 按会话存的注入追踪的落盘位置 `<hub_home>/memory-inject-trace.json`。
-fn trace_path() -> PathBuf {
-    crate::agent::manifest::hub_home().join(TRACE_FILE)
+/// 按会话存的注入追踪的落盘目录 `<hub_home>/memory-inject-trace/`。
+fn trace_dir() -> PathBuf {
+    crate::agent::manifest::hub_home().join(TRACE_DIR)
+}
+
+/// 会话号 → 追踪文件名：只含字母数字 / `-` / `_` / `%` 的字符直接用（真实会话
+/// 号都是这个字符集），其余字节逐个 `%XX` 编码——`.`、`/`、`\` 等都进不了
+/// 文件名，穿越与分隔符在编码这一步就消失。
+fn trace_file_stem(session_id: &str) -> String {
+    let mut out = String::with_capacity(session_id.len());
+    for byte in session_id.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'%' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// 一个会话的追踪文件路径。
+fn trace_session_path(session_id: &str) -> PathBuf {
+    trace_dir().join(format!("{}.json", trace_file_stem(session_id)))
 }
 
 /// 临时会话号的追踪暂存区（不落盘，防草稿会话的占位键在文件里堆积；与
@@ -273,39 +322,117 @@ pub fn push_inject_log(entry: &InjectLogEntry) -> Result<(), String> {
     save(&file)
 }
 
-/// 读按会话存的注入追踪。文件缺失 / 损坏 → 空表（记录是旁路数据，坏了不崩）。
-fn trace_load() -> Result<InjectTraceFile, String> {
-    let text = match std::fs::read_to_string(trace_path()) {
-        Ok(text) => text,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(InjectTraceFile::default()),
-        Err(e) => {
-            log::warn!("[memory-settings] memory-inject-trace.json 读不出来（{e}），按空表处理");
-            return Ok(InjectTraceFile::default());
-        }
+/// 旧版追踪整文件归档（新结构首次写入时调）：旧文件不再读写、不做历史迁移
+///（改数据结构不兼容历史，用户裁决 2026-12-25），归档成 legacy 留你决定删不删；
+/// 归档目标已存在时（已归档过一次）旧文件直接删、归档内容不动。失败只记日志
+///（归档是旁路动作，不挡写入）。
+fn archive_legacy_trace() {
+    let home = crate::agent::manifest::hub_home();
+    let old = home.join(TRACE_FILE);
+    if !old.is_file() {
+        return;
+    }
+    let legacy = home.join(TRACE_LEGACY_FILE);
+    let result = if legacy.exists() {
+        std::fs::remove_file(&old)
+    } else {
+        std::fs::rename(&old, &legacy)
     };
-    match serde_json::from_str::<InjectTraceFile>(&text) {
-        Ok(file) => Ok(file),
+    match result {
+        Ok(()) => log::info!(
+            "[memory-settings] 旧注入追踪整文件已归档为 {TRACE_LEGACY_FILE}（不再读写；删不删由你定）"
+        ),
         Err(e) => {
-            log::warn!("[memory-settings] memory-inject-trace.json 解析失败（{e}），按空表处理");
-            Ok(InjectTraceFile::default())
+            log::warn!("[memory-settings] 旧注入追踪整文件归档失败（{e}），旧文件留在原地")
         }
     }
 }
 
-/// 写按会话存的注入追踪（整文件重写，原子写）。
-fn trace_save(file: &InjectTraceFile) -> Result<(), String> {
-    let path = trace_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败：{e}"))?;
+/// 读一个会话的追踪文件。缺失 / 损坏 → 空表（记录是旁路数据，坏了不崩）。
+fn trace_load_session(session_id: &str) -> Result<SessionTraceFile, String> {
+    let text = match std::fs::read_to_string(trace_session_path(session_id)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(SessionTraceFile::default()),
+        Err(e) => {
+            log::warn!(
+                "[memory-settings] 会话 {session_id} 的注入追踪文件读不出来（{e}），按空表处理"
+            );
+            return Ok(SessionTraceFile::default());
+        }
+    };
+    match serde_json::from_str::<SessionTraceFile>(&text) {
+        Ok(file) => Ok(file),
+        Err(e) => {
+            log::warn!(
+                "[memory-settings] 会话 {session_id} 的注入追踪文件解析失败（{e}），按空表处理"
+            );
+            Ok(SessionTraceFile::default())
+        }
     }
+}
+
+/// 写一个会话的追踪文件（原子写；顺手归档旧整文件、把会话数压回上限）。
+fn trace_save_session(file: &SessionTraceFile) -> Result<(), String> {
+    archive_legacy_trace();
+    let dir = trace_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建追踪目录失败：{e}"))?;
+    let path = trace_session_path(&file.session_id);
     let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
     crate::util::atomic_write(&path, text.as_bytes())
-        .map_err(|e| format!("写入 {TRACE_FILE} 失败：{e}"))
+        .map_err(|e| format!("写入会话 {} 的注入追踪失败：{e}", file.session_id))?;
+    enforce_session_cap(&dir, &path);
+    Ok(())
+}
+
+/// 会话数上限（LRU）：目录里会话文件数（不含刚写的 `keep`）加起来超过
+/// [`INJECT_TRACE_SESSION_CAP`] 时，按文件写入时刻从旧到新删，只留最近的
+/// 会话——写入时刻 = 最近一次注入，淘汰语义是「最近有注入的 500 个会话」。
+/// 拿不到时刻的不当最旧（不误删）；失败只记日志（淘汰是尽力而为）。
+fn enforce_session_cap(dir: &Path, keep: &Path) {
+    let result = (|| -> Result<(), String> {
+        let mut others: Vec<(PathBuf, i64)> = Vec::new();
+        for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") || path == keep {
+                continue;
+            }
+            // mtime 取不到的排最后（不当最旧）；极端时超限删不动，只记日志不硬来。
+            let mtime = file_mtime_ms(&path).unwrap_or(i64::MAX);
+            others.push((path, mtime));
+        }
+        let total = others.len() + 1; // keep 自己也占一个名额
+        if total <= INJECT_TRACE_SESSION_CAP {
+            return Ok(());
+        }
+        others.sort_by_key(|(_, mtime)| *mtime);
+        let overflow = total - INJECT_TRACE_SESSION_CAP;
+        let mut removed = 0usize;
+        for (path, _) in others.into_iter().take(overflow) {
+            match std::fs::remove_file(&path) {
+                Ok(()) => removed += 1,
+                Err(e) => {
+                    log::warn!(
+                        "[memory-settings] 注入追踪淘汰最旧会话失败（{}）：{e}",
+                        path.display()
+                    )
+                }
+            }
+        }
+        log::info!(
+            "[memory-settings] 注入追踪会话数到上限（{INJECT_TRACE_SESSION_CAP}），淘汰了最旧的 {removed} 个会话的记录"
+        );
+        Ok(())
+    })();
+    if let Err(e) = result {
+        log::warn!("[memory-settings] 注入追踪会话数检查失败：{e}");
+    }
 }
 
 /// 记一条按会话存的注入追踪（插到该会话最前，超出 200 条的旧记录丢弃；
 /// 确认54）。临时会话号只进暂存区不落盘，会话号解析时由
-/// [`rename_session_trace`] 搬到真实号下。
+/// [`rename_session_trace`] 搬到真实号下。会话数到上限时淘汰最旧的会话
+///（只保留最近 [`INJECT_TRACE_SESSION_CAP`] 个，走查修复 B7）。
 pub fn push_inject_trace(entry: &InjectLogEntry) -> Result<(), String> {
     let _guard = write_lock();
     if is_transient_session_id(&entry.session_id) {
@@ -315,15 +442,16 @@ pub fn push_inject_trace(entry: &InjectLogEntry) -> Result<(), String> {
         list.truncate(INJECT_TRACE_CAP_PER_SESSION);
         return Ok(());
     }
-    let mut file = trace_load()?;
-    let list = file.sessions.entry(entry.session_id.clone()).or_default();
-    list.insert(0, entry.clone());
-    list.truncate(INJECT_TRACE_CAP_PER_SESSION);
-    trace_save(&file)
+    let mut file = trace_load_session(&entry.session_id)?;
+    file.session_id = entry.session_id.clone();
+    file.entries.insert(0, entry.clone());
+    file.entries.truncate(INJECT_TRACE_CAP_PER_SESSION);
+    trace_save_session(&file)
 }
 
 /// 按会话查注入记录（「对话记忆」面板「记忆追踪」块的数据源）：新在前，
-/// 最多 [`INJECT_TRACE_CAP_PER_SESSION`] 条。临时号查暂存区，真实号查文件。
+/// 最多 [`INJECT_TRACE_CAP_PER_SESSION`] 条。临时号查暂存区，真实号查它自己的
+/// 那份文件（缺失 / 损坏 → 空）。
 pub fn session_injections(session_id: &str) -> Result<Vec<InjectLogEntry>, String> {
     let _guard = write_lock();
     if session_id.trim().is_empty() {
@@ -335,11 +463,7 @@ pub fn session_injections(session_id: &str) -> Result<Vec<InjectLogEntry>, Strin
             .cloned()
             .unwrap_or_default());
     }
-    Ok(trace_load()?
-        .sessions
-        .get(session_id)
-        .cloned()
-        .unwrap_or_default())
+    Ok(trace_load_session(session_id)?.entries)
 }
 
 /// 迁移合并：把 `moved` 并入 `list`（按时间新→旧重排，截到上限）。
@@ -363,12 +487,13 @@ pub fn rename_session_trace(from: &str, to: &str) {
         let moved = if is_transient_session_id(from) {
             transient_traces().remove(from).unwrap_or_default()
         } else {
-            let mut file = trace_load()?;
-            let list = file.sessions.remove(from).unwrap_or_default();
-            if !list.is_empty() {
-                trace_save(&file)?;
+            let old_path = trace_session_path(from);
+            let file = trace_load_session(from)?;
+            if old_path.exists() {
+                std::fs::remove_file(&old_path)
+                    .map_err(|e| format!("删旧会话的追踪文件失败：{e}"))?;
             }
-            list
+            file.entries
         };
         if moved.is_empty() {
             return Ok(());
@@ -378,11 +503,10 @@ pub fn rename_session_trace(from: &str, to: &str) {
             merge_trace_list(overlay.entry(to.to_string()).or_default(), moved);
             return Ok(());
         }
-        let mut file = trace_load()?;
-        let mut list = file.sessions.remove(to).unwrap_or_default();
-        merge_trace_list(&mut list, moved);
-        file.sessions.insert(to.to_string(), list);
-        trace_save(&file)
+        let mut file = trace_load_session(to)?;
+        file.session_id = to.to_string();
+        merge_trace_list(&mut file.entries, moved);
+        trace_save_session(&file)
     })();
     if let Err(e) = result {
         log::warn!("[memory-settings] 注入追踪迁移失败 {from} → {to}：{e}");
@@ -400,9 +524,9 @@ pub fn remove_session_trace(session_id: &str) {
             transient_traces().remove(session_id);
             return Ok(());
         }
-        let mut file = trace_load()?;
-        if file.sessions.remove(session_id).is_some() {
-            trace_save(&file)?;
+        let path = trace_session_path(session_id);
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| format!("删注入追踪文件失败：{e}"))?;
         }
         Ok(())
     })();
@@ -832,12 +956,19 @@ mod tests {
         }
         assert_eq!(load().unwrap().inject_log.len(), INJECT_LOG_CAP);
         assert_eq!(session_injections("s1").unwrap().len(), 10);
-        // 文件形态：sessions 一个键；旧的全局文件里没有追踪数据（不迁）。
+        // 文件形态：一会话一文件（s1 / s2 / full 三份）；单文件是对象壳
+        //（session_id + entries），旧的全局文件里没有追踪数据（不迁）。
+        let dir = trace_dir_of();
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["full.json", "s1.json", "s2.json"]);
         let raw: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(trace_path()).unwrap()).unwrap();
-        let keys: Vec<String> = raw.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(keys, ["sessions"]);
-        assert_eq!(raw["sessions"]["s1"].as_array().unwrap().len(), 10);
+            serde_json::from_str(&std::fs::read_to_string(dir.join("s1.json")).unwrap()).unwrap();
+        assert_eq!(raw["session_id"], "s1");
+        assert_eq!(raw["entries"].as_array().unwrap().len(), 10);
         let old_raw: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(settings_path()).unwrap()).unwrap();
         assert!(
@@ -855,7 +986,7 @@ mod tests {
         first.session_id = "pending-r12-a".into();
         first.project_path = Some("D:/work/app".into());
         push_inject_trace(&first).unwrap();
-        assert!(!std::fs::exists(trace_path()).unwrap(), "临时号不落盘");
+        assert!(!trace_dir_of().exists(), "临时号不落盘（追踪目录都还没建）");
         assert_eq!(session_injections("pending-r12-a").unwrap().len(), 1);
 
         // 真实号先有一笔，临时号那笔迁移过来合并：按时间新→旧、不丢。
@@ -875,18 +1006,16 @@ mod tests {
         );
         assert_eq!(merged[1].project_path.as_deref(), Some("D:/work/app"));
         // 迁移后落盘（重启还在）。
-        assert!(std::fs::exists(trace_path()).unwrap());
+        assert!(trace_dir_of().join("real-r12-1.json").is_file());
 
         // 临时号 → 临时号（跨层迁移不存在，但语义上照搬）：不落盘（前面那步
-        // 迁移已建了文件，这里验文件里不出现临时号键）。
+        // 迁移已建了目录，这里验目录里不出现临时号的文件）。
         let mut second = log_entry(2);
         second.session_id = "new_session_r12-b".into();
         push_inject_trace(&second).unwrap();
         rename_session_trace("new_session_r12-b", "pending-r12-c");
-        let raw: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(trace_path()).unwrap()).unwrap();
         assert!(
-            raw["sessions"].get("pending-r12-c").is_none(),
+            !trace_dir_of().join("pending-r12-c.json").exists(),
             "临时号不落盘"
         );
         assert_eq!(session_injections("pending-r12-c").unwrap().len(), 1);
@@ -902,11 +1031,15 @@ mod tests {
     #[test]
     fn inject_trace_corrupt_file_treated_as_empty_and_recovers() {
         let _home = HubHome::new();
-        std::fs::write(trace_path(), "{ 这不是 json").unwrap();
-        assert!(session_injections("s1").unwrap().is_empty());
-        // 损坏文件在下次写入时被正常重写。
         let mut entry = log_entry(1);
         entry.session_id = "s1".into();
+        push_inject_trace(&entry).unwrap();
+        // 单会话文件损坏 → 该会话按空表处理，别的会话不受影响（一会话一文件
+        // 的隔离面比旧版整文件小）。
+        std::fs::write(trace_dir_of().join("s1.json"), "{ 这不是 json").unwrap();
+        std::fs::write(trace_dir_of().join("s2.json"), "{}").unwrap();
+        assert!(session_injections("s1").unwrap().is_empty());
+        // 损坏文件在下次写入时被正常重写。
         push_inject_trace(&entry).unwrap();
         assert_eq!(session_injections("s1").unwrap().len(), 1);
     }
@@ -926,6 +1059,136 @@ mod tests {
         remove_session_trace("pending-r12-del");
         assert!(session_injections("pending-r12-del").unwrap().is_empty());
         remove_session_trace(" ");
+    }
+
+    // ── 一会话一文件 + 会话数上限（v0.10.3 走查修复 B7：追踪按会话各落一份文件、
+    //    只保留最近 500 个会话，旧整文件不再读写、首次写入时归档 legacy）──
+
+    fn trace_dir_of() -> PathBuf {
+        crate::agent::manifest::hub_home().join("memory-inject-trace")
+    }
+
+    #[test]
+    fn inject_trace_one_file_per_session_and_legacy_archived() {
+        let _home = HubHome::new();
+        // 预置旧版整文件（批次01 的 `{ sessions: {…} }` 形态）。
+        let legacy_old = crate::agent::manifest::hub_home().join("memory-inject-trace.json");
+        std::fs::write(
+            &legacy_old,
+            r#"{"sessions":{"old-s1":[{"at":7,"session_id":"old-s1","agent_id":"a","timing":"first","water_percent":null,"water_source":"unavailable","block_chars":1,"entries":[],"instructions_chars":0,"pinned_count":0}]}}"#,
+        )
+        .unwrap();
+
+        let mut e1 = log_entry(1);
+        e1.session_id = "s-one".into();
+        push_inject_trace(&e1).unwrap();
+        let mut e2 = log_entry(2);
+        e2.session_id = "s-two".into();
+        push_inject_trace(&e2).unwrap();
+
+        // 一会话一文件：两个会话两个文件、旧整文件已归档不在原地。
+        let dir = trace_dir_of();
+        assert!(dir.is_dir(), "追踪有自己的目录");
+        assert!(dir.join("s-one.json").is_file(), "会话一一个文件");
+        assert!(dir.join("s-two.json").is_file(), "会话二一个文件");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let legacy = crate::agent::manifest::hub_home().join("memory-inject-trace.legacy.json");
+        assert!(legacy.is_file(), "旧整文件归档为 legacy");
+        assert!(!legacy_old.exists(), "旧文件不在原地");
+
+        // 不兼容历史：旧数据不迁，按旧会话号查不到；新会话各读各的。
+        assert!(session_injections("old-s1").unwrap().is_empty());
+        assert_eq!(session_injections("s-one").unwrap().len(), 1);
+        assert_eq!(session_injections("s-two").unwrap().len(), 1);
+        assert_eq!(session_injections("s-one").unwrap()[0].at, 1);
+
+        // 归档不覆盖：legacy 已在时旧文件若又出现，直接删、归档内容不动。
+        std::fs::write(&legacy_old, r#"{"sessions":{}}"#).unwrap();
+        push_inject_trace(&e1).unwrap();
+        assert!(!legacy_old.exists());
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&legacy).unwrap()).unwrap();
+        assert_eq!(raw["sessions"]["old-s1"][0]["at"], 7, "归档还是第一次那份");
+    }
+
+    #[test]
+    fn inject_trace_session_cap_500_evicts_oldest_by_write_time() {
+        let _home = HubHome::new();
+        let dir = trace_dir_of();
+        // 先写 499 个会话（不触发淘汰），再显式把它们的 mtime 设成严格递增
+        //（真实写入毫秒可能同刻——淘汰按「最近写入」排，用例要稳定就得钉住时刻）。
+        for i in 0..499 {
+            let mut entry = log_entry(i as i64);
+            entry.session_id = format!("cap-s{i:03}");
+            push_inject_trace(&entry).unwrap();
+        }
+        for i in 0..499 {
+            let path = dir.join(format!("cap-s{i:03}.json"));
+            filetime::set_file_mtime(
+                &path,
+                filetime::FileTime::from_unix_time(1_700_000_000 + i as i64, 0),
+            )
+            .unwrap();
+        }
+        // 第 500 ~ 502 个：第 501 次写入起超限，淘汰 mtime 最旧的（cap-s000 / cap-s001）。
+        for i in 499..502 {
+            let mut entry = log_entry(i as i64);
+            entry.session_id = format!("cap-s{i:03}");
+            push_inject_trace(&entry).unwrap();
+        }
+        let remaining: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(remaining.len(), 500, "只保留最近 500 个会话");
+        assert!(!dir.join("cap-s000.json").exists(), "最旧的被淘汰");
+        assert!(!dir.join("cap-s001.json").exists(), "次旧的被淘汰");
+        assert!(dir.join("cap-s002.json").exists());
+        assert!(dir.join("cap-s501.json").exists(), "最新的在");
+        // 被淘汰的会话查不到、还在的照常读回。
+        assert!(session_injections("cap-s000").unwrap().is_empty());
+        assert_eq!(session_injections("cap-s501").unwrap().len(), 1);
+        assert_eq!(session_injections("cap-s002").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn inject_trace_file_name_encodes_unsafe_bytes_no_traversal() {
+        let _home = HubHome::new();
+        // 会话号带穿越与分隔符（不会来自真实链路，钉住落盘口径）：文件名把这些
+        // 字节编码掉，不产生穿越路径；按原会话号读得回。
+        let sid = "../evil\\x:y";
+        let mut entry = log_entry(1);
+        entry.session_id = sid.into();
+        push_inject_trace(&entry).unwrap();
+        let dir = trace_dir_of();
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 1);
+        let name = &names[0];
+        assert!(name.ends_with(".json"));
+        assert!(!name.contains(".."), "点被编码，无穿越段（{name}）");
+        assert!(name.contains("%2E%2E"), "「..」编码成 %2E%2E（{name}）");
+        assert!(
+            name.contains("%2F") && name.contains("%5C") && name.contains("%3A"),
+            "分隔符与冒号被编码（{name}）"
+        );
+        assert_eq!(
+            session_injections(sid).unwrap().len(),
+            1,
+            "按原会话号读得回"
+        );
+        // 临时号照旧不落盘（语义不变）：不产生文件、暂存区查得到。
+        let mut t = log_entry(2);
+        t.session_id = "pending-r12c".into();
+        push_inject_trace(&t).unwrap();
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "临时号不产生文件"
+        );
+        assert_eq!(session_injections("pending-r12c").unwrap().len(), 1);
     }
 
     // ── 指令正文与历史 ──
