@@ -23,6 +23,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Pin } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SidebarGroupHeader } from "./workspace-sidebar";
 import { groupCheckState, type SidebarSelection } from "./sidebar-multi-select";
 import {
@@ -241,7 +242,20 @@ export function SessionListSections<T extends GroupableSession>({
         onKeyDown={handleKeyDown}
         onFocusCapture={handleFocusCapture}
       >
-        {searching
+        {/* 需求27 批次03：清单还没读到时画骨架（分组标题条 + 几行会话行形状），不再整列空白；
+            观测契约 data-sessions-loaded 不动，读到后原位替换成真分区，「加载中」与「空」照旧分清
+            （真正空清单时 loaded=true、groups 为空，不画骨架）。 */}
+        {!loaded ? (
+          <div data-sessions-skeleton="" aria-hidden="true" className="flex flex-col gap-2 px-2.5 py-2">
+            <Skeleton className="h-3 w-16 rounded-md" />
+            {[0, 1, 2, 3, 4].map((index) => (
+              <div key={index} className="flex items-center justify-between gap-2 py-1 pl-4">
+                <Skeleton className={`h-3.5 rounded-md ${index % 2 === 0 ? "w-1/2" : "w-2/5"}`} />
+                <Skeleton className="h-3 w-9 shrink-0 rounded-md" />
+              </div>
+            ))}
+          </div>
+        ) : searching
           ? sessions.map((session) => (
               // 列表项包着行；行自己还是按钮（调用方画的），按「按钮 + 名字」找行的东西照旧找得到
               <div key={session.id} role="listitem">

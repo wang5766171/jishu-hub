@@ -76,12 +76,17 @@ export function SessionMessagesSkeleton({ className }: { className?: string }) {
  */
 export function SessionSkeletonOverlay({ active }: { active: boolean }) {
   const [mounted, setMounted] = useState(active);
+  // active 翻变时在渲染期同步调整状态（React 官方「props 变化时调整 state」模式）——不用 effect 里
+  // 同步 setState（React Compiler 体检规则 react(set-state-in-effect)，需求27 批次03 顺带修掉批次01 的这一条告警）。
+  const [prevActive, setPrevActive] = useState(active);
+  if (active !== prevActive) {
+    setPrevActive(active);
+    if (active) setMounted(true);
+  }
   useEffect(() => {
-    if (active) {
-      setMounted(true);
-      return;
-    }
-    if (!mounted) return;
+    // 只管淡出：active 期间不安排定时器（翻回 true 由上面的渲染期调整恢复不透明）；
+    // 定时器里的 setState 是异步回调，不在同步 effect 里。
+    if (active || !mounted) return;
     const timer = window.setTimeout(() => setMounted(false), FADE_OUT_MS);
     return () => window.clearTimeout(timer);
   }, [active, mounted]);

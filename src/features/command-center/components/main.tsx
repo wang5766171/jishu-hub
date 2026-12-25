@@ -17,11 +17,11 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { clearLaunch, getPendingLeadFirstMessage, useLaunching } from "../lead-first-message";
 import { useCommandCenter } from "../use-command-center";
 import { useViewMode } from "../command-center-view";
 import { TaskArtifactsProvider } from "../use-task-artifacts";
+import { TaskDetailSkeleton } from "./task-detail-skeleton";
 import type { OpenSessionFn } from "./step-actions";
 import { CreateTaskForm } from "./create-task-form";
 import { InlineNotice } from "./inline-notice";
@@ -57,14 +57,9 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   // 详情比后端先到（任务已在档案里、主智能体的会话还没开起来）：主区先不改成任务页，照旧发起页那一屏
   // （那句话在直播里，不空）。
   const holdingLaunch = launching !== null && !launchPending && viewingLaunchTask && detail !== null;
-  const launchSkeleton = (
-    <div className="flex flex-1 flex-col gap-4 p-5" aria-label={t("commandCenter.loading")} aria-busy="true">
-      <Skeleton className="h-6 w-1/2" />
-      <Skeleton className="h-20 w-full" />
-      <Skeleton className="h-28 w-full" />
-      <Skeleton className="h-28 w-full" />
-    </div>
-  );
+  // 需求27 批次03：详情区骨架按任务详情真实布局对位（表头 / 目标卡 / 步骤行 / 时间线），不再是通用灰条；
+  // 详情读取与发起收尾两处共用。读屏语义由 aria-busy 承担（不再画「加载中」文案）。
+  const launchSkeleton = <TaskDetailSkeleton />;
 
   // 发起中：那句话发出去了、任务的详情还没到——主区一直是发起页。它从按下回车起就按会话页的样子画
   // （start-from-conversation 的 `launchPending`），清单重读、任务刚建出来详情还在读，都不换成骨架

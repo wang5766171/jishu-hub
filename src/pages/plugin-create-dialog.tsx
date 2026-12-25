@@ -34,6 +34,7 @@ import {
 } from "./plugin-create-dialog-model";
 import { templates, PLUGIN_TYPES } from "./plugin-create-dialog-templates";
 import { IconPicker } from "@/components/ui/icon-picker";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 /** v0.8.1 需求6：插件创建可视化界面——模版快速创建（claude/codex/opencode
  * 形态预填）+ 分组表单 + 字段级能力说明。提交走 plugin_create（后端全量
@@ -781,10 +782,10 @@ export function PluginCreateDialog({
                               <div className="absolute left-0 top-[calc(100%+0.4rem)] z-[90] w-80 rounded-xl border border-border bg-popover p-1.5 shadow-xl">
                               <div className="max-h-64 overflow-y-auto">
                                 {skillSourcesLoading ? (
-                                  <p className="px-2.5 py-2 text-xs text-muted-foreground">
-                                    <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />
-                                    {tr("common.loading", "加载中…")}
-                                  </p>
+                                  /* 需求27 批次03：读取期画行骨架，不再画转圈与「加载中」文字 */
+                                  <div className="px-2.5 py-2" data-skill-sources-loading="">
+                                    <SkeletonLines lines={3} widths={["w-3/4", "w-full", "w-2/3"]} />
+                                  </div>
                                 ) : skillSources.length === 0 ? (
                                   <p className="px-2.5 py-2 text-xs text-muted-foreground">
                                     {tr("plugins.skillImportEmpty", "未发现可导入的 skill")}

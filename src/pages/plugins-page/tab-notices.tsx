@@ -5,6 +5,7 @@
  * 原来是组件里的两个闭包；它们要用到的翻译函数和「重试」触发的重读从这里显式传进去（deps）。
  */
 import { Button } from "@/components/ui/button";
+import { SkeletonCards } from "@/components/ui/skeleton-blocks";
 
 /** 提示要用的：翻译函数和「重试」按钮触发的重读（「还没读到」那条只用翻译函数）。 */
 export interface TabNoticeDeps {
@@ -71,15 +72,13 @@ export function renderExtUnreadable(deps: TabNoticeDeps) {
 /** 已装扩展清单还没读到的提示（v0.10.1 需求1 D9 丙）：进页面后那一轮读取还没回来时，扩展包页签的
  *  卡片区（和跨分类搜索）空着——这时候不写「暂无插件」「无匹配插件」，那是在说「一个都没装」/「没搜到」，
  *  其实还不知道。读到之后自然换成卡片或空态。 */
-export function renderExtLoading(deps: Pick<TabNoticeDeps, "tr">) {
-  const { tr } = deps;
+export function renderExtLoading(_deps: Pick<TabNoticeDeps, "tr">) {
+  // 需求27 批次03：清单读取期画卡片骨架（对齐已装扩展卡形状），不再写「正在读取…」文字。
+  // 参数保留调用面兼容（tr 不再用）。
   return (
-    <p
-      data-ext-list-loading=""
-      className="col-span-full py-10 text-center text-sm text-muted-foreground"
-    >
-      {tr("plugins.extListLoading", "正在读取已安装的扩展…")}
-    </p>
+    <div data-ext-list-loading="" className="col-span-full">
+      <SkeletonCards cards={6} />
+    </div>
   );
 }
 

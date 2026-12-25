@@ -13,6 +13,7 @@ import type { ProjectSettingsSurface } from "@/agents";
 import { CLAUDE_PERMISSION_MODES, PERMISSION_MODE_LABEL_KEYS } from "@/agents/permissions";
 import { SectionHelp } from "@/components/config/section-help";
 import { ActiveModelCard } from "@/components/config/active-model-card";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const MODE_OPTIONS = CLAUDE_PERMISSION_MODES.map((value) => ({
   value,
@@ -91,7 +92,14 @@ export function ProjectSettingsForm({
   };
 
   if (loading) {
-    return <div className="p-4 text-sm text-muted-foreground">{t("common.loading", "Loading...")}</div>;
+    // 需求27 批次03：读取期画行骨架，不再写「加载中」文字
+    return (
+      <div className="flex flex-col gap-2 p-4" data-project-settings-loading="">
+        <Skeleton className="h-4 w-1/3 rounded-md" />
+        <Skeleton className="h-9 w-full rounded-md" />
+        <Skeleton className="h-9 w-full rounded-md" />
+      </div>
+    );
   }
 
   if (error) {

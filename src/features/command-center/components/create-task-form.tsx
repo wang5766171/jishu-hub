@@ -44,6 +44,7 @@ import { useAgentModels } from "../use-agent-models";
 import { useCommandCenter } from "../use-command-center";
 import type { CreateTaskInput, Tier } from "../types";
 import type { CommandCenterAgent } from "../types";
+import { Skeleton } from "@/components/ui/skeleton";
 import { InlineNotice } from "./inline-notice";
 import type { PickerOption } from "./picker-menu";
 import { RolePicker } from "./role-picker";
@@ -379,27 +380,28 @@ export function CreateTaskForm({ onCancel }: CreateTaskFormProps) {
               );
             })}
           </div>
-          <p className="text-xs text-muted-foreground">
-            {/* 候选还在读：写「读取中…」。读到之前项目清单是空的，按「空」画就成了「没有可选的项目」——人一看以为不能选项目。 */}
-            {!candidatesReady
-              ? t("commandCenter.loading")
-              : cc.projects.length === 0
-                ? t("commandCenter.create.scopeEmpty")
-                : t("commandCenter.create.scopeHint")}
-            {scopeFoldable && (
-              <button
-                type="button"
-                data-create-scope-toggle=""
-                aria-expanded={scopeExpanded}
-                onClick={() => setScopeExpanded((prev) => !prev)}
-                className="ml-2 text-primary-ink underline-offset-2 hover:underline"
-              >
-                {scopeExpanded
-                  ? t("commandCenter.create.scopeCollapse")
-                  : t("commandCenter.create.scopeExpand", { count: cc.projects.length })}
-              </button>
-            )}
-          </p>
+          {/* 需求27 批次03：候选还在读时提示位画小骨架条，不再写「读取中…」文字（读到之前项目清单是空的，
+              按「空」画就成了「没有可选的项目」——骨架占住这一行，读到后原位替换）。 */}
+          {!candidatesReady ? (
+            <Skeleton className="h-3.5 w-40 rounded-md" />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {cc.projects.length === 0 ? t("commandCenter.create.scopeEmpty") : t("commandCenter.create.scopeHint")}
+              {scopeFoldable && (
+                <button
+                  type="button"
+                  data-create-scope-toggle=""
+                  aria-expanded={scopeExpanded}
+                  onClick={() => setScopeExpanded((prev) => !prev)}
+                  className="ml-2 text-primary-ink underline-offset-2 hover:underline"
+                >
+                  {scopeExpanded
+                    ? t("commandCenter.create.scopeCollapse")
+                    : t("commandCenter.create.scopeExpand", { count: cc.projects.length })}
+                </button>
+              )}
+            </p>
+          )}
         </fieldset>
 
         <div className="flex flex-col gap-1.5 order-4 @4xl:order-none">

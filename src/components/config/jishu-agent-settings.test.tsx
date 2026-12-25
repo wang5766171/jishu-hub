@@ -258,7 +258,9 @@ describe("JishuAgentSettingsBlock 缓存保温（C-4）", () => {
 
   it("CW-5 设置还没读出来：不画可改的控件（只说在读），登记的保存按下去什么都不做", async () => {
     const { registered, states } = await renderUnloaded();
-    expect(screen.getByText("Loading...")).toBeTruthy();
+    // 需求27 批次03：读取期画行骨架（data-config-read="loading"），不再写「加载中 / Loading...」文字
+    expect(document.querySelector('[data-config-read="loading"] [data-slot="skeleton"]')).toBeTruthy();
+    expect(screen.queryByText("Loading...")).toBeNull();
     expect(document.getElementById("jishu-cache-warming")).toBeNull();
     expect(document.getElementById("jishu-tool-preset")).toBeNull();
     expect(screen.queryByRole("switch")).toBeNull();

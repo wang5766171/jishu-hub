@@ -36,6 +36,7 @@ import {
   type ProviderPreset,
 } from "@/agents/config/presets/provider-presets";
 import { ConnectionTestBadge, type ConnectionTestResult } from "./connection-test-badge";
+import { SkeletonChips } from "@/components/ui/skeleton-blocks";
 // v0.9.2 需求9：探测落库返回形状（与 Rust channel_models_store 对齐）。
 interface ChannelModelsProbe {
   supported: boolean;
@@ -548,10 +549,8 @@ export function ProviderForm({
               {t("config.probeNoKey")}
             </p>
           ) : probing && probedModels === null ? (
-            <div className="flex items-center gap-2 px-1 py-2 text-2xs text-muted-foreground">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              {t("common.loading")}
-            </div>
+            /* 需求27 批次03：探测期间画候选胶囊骨架，不再画转圈与「加载中」 */
+            <SkeletonChips chips={4} data-probe-loading="" />
           ) : probedModels !== null ? (
             <div className="flex flex-wrap gap-1.5">
               {probedModels.map((id) => {

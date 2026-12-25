@@ -138,6 +138,7 @@ const RUNTIME_CSS_VARS: Record<string, string> = {
  *  （回合组「文件改动」卡的淡底原先是 bg-accent/20，需求1 B2-4 换成了 bg-fill。） */
 const STATIC_ACCENT_OK = [
   "agents/AgentSwitcher.tsx",
+  "features/session-kernel/plugins/builtin/reading-skeleton.tsx",
   "components/sidebar/workspace-sidebar.tsx",
   "components/ui/skeleton.tsx",
 ];

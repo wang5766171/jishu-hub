@@ -368,3 +368,42 @@ describe("挪进收着的分区：分区展开、焦点跟过去", () => {
     expect(JSON.parse(window.localStorage.getItem("jishu-hub.session-list.folded-groups.v1") ?? "[]")).toEqual([]);
   });
 });
+
+/** 需求27 批次03（R27C-3）：清单还没读到时画骨架（分组标题条 + 行形状），不再整列空白。 */
+describe("清单读取期画骨架（需求27 批次03）", () => {
+  it("loaded=false：画骨架（标题条 + 几行形状）、不出真行；观测契约 data-sessions-loaded=\"false\" 不动", () => {
+    render(
+      <SessionListSections sessions={[] as Row[]} loaded={false}>
+        {(session, _pinned, rowProps: SessionRowProps) => (
+          <button {...rowProps}>{session.id}</button>
+        )}
+      </SessionListSections>,
+    );
+    const skeleton = document.querySelector("[data-sessions-skeleton]");
+    expect(skeleton).toBeTruthy();
+    expect(skeleton!.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(4);
+    expect(rowsOf()).toHaveLength(0);
+    expect(document.querySelector('[data-sessions-loaded="false"]')).toBeTruthy();
+    // 骨架不读屏（aria-hidden）、无「加载中」文字
+    expect(skeleton!.getAttribute("aria-hidden")).toBe("true");
+    expect(skeleton!.textContent).not.toContain("加载中");
+  });
+
+  it("loaded=true：不画骨架——真正空清单照旧空着，「加载中」和「空」分得清", () => {
+    render(
+      <SessionListSections sessions={[] as Row[]} loaded={true}>
+        {(session, _pinned, rowProps: SessionRowProps) => (
+          <button {...rowProps}>{session.id}</button>
+        )}
+      </SessionListSections>,
+    );
+    expect(document.querySelector("[data-sessions-skeleton]")).toBeNull();
+    expect(document.querySelector('[data-sessions-loaded="true"]')).toBeTruthy();
+  });
+
+  it("读到内容（loaded=true 且有会话）：骨架消失、分区照常画", () => {
+    render(<Harness />);
+    expect(document.querySelector("[data-sessions-skeleton]")).toBeNull();
+    expect(rowsOf().length).toBe(sessions.length);
+  });
+});

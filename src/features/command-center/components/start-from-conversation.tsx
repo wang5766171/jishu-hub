@@ -407,13 +407,12 @@ export function StartFromConversation() {
         {workspaceError !== null && <InlineNotice tone="error">{workspaceError}</InlineNotice>}
         {loading && (
           <>
-            {/* 轮廓照读到之后那一屏：上面一行标题，下面一块输入框 */}
+            {/* 轮廓照读到之后那一屏：上面一行标题，下面一块输入框。需求27 批次03：不再画「加载中」文字——
+                形状占位自己会说话；读屏语义由容器 aria-busy 承担。 */}
             <div aria-hidden="true" className="flex w-full max-w-3xl flex-col items-center gap-4">
               <Skeleton className="h-6 w-48" />
               <Skeleton className="h-28 w-full rounded-xl" />
             </div>
-            {/* output 自带「状态」的读屏角色：读到目录之前读屏软件也听得到这一句 */}
-            <output className="text-2xs text-muted-foreground">{t("commandCenter.loading")}</output>
           </>
         )}
       </div>

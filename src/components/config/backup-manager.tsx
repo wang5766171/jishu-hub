@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { RotateCcw } from "lucide-react";
 import { devLog } from "@/lib/dev-log";
 import type { BackupEntry } from "@/types";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 interface BackupManagerProps {
   onRestored: () => void;
@@ -35,7 +36,12 @@ export function BackupManager({ onRestored }: BackupManagerProps) {
   };
 
   if (loading) {
-    return <div className="text-muted-foreground">{t("config.loadingBackups")}</div>;
+    // 需求27 批次03：读取期画行骨架，不再写「加载备份中...」文字
+    return (
+      <div className="flex flex-col gap-2" data-backups-loading="">
+        <SkeletonLines lines={3} widths={["w-1/2", "w-full", "w-2/3"]} />
+      </div>
+    );
   }
 
   return (

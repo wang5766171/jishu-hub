@@ -17,13 +17,13 @@
 import { createElement, useEffect, useState } from "react";
 import i18n from "@/i18n";
 import type { ComponentType } from "react";
-import { Loader2 } from "lucide-react";
 import { invokeCommand } from "@/hooks/use-invoke";
 import {
   loadHybridComponent,
   HybridErrorBoundary,
 } from "@/features/session-kernel/capabilities/composition/hybrid-runtime";
 import type { SourcePayload } from "@/features/session-kernel/capabilities/types";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 export interface HybridPreviewPanelProps {
   /** 编辑器当前源码。 */
@@ -122,9 +122,9 @@ export function HybridPreviewPanel({
       style={{ height }}
     >
       {loading && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/40 text-xs text-muted-foreground">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          {i18n.t("hybridPreview.loading", { defaultValue: "" })}
+        /* 需求27 批次03：装载期覆盖层画骨架行，不再画转圈与「预览装载中」文字 */
+        <div className="absolute inset-0 z-10 bg-background/40 p-3" data-preview-loading="">
+          <SkeletonLines lines={4} widths={["w-2/3", "w-full", "w-full", "w-1/2"]} gapClass="gap-2.5" />
         </div>
       )}
       {error && (

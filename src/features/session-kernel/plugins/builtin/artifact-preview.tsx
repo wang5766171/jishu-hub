@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { FileQuestion } from "lucide-react";
+import { SkeletonLines } from "./reading-skeleton";
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
 const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
@@ -99,10 +100,13 @@ export function ArtifactPreviewBody({ file, reloadKey, isUrl, loaded, loading, e
           {loaded.content}
         </pre>
       ) : (
-        <div className="flex flex-1 items-center justify-center px-6 text-center text-xs text-muted-foreground">
-          {loading
-            ? t("sessionPlugins.artifacts.loading", "读取中…")
-            : t("sessionPlugins.artifacts.empty", "暂无预览")}
+        /* 需求27 批次03：读取期画行骨架，不再写「读取中…」文字（空态分支照旧） */
+        <div className="flex-1 px-6 py-4" data-artifact-preview-loading="">
+          {loading ? (
+            <SkeletonLines lines={6} widths={["w-1/3", "w-full", "w-full", "w-2/3", "w-full", "w-1/2"]} gapClass="gap-2.5" />
+          ) : (
+            t("sessionPlugins.artifacts.empty", "暂无预览")
+          )}
         </div>
       )}
       {error && loaded ? (

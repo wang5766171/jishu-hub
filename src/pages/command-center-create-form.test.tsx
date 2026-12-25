@@ -779,12 +779,13 @@ describe("新建任务表单：候选还在读的时候", () => {
 
   const scopeField = () => document.querySelector("[data-create-scope]")?.closest("fieldset") as HTMLElement;
 
-  it("项目范围和两组选择器写「读取中…」，不把「还没读到」画成「没有可选的项目」「智能体默认模型」；读到之后才按真实情况显示", async () => {
+  it("项目范围和两组选择器在候选还在读时画占位（骨架条 / 「读取中…」选择器），不把「还没读到」画成「没有可选的项目」「智能体默认模型」；读到之后才按真实情况显示", async () => {
     const release = holdCandidates();
     render(<CommandCenterPage onBack={vi.fn()} onOpenSession={vi.fn()} />);
     await openCreateFormUi();
     // 应当红在哪（改动之前）：项目范围下面写的是「没有可选的项目，将按不限项目创建」；智能体选择器是「智能体智能体」、模型选择器是「模型智能体默认模型」。
-    expect(within(scopeField()).getByText("读取中…")).toBeInTheDocument();
+    // 需求27 批次03：候选还在读时提示位画小骨架条，不再写「读取中…」文字（「还没读到」不下「没有可选的项目」的结论不变）。
+    expect(scopeField().querySelector('[data-slot="skeleton"]')).not.toBeNull();
     expect(scopeField()).not.toHaveTextContent("没有可选的项目");
     for (const role of ["dispatcher", "executor"] as const) {
       expect(pickerTrigger(role, "agent")).toHaveTextContent(/^智能体读取中…$/);

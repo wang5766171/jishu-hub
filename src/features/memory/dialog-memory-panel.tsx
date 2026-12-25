@@ -21,6 +21,7 @@ import { useRecentMemoryWrites } from "./memory-writes";
 import { requestMemoryScope } from "./memory-scope-request";
 import { requestPinnedPageOpen, usePinVersion } from "./pin-events";
 import type { InjectLogEntry, MemoryCounts, MemoryHead, PinListView } from "./types";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 /** 摘要里最多列几条。 */
 export const DIALOG_MEMORY_HEADS_LIMIT = 5;
@@ -129,7 +130,9 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
           </p>
         )}
         {heads === null || total === null ? (
-          <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+          <div data-memory-loading="" aria-busy="true">
+            <SkeletonLines lines={3} widths={["w-3/4", "w-full", "w-2/3"]} />
+          </div>
         ) : heads.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("memory.badgeEmpty")}</p>
         ) : (
@@ -178,7 +181,9 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
         {!sessionId ? (
           <p className="text-xs text-muted-foreground">{t("memory.dialogPanelNoSession")}</p>
         ) : pins === null ? (
-          <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+          <div data-memory-loading="" aria-busy="true">
+            <SkeletonLines lines={3} widths={["w-3/4", "w-full", "w-2/3"]} />
+          </div>
         ) : items.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("memory.dialogPanelPinsEmpty")}</p>
         ) : (
@@ -215,7 +220,9 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
         {!sessionId ? (
           <p className="text-xs text-muted-foreground">{t("memory.dialogPanelTraceEmpty")}</p>
         ) : trace === null ? (
-          <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+          <div data-memory-loading="" aria-busy="true">
+            <SkeletonLines lines={3} widths={["w-3/4", "w-full", "w-2/3"]} />
+          </div>
         ) : trace.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("memory.dialogPanelTraceEmpty")}</p>
         ) : (

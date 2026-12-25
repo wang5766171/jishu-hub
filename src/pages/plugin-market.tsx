@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { PLUGIN_SCENES } from "@/lib/plugin-scenes";
 import { ArrowDownToLine, Bot, Check, CircleDashed, Download, ExternalLink, Info, Loader2, Minus, Package, RefreshCw, Search, X, ShieldCheck, Sparkles, Star, Trash2 } from "lucide-react";
+import { SkeletonCards, SkeletonLines } from "@/components/ui/skeleton-blocks";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { GuideKind } from "@/components/market/install-guide-card";
 import { buildGuiAdaptDraft } from "@/components/market/gui-adapt-draft";
@@ -1433,8 +1434,8 @@ export function PluginMarketPanel({
         </div>
       )}
 
-      {/* 精选。已装态首次读取还没回来时先不出卡片：不出一个「没有安装入口」的
-          半截形态，也不在 unknown / known 之间闪一下。 */}
+      {/* 精选。已装态首次读取还没回来时画卡片骨架（需求27 批次03：不再空着等），读到后原位替换成卡片。 */}
+      {source === "curated" && !error && installedPending && <SkeletonCards cards={6} />}
       {source === "curated" && !error && !installedPending && (
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]">
           {curated
@@ -1629,10 +1630,9 @@ export function PluginMarketPanel({
               </Button>
             </>
           ) : (
-            <span className="flex items-center gap-2">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {t("market.extLoading", "目录加载中…")}
-            </span>
+            /* 需求27 批次03：目录读取期画卡片骨架（对齐目录卡形状），不再画转圈与「目录加载中…」文字；
+                慢网 8s 后仍转上面的可行动兑底（文字 + 重试钮）——那是告知不是加载指示。 */
+            <SkeletonCards cards={6} className="w-full" gridClass="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]" />
           )}
         </div>
       )}
@@ -2247,8 +2247,10 @@ export function PluginMarketPanel({
       <Dialog open={skillDetailOpen} onOpenChange={setSkillDetailOpen}>
         <DialogContent className="max-w-md">
           {skillDetailLoading || !skillDetail ? (
-            <div className="flex items-center justify-center py-8">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            /* 需求27 批次03：详情读取期画行骨架，不再画转圈 */
+            <div className="flex flex-col gap-2 py-4" data-skill-detail-loading="">
+              <SkeletonLines lines={2} widths={["w-1/2", "w-1/3"]} />
+              <SkeletonLines lines={3} widths={["w-full", "w-full", "w-2/3"]} />
             </div>
           ) : (
             <>

@@ -35,6 +35,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { RotateCcw } from "lucide-react";
 import { SectionHelp } from "./section-help";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const PI_BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const;
 /** 只读预设（同 PiRpc readonly 模式白名单：全集去掉 bash/edit/write）。 */
@@ -292,8 +293,11 @@ export function JishuAgentSettingsBlock({
         )}
       </div>
     ) : (
-      <div data-config-read="loading" className="py-10 text-center text-sm text-muted-foreground">
-        {t("common.loading")}
+      // 需求27 批次03：读取期画行骨架，不再写「加载中」文字
+      <div data-config-read="loading" className="flex flex-col gap-2 py-6">
+        <Skeleton className="h-4 w-1/3 rounded-md" />
+        <Skeleton className="h-16 w-full rounded-lg" />
+        <Skeleton className="h-16 w-full rounded-lg" />
       </div>
     );
   }

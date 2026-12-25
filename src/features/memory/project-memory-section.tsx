@@ -22,6 +22,8 @@ import { MemoryPanel, MemoryScopeNote } from "./memory-panel";
 import type { ProjectMemoryCount } from "./types";
 import type { Project, ProjectMeta } from "@/types";
 import { projectDisplayName } from "@/lib/project-display-name";
+import { Skeleton } from "@/components/ui/skeleton";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 interface ProjectMemorySectionProps {
   /** 管理页手里的项目清单（扫描结果）。 */
@@ -178,7 +180,10 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
         </div>
       )}
       {counts === null && paths.length > 0 ? (
-        <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+        /* 需求27 批次03：读取期画行骨架，不再写「加载中…」文字 */
+        <div data-memory-counts-loading="" aria-busy="true">
+          <SkeletonLines lines={2} widths={["w-2/3", "w-1/2"]} />
+        </div>
       ) : picking ? (
         matched.length === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground" data-memory-project-search-none>
@@ -200,7 +205,7 @@ export function ProjectMemorySection({ projects, projectMetas, initialPath = nul
                 >
                   <span className="min-w-0 flex-1 truncate">{displayName(project)}</span>
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {count === null ? t("common.loading") : count === 0 ? t("memory.projectPickNone") : t("memory.projectEntryCount", { count })}
+                    {count === null ? <Skeleton className="inline-block h-3 w-14 rounded-md align-middle" /> : count === 0 ? t("memory.projectPickNone") : t("memory.projectEntryCount", { count })}
                   </span>
                 </button>
               </li>
