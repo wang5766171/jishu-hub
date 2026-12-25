@@ -89,15 +89,20 @@ pub fn resolve_close_request(app: &AppHandle, choice: &str, remember: bool) -> R
 }
 
 /// 显示并聚焦主窗口。
+/// v0.10.3 需求29 批次03：面板开着的浏览器窗口（独立顶层窗，owned by 主窗口）跟着显示——
+/// 先于主窗口取焦点：show() 会激活它，随后主窗口 set_focus 把焦点拿回来，焦点不会落进网页。
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
+        crate::commands::web_panel::show_with_main(app);
         let _ = window.set_focus();
     }
 }
 
 /// 隐藏到托盘：托盘建不出来就不藏（藏了用户找不回来），改让前端弹窗说明。
+/// v0.10.3 需求29 批次03：浏览器窗口跟着藏——owned window 不随 owner 的 SW_HIDE 自动隐藏，
+/// 不藏就剩一个悬在桌面上的孤窗。
 pub fn hide_to_tray(app: &AppHandle) {
     if let Err(e) = ensure_tray(app) {
         log::warn!("[window] 托盘创建失败，不能隐藏窗口: {e}");
@@ -107,6 +112,7 @@ pub fn hide_to_tray(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.hide();
     }
+    crate::commands::web_panel::hide_with_main(app);
 }
 
 /// 托盘菜单的文字跟着界面语言。

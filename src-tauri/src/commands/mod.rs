@@ -44,5 +44,8 @@ pub(crate) mod terminal;
 pub(crate) mod update;
 // v0.10.0 需求7：关闭窗口 / 托盘 / 退出的命令（逻辑在 crate::window_lifecycle）。
 pub(crate) mod window_lifecycle;
+// v0.10.3 需求29 批次03：应用内侧边栏浏览器——独立 WebviewWindow 承载（owner = 主窗口、独立 WebView2 数据目录）
+// + 主窗口移动 / 缩放跟随 + 藏显联动。
+pub(crate) mod web_panel;
 
 pub mod dev_log;

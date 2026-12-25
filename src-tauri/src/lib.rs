@@ -285,9 +285,15 @@ pub fn run() {
         })
         // v0.10.0 需求7：关闭窗口一律先拦下，再按设置分流到「托盘 / 退出 / 弹窗问」
         //（逻辑在 window_lifecycle；系统关机 / 注销不经过这里，不拦）。
+        // v0.10.3 需求29 批次03：每张窗的事件先交给网页面板分流（主窗口移动 / 缩放 → 浏览器窗口跟随；
+        // 浏览器窗口自己的关闭请求 → 销毁 + 通知前端收面板）——它的 CloseRequested 不走主窗口的
+        // 「关闭到托盘 / 退出」分流，否则焦点在网页上按 Alt+F4 会把主窗口藏起来。
         .on_window_event(|window, event| {
+            commands::web_panel::on_window_event(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                window_lifecycle::on_window_close(window.app_handle(), api);
+                if commands::web_panel::role_of(window.label()) != commands::web_panel::Role::Browser {
+                    window_lifecycle::on_window_close(window.app_handle(), api);
+                }
             }
         })
         .setup(|app| {
@@ -576,6 +582,13 @@ pub fn run() {
             commands::settings::save_theme,
             commands::settings::load_last_project,
             commands::settings::open_url,
+            // v0.10.3 需求29 批次03：应用内侧边栏浏览器（独立 WebviewWindow 承载）。
+            commands::web_panel::web_panel_open,
+            commands::web_panel::web_panel_set_bounds,
+            commands::web_panel::web_panel_close,
+            commands::web_panel::web_panel_back,
+            commands::web_panel::web_panel_forward,
+            commands::web_panel::web_panel_reload,
             commands::sessions::open_html_external,
             commands::sessions::desktop_notify_send,
             commands::sessions::validate_preview_file,
