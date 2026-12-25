@@ -244,17 +244,24 @@ export function DialogMemoryPanelBody({ ctx }: { ctx: SessionKernelContext }) {
 }
 
 /** 一笔注入追踪：时间 · 时机 · 带几条；点开看条目、钉住几条、这一块多少字。
- *  第三方智能体（非内置）的会话，最老那笔（第一笔注入）带标注。主会话那一笔带 `memory_project_path`
- *  （记忆取自任务项目、不是会话目录）时，展开多一行「记忆取自 …」。 */
+ *  第三方智能体（非内置）的会话，最老那笔（第一笔注入）带标注。主会话那一笔带记忆项目（记忆取自任务涉及的
+ *  项目、不是会话目录）时，展开多一行「记忆取自 A、B」；批次03 的笔还带带法（全集合 / 只补新加入的项目）。
+ *  批次02 的老记录只有单个 `memory_project_path`，照样显示。 */
 function TraceRow({ record, isOldest }: { record: InjectLogEntry; isOldest: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const thirdParty = isOldest && record.agent_id !== BUILTIN_AGENT_ID && record.agent_id !== "";
-  const memoryProject = record.memory_project_path?.trim() || null;
-  // 显示项目目录名（与记忆引导块里的项目名同一口径），全路径放 title。
-  const memoryProjectName = memoryProject
-    ? memoryProject.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || memoryProject
-    : null;
+  // 这一笔带了的全部项目（批次03）：没有就退到批次02 的单个字段。
+  const memoryProjects = (record.memory_projects ?? [])
+    .map((path) => path.trim())
+    .filter(Boolean);
+  if (memoryProjects.length === 0 && record.memory_project_path?.trim()) {
+    memoryProjects.push(record.memory_project_path.trim());
+  }
+  const memoryMode = record.memory_mode?.trim() || null;
+  // 显示项目目录名（与记忆引导块里的项目名同一口径），全路径放 title（几个项目换行列）。
+  const dirName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+  const memoryProjectNames = memoryProjects.map(dirName).join("、");
   return (
     <li className="rounded-md bg-fill px-2 py-1.5" data-memory-trace-row={record.at}>
       <button
@@ -278,13 +285,19 @@ function TraceRow({ record, isOldest }: { record: InjectLogEntry; isOldest: bool
       )}
       {open && (
         <div className="mt-1 border-t border-l1 pt-1" data-memory-trace-detail>
-          {memoryProject && memoryProjectName && (
+          {memoryProjects.length > 0 && (
             <p
               className="mb-1 text-2xs text-muted-foreground"
               data-testid="memory-trace-memory-project"
-              title={memoryProject}
+              title={memoryProjects.join("\n")}
             >
-              {t("memory.dialogPanelTraceMemoryProject", { project: memoryProjectName })}
+              {t("memory.dialogPanelTraceMemoryProject", { project: memoryProjectNames })}
+              {memoryMode && (
+                <span data-testid="memory-trace-memory-mode" data-memory-mode={memoryMode}>
+                  {" · "}
+                  {t(memoryMode === "incremental" ? "memory.dialogPanelTraceMemoryModeIncremental" : "memory.dialogPanelTraceMemoryModeFull")}
+                </span>
+              )}
             </p>
           )}
           {record.entries.length > 0 ? (

@@ -269,6 +269,28 @@ impl CommandCenterService {
         }
     }
 
+    /// 用户答了主会话上一张提问卡（`chat::respond_chat_interaction` 答复写回进行中的那一轮之后调，
+    /// v0.10.3 需求2 后半，走查修复 B1）：在册的分派者轮次里，这一轮出的那张卡销号、记「答过」——
+    /// 人工审核档的处置据此决定按答复执行还是只记建议。只认分派者的轮次、只认这一轮出的卡
+    /// （引擎替执行者答的、别的轮次 / 别的会话的请求号不算）；什么都不匹配就什么都不做。只改内存。
+    pub fn note_interaction_answered(&self, session_key: &str, request_key: &str) {
+        let mut rt = self.lock_rt();
+        let Some(canonical) = rt.canonical_key(session_key) else {
+            return;
+        };
+        let Some(tracked) = rt.sessions.get_mut(&canonical) else {
+            return;
+        };
+        if tracked.role != Role::Dispatcher {
+            return;
+        }
+        let task_id = tracked.task_id.clone();
+        if tracked.turn.note_answer(request_key) {
+            // 分支决策 / 关键数据：答上来的那一刻记一行（任务号 + 请求号），和出卡、收场两行对得上。
+            log::info!("[command-center] 提问卡已答：{task_id} {request_key}");
+        }
+    }
+
     /// 运行时自己中止了滞留的一轮（`pi_rpc_runtime` 的两处自愈：Prompting 态收到新提示词、
     /// 「already processing」状态失同步），事件门看到标记事件时调用（只改内存）。在册的步骤回合
     /// 记下「这是系统做的」，收场时引擎按系统中止处理；`resent` 为真时这份收场多半是旧一轮的
@@ -575,9 +597,21 @@ impl CommandCenterService {
 
     /// 界面对账「这一轮还在跑吗」用的判据（`chat::chat_turn_active`）：进程表说在跑
     /// （`process_running`），而且这一轮的事件发界面。引擎问分派者复核 / 处置时答「没有」——事件门
-    /// 不发它的任何事件（连回合结束也不发），界面接上就是一条永远等不到结束的流。
+    /// 不发它的中间事件（文字 / 工具 / 思考），界面接上就是一条什么都没有的流；主会话出的提问卡和出过卡
+    /// 那一轮的收场是例外（v0.10.3 需求2 批次06），但那两样不需要「接流」：卡由登记簿补回页面
+    /// （`chat_pending_prompts`），收场只关掉卡起的那条流。
     pub fn ui_followable_turn(&self, session_key: &str, process_running: bool) -> bool {
         process_running && !matches!(self.engine_turn_view(session_key), EngineTurnView::Hidden)
+    }
+
+    /// 主会话这一轮（引擎私下问它的那一轮）出没出过提问卡——挂着的、答过的都算（v0.10.3 需求2 批次06）。
+    /// 事件门据此决定这一轮的收场发不发界面（[`EngineTurnView::event_reaches_ui`]）。只读内存；
+    /// 不是在册的分派者会话 → `false`。
+    pub fn lead_turn_asked(&self, session_key: &str) -> bool {
+        let rt = self.lock_rt();
+        rt.canonical_key(session_key)
+            .and_then(|key| rt.sessions.get(&key))
+            .is_some_and(|tracked| tracked.role == Role::Dispatcher && tracked.turn.asked())
     }
 
     /// 这个会话上引擎正在问分派者的那一轮是哪一种（`DispatcherTurn` 的 kind）；不是分派者会话、

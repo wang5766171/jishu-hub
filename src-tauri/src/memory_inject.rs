@@ -95,6 +95,9 @@ pub struct SessionInjectState {
     pub pinned_dirty: bool,
     /// 同 `cycle_injected`，对话记忆块用。
     pub pinned_cycle_injected: Option<u64>,
+    /// 主会话的记忆集合里已经注入过的项目（v0.10.3 需求12 批次03）：下一句只补集合里还没注入过
+    /// 的新加入项目；过线 / 压缩后的那一笔发全集合。普通会话恒空（它只有一个项目层，随首轮注入）。
+    pub projects_injected: Vec<String>,
 }
 
 static STATES_MUTEX: Mutex<()> = Mutex::new(());
@@ -235,16 +238,35 @@ pub fn mark_pinned_dirty(session_id: &str) {
 /// 的更新；这里在锁内重读整表、只对这一个会话套用 `apply_plan`（纯函数，
 /// 结果只取决于当前状态、计划与水位），其余会话的状态原样保留。
 /// 空 / 临时会话号：临时号照常进暂存区（见模块头），空号无操作。
+/// 不带集合的写回（单测用；发送路径走 [`apply_plan_for_session_with_projects`]）。
+#[cfg(test)]
 pub fn apply_plan_for_session(
     session_id: &str,
     plan: &InjectPlan,
     water: &WaterInfo,
 ) -> Result<(), String> {
+    apply_plan_for_session_with_projects(session_id, plan, water, &[])
+}
+
+/// 同 [`apply_plan_for_session`]，并把这一笔真正带了的记忆项目记进「已注入过的项目」（主会话的
+/// 记忆集合，v0.10.3 需求12 批次03）：下一句只补集合里还没注入过的。空列表 = 普通会话，不动。
+pub fn apply_plan_for_session_with_projects(
+    session_id: &str,
+    plan: &InjectPlan,
+    water: &WaterInfo,
+    memory_projects: &[String],
+) -> Result<(), String> {
     if session_id.trim().is_empty() {
         return Ok(());
     }
     modify_states(|map| {
-        apply_plan(map.entry(session_id.to_string()).or_default(), plan, water);
+        let state = map.entry(session_id.to_string()).or_default();
+        apply_plan(state, plan, water);
+        for path in memory_projects {
+            if !state.projects_injected.contains(path) {
+                state.projects_injected.push(path.clone());
+            }
+        }
     })
 }
 
@@ -255,6 +277,11 @@ fn merge_state(target: &mut SessionInjectState, moved: SessionInjectState) {
         target.seen_compactions = moved.seen_compactions;
         target.cycle_injected = moved.cycle_injected;
         target.pinned_cycle_injected = moved.pinned_cycle_injected;
+    }
+    for path in moved.projects_injected {
+        if !target.projects_injected.contains(&path) {
+            target.projects_injected.push(path);
+        }
     }
 }
 
@@ -271,6 +298,9 @@ pub enum Timing {
     Threshold,
     /// 上下文压缩后的第一条消息。
     PostCompaction,
+    /// 主会话的记忆集合里新加入了项目（v0.10.3 需求12 批次03）：下一句只补新加入的那几个项目的
+    /// 记忆，不动全局层、不重发指令。只有主会话那一条路会给出，`plan()` 不产它。
+    Incremental,
 }
 
 impl Timing {
@@ -280,14 +310,21 @@ impl Timing {
             Timing::First => "first",
             Timing::Threshold => "threshold",
             Timing::PostCompaction => "post_compaction",
+            Timing::Incremental => "incremental",
         }
     }
 
-    /// 补发形态（块首加状态行）：过线与压缩后；首轮不带。
+    /// 补发形态（块首加状态行）：过线与压缩后；首轮、新项目补充不带。
     pub fn is_resend(self) -> bool {
-        !matches!(self, Timing::First)
+        matches!(self, Timing::Threshold | Timing::PostCompaction)
     }
 }
+
+/// 注入记录 `memory_mode` 的取值：这一笔的记忆引导块带的是主会话记忆集合的全集合（首轮 / 过线 /
+/// 压缩后）还是只补新加入的项目（v0.10.3 需求12 批次03）。普通会话不写这个字段。
+pub const MEMORY_MODE_FULL: &str = "full";
+/// 同上：只补新加入的项目。
+pub const MEMORY_MODE_INCREMENTAL: &str = "incremental";
 
 /// 水位数据：上下文已用百分比与压缩次数，取自 usage_store 该会话最近一行。
 /// 智能体没有用量行时 `used_percent` 为 None（降级为仅首轮）。
@@ -422,6 +459,46 @@ fn resend_line(id: &str) -> String {
     template_text(id).unwrap_or_default()
 }
 
+/// 记忆引导块里的一个项目层（v0.10.3 需求12 批次03：主会话的记忆集合可能带几个项目层）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectMemoryView {
+    /// 项目名（项目根目录名，话术里「「{{project_name}}」项目记忆」）。
+    pub name: String,
+    /// 项目层 overview.md 的正文（已读好；空 = 这一层还没有记忆）。
+    pub overview: String,
+    /// 项目层记忆根目录（`<项目>/.jishu-hub/memory`）。
+    pub root: String,
+}
+
+/// 单项目层的记忆引导块（普通会话；主会话集合里只有一个项目时同此）。见 [`render_memory_guide_layers`]。
+/// 发送路径现在直接走多层形态；这一层只给既有单测用。
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn render_memory_guide(
+    timing: Timing,
+    global_overview: &str,
+    global_root: &str,
+    project_name: &str,
+    project_overview: &str,
+    project_root: &str,
+    instructions: &str,
+    instructions_enabled: bool,
+) -> Option<Rendered> {
+    render_memory_guide_layers(
+        timing,
+        global_overview,
+        global_root,
+        &[ProjectMemoryView {
+            name: project_name.to_string(),
+            overview: project_overview.to_string(),
+            root: project_root.to_string(),
+        }],
+        true,
+        instructions,
+        instructions_enabled,
+    )
+}
+
 /// 拼装记忆引导块的标记内正文（四种裁剪形态，按传入的数据自动选）：
 /// - **全量**：两层概览都有 + 指令开 → 话术全文，占位符填好。
 /// - **只有一层有记忆**：空着的那一层的概览行照画，概览处换成「（还没有）」；使用规则第 1 条
@@ -434,21 +511,32 @@ fn resend_line(id: &str) -> String {
 /// `Timing::Threshold` / `PostCompaction` 为补发形态：块首加一行状态说明。
 /// 两层都空且指令段也拿不出来 → `None`（没什么可说的，调用方不注入）；话术
 /// 未登记同样 `None`。
-pub fn render_memory_guide(
+/// [`render_memory_guide`] 的多层形态（v0.10.3 需求12 批次03）：`projects` 是块里的项目层——主会话的
+/// 记忆集合可能带几个，项目那一行按项目逐行画、根目录逐个列（几个项目时写明「项目根「名」：路径」）；
+/// `show_global` 为假时不画全局层（只补新加入的项目那一笔：全局层在首轮 / 全集合那一笔里已经给过）。
+/// 条目标签：只带一个项目层时是「项目」（与从前逐字相同），带几个时是「项目 <项目名>」——分得清
+/// 哪条是哪个项目的。
+pub fn render_memory_guide_layers(
     timing: Timing,
     global_overview: &str,
     global_root: &str,
-    project_name: &str,
-    project_overview: &str,
-    project_root: &str,
+    projects: &[ProjectMemoryView],
+    show_global: bool,
     instructions: &str,
     instructions_enabled: bool,
 ) -> Option<Rendered> {
     let global_overview = global_overview.trim();
-    let project_overview = project_overview.trim();
     let instructions = instructions.trim();
-    let has_global = !global_overview.is_empty();
-    let has_project = !project_overview.is_empty();
+    let projects: Vec<ProjectMemoryView> = projects
+        .iter()
+        .map(|p| ProjectMemoryView {
+            name: p.name.trim().to_string(),
+            overview: p.overview.trim().to_string(),
+            root: p.root.trim().to_string(),
+        })
+        .collect();
+    let has_global = show_global && !global_overview.is_empty();
+    let has_project = projects.iter().any(|p| !p.overview.is_empty());
     let has_memory = has_global || has_project;
     let show_instructions = instructions_enabled && !instructions.is_empty();
     if !has_memory && !show_instructions {
@@ -469,17 +557,18 @@ pub fn render_memory_guide(
     let no_memory_note = (!has_memory)
         .then(|| template_text(PROMPT_MEMORY_GUIDE_EMPTY_NOTE.id))
         .flatten();
+    // 四种形态里两层的根目录都给：有记忆的形态 agent 要知道往哪写、空着的那一层也要能建第一条；
+    // 「无记忆只有指令」的形态靠说明行那一句带出来。
+    let give_roots = has_memory || no_memory_note.is_some();
     out.push_str(&render_memory_section(
         &memory_part,
         has_global,
         has_project,
         global_overview,
-        project_overview,
-        project_name.trim(),
-        // 四种形态里两层的根目录都给：有记忆的形态 agent 要知道往哪写、空着的那一层也要能建第一条；
-        // 「无记忆只有指令」的形态靠说明行那一句带出来。
-        (has_memory || no_memory_note.is_some()).then_some(global_root.trim()),
-        (has_memory || no_memory_note.is_some()).then_some(project_root.trim()),
+        &projects,
+        show_global,
+        give_roots.then_some(global_root),
+        give_roots,
         no_memory_note.as_deref(),
     ));
     if show_instructions {
@@ -487,12 +576,19 @@ pub fn render_memory_guide(
         out.push_str(&fill_instructions(&instructions_part, instructions));
     }
     let text = out.trim().to_string();
+    let multi = projects.len() > 1;
+    let mut entries = overview_entries("全局", global_overview);
+    for project in &projects {
+        let label = if multi {
+            format!("项目 {}", project.name)
+        } else {
+            "项目".to_string()
+        };
+        entries.extend(overview_entries(&label, &project.overview));
+    }
     Some(Rendered {
         block_chars: text.chars().count(),
-        entries: overview_entries("全局", global_overview)
-            .into_iter()
-            .chain(overview_entries("项目", project_overview))
-            .collect(),
+        entries,
         instructions_chars: if show_instructions {
             instructions.chars().count()
         } else {
@@ -579,15 +675,19 @@ fn split_instructions_section(template: &str) -> (String, String) {
 /// 的形态（`no_memory_note` 为 `Some`）：话术里 `{{#overview}}…{{/overview}}` 的片段整段去掉，整行只剩
 /// 这种片段的连行去掉，说明行接在使用规则之后（话术原文「可按上述规则创建」指代上方规则）；段落之间
 /// 收拢成至多一个空行。其余行原样保留——话术一个字不改。
+///
+/// 多个项目层（v0.10.3 需求12 批次03）：项目那一行按 `projects` 逐行画，每行各自裁「（还没有）」；
+/// `show_global` 为假（只补新加入的项目那一笔）时全局那一行整行不画。
+#[allow(clippy::too_many_arguments)]
 fn render_memory_section(
     memory_part: &str,
     has_global: bool,
     has_project: bool,
     global_overview: &str,
-    project_overview: &str,
-    project_name: &str,
+    projects: &[ProjectMemoryView],
+    show_global: bool,
     global_root: Option<&str>,
-    project_root: Option<&str>,
+    give_project_roots: bool,
     no_memory_note: Option<&str>,
 ) -> String {
     let no_memory = no_memory_note.is_some();
@@ -603,37 +703,61 @@ fn render_memory_section(
         // 一层还空着、另一层有记忆：空的那一行照画，概览处换成「（还没有）」，
         // 根目录也照给（agent 往哪写由它按规则挑，两层的路径都得看得到）。
         let show_empty_layers = !no_memory;
-        let rendered = if line.contains(PH_GLOBAL_OVERVIEW) {
-            if !has_global && !show_empty_layers {
+        if line.contains(PH_GLOBAL_OVERVIEW) {
+            // 只补新加入的项目那一笔不画全局层（批次03）：全局层在首轮 / 全集合那一笔里已经给过。
+            if !show_global || (!has_global && !show_empty_layers) {
                 continue;
             }
-            line.replace(
+            let rendered = line.replace(
                 PH_GLOBAL_OVERVIEW,
                 if has_global { global_overview } else { "" },
-            )
-        } else if line.contains(PH_PROJECT_OVERVIEW) {
+            );
+            out.push(clip_span(
+                &rendered,
+                SPAN_GLOBAL_EMPTY,
+                show_empty_layers && !has_global,
+            ));
+            continue;
+        }
+        if line.contains(PH_PROJECT_OVERVIEW) {
             if !has_project && !show_empty_layers {
                 continue;
             }
-            let overview = if has_project { project_overview } else { "" };
-            line.replace(PH_PROJECT_OVERVIEW, overview)
-                .replace(PH_PROJECT_NAME, project_name)
-        } else if line.contains(PH_GLOBAL_ROOT) || line.contains(PH_PROJECT_ROOT) {
-            replace_roots_clause(&line, global_root, project_root)
-        } else {
-            line
-        };
-        let rendered = clip_span(
-            &rendered,
-            SPAN_GLOBAL_EMPTY,
-            show_empty_layers && !has_global,
-        );
-        let rendered = clip_span(
+            // 项目那一行按项目逐行画（主会话的记忆集合可能带几个项目层），每行各自裁「（还没有）」。
+            for project in projects {
+                let has_this = !project.overview.is_empty();
+                let rendered = line
+                    .replace(
+                        PH_PROJECT_OVERVIEW,
+                        if has_this {
+                            project.overview.as_str()
+                        } else {
+                            ""
+                        },
+                    )
+                    .replace(PH_PROJECT_NAME, &project.name);
+                out.push(clip_span(
+                    &rendered,
+                    SPAN_PROJECT_EMPTY,
+                    show_empty_layers && !has_this,
+                ));
+            }
+            continue;
+        }
+        if line.contains(PH_GLOBAL_ROOT) || line.contains(PH_PROJECT_ROOT) {
+            let roots: Vec<Option<&str>> = projects
+                .iter()
+                .map(|p| give_project_roots.then_some(p.root.as_str()))
+                .collect();
+            out.push(replace_roots_clause(&line, global_root, projects, &roots));
+            continue;
+        }
+        let rendered = clip_span(&line, SPAN_GLOBAL_EMPTY, show_empty_layers && !has_global);
+        out.push(clip_span(
             &rendered,
             SPAN_PROJECT_EMPTY,
             show_empty_layers && !has_project,
-        );
-        out.push(rendered);
+        ));
     }
     if let Some(note) = no_memory_note {
         out.push(String::new());
@@ -707,22 +831,36 @@ fn join_paragraphs(lines: &[String]) -> String {
 fn replace_roots_clause(
     line: &str,
     global_root: Option<&str>,
-    project_root: Option<&str>,
+    projects: &[ProjectMemoryView],
+    project_roots: &[Option<&str>],
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(root) = global_root {
         parts.push(format!("全局根：{root}"));
     }
-    if let Some(root) = project_root {
-        parts.push(format!("项目根：{root}"));
+    // 几个项目层时写明哪个根是哪个项目的（批次03）；只有一个时与从前逐字相同。
+    let named = project_roots.iter().flatten().count() > 1;
+    for (project, root) in projects.iter().zip(project_roots) {
+        if let Some(root) = root {
+            parts.push(match named {
+                true => format!("项目根「{}」：{root}", project.name),
+                false => format!("项目根：{root}"),
+            });
+        }
     }
     let (global_at, project_at) = match (line.find(PH_GLOBAL_ROOT), line.find(PH_PROJECT_ROOT)) {
         (Some(g), Some(p)) if g < p => (g, p),
         // 话术被改写、两个占位符不同时在一行：退化为逐个替换，不留占位符。
         _ => {
+            let roots = project_roots
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>()
+                .join("，");
             return line
                 .replace(PH_GLOBAL_ROOT, global_root.unwrap_or_default())
-                .replace(PH_PROJECT_ROOT, project_root.unwrap_or_default());
+                .replace(PH_PROJECT_ROOT, &roots);
         }
     };
     let open = line[..global_at].rfind('（').unwrap_or(global_at);
@@ -805,20 +943,22 @@ pub fn water_of_row(row: Option<&crate::usage_store::SessionUsageRow>) -> WaterI
 /// 注入内容已定之后，写回状态或记注入记录失败只记日志——块照常注入，最坏
 /// 结果是下一条多注入一次。
 ///
-/// `memory_project`（v0.10.3 需求12 批次02 反馈）：记忆的项目层按哪个项目取。主会话
-/// （分派者会话）跑在 hub 自己的目录里、那一层永远空着，发送入口改按任务的项目传进来；
-/// `None` = 按 `project_path`（普通会话）。`project_path` 始终是会话自己的项目——记录的
-/// `project_path`（设置页跳转依据）按它写，记忆项目不同时另记 `memory_project_path`。
+/// `memory_projects`（v0.10.3 需求12 批次02 反馈 / 批次03）：记忆的项目层按哪些项目取——主会话
+/// （分派者会话）跑在 hub 自己的目录里、那一层永远空着，发送入口改按任务的**记忆集合**传进来
+/// （范围所选 ∪ 步骤所在；哪一笔带集合里的哪几个在这里判：首轮 / 过线 / 压缩后发全集合，否则只补
+/// 新加入的项目）；空 = 按 `project_path`（普通会话）。`project_path` 始终是会话自己的项目——记录的
+/// `project_path`（设置页跳转依据）按它写，记忆项目不同时另记 `memory_project_path`（首个）、
+/// `memory_projects`（这一笔带的全部）与 `memory_mode`（全集合 / 只补新加入的）。
 pub fn compose_suffix(
     session_id: &str,
     project_path: &str,
-    memory_project: Option<&str>,
+    memory_projects: &[String],
     agent_id: &str,
 ) -> String {
     compose_suffix_with(
         session_id,
         project_path,
-        memory_project,
+        memory_projects,
         agent_id,
         crate::usage_store::get_optional,
     )
@@ -828,7 +968,7 @@ pub fn compose_suffix(
 fn compose_suffix_with(
     session_id: &str,
     project_path: &str,
-    memory_project: Option<&str>,
+    memory_projects: &[String],
     agent_id: &str,
     water_of: impl FnOnce(&str) -> Result<Option<crate::usage_store::SessionUsageRow>, String>,
 ) -> String {
@@ -842,9 +982,14 @@ fn compose_suffix_with(
             }
         }
     };
-    match render_send(session_id, project_path, memory_project, agent_id, &water) {
+    match render_send(session_id, project_path, memory_projects, agent_id, &water) {
         Ok(Some(send)) => {
-            if let Err(e) = apply_plan_for_session(session_id, &send.plan, &water) {
+            if let Err(e) = apply_plan_for_session_with_projects(
+                session_id,
+                &send.plan,
+                &water,
+                &send.memory_projects,
+            ) {
                 log::warn!("[memory-inject] 写回会话注入状态失败 {session_id}：{e}");
             }
             if let Err(e) = crate::memory_settings::push_inject_log(&send.log_entry) {
@@ -862,10 +1007,16 @@ fn compose_suffix_with(
                 send.log_entry.entries.len(),
                 send.log_entry.pinned_count
             );
-            // 分支决策（v0.10.3 需求12 批次02 反馈）：主会话的记忆取自任务项目、不是会话目录——写明，
-            // 真机排障时「这笔的项目层为什么不是会话项目」从这里对。
-            if let Some(from) = send.log_entry.memory_project_path.as_deref() {
-                log::info!("[memory-inject] 记忆取自任务项目 {from}（会话 {session_id}）");
+            // 分支决策 / 关键数据（v0.10.3 需求12 批次02 反馈 / 批次03）：主会话的记忆取自任务涉及的
+            // 项目、不是会话目录——写明这一笔带了集合里的哪几个、是全集合还是只补新加入的，真机排障时
+            // 「这笔的项目层为什么不是会话项目 / 为什么少了几个」从这里对。
+            if let Some(mode) = send.log_entry.memory_mode.as_deref() {
+                log::info!(
+                    "[memory-inject] 记忆集合 {} 个项目，{}：{}（会话 {session_id}）",
+                    send.log_entry.memory_projects.len(),
+                    mode,
+                    send.log_entry.memory_projects.join(" | ")
+                );
             }
             send.text
         }
@@ -882,6 +1033,20 @@ struct SendSuffix {
     text: String,
     plan: InjectPlan,
     log_entry: InjectLogEntry,
+    /// 这一笔记忆引导块真正带了的项目层（主会话的记忆集合里 carried 的那几个；普通会话就是它自己
+    /// 的项目——不过普通会话不记进「已注入过的项目」，见 [`apply_plan_for_session_with_projects`]）。
+    memory_projects: Vec<String>,
+}
+
+/// 这一笔记忆引导块带哪些项目层、怎么带（v0.10.3 需求12 批次03，主会话的记忆集合）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemoryCarry {
+    /// 不带记忆引导块（只有钉住块，或什么都不带）。
+    None,
+    /// 首轮 / 过线 / 压缩后：全集合——全局层 + 集合里全部项目 + 指令。
+    Full(Timing),
+    /// 集合里新加入了项目、这一句只补它们的记忆：不动全局层、不带指令（用户的规矩：只补充新加入的）。
+    Incremental,
 }
 
 /// 判定 + 渲染（不落盘）。返回 `Ok(None)` = 这一条不需要注入。
@@ -889,10 +1054,13 @@ struct SendSuffix {
 /// 计划里排了、但实际没渲染出块的时机（记忆引导块「没什么可说」——两层记忆
 /// 与指令都空）不计入写回：首轮留给第一条**有内容**的消息，否则新用户的第一轮
 /// 会被一个空块消耗掉，之后建的第一条记忆要等水位过线才注入。
+///
+/// 主会话的记忆集合（`memory_projects` 非空；批次03）：首轮 / 过线 / 压缩后那一笔发**全集合**；
+/// 判定没排、集合里有还没注入过的项目 → 这一句**只补新加入的**；没有新加入的不注入。
 fn render_send(
     session_id: &str,
     project_path: &str,
-    memory_project: Option<&str>,
+    memory_projects: &[String],
     agent_id: &str,
     water: &WaterInfo,
 ) -> Result<Option<SendSuffix>, String> {
@@ -903,10 +1071,60 @@ fn render_send(
     let state = states.get(session_id).cloned().unwrap_or_default();
     let pinned = crate::session_pinned::list(session_id);
     let plan = plan(&state, water, &settings, !pinned.is_empty());
-    // 记忆的项目层按哪个项目取（v0.10.3 需求12 批次02 反馈）：主会话按任务项目，普通会话按会话项目。
-    let memory_root = memory_project
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or(project_path);
+    // 记忆的项目层按哪些项目取（v0.10.3 需求12 批次02 反馈 / 批次03）：主会话按记忆集合（发送入口
+    // 传进来、非空），普通会话按会话项目。集合去空白、去重（同一项目带不带尾部斜杠算一个）。
+    let lead_set: Option<Vec<String>> = (!memory_projects.is_empty()).then(|| {
+        memory_projects
+            .iter()
+            .filter_map(|p| {
+                let trimmed = p.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            })
+            .fold(Vec::new(), |mut acc, path| {
+                let key = path.trim_end_matches(['/', '\\']).to_string();
+                if !acc
+                    .iter()
+                    .any(|p: &String| p.trim_end_matches(['/', '\\']) == key)
+                {
+                    acc.push(path);
+                }
+                acc
+            })
+    });
+    let memory_set: Vec<String> = lead_set
+        .clone()
+        .unwrap_or_else(|| vec![project_path.to_string()]);
+    // 这一笔怎么带（见 [`MemoryCarry`]）。
+    let carry = match plan.memory {
+        Some(timing) => MemoryCarry::Full(timing),
+        None if lead_set.is_some() => {
+            let fresh: Vec<String> = memory_set
+                .iter()
+                .filter(|p| !state.projects_injected.contains(p))
+                .cloned()
+                .collect();
+            if fresh.is_empty() {
+                MemoryCarry::None
+            } else {
+                MemoryCarry::Incremental
+            }
+        }
+        None => MemoryCarry::None,
+    };
+    let carried: Vec<String> = match &carry {
+        MemoryCarry::None => Vec::new(),
+        MemoryCarry::Full(_) => memory_set.clone(),
+        MemoryCarry::Incremental => memory_set
+            .iter()
+            .filter(|p| !state.projects_injected.contains(p))
+            .cloned()
+            .collect(),
+    };
+    let show_global = matches!(carry, MemoryCarry::Full(_));
+    let memory_mode = lead_set.as_ref().map(|_| match carry {
+        MemoryCarry::Incremental => MEMORY_MODE_INCREMENTAL,
+        _ => MEMORY_MODE_FULL,
+    });
 
     let mut parts: Vec<String> = Vec::new();
     let mut block_chars = 0;
@@ -933,23 +1151,41 @@ fn render_send(
     }
 
     let mut memory: Option<Rendered> = None;
-    if let Some(timing) = plan.memory {
+    if let Some(timing) = match carry {
+        MemoryCarry::Full(timing) => Some(timing),
+        MemoryCarry::Incremental => Some(Timing::Incremental),
+        MemoryCarry::None => None,
+    } {
         let global = MemoryLayer::global();
-        let project = MemoryLayer::project(std::path::Path::new(memory_root));
-        let global_overview = crate::memory_files::overview_body(&global)?;
-        let project_overview = crate::memory_files::overview_body(&project)?;
-        let global_root = global.root()?;
-        let project_root = project.root()?;
-        let instructions = crate::memory_settings::instruction_read()?;
-        // 项目名取自**项目根**（调用方传入的已解析路径），不是记忆层目录
-        // `<项目>/.jishu-hub/memory` ——那是它的最后一段恒为 memory。
-        memory = render_memory_guide(
+        // 只补新加入的项目时不碰全局层（不读、不画）；根目录照给——规则里「往哪写」要它。
+        let global_overview = if show_global {
+            crate::memory_files::overview_body(&global)?
+        } else {
+            String::new()
+        };
+        let global_root = global.root()?.to_string_lossy().to_string();
+        let mut projects: Vec<ProjectMemoryView> = Vec::with_capacity(carried.len());
+        for path in &carried {
+            let layer = MemoryLayer::project(std::path::Path::new(path));
+            // 项目名取自**项目根**（调用方传入的已解析路径），不是记忆层目录
+            // `<项目>/.jishu-hub/memory` ——那是它的最后一段恒为 memory。
+            projects.push(ProjectMemoryView {
+                name: project_name_of(std::path::Path::new(path)),
+                overview: crate::memory_files::overview_body(&layer)?,
+                root: layer.root()?.to_string_lossy().to_string(),
+            });
+        }
+        let instructions = if show_global {
+            crate::memory_settings::instruction_read()?
+        } else {
+            String::new()
+        };
+        memory = render_memory_guide_layers(
             timing,
             &global_overview,
-            &global_root.to_string_lossy(),
-            &project_name_of(std::path::Path::new(memory_root)),
-            &project_overview,
-            &project_root.to_string_lossy(),
+            &global_root,
+            &projects,
+            show_global,
             &instructions,
             settings.instructions_enabled,
         );
@@ -973,14 +1209,28 @@ fn render_send(
     };
     // 注入记录的时机以记忆引导块为准；只有钉住块时记钉住块的时机。
     let timing = memory.as_ref().map(|m| m.timing).or(pinned_timing);
+    // 记录里的「带了的全部项目」只对主会话的记忆集合写（普通会话一层就是会话项目，与从前一样不写）。
+    let memory_layers: Vec<String> = match (&memory, &lead_set) {
+        (Some(_), Some(_)) => carried.clone(),
+        _ => Vec::new(),
+    };
     let log_entry = InjectLogEntry {
         at: chrono::Utc::now().timestamp_millis(),
         session_id: session_id.to_string(),
         // v0.10.3 需求12：项目根进记录——设置页「注入记录」表「点一下进那个会话」
         // 的跳转依据（旧记录没有这个字段，缺省 None，旧行只显示、跳不动）。
         project_path: Some(project_path.to_string()),
-        // v0.10.3 需求12 批次02 反馈：记忆取自别的项目（主会话按任务项目取）时写明；普通会话 None。
-        memory_project_path: (memory_root != project_path).then(|| memory_root.to_string()),
+        // v0.10.3 需求12 批次02 反馈：记忆取自别的项目（主会话按任务项目取）时写明首个；普通会话 None。
+        memory_project_path: lead_set
+            .as_ref()
+            .map(|_| memory_layers.first().cloned().unwrap_or_default())
+            .filter(|first| !first.is_empty() && first != project_path),
+        // v0.10.3 需求12 批次03：这一笔带了的全部项目层（主会话的记忆集合里 carried 的那几个）与
+        // 带法（全集合 / 只补新加入的）；普通会话分别为空 / None。面板展开据此显示。
+        memory_projects: memory_layers.clone(),
+        memory_mode: memory_mode
+            .filter(|_| !memory_layers.is_empty())
+            .map(str::to_string),
         agent_id: agent_id.to_string(),
         timing: timing.map(Timing::as_str).unwrap_or_default().to_string(),
         water_percent: water.used_percent,
@@ -1002,6 +1252,7 @@ fn render_send(
         text: parts.join(""),
         plan: applied,
         log_entry,
+        memory_projects: memory_layers,
     }))
 }
 
@@ -1348,6 +1599,7 @@ mod tests {
                 cycle_injected: None, // 压缩后补发不占「过线」名额
                 pinned_dirty: false,
                 pinned_cycle_injected: Some(2),
+                projects_injected: Vec::new(),
             }
         );
         // 周期标记记的是压缩次数：旧周期的标记不拦新周期
@@ -2082,7 +2334,7 @@ mod tests {
         project_path: &str,
         water: impl FnOnce(&str) -> Result<Option<crate::usage_store::SessionUsageRow>, String>,
     ) -> String {
-        compose_suffix_with(session_id, project_path, None, "agent-x", water)
+        compose_suffix_with(session_id, project_path, &[], "agent-x", water)
     }
 
     fn add_memory(layer: &MemoryLayer, file: &str, summary: &str, content: &str) {
@@ -2204,10 +2456,11 @@ mod tests {
         );
     }
 
-    /// 主会话（v0.10.3 需求12 批次02 反馈）：会话跑在分派者目录里——按会话目录取记忆三层全空，
-    /// 一笔都不带、不写状态、不记追踪（反馈里「没有注入记录」的真相）。改按任务的项目取：块里是
-    /// 任务项目的条目与项目名；记录 `project_path` 仍是会话项目（跳转依据）、`memory_project_path`
-    /// 记记忆项目；状态与追踪按会话号照常记。
+    /// 主会话（v0.10.3 需求12 批次02 反馈；批次03 之前它只带一个项目）：会话跑在分派者目录里——按会话
+    /// 目录取记忆三层全空，一笔都不带、不写状态、不记追踪（反馈里「没有注入记录」的真相）。改按任务的
+    /// 项目取：块里是任务项目的条目与项目名；记录 `project_path` 仍是会话项目（跳转依据）、`memory_project_path`
+    /// 记记忆项目（首个）、`memory_projects` 记这一笔带的全部、`memory_mode` = full（首轮发全集合）；
+    /// 状态（含「已注入过的项目」）与追踪按会话号照常记。
     #[test]
     fn compose_suffix_lead_session_takes_task_project_memory_and_records_both_projects() {
         let _home = HubHome::new();
@@ -2222,9 +2475,9 @@ mod tests {
             "提交说明一律中文",
         );
 
-        // 从前的主会话：按会话目录取 → 没有（项目层空、全局空、指令空）
+        // 从前的主会话：按会话目录取 → 没有（项目层空、全局空、指令空）；空集合照旧
         assert_eq!(
-            compose_suffix_with("lead-1", &session_path, None, "jishu-self", no_usage),
+            compose_suffix_with("lead-1", &session_path, &[], "jishu-self", no_usage),
             "",
             "按分派者目录取不到记忆，什么都不带"
         );
@@ -2240,7 +2493,7 @@ mod tests {
         let with_task = compose_suffix_with(
             "lead-1",
             &session_path,
-            Some(&task_path),
+            std::slice::from_ref(&task_path),
             "jishu-self",
             no_usage,
         );
@@ -2258,6 +2511,11 @@ mod tests {
         // 记录：会话项目与记忆项目各记各的；状态、追踪按会话号
         let state = state_of("lead-1").unwrap();
         assert!(state.first_done && !state.pinned_dirty);
+        assert_eq!(
+            state.projects_injected,
+            std::slice::from_ref(&task_path),
+            "首轮注入过的项目记下"
+        );
         let trace = crate::memory_settings::session_injections("lead-1").unwrap();
         assert_eq!(trace.len(), 1);
         assert_eq!(trace[0].timing, "first");
@@ -2270,21 +2528,294 @@ mod tests {
             Some(task_path.as_str()),
             "记忆取自任务项目——写明"
         );
+        assert_eq!(
+            trace[0].memory_projects,
+            std::slice::from_ref(&task_path),
+            "这一笔带的全部"
+        );
+        assert_eq!(
+            trace[0].memory_mode.as_deref(),
+            Some("full"),
+            "首轮发全集合"
+        );
         assert_eq!(trace[0].entries, ["项目 · 约定.md · 提交用中文"]);
         assert_eq!(inject_log()[0], trace[0], "全局表同一笔");
 
-        // 传了记忆项目但与它一样（普通会话经发送入口传 None 的等价情形）：不写 memory_project_path
-        add_memory(&MemoryLayer::global(), "画像.md", "独立开发者", "偏好 Rust");
-        let same = compose_suffix_with(
-            "lead-2",
-            &task_path,
-            Some(task_path.as_str()),
-            "jishu-self",
-            no_usage,
+        // 同一个集合再发一句：没有新加入的项目 → 不注入、不记录
+        assert_eq!(
+            compose_suffix_with(
+                "lead-1",
+                &session_path,
+                std::slice::from_ref(&task_path),
+                "jishu-self",
+                no_usage
+            ),
+            "",
+            "没有新加入的项目不补充"
         );
+        assert_eq!(
+            crate::memory_settings::session_injections("lead-1")
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // 普通会话（发送入口传空）：按会话项目取，记录不带集合字段（与从前逐字相同）
+        add_memory(&MemoryLayer::global(), "画像.md", "独立开发者", "偏好 Rust");
+        let same = compose_suffix_with("lead-2", &task_path, &[], "jishu-self", no_usage);
         assert!(same.contains(MEMORY_GUIDE_OPEN));
         let same_trace = crate::memory_settings::session_injections("lead-2").unwrap();
         assert_eq!(same_trace[0].memory_project_path, None);
+        assert!(same_trace[0].memory_projects.is_empty() && same_trace[0].memory_mode.is_none());
+        assert!(state_of("lead-2").unwrap().projects_injected.is_empty());
+    }
+
+    /// 主会话的记忆集合（v0.10.3 需求12 批次03，用户的规矩）：首轮发全集合；方案落地 / 调整方案后
+    /// 步骤所在项目并入集合，下一句**只补新加入的**（不动全局层、不带指令）；没有新加入的不注入；
+    /// 上下文过线 / 压缩后那一笔发**全集合**。记录每笔写明「记忆取自哪些项目 / 全集合还是补充」。
+    #[test]
+    fn compose_suffix_lead_session_carries_the_memory_set_full_then_incremental_then_full() {
+        let _home = HubHome::new();
+        crate::memory_settings::instruction_write("回答用中文").unwrap();
+        add_memory(&MemoryLayer::global(), "画像.md", "独立开发者", "偏好 Rust");
+        let session_project = tempfile::tempdir().unwrap();
+        let project_a = tempfile::tempdir().unwrap();
+        let project_b = tempfile::tempdir().unwrap();
+        let session_path = session_project.path().to_string_lossy().to_string();
+        let a = project_a.path().to_string_lossy().to_string();
+        let b = project_b.path().to_string_lossy().to_string();
+        let name_a = project_a
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let name_b = project_b
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        add_memory(
+            &MemoryLayer::project(project_a.path()),
+            "约定A.md",
+            "A 的约定",
+            "A 项目提交用中文",
+        );
+        add_memory(
+            &MemoryLayer::project(project_b.path()),
+            "约定B.md",
+            "B 的约定",
+            "B 项目测试先行",
+        );
+        let dir_name = |p: &str| {
+            std::path::Path::new(p)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        };
+        assert!(dir_name(&a) != dir_name(&b), "两个临时项目目录名不同");
+
+        // ① 建档时选了项目范围 {A}：第一句发全集合 = {A}（+ 全局层 + 指令）
+        let first = compose_suffix_with(
+            "lead-set",
+            &session_path,
+            std::slice::from_ref(&a),
+            "jishu-self",
+            no_usage,
+        );
+        let first_trace = crate::memory_settings::session_injections("lead-set").unwrap();
+        assert_eq!(first_trace[0].timing, "first");
+        assert_eq!(first_trace[0].memory_projects, [a.clone()]);
+        assert_eq!(first_trace[0].memory_mode.as_deref(), Some("full"));
+        assert!(first.contains("约定A.md | A 的约定") && first.contains("画像.md | 独立开发者"));
+        assert!(!first.contains("约定B.md"), "B 还没进集合");
+        assert!(first.contains("回答用中文"), "全集合那一笔带指令");
+        assert_eq!(state_of("lead-set").unwrap().projects_injected, [a.clone()]);
+
+        // ② 方案落地，步骤落在 A、B：集合 {A, B}；下一句只补新加入的 B——不动全局层、不带指令
+        let incremental = compose_suffix_with(
+            "lead-set",
+            &session_path,
+            &[a.clone(), b.clone()],
+            "jishu-self",
+            no_usage,
+        );
+        let inc_at = incremental.find(MEMORY_GUIDE_OPEN).expect("带了补充块");
+        let inc = &incremental[inc_at..];
+        assert!(inc.contains("约定B.md | B 的约定"), "补的是 B 的记忆");
+        assert!(!inc.contains("约定A.md"), "A 已经注入过，不再补");
+        assert!(!inc.contains("全局记忆"), "只补新加入的项目：不画全局层");
+        assert!(!inc.contains("画像.md"), "不重发全局层概览");
+        assert!(!inc.contains("回答用中文"), "只补新加入的项目：不带指令");
+        assert!(!inc.contains("定期同步"), "补充不是过线补发，不带状态行");
+        assert!(
+            inc.contains(&b),
+            "根目录照给：B 的记忆根（规则里往哪读 / 往哪写）"
+        );
+        assert!(!inc.contains(&a), "A 没带，根目录也不列");
+        assert!(!incremental.contains(&session_path), "会话自己的目录不进块");
+        let inc_trace = crate::memory_settings::session_injections("lead-set").unwrap();
+        assert_eq!(inc_trace.len(), 2);
+        assert_eq!(
+            inc_trace[0].timing, "incremental",
+            "时机记「新项目加入后补充」"
+        );
+        assert_eq!(inc_trace[0].memory_projects, [b.clone()], "这一笔只带 B");
+        assert_eq!(
+            inc_trace[0].memory_project_path.as_deref(),
+            Some(b.as_str()),
+            "首个 = B"
+        );
+        assert_eq!(
+            inc_trace[0].memory_mode.as_deref(),
+            Some("incremental"),
+            "带法记「只补新加入的」"
+        );
+        assert_eq!(
+            inc_trace[0].entries,
+            ["项目 · 约定B.md · B 的约定"],
+            "只带一个项目层时标签仍是「项目」"
+        );
+        assert_eq!(inc_trace[0].instructions_chars, 0);
+        assert_eq!(
+            state_of("lead-set").unwrap().projects_injected,
+            [a.clone(), b.clone()],
+            "注入过的项目并入集合"
+        );
+
+        // ③ 没有新加入的项目：不注入、不记录
+        assert_eq!(
+            compose_suffix_with(
+                "lead-set",
+                &session_path,
+                &[a.clone(), b.clone()],
+                "jishu-self",
+                no_usage
+            ),
+            "",
+            "没有新加入的不补充"
+        );
+        assert_eq!(
+            crate::memory_settings::session_injections("lead-set")
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // ④ 过线（默认阈值 50）→ 发全集合 {A, B}：两层都带、条目标签带项目名、根目录写明哪个是哪个、带指令
+        let full = compose_suffix_with(
+            "lead-set",
+            &session_path,
+            &[a.clone(), b.clone()],
+            "jishu-self",
+            usage_of(60, 0),
+        );
+        let full_at = full.find(MEMORY_GUIDE_OPEN).unwrap();
+        let full_guide = &full[full_at..];
+        assert!(
+            full_guide.contains("约定A.md | A 的约定")
+                && full_guide.contains("约定B.md | B 的约定")
+        );
+        assert!(
+            full_guide.contains("画像.md | 独立开发者"),
+            "全集合带全局层"
+        );
+        assert!(full_guide.contains("回答用中文"), "全集合带指令");
+        assert!(full_guide.contains("定期同步"), "过线补发带状态行");
+        assert!(
+            full_guide.contains(&format!("项目根「{name_a}」："))
+                && full_guide.contains(&format!("项目根「{name_b}」：")),
+            "几个项目层时根目录写明哪个是哪个项目的"
+        );
+        assert!(
+            full_guide.contains(&format!("「{name_a}」项目记忆"))
+                && full_guide.contains(&format!("「{name_b}」项目记忆"))
+        );
+        let full_trace = crate::memory_settings::session_injections("lead-set").unwrap();
+        assert_eq!(full_trace.len(), 3);
+        assert_eq!(full_trace[0].timing, "threshold");
+        assert_eq!(
+            full_trace[0].memory_projects,
+            [a.clone(), b.clone()],
+            "全集合"
+        );
+        assert_eq!(full_trace[0].memory_mode.as_deref(), Some("full"));
+        assert_eq!(
+            full_trace[0].entries,
+            [
+                "全局 · 画像.md · 独立开发者".to_string(),
+                format!("项目 {name_a} · 约定A.md · A 的约定"),
+                format!("项目 {name_b} · 约定B.md · B 的约定"),
+            ],
+            "带几个项目层时条目标签带项目名"
+        );
+        // 同周期过线不再补；压缩后再发一次全集合
+        assert_eq!(
+            compose_suffix_with(
+                "lead-set",
+                &session_path,
+                &[a.clone(), b.clone()],
+                "jishu-self",
+                usage_of(70, 0)
+            ),
+            ""
+        );
+        let post = compose_suffix_with(
+            "lead-set",
+            &session_path,
+            &[a.clone(), b.clone()],
+            "jishu-self",
+            usage_of(10, 1),
+        );
+        assert!(
+            post.contains("约定A.md") && post.contains("约定B.md"),
+            "压缩后补发也是全集合"
+        );
+        let post_trace = crate::memory_settings::session_injections("lead-set").unwrap();
+        assert_eq!(post_trace[0].timing, "post_compaction");
+        assert_eq!(post_trace[0].memory_projects, [a.clone(), b.clone()]);
+
+        // ⑤ 用户的例子：没选范围、步骤 1/2/3 在 A、4/5 在 B → 集合 {A, B}；第一句（首轮）发全集合 {A, B}
+        let example = compose_suffix_with(
+            "lead-example",
+            &session_path,
+            &[a.clone(), b.clone()],
+            "jishu-self",
+            no_usage,
+        );
+        let ex_at = example.find(MEMORY_GUIDE_OPEN).unwrap();
+        assert!(example[ex_at..].contains("约定A.md") && example[ex_at..].contains("约定B.md"));
+        let ex_trace = crate::memory_settings::session_injections("lead-example").unwrap();
+        assert_eq!(ex_trace[0].timing, "first");
+        assert_eq!(ex_trace[0].memory_projects, [a.clone(), b.clone()]);
+        assert_eq!(ex_trace[0].memory_mode.as_deref(), Some("full"));
+        assert_eq!(
+            ex_trace[0].memory_project_path.as_deref(),
+            Some(a.as_str()),
+            "首个 = 范围 / 顺序第一个"
+        );
+
+        // ⑥ 新加入的项目还没有记忆、全局与指令也不带（只补新加入的）：没什么可说 → 不注入、不记录
+        let project_c = tempfile::tempdir().unwrap();
+        let c = project_c.path().to_string_lossy().to_string();
+        assert_eq!(
+            compose_suffix_with(
+                "lead-set",
+                &session_path,
+                &[a.clone(), b.clone(), c.clone()],
+                "jishu-self",
+                no_usage
+            ),
+            "",
+            "新加入的项目没有记忆：补充块没什么可说"
+        );
+        assert_eq!(
+            state_of("lead-set").unwrap().projects_injected,
+            [a.clone(), b.clone()],
+            "没注入就不记"
+        );
     }
 
     /// 阈值模式：过线补发一次（带状态行）、同周期不再补、压缩后再补；切到

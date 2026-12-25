@@ -39,6 +39,15 @@ impl Runtime {
                 return Absorbed::pass(ev);
             };
             if tracked.role != Role::Executor {
+                // 主会话在引擎问它的那一轮里出了提问卡（v0.10.3 需求2 后半，走查修复 B1）：放行给界面之前
+                // 先在这一轮的追踪上记一笔——「问过且答了」按请求号配对（用户答上来那一刻
+                // `note_interaction_answered` 销号），不靠「超时那一刻卡还挂着」推断。审批卡不算：
+                // 那是主会话自己的工具要权限，不是它把事带到用户面前。
+                if tracked.role == Role::Dispatcher {
+                    if let TapEvent::InteractionRequest { request_key, .. } = &ev {
+                        tracked.turn.note_question(request_key);
+                    }
+                }
                 return Absorbed::pass(ev);
             }
             let Some(step_id) = tracked.step_id.clone() else {
@@ -125,10 +134,19 @@ impl Runtime {
                 let pending = own
                     .then(|| self.pending_dispatch.remove(&task_id))
                     .flatten();
+                // 「问过且答了」在收场这一刻从这一轮的追踪上取（走查修复 B1）：回音回来再读追踪的话，
+                // 排在后面的用户话可能已经换了新的一轮。
+                let asked_and_answered = self
+                    .sessions
+                    .get(canonical)
+                    .is_some_and(|tracked| tracked.turn.asked_and_answered());
                 match pending {
                     Some(pending) => {
                         if !pending.timed_out {
-                            let _ = pending.tx.send(reply.clone());
+                            let _ = pending.tx.send(DispatcherReply {
+                                text: reply.clone(),
+                                asked_and_answered,
+                            });
                             // 引擎自己问它的轮次用不上动作（回答是整段 JSON）。工具那头在这种轮次里本来就回绝（见
                             // `record_lead_tool_action`），这里再把可能在册的清掉，别留给下一轮。
                             if let Some(tracked) = self.sessions.get_mut(canonical) {

@@ -117,7 +117,7 @@ pub struct InjectLogEntry {
     pub at: i64,
     pub session_id: String,
     pub agent_id: String,
-    /// `first` | `threshold` | `post_compaction`。
+    /// `first` | `threshold` | `post_compaction` | `incremental`（主会话记忆集合里新加入了项目，批次03）。
     pub timing: String,
     /// 注入时的上下文水位；智能体没有用量数据时为 None。
     pub water_percent: Option<u32>,
@@ -137,6 +137,15 @@ pub struct InjectLogEntry {
     /// 缺省 None。`project_path` 仍是会话自己的项目（跳转依据不换）。
     #[serde(default)]
     pub memory_project_path: Option<String>,
+    /// 这一笔记忆引导块带了的全部项目层（v0.10.3 需求12 批次03：主会话的记忆集合里 carried 的那几个，
+    /// 按顺序）：首轮 / 过线 / 压缩后是全集合，新项目加入后的那一句只是新加入的几个；普通会话与旧记录
+    /// 为空。面板展开据此显示「记忆取自 A、B」。
+    #[serde(default)]
+    pub memory_projects: Vec<String>,
+    /// 带法（同上）：`full` = 全集合、`incremental` = 只补新加入的项目（取值单源 `memory_inject::MEMORY_MODE_*`）；
+    /// 普通会话与旧记录为 None。
+    #[serde(default)]
+    pub memory_mode: Option<String>,
 }
 
 /// `memory-settings.json` 的文件形态。
@@ -670,6 +679,8 @@ mod tests {
             pinned_count: 0,
             project_path: None,
             memory_project_path: None,
+            memory_projects: Vec::new(),
+            memory_mode: None,
         }
     }
 

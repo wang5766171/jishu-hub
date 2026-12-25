@@ -166,4 +166,58 @@ describe("记忆追踪块（对话记忆面板）", () => {
     expect(within(rows[1] as HTMLElement).queryByTestId("memory-trace-memory-project")).toBeNull();
     expect(within(rows[1] as HTMLElement).getByText("全局 · 用户画像.md · Java 后端开发者")).toBeInTheDocument();
   });
+
+  it("主会话的记忆集合（批次03）：展开显示「记忆取自 A、B」与带法（全集合 / 只补新加入的项目），时机「新项目加入后补充」有文案", async () => {
+    backend.seedTrace("lead-set", [
+      makeInjectLog({
+        at: 1_700_000_000_000 + 240_000,
+        timing: "threshold",
+        agent_id: "jishu-self",
+        project_path: "C:\\Users\\me\\.jishu-hub\\command-center\\dispatcher",
+        memory_project_path: "D:\\work\\jishu-hub",
+        memory_projects: ["D:\\work\\jishu-hub", "D:\\work\\alpha"],
+        memory_mode: "full",
+        entries: ["项目 jishu-hub · 约定.md · 提交用中文", "项目 alpha · 部署.md · 发布步骤"],
+      }),
+      makeInjectLog({
+        at: 1_700_000_000_000 + 120_000,
+        timing: "incremental",
+        agent_id: "jishu-self",
+        project_path: "C:\\Users\\me\\.jishu-hub\\command-center\\dispatcher",
+        memory_project_path: "D:\\work\\alpha",
+        memory_projects: ["D:\\work\\alpha"],
+        memory_mode: "incremental",
+        entries: ["项目 · 部署.md · 发布步骤"],
+      }),
+      makeInjectLog({
+        at: 1_700_000_000_000,
+        timing: "first",
+        agent_id: "jishu-self",
+        project_path: "C:\\Users\\me\\.jishu-hub\\command-center\\dispatcher",
+        memory_projects: ["D:\\work\\jishu-hub"],
+        memory_mode: "full",
+        entries: ["项目 · 约定.md · 提交用中文"],
+      }),
+    ]);
+    render(<DialogMemoryPanelBody ctx={ctx("lead-set")} />);
+    await screen.findByTestId("memory-inject-trace");
+    const rows = document.querySelectorAll("[data-memory-trace-row]");
+    expect(rows).toHaveLength(3);
+    // 时机文案：新项目加入后补充
+    expect(rows[1]).toHaveTextContent("新项目加入后补充");
+    // 过线那一笔：全集合——两个项目都列、带法「全集合」，悬停看全部路径
+    fireEvent.click(within(rows[0] as HTMLElement).getByTestId("memory-trace-toggle"));
+    const full = within(rows[0] as HTMLElement).getByTestId("memory-trace-memory-project");
+    expect(full).toHaveTextContent("记忆取自 jishu-hub、alpha");
+    expect(full).toHaveAttribute("title", "D:\\work\\jishu-hub\nD:\\work\\alpha");
+    expect(within(rows[0] as HTMLElement).getByTestId("memory-trace-memory-mode")).toHaveTextContent("全集合");
+    // 补充那一笔：只列新加入的、带法「只补新加入的项目」
+    fireEvent.click(within(rows[1] as HTMLElement).getByTestId("memory-trace-toggle"));
+    const inc = within(rows[1] as HTMLElement).getByTestId("memory-trace-memory-project");
+    expect(inc).toHaveTextContent("记忆取自 alpha");
+    expect(within(rows[1] as HTMLElement).getByTestId("memory-trace-memory-mode")).toHaveTextContent("只补新加入的项目");
+    // 首轮那一笔只有一个项目：也列、带法「全集合」
+    fireEvent.click(within(rows[2] as HTMLElement).getByTestId("memory-trace-toggle"));
+    expect(within(rows[2] as HTMLElement).getByTestId("memory-trace-memory-project")).toHaveTextContent("记忆取自 jishu-hub · 全集合");
+  });
 });

@@ -682,6 +682,9 @@ pub struct Harness {
     lead_replies: Arc<Mutex<std::collections::VecDeque<Option<String>>>>,
     /// 假主会话（引子与回话都落在这里，兜底判定的会话读取器读它）。
     lead_session: Arc<Mutex<Vec<crate::session::Message>>>,
+    /// 真实的事件门（`commands::command_center_launcher::command_center_gate`，v0.10.3 需求2 批次06）：
+    /// 要走「过门 → 发界面」那条路的用例用它（[`Harness::push_through_gate`]），不再直接往引擎塞 TapEvent。
+    gate: crate::acp_runtime::EventGate,
 }
 
 /// 一次「这个任务有变化」的通知：任务号 + 通知那一刻这个任务里已经记下会话号的步骤（步骤号, 会话号）。
@@ -836,13 +839,17 @@ impl Harness {
             store,
             launcher,
             clock,
-            svc,
+            svc: Arc::clone(&svc),
             events,
             changed,
             dispatch_index: Mutex::new(0),
             lead_messages,
             lead_replies,
             lead_session,
+            gate: crate::commands::command_center_launcher::command_center_gate(
+                svc,
+                crate::commands::command_center_launcher::Memo::default(),
+            ),
         }
     }
 
@@ -1147,6 +1154,20 @@ impl Harness {
         self.svc.on_events(session_key, events)
     }
 
+    /// 走真实的事件门（v0.10.3 需求2 批次06）：一批归一化事件像运行时那样先过门——引擎照常吸收（
+    /// [`Self::push`] 做的事门里都做），门放行的那部分就是「发往界面」的；照 `acp_runtime::tauri_event_emitter`
+    /// 的做法把发往界面的那份记进登记簿（`acp_runtime::pending_prompts`，引擎「等用户」看的就是它——
+    /// 以前 B1 的用例手工往登记簿塞卡、绕过了门）。返回到达界面的事件（断言用）。
+    pub fn push_through_gate(
+        &self,
+        session_key: &str,
+        events: Vec<crate::agent::normalized::NormalizedEvent>,
+    ) -> Vec<crate::agent::normalized::NormalizedEvent> {
+        let kept = (self.gate)(&events, session_key);
+        crate::acp_runtime::pending_prompts::observe("dispatcher-agent", session_key, &kept);
+        kept
+    }
+
     /// 让分派者给出方案，等到步骤入库。
     pub async fn dispatch_plan(&self, task_id: &str, plan_json: &str) -> Vec<Step> {
         let n = *self
@@ -1298,4 +1319,68 @@ pub fn interaction_event(request_key: &str, options: &[(&str, &str)]) -> TapEven
         allow_custom_text: true,
         payload: serde_json::json!({"prompt": "用哪个方案？"}),
     }
+}
+
+// ── 归一化事件（走真实事件门的用例用；v0.10.3 需求2 批次06）────────────────
+
+use crate::agent::normalized::{InteractionOption, NormalizedEvent, TurnEndReason};
+
+/// 主会话出的提问卡（运行时归一化后的 `InteractionRequest`）。
+pub fn question_card(request_id: &str, prompt: &str, options: &[(&str, &str)]) -> NormalizedEvent {
+    NormalizedEvent::InteractionRequest {
+        request_id: request_id.to_string(),
+        prompt: prompt.to_string(),
+        options: options
+            .iter()
+            .map(|(id, label)| InteractionOption {
+                option_id: id.to_string(),
+                label: label.to_string(),
+                description: None,
+            })
+            .collect(),
+        allow_multiple: false,
+        allow_custom_text: true,
+        required: true,
+        transport: Default::default(),
+        origin: Default::default(),
+        delivery_hint: Default::default(),
+        correlation: None,
+    }
+}
+
+/// 回合收场（运行时归一化后的 `TurnComplete`）。
+pub fn turn_complete(reason: TurnEndReason) -> NormalizedEvent {
+    NormalizedEvent::TurnComplete {
+        reason,
+        usage: None,
+    }
+}
+
+/// 一段思考。
+pub fn thinking_delta() -> NormalizedEvent {
+    NormalizedEvent::Thinking {
+        delta: "先看看这一步".to_string(),
+    }
+}
+
+/// 一段文字。
+pub fn text_delta(delta: &str) -> NormalizedEvent {
+    NormalizedEvent::TextDelta {
+        delta: delta.to_string(),
+    }
+}
+
+/// 一次工具调用开始。
+pub fn tool_use_start(tool: &str) -> NormalizedEvent {
+    NormalizedEvent::ToolUseStart {
+        call_id: format!("call-{tool}"),
+        tool: tool.to_string(),
+        input: serde_json::Value::Null,
+        view: None,
+    }
+}
+
+/// 一批归一化事件各自的事件名（断言「到达界面的是哪几条」用）。
+pub fn event_kinds(events: &[NormalizedEvent]) -> Vec<&str> {
+    events.iter().map(NormalizedEvent::event_type).collect()
 }

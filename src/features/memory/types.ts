@@ -71,8 +71,8 @@ export interface MemorySettings {
   instructions_enabled: boolean;
 }
 
-/** 注入时机：首轮 / 水位过线 / 压缩后。 */
-export type InjectTiming = "first" | "threshold" | "post_compaction";
+/** 注入时机：首轮 / 水位过线 / 压缩后 / 新项目加入后补充（主会话的记忆集合，批次03）。 */
+export type InjectTiming = "first" | "threshold" | "post_compaction" | "incremental";
 
 export interface InjectLogEntry {
   /** epoch ms。 */
@@ -94,6 +94,11 @@ export interface InjectLogEntry {
   /** 记忆的项目层实际取自哪个项目（v0.10.3 需求12 批次02）：主会话跑在分派者目录、按任务的项目取，
    *  与 project_path 不同时才有；普通会话与旧记录没有（缺省 / null）。 */
   memory_project_path?: string | null;
+  /** 这一笔记忆引导块带了的全部项目层（批次03）：主会话首轮 / 过线 / 压缩后 = 全集合，新项目加入后 = 新加入的
+   *  几个；普通会话与旧记录没有（缺省 / 空数组）。 */
+  memory_projects?: string[];
+  /** 带法（批次03）：`full` = 全集合、`incremental` = 只补新加入的项目；普通会话与旧记录没有（缺省 / null）。 */
+  memory_mode?: string | null;
 }
 
 /** memory_settings_get / memory_settings_set 的返回。 */

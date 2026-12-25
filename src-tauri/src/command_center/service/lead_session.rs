@@ -345,16 +345,17 @@ impl CommandCenterService {
         }
     }
 
-    /// 这条会话是任务的主会话时，它注入记忆该看哪个项目（v0.10.3 需求12 批次02 反馈，E(需求12)-6）：
-    /// 主会话跑在分派者目录里，按那个目录取记忆三层全空、从未被注入过——改取任务的项目
-    /// （口径在 [`crate::command_center::talk::lead_memory_project`]）。按会话号认任务：先问运行态
+    /// 这条会话是任务的主会话时，它注入记忆该看哪些项目——记忆集合（v0.10.3 需求12 批次02 反馈开了头，
+    /// 批次03 扩成集合）：主会话跑在分派者目录里，按那个目录取记忆三层全空、从未被注入过——改取任务
+    /// 涉及的项目：范围所选 ∪ 步骤所在（口径在 [`crate::command_center::talk::lead_memory_projects`]，
+    /// 每次现算：方案落地 / 调整方案后步骤变了，下一句就对得上）。按会话号认任务：先问运行态
     /// 追踪（引擎预分配的临时键、解析出的真实号都认；分派者且无步骤），重启后运行态是空的再退到
-    /// 档案 `dispatcher_session_id`。不是主会话 / 指挥台没起来 → `None`，调用方照旧按会话自己的目录。
+    /// 档案 `dispatcher_session_id`。不是主会话 / 指挥台没起来 → 空，调用方照旧按会话自己的目录。
     /// 发送本体在分派者目录的会话上问一次（`chat::send_turn`），普通会话不进来。
-    pub async fn lead_memory_project_for(&self, session_key: &str) -> Option<String> {
+    pub async fn lead_memory_projects_for(&self, session_key: &str) -> Vec<String> {
         let key = session_key.trim();
         if key.is_empty() {
-            return None;
+            return Vec::new();
         }
         let tracked = {
             let rt = self.lock_rt();
@@ -380,33 +381,39 @@ impl CommandCenterService {
         let Some(task_id) = task_id else {
             // 分支决策：不是任何任务的主会话——照旧按会话目录（分派者目录里也可能有不带任务的会话）。
             log::info!("[command-center] {key} 不是主会话");
-            return None;
+            return Vec::new();
         };
         let wanted = task_id.clone();
         let found = self
             .db(move |s| {
-                let task = s.get_task(&wanted)?;
-                let context = s.load_task_context(&wanted)?;
-                Ok(crate::command_center::talk::lead_memory_project(
+                let Some((task, steps)) = s.get_task_with_steps(&wanted)? else {
+                    return Ok(Vec::new());
+                };
+                let step_projects: Vec<String> =
+                    steps.iter().map(|step| step.project_path.clone()).collect();
+                Ok(crate::command_center::talk::lead_memory_projects(
                     &task.project_scope,
-                    &context.known_projects,
+                    &step_projects,
                 ))
             })
             .await;
         match found {
-            Ok(Some(path)) => {
-                // 关键数据：主会话这一笔记忆取自哪个项目（发送链、面板、设置页都按这个对账）。
-                log::info!("[command-center] 主会话 {key} 记忆取自 {path}（任务 {task_id}）");
-                Some(path)
-            }
-            Ok(None) => {
-                // 分支决策：任务没有可取记忆的项目——照旧按分派者目录（什么都不带）。
-                log::info!("[command-center] 主会话 {key} 无记忆项目（任务 {task_id}）");
-                None
+            Ok(set) => {
+                // 关键数据：主会话的记忆集合有几个项目（哪一笔带哪几个由注入判定定，记在注入记录上）。
+                if set.is_empty() {
+                    // 分支决策：任务没有可取记忆的项目——照旧按分派者目录（什么都不带）。
+                    log::info!("[command-center] 主会话 {key} 无记忆项目（任务 {task_id}）");
+                } else {
+                    log::info!(
+                        "[command-center] 主会话 {key} 记忆集 {} 项（任务 {task_id}）",
+                        set.len()
+                    );
+                }
+                set
             }
             Err(e) => {
                 log::warn!("[command-center] 读任务 {task_id} 失败：{e}");
-                None
+                Vec::new()
             }
         }
     }

@@ -118,6 +118,8 @@ export function timingLabelKey(timing: string | null | undefined): string {
       return "memory.timingThreshold";
     case "post_compaction":
       return "memory.timingPostCompaction";
+    case "incremental":
+      return "memory.timingIncremental";
     default:
       return "memory.timingUnknown";
   }

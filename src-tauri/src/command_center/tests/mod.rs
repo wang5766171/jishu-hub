@@ -75,3 +75,5 @@ mod lead_gate;
 mod interactions;
 // v0.10.3 需求2 前半：读会话时的往来卡片投影（相邻同向同类合成一组）。
 mod interaction_cards;
+// v0.10.3 需求2 批次06：主会话出的提问卡要真的过事件门到达界面（走查修复轮新发现-1）；用例走真实的门。
+mod lead_ask_gate;

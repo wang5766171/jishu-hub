@@ -81,32 +81,53 @@ pub struct LeadWorkspace {
     pub project_encoded: String,
 }
 
-/// 主会话（分派者会话）注入记忆该看哪个项目（v0.10.3 需求12 批次02 反馈，E(需求12)-4）。
+/// 主会话（分派者会话）注入记忆该看哪些项目——**记忆集合**（v0.10.3 需求12 批次02 反馈开了头、批次03 按
+/// 用户裁决扩成集合，了结 D(需求12)-1）。
 ///
 /// 主会话跑在 hub 自己的分派者目录里（[`LeadWorkspace`]），记忆按「全局 + 当前项目」取时项目层
-/// 永远是空的——它一条消息都没被注入过（2026-12-24 反馈核出）。它该带的是**任务的项目**的记忆：
-/// - 任务限定了项目范围（`project_scope` 非空）→ 范围里的第一个（空白串跳过）；
-/// - 范围不限 → 任务建档时记下的已知项目里**第一个不是默认空间的**（默认空间不是真项目）；
-/// - 都没有 → `None`，调用方照旧按会话自己的目录（也就是从前的行为）。
+/// 永远是空的——它一条消息都没被注入过（2026-12-24 反馈核出）。它该带的是**任务涉及的项目的**记忆，
+/// 用户的规矩（批次03 01 原话）：
+/// - 任务建档时选了项目范围（`project_scope` 非空）→ 集合 = 所选项目；
+/// - 方案落地 / 调整方案后 → 把任务步骤所在项目（`steps[].project_path`）并入集合；
+/// - 没选范围、步骤也没落地 → 空集合，照旧什么都不带（批次02 的「已知项目首个非默认空间」退路不再走）。
 ///
-/// 全局层、指令、会话钉住不按项目走，不在这里管；多项目只带一个（带几个等用户定，D(需求12)-1）。
-pub(crate) fn lead_memory_project(
+/// 顺序：范围里的在前、步骤的在后，去重（去首尾空白、忽略尾部路径分隔符）；步骤落在默认空间的
+/// 不算（默认空间不是真项目，它的记忆与任务无关，与批次02 同口径）；范围里显式写了默认空间的照取
+/// （那是人选的）。全局层、指令、会话钉住不按项目走，不在这里管。哪一笔带集合里的哪几个
+/// （只补新加入的 / 全集合）在注入判定里（`memory_inject::render_send`）。
+pub(crate) fn lead_memory_projects(
     project_scope: &[String],
-    known_projects: &[KnownProject],
-) -> Option<String> {
-    if let Some(scoped) = project_scope
-        .iter()
-        .map(|p| p.trim())
-        .find(|p| !p.is_empty())
-    {
-        return Some(scoped.to_string());
+    step_projects: &[String],
+) -> Vec<String> {
+    let mut set: Vec<String> = Vec::new();
+    for path in project_scope {
+        push_unique(path, &mut set);
     }
-    known_projects
-        .iter()
-        .map(|known| known.path.trim())
-        .filter(|p| !p.is_empty() && !crate::project::is_default_workspace(std::path::Path::new(p)))
-        .map(str::to_string)
-        .next()
+    for path in step_projects {
+        let trimmed = path.trim();
+        if trimmed.is_empty() || crate::project::is_default_workspace(std::path::Path::new(trimmed))
+        {
+            continue;
+        }
+        push_unique(trimmed, &mut set);
+    }
+    set
+}
+
+fn push_unique(path: &str, set: &mut Vec<String>) {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let key = normalized_key(trimmed);
+    if !set.iter().any(|p| normalized_key(p) == key) {
+        set.push(trimmed.to_string());
+    }
+}
+
+/// 去重用的键：去首尾空白、去掉尾部的路径分隔符（同一个项目带不带尾部斜杠算一个）。
+fn normalized_key(path: &str) -> String {
+    path.trim().trim_end_matches(['/', '\\']).to_string()
 }
 
 /// 回答里引擎认的动作块的语言标记。

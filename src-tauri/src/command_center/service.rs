@@ -59,8 +59,8 @@ use tokio::sync::{mpsc, oneshot, Notify, Semaphore};
 
 use super::engine::{self, TrackedInfo};
 use super::launcher::{
-    BoxFut, NewRequest, RequestMeta, Role, Timer, TokioTimer, Tracked, TurnLauncher, TurnSignal,
-    TurnTracker,
+    BoxFut, DispatcherReply, NewRequest, RequestMeta, Role, Timer, TokioTimer, Tracked,
+    TurnLauncher, TurnSignal, TurnTracker,
 };
 use super::model::*;
 use super::recover::recover_in_store;
@@ -117,8 +117,9 @@ pub(super) enum Work {
 /// 正在等分派者回音的一次调用。
 pub(super) struct PendingDispatch {
     /// 这次提问的号（[`Runtime::next_ask_seq`]）：这一轮的收场只认这个号的那一份记录（[`Runtime::absorb`]）。
+    /// 回音连着这一轮「问过且答了」的判定（[`DispatcherReply`]）。
     pub seq: u64,
-    pub tx: oneshot::Sender<Result<String, String>>,
+    pub tx: oneshot::Sender<DispatcherReply>,
     /// 这一轮是什么（DispatcherTurn 的 kind）。出方案的轮次（dispatch / replan / batch）思考与工具
     /// 给人看，其余轮次整轮不给看（v0.10.0 装包后第七轮反馈第 2 条）。
     pub kind: String,
@@ -136,10 +137,48 @@ pub(super) struct PendingDispatch {
 pub enum EngineTurnView {
     /// 不是引擎的轮次（人在说话，或没有轮次）：一切照常。
     NotEngine,
-    /// 引擎的轮次，但不是出方案（复核 / 裁决 / 转述 / 处置）：事件一条都不发界面。
+    /// 引擎的轮次，但不是出方案（复核 / 裁决 / 转述 / 处置）：中间事件一条都不发界面；只有主会话把事带到
+    /// 你面前的**提问卡**、和出过卡的那一轮的**收场**例外（见 [`EngineTurnView::event_reaches_ui`]，
+    /// v0.10.3 需求2 批次06）。
     Hidden,
     /// 出方案的轮次：思考、工具、回合起落发界面；写给引擎的文字不发。
     PlanVisible,
+}
+
+impl EngineTurnView {
+    /// 这一轮里这一条事件发不发界面——事件门放行口径的**单一来源**（v0.10.3 需求2 批次06）：
+    /// 门（`commands::command_center_launcher::command_center_gate`）只调它，不再自己写分支；
+    /// 读源码的守卫用例钉住这一点。
+    ///
+    /// - [`Self::NotEngine`]：一切照常。
+    /// - [`Self::Hidden`]（复核 / 裁决 / 转述 / 处置）：文字是写给引擎的 JSON、工具流水是它和引擎之间的事，
+    ///   一条都不刷。**例外两样**：① 主会话把事带到你面前的**提问卡**（`InteractionRequest`，v0.10.3 需求2
+    ///   后半 ⑧）——以前整轮藏住，卡在界面上一张都看不到，用户只能在引擎超时窗口过后被当成「没答」，
+    ///   走查修复 B1 的「问过且答了」配对在真机上根本没机会生效；② **出过卡的那一轮的收场**（`TurnComplete`，
+    ///   `asked` 为真时）——界面靠它关掉卡起的那条流，登记簿（`acp_runtime::pending_prompts`）靠它销掉没答的卡，
+    ///   不然引擎下一轮会误以为卡还挂着、白等满 120 片。没出过卡的轮次收场照旧不发：界面没有为它起过流，
+    ///   发了只会给每一次引擎私下问主会话都记一笔「回复完成」。
+    /// - [`Self::PlanVisible`]：思考、工具、回合起落发界面；写给引擎的文字（`TextDelta` / `Message`）不发。
+    ///
+    /// `asked`：这一轮主会话出没出过提问卡（挂着的、答过的都算，[`TurnTracker::asked`]）。
+    pub fn event_reaches_ui(
+        self,
+        asked: bool,
+        event: &crate::agent::normalized::NormalizedEvent,
+    ) -> bool {
+        use crate::agent::normalized::NormalizedEvent;
+        match self {
+            EngineTurnView::NotEngine => true,
+            EngineTurnView::Hidden => {
+                matches!(event, NormalizedEvent::InteractionRequest { .. })
+                    || (asked && matches!(event, NormalizedEvent::TurnComplete { .. }))
+            }
+            EngineTurnView::PlanVisible => !matches!(
+                event,
+                NormalizedEvent::TextDelta { .. } | NormalizedEvent::Message { .. }
+            ),
+        }
+    }
 }
 
 /// 「请主会话」通道的全局同时在跑上限（v0.10.3 需求2 并入第 6 件）：出方案（拆步 /
