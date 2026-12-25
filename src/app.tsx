@@ -9,8 +9,9 @@ import { attachWindowActivityTracking } from "@/features/session-kernel/window-a
 import { lazy, Suspense } from "react";
 import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
 import { MigrationOverlay } from "@/components/migration-overlay";
-// 需求27 批次03：启动首屏骨架——onboarded 查询 / 首启读盘 / 懒块加载期画主布局骨架，不再出独立的 loading 画面。
-import { AppBootContentSkeleton, AppBootSkeleton, AppBootSkeletonOverlay } from "@/components/app-boot-skeleton";
+// 需求27 批次04：启动单一连续加载页——第一帧就是最终布局（真实 TitleBar + 真实侧栏宽 + 会话页同款内容骨架），
+// 读盘期骨架落在内容区，不再有整窗骨架覆盖层（半透明主题下压不住真实壳，会叠出鬼影）。
+import { AppBootContentSkeleton, AppBootSkeleton, ChatMainSkeleton } from "@/components/app-boot-skeleton";
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
 import { NewTabButton } from "@/components/titlebar/new-tab-button";
 import { TitleBar } from "@/components/titlebar/title-bar";
@@ -175,15 +176,16 @@ function AppContent() {
 
   // Only show loading overlay on initial load, not on refresh
   const loading = projectsLoading || namesLoading;
-  // 会话页画出来过没有（ChatPageGate 报上来的）。有当前项目、并且会话页已经画出来，加载层才撤。
-  // 以前落在哪个项目定下来之前先按「没有项目」画会话页（「请选择项目 / 切换」），半透明的加载层底下那一页透出来；
-  // 现在没有当前项目不画会话页。代码块还没取到、或者刚取到还没画完，撤了加载层内容区会空一下或先只剩一层转圈，所以一起等。
+  // 会话页画出来过没有（ChatPageGate 报上来的）。有当前项目、并且会话页已经画出来，启动才算落定
+  //（TitleBar 的禁用态跟着 blockingLoading，落定后启用）。
+  // 以前落在哪个项目定下来之前先按「没有项目」画会话页（「请选择项目 / 切换」）；现在没有当前项目不画会话页，
+  // 内容区画主区骨架（需求27 批次04）。代码块还没取到、或者刚取到还没画完，标题栏还在禁用态，所以一起等。
   // 停在管理页、指挥台时不盖（那两页不看当前项目），回到会话页以前项目已经落定。
   const chatPageSettled = currentProject !== null && chatPageMounted;
   const landingOnProject =
     !initialProjectRestored || (currentPage === "chat" && landingError === null && !chatPageSettled);
-  // 需求9 补充2 续：ChatPage 挂载过之后 projectSessionsLoading 不再升格为
-  // 全屏 overlay（切标签/进项目内容直出）；仅首启（从未进过 chat）保留。
+  // 需求9 补充2 续：ChatPage 挂载过之后 projectSessionsLoading 不再升格为启动落定
+  //（切标签/进项目内容直出）；仅首启（从未进过 chat）保留。
   const blockingLoading = loading || landingOnProject || (projectSessionsLoading && !chatPageMounted);
 
   // v0.9.4 需求12：开发日志强制开关水合（后端 settings.json 权威）。
@@ -696,8 +698,10 @@ function AppContent() {
         {/* v0.9.7 需求1 T5：pi 版本变更横幅（软提示、无关闭按钮、不拦截会话） */}
         <AgentRuntimeBanner />
       <ViewerPushRow>
-        {/* 需求27 批次03：懒块加载（首次进设置 / 指挥台）不再出全屏转圈，内容区画骨架 */}
-        <Suspense fallback={<AppBootContentSkeleton />}>
+        {/* 懒块加载的 fallback 按当前区域给：会话页用主区骨架（需求27 批次04——ChatPage 的代码块
+            加载期间侧栏列与标题栏左区宽度不消失，布局与读盘期/挂载后同一副），其余区域内容区骨架
+            （批次03）。 */}
+        <Suspense fallback={currentPage === "chat" ? <ChatMainSkeleton /> : <AppBootContentSkeleton />}>
           {currentPage === "chat"
             ? currentProject
               ? <ChatPageGate onMounted={markChatPageMounted}>
@@ -705,8 +709,9 @@ function AppContent() {
                 </ChatPageGate>
               : landingError !== null
                 ? <DefaultWorkspaceError reason={landingError} onRetry={retryLanding} onOpenManage={handleSwitchProject} />
-                : // 还没落在哪个项目上：加载层盖着，这里什么都不画
-                  null
+                : // 需求27 批次04：还没落在哪个项目上——内容区画主区骨架（与启动壳骨架同一副），
+                  // 项目落定后 ChatPage 挂上同宽同位置原位替换；不再整窗盖骨架（批次03 的做法在半透明主题下叠鬼影）
+                  <ChatMainSkeleton />
             : currentPage === "command"
             // v0.10.0 需求2：任务指挥台（与项目、常规会话并列的顶级区域；不要求先选项目）。
             ? <CommandCenterPage
@@ -731,7 +736,8 @@ function AppContent() {
         <div className="h-6 flex items-center px-4 text-2xs text-muted-foreground/50 border-t border-l1">
           <span>{projects?.length ?? 0} projects</span>
         </div>
-        <AppBootSkeletonOverlay active={blockingLoading} />
+        {/* 需求27 批次04：整窗骨架覆盖层退役——读盘期的骨架落在内容区（上面的 ChatMainSkeleton），
+            标题栏 / 底条真实件从挂上起就活着；不再出现第二种布局。 */}
         {/* 需求25 P2：混合插件安装确认卡（安全阀）——全局挂载，页面切换/
             项目切换不卸载；组件内部 createPortal 到 body，轮询
             plugin_confirm_pending，无待确认项时渲染 null。 */}
@@ -844,7 +850,8 @@ function AppContentWrapper() {
   }, []);
 
   if (onboarded === null) {
-    // 需求27 批次03：查询期不再整窗空白——首屏就按主布局画骨架（真实界面挂上后由 blockingLoading 覆盖层续住、就绪淡出）。
+    // 需求27 批次04：查询期第一帧就是最终布局——真实 TitleBar + 真实侧栏宽 + 会话页同款内容骨架；
+    // 真实壳挂上后画面连续（标题栏 / 主区 / 底条位置零变化），不再两段换壳。
     return <AppBootSkeleton />;
   }
 
