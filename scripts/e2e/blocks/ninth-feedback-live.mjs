@@ -9,7 +9,7 @@
  * - NF-L4 一轮长文流到一半点「停止」，上下文环不显示 0%；切走再切回读数一样；
  * - NF-L5 名字很短的项目（OA）标签里文字居中；回合在跑的固定标签没有高亮底，
  *                     当前标签是标签条里唯一带底色的；
- * - NF-L6 点消息里的外站链接：主窗口不跳走，右侧栏的网页面板打开它，「用默认浏览器打开」的入口在；
+ * - NF-L6 点消息里的外站链接：主窗口不跳走，应用内不再承载外站（无面板无 iframe），地址交系统默认浏览器；
  * - NF-L7 超长的用户消息折叠、末尾「查看完整消息」开「完整消息」浮层能看全能关；
  *                     待发送区里的超长引导只显示 3 行，同一个浮层看全；
  * - NF-L8 在会话里发起任务：那句话发出去就显示、中途不消失；方案卡片落地就出现，
@@ -572,10 +572,10 @@ export const ninthFeedbackLiveCases = [
   },
   {
     id: "NF-L6",
-    name: "点消息里的外站链接：主窗口不跳走，右侧栏的网页面板打开它",
-    feature: "外站链接的落点（反馈 #11）",
-    steps: "新对话 → 让模型在回复里只写一个指向 https://example.com/ 的链接 → 等链接出来 → 记下主窗口地址 → 点它 → 右侧栏出现网页面板，里面的网页框架地址是这个链接 → 主窗口地址没变 → 面板头上有「用默认浏览器打开」的入口 → 收起面板，输入框还在",
-    expect: "点了链接之后主窗口地址不变；右侧栏的网页面板开着、框架地址是那个链接；「用默认浏览器打开」的入口在（不点它——点了会在桌面上弹出浏览器，那条路由组件用例盯）；收起之后会话照常能用",
+    name: "点消息里的外站链接：主窗口不跳走，应用内不再承载外站（v0.10.3 需求29 批次02：交系统默认浏览器）",
+    feature: "外站链接的落点（反馈 #11；需求29 批次02 改系统浏览器）",
+    steps: "新对话 → 让模型在回复里只写一个指向 https://example.com/ 的链接 → 等链接出来 → 记下主窗口地址 → 点它 → 主窗口地址没变；没有网页面板、没有 iframe（应用内不再承载外站）；系统默认浏览器会被拉起（预期行为）；收起后输入框还在，会话照常能用",
+    expect: "点了链接之后主窗口地址不变；右侧栏不出现网页面板（[data-web-panel]），页面上没有 iframe；会话照常能用（需求29 批次01 的子 webview 回归——切会话不加载 / 花屏 / 卡死——随退役消失，这里冒烟核主窗口还活着）。注：点链接会真的拉起系统默认浏览器，那是新行为本身",
     needs: "model",
     timeoutMs: 180000,
     restore: async (ctx) => stopTurn(ctx),
@@ -589,23 +589,19 @@ export const ninthFeedbackLiveCases = [
       if (!(await link.count())) ctx.skip("模型没有按要求给出这个链接，这条没量到");
       const before = await page.evaluate(() => window.location.href);
       await link.click();
-      const panel = page.locator("[data-web-panel]");
-      await expect(panel).toBeVisible({ timeout: 8000 });
-      const src = await panel.locator("iframe").getAttribute("src");
+      // 应用内不再承载外站：无面板、无 iframe；主窗口不导航（open_url 由组件用例盯）。
+      await app.sleep(800);
+      const panelCount = await page.locator("[data-web-panel]").count();
+      const iframeCount = await page.locator("iframe").count();
       const after = await page.evaluate(() => window.location.href);
-      const external = panel.locator("[data-web-panel-open-external]");
-      await expect(external).toBeVisible({ timeout: 5000 });
-      const entryTitle = await external.getAttribute("title");
-      await ctx.shot("NF-L6-链接在右侧栏打开");
-      await panel.locator("[data-right-sidebar-collapse]").click();
-      await expect(panel).toHaveCount(0, { timeout: 5000 });
+      await ctx.shot("NF-L6-外站链接交系统浏览器");
       await expect(app.composer()).toBeVisible({ timeout: 5000 });
       const bad = [];
       if (after !== before) bad.push(`主窗口地址从 ${before} 变成了 ${after}`);
-      if (src !== target) bad.push(`网页面板里的地址是 ${src}（应为 ${target}）`);
-      if (!entryTitle || !/默认浏览器/.test(entryTitle)) bad.push(`「用默认浏览器打开」这个入口的文字不对：${entryTitle}`);
+      if (panelCount) bad.push(`应用内还出现了网页面板（${panelCount} 个，应随子 webview 退役消失）`);
+      if (iframeCount) bad.push(`应用内还有 iframe（${iframeCount} 个，外站不应被承载）`);
       if (bad.length) throw new Error(bad.join("；"));
-      return { 主窗口地址: after, 面板里的地址: src, 入口: entryTitle };
+      return { 主窗口地址: after, 面板: "无（已退役）", iframe: "无" };
     },
   },
   {

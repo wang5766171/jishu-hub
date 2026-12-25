@@ -72,7 +72,6 @@ vi.mock("@/features/equipment/guide-card", () => ({
 }));
 vi.mock("@/components/agent-runtime-banner", () => ({ AgentRuntimeBanner: () => null }));
 vi.mock("@/features/session-kernel/plugins/mounts/app-overlay-host", () => ({ AppOverlayHost: () => null }));
-vi.mock("@/components/sidebar/web-panel", () => ({ WebPanelLayer: () => null, openWebPanel: () => {} }));
 vi.mock("@/components/command-palette", () => ({ CommandPalette: () => null }));
 vi.mock("@/components/selection-context-menu", () => ({ SelectionContextMenu: () => null }));
 vi.mock("@/components/pi-extension-import-card", () => ({ PiExtensionImportCard: () => null }));

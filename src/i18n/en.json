@@ -3256,11 +3256,6 @@
       }
     }
   },
-  "webPanel": {
-    "title": "Web page",
-    "openInBrowser": "Open in default browser",
-    "loadFailedTitle": "Failed to open in the built-in panel"
-  },
   "window": {
     "closeTitle": "Close Jishu Hub?",
     "closeDesc": "Minimizing to the tray keeps the app running in the background, so ongoing chats and tasks continue. Click the tray icon to bring the window back.",
