@@ -29,7 +29,7 @@ import { reconcileStreamingSessions } from "@/features/session-kernel/kernel/str
 import { devLog } from "@/lib/dev-log";
 import type { ReactNode } from "react";
 import { MessageView } from "@/components/sessions/message-view";
-import { ScrollToBottomButton } from "@/components/sessions/scroll-to-bottom-button";
+import { ScrollToBottomButton, MESSAGE_AREA_BOTTOM_RESERVE_PX } from "@/components/sessions/scroll-to-bottom-button";
 import { SessionArtifactContext } from "@/components/sessions/artifact-link";
 import { StartComposerBrand } from "@/components/sessions/start-composer-brand";
 // 需求27（页面分步渲染骨架占位）：加载期骨架件——头部条 / 淡出覆盖层（消息行骨架由覆盖层内置；
@@ -108,7 +108,7 @@ import { AgentSwitcher, CapabilitySet, useAgent } from "@/agents";
 import { useAccessMode } from "./use-access-mode";
 import { ChatSidebar } from "./chat-sidebar";
 import { sessionListArgs } from "./session-list-args";
-import { useSessionSelection, getMessagesLoading, subscribeToMessagesLoading, subscribeToSessionRecovery, getSessionRecovery, type ReloadSessionMessages } from "./use-session-selection";
+import { useSessionSelection, getMessagesLoading, clearMessagesLoading, subscribeToMessagesLoading, subscribeToSessionRecovery, getSessionRecovery, type ReloadSessionMessages } from "./use-session-selection";
 import { useRememberedNavigation } from "./use-remembered-navigation";
 import { useDeferredSessionOpen } from "./use-deferred-session-open";
 import { LEAVE_NEW } from "@/components/titlebar/use-project-tabs";
@@ -1306,6 +1306,10 @@ export function ChatPage({
     setSelectedSession("new");
     selectedSessionRef.current = "new";
     setSessionMessages([]);
+    // 走查修复轮 F1：点「新对话」就是不等在读的那条首屏了（消息已手动清空，语义一致）——
+    // 加载态就地复位。不清的话它一直挂着：新会话发出第一句、选中态落到新会话号上，
+    // 画面按「选中了且在读」画骨架，把整段回答盖到回合结束。
+    clearMessagesLoading();
     // v0.10.0 需求6-A：新对话从「默认」起步——上一个新对话页上选过但没发出去的档位不留着。
     void resetThinkingLevelToDefault();
 
@@ -2238,17 +2242,20 @@ export function ChatPage({
                     底数要扣掉滚动条；输入区在外面，右边让出同样的宽度（见下面输入区外壳），两边才同宽。 */}
                 <div
                   ref={messageAreaRef}
+                  style={composerAbove != null && !showStartComposer ? { paddingBottom: MESSAGE_AREA_BOTTOM_RESERVE_PX } : undefined}
                   className={[
                     "h-full overflow-y-auto pl-[var(--jishu-panel-dock-left,0px)] pr-[var(--jishu-panel-dock-right,0px)] [scrollbar-gutter:stable]",
                     // 需求8 批次03 反馈：任务会话（输入框上方悬浮着方案胶囊那条列）时，消息区底部
                     // 预留一条悬浮列（滚到底按钮 h-8 32px + mb-2 8px + 胶囊≈34px = 74px）再加一档
-                    // 间距 mb-2 8px = 82px（账与常量 MESSAGE_AREA_BOTTOM_RESERVE_PX 单源在
-                    // scroll-to-bottom-button.tsx，chat-page-bottom-reserve.test.ts 对账）——滚到底后
-                    // 最后一条消息落在悬浮列上方一档间距处，不再紧贴 / 被胶囊盖住（改前底部留白只有
-                    // 内层列表的 py-3 = 12px）。预留计入 scrollHeight，滚到底后离底 = 0：贴底跟随、
-                    // 复核补滚、按钮 100px 显示阈值都不受影响（82 < 100，到底后按钮照旧消失）。
-                    // 普通会话（不传 composerAbove）与发起屏（showStartComposer）不加，留白不变。
-                    composerAbove != null && !showStartComposer ? "pb-[82px]" : "",
+                    // 间距 mb-2 8px = 82px，账与常量 MESSAGE_AREA_BOTTOM_RESERVE_PX 单源在
+                    // scroll-to-bottom-button.tsx。走查修复轮 F3：底部预留改内联 style 直接用常量
+                    //（原先写静态字面量 pb-[82px] 是迁就 Tailwind 扫源码文本生成类，再配一条读源码
+                    // 的对账测试防两处漂移——「两处 + 一条测试」守一个常量，改成内联样式后常量单源、
+                    // 对账测试删除）。滚到底后最后一条消息落在悬浮列上方一档间距处，不再紧贴 /
+                    // 被胶囊盖住（改前底部留白只有内层列表的 py-3 = 12px）。预留计入 scrollHeight，
+                    // 滚到底后离底 = 0：贴底跟随、复核补滚、按钮 100px 显示阈值都不受影响
+                    //（82 < 100，到底后按钮照旧消失）。普通会话（不传 composerAbove）与发起屏
+                    //（showStartComposer）不加，留白不变。
                   ].join(" ")}
                 >
                 {selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER ? (
@@ -2408,7 +2415,9 @@ export function ChatPage({
               </div>
             )}
             {/* 需求27：骨架期顶部方案胶囊位置占位（悬浮位空时补位——任务会话的真实胶囊由 LeadPlanFloating
-                自己管渲染时机，占位只在没东西时顶上；高度取胶囊 ≈34px 那一档，chat-page-bottom-reserve.test 的账）。 */}
+                自己管渲染时机，占位只在没东西时顶上；高度取胶囊 ≈34px 那一档，账在
+                scroll-to-bottom-button.tsx 的 MESSAGE_AREA_BOTTOM_RESERVE_PX，走查修复轮 F3 起对账
+                测试已删、以常量单源）。 */}
             {composerAbove == null && sessionSkeletonVisible && (
               <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-2 flex flex-col items-center" data-composer-above-skeleton="">
                 <Skeleton className="h-[34px] w-64 rounded-full" />

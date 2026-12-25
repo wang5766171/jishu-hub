@@ -734,4 +734,30 @@ describe("useSessionSelection · 加载态单一来源 messagesLoading（需求2
     await settle(1, [msg("user", "s2 的消息")]);
     expect(messagesLoading()).toBe(false);
   });
+
+  // 走查修复轮 F1：读盘途中点了「新对话」，那条读的 show() 被选中态守卫拦住、复位永远
+  // 轮不到它——加载态挂着；接着在新对话里发第一句、选中态落到新会话号，画面按「选中了
+  // 且在读」画骨架，把整段回答盖到回合结束。弃读路径（新会话首句分支）要复位。
+  it("读盘途中点「新对话」再发一句：弃读复位，新会话首句不被骨架盖住（修复轮 F1）", async () => {
+    const h = setup({ lensOn: null });
+    const { settle } = holdReads();
+    await act(async () => {
+      h.result.current.handleSelectSession("s1"); // 没缓存的长会话，读盘途中
+    });
+    expect(messagesLoading(), "读盘期间在加载").toBe(true);
+    // 读没回来就点「新对话」：选中态落到占位（handleNewSession 的两步；页面那条路还会
+    // clearMessagesLoading，钩子层只模拟选中态的变化）——那条读被弃掉
+    h.selectedSessionRef.current = "new";
+    await act(async () => {
+      h.rerender();
+    });
+    // 新对话里发第一句（handleMessageSent 新会话分支：选中态落到新会话号）
+    await act(async () => {
+      h.result.current.handleMessageSent("n1", "第一句");
+    });
+    expect(messagesLoading(), "弃读已复位，新会话首句不再挂着加载").toBe(false);
+    // 那条被弃掉的读晚到了：不把加载态顶回去
+    await settle(0, [msg("user", "晚到的首屏")]);
+    expect(messagesLoading(), "晚到的弃读结果不复活加载态").toBe(false);
+  });
 });
