@@ -13,9 +13,15 @@
  * 同一批消息 publish 一遍（双通道投递，靠已见集合去重）。
  */
 import { render, screen } from "@testing-library/react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { SessionKernelContext, SessionPluginDescriptor } from "../types";
 import { SessionDataHub } from "../../kernel/data-hub";
+
+// 触发与淘汰都走 devLog（panel 类别）——替身之后按 message 前缀数，比面板可见性
+// 更精细（showPanel 幂等、面板开着后再弹看不出次数）。vi.mock 工厂会被提升，
+// 替身本体要用 vi.hoisted 建。
+const devLog = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/dev-log", () => ({ devLog }));
 
 const plugins = vi.hoisted(() => [] as unknown[]);
 vi.mock("../registry", () => ({
@@ -23,7 +29,7 @@ vi.mock("../registry", () => ({
   useEnabledSessionPlugins: () => new Set((plugins as Array<{ id: string }>).map((p) => p.id)),
 }));
 
-import { SessionPanelLayer } from "./session-panel-layer";
+import { SessionPanelLayer, AUTO_OPEN_SEEN_CAP } from "./session-panel-layer";
 
 const PLUGIN_ID = "test.tool-trigger-panel";
 
@@ -69,6 +75,13 @@ function makeCtx(hub: SessionDataHub, sessionId: string | null = "s1"): SessionK
   } as unknown as SessionKernelContext;
 }
 
+/** 自动打开触发次数（每次「自动打开（工具触发）」一行）。 */
+const autoOpenTriggers = () =>
+  (devLog as Mock).mock.calls.filter(([, msg]) => typeof msg === "string" && String(msg).startsWith("自动打开（工具触发）")).length;
+/** 已见集合封顶淘汰次数。 */
+const evictLogs = () =>
+  (devLog as Mock).mock.calls.filter(([, msg]) => msg === "自动打开已见集合封顶，逐最旧淘汰").length;
+
 describe("面板自动打开 · 盯工具调用（autoOpenOn 底座）", () => {
   beforeAll(() => {
     plugins.push(TODO_PLUGIN);
@@ -78,6 +91,7 @@ describe("面板自动打开 · 盯工具调用（autoOpenOn 底座）", () => {
   // hidden:false 写进去，下一个用例读布局记录直接可见，与自动打开无关。
   beforeEach(() => {
     window.localStorage.clear();
+    devLog.mockClear(); // 触发 / 淘汰计数按用例清零
   });
 
   it("ctx 重建后新出现的 create 仍触发自动打开（修前：重挂回放把它当历史记掉，永不弹）", () => {
@@ -128,5 +142,36 @@ describe("面板自动打开 · 盯工具调用（autoOpenOn 底座）", () => {
     hub.publishMessages(msgs as never);
     hub.publishMessages(msgs as never);
     expect(screen.getByTestId("probe")).toBeTruthy();
+  });
+
+  // 走查修复轮 F7：已见集合按设计不随会话重置（切回旧会话回放不弹），但长会话连用
+  // 只增不减、没上限。修后封顶（AUTO_OPEN_SEEN_CAP）按 Set 插入序逐最旧淘汰到上限内；
+  // 不走「清空 + 首拍重录」式重建——超长会话每一拍都以首拍回放收场、拍末又把标记
+  // 翻假，新调用永远轮不到弹（活锁）。被淘汰的最早那批调用号重见时会被当新调用
+  // 弹一次（showPanel 幂等，面板不抖）。触发断言只下界：重订阅级联会把被淘汰的
+  // 最旧一条当新调用重弹，精确总数不可靠。
+  it("已见集合封顶逐最旧淘汰：新调用照常触发不被活锁（修复轮 F7）", () => {
+    const hub = new SessionDataHub();
+    const view = render(<SessionPanelLayer ctx={makeCtx(hub)} />);
+    view.rerender(<SessionPanelLayer ctx={makeCtx(hub)} />); // 首拍空回放，「首拍只记不弹」翻真
+    expect(autoOpenTriggers()).toBe(0);
+    expect(evictLogs()).toBe(0);
+
+    // 一拍超出上限的新调用：每个各触发一次；拍末封顶淘汰（修前无上限、无淘汰——下一句修前红）
+    const flood = Array.from({ length: AUTO_OPEN_SEEN_CAP + 1 }, (_, i) => todoCall(`cap-${i}`, "create"));
+    const floodMsgs = [userText("q"), ...flood];
+    hub.seed({ messages: floodMsgs as never });
+    view.rerender(<SessionPanelLayer ctx={makeCtx(hub)} />);
+    hub.publishMessages(floodMsgs as never);
+    expect(autoOpenTriggers()).toBeGreaterThanOrEqual(AUTO_OPEN_SEEN_CAP + 1);
+    expect(evictLogs()).toBeGreaterThanOrEqual(1);
+
+    // 同一订阅上直接发带新调用的一拍（不经重订阅重臂「首拍只记不弹」）：新调用照常触发。
+    // 对照「清空 + 首拍重录」式整体重建：超长会话每一拍都以首拍回放收场、拍末又把
+    // 标记翻假，新调用永远轮不到弹（活锁）；逐最旧淘汰没有这个问题
+    const beforeNew = autoOpenTriggers();
+    hub.publishMessages([...floodMsgs, todoCall("cap-new", "create")] as never);
+    expect(autoOpenTriggers()).toBeGreaterThan(beforeNew);
+    expect(evictLogs()).toBeGreaterThan(1); // 新调用入集合后再触顶，集合持续有界
   });
 });

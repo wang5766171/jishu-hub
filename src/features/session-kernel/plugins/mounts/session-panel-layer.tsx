@@ -50,6 +50,15 @@ import { CapabilityHubPopover } from "./capability-hub-popover";
 
 const PANEL_DRAG_MIME = "application/x-jishu-panel";
 
+/**
+ * 「已见调用」集合的封顶（走查修复轮 F7）：集合按设计不随会话重置（切回旧会话回放
+ * 不弹靠它），但长会话连用只增不减——每个工具调用号一个串。超过上限按 Set 插入序
+ * 逐最旧淘汰到上限内，集合有界（千级调用号 ≈ 几十 KB）。不走「清空 + 首拍重录」式
+ * 整体重建：超长会话（历史调用数超上限）每一拍回放都会把集合重新记满、拍末又触发
+ * 重建、下一拍又是首拍——新调用永远轮不到弹（活锁）；逐最旧淘汰没有这个问题。
+ */
+export const AUTO_OPEN_SEEN_CAP = 512;
+
 interface PanelEntry {
   id: string;
   title: string;
@@ -237,6 +246,7 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
   // 组件级 ref 跨重挂保留：重挂回放里「没见过的新调用」照常触发；历史仍
   // 不弹。ref 不按会话重置是有意的——切回旧会话时回放全在 seen 里，旧会话
   // 的待办不会把面板重新弹开。
+  // 走查修复轮 F7：集合封顶（AUTO_OPEN_SEEN_CAP，见下方常量）。
   const autoOpenSeenRef = useRef<{ seen: Set<string>; started: boolean }>({
     seen: new Set(),
     started: false,
@@ -297,6 +307,26 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
           新见调用数: replayed,
           已见总数: seen.size,
           action: "auto-open-replay",
+        });
+      }
+      // 走查修复轮 F7：封顶淘汰（集合按设计不随会话重置，长会话连用只增不减）。
+      // 按 Set 插入序逐最旧淘汰到上限内——不用「清空 + 首拍重录」的整体重建：
+      // 超长会话每拍回放都重新记满、拍末又重建，新调用永远轮不到弹（活锁，
+      // 见 AUTO_OPEN_SEEN_CAP 注释）。被淘汰的最早那批调用号若在消息列表里重见，
+      // 会被当新调用弹一次面板（showPanel 幂等，之后重新入集合不再弹）。
+      if (seen.size > AUTO_OPEN_SEEN_CAP) {
+        const before = seen.size;
+        let evict = before - AUTO_OPEN_SEEN_CAP;
+        for (const id of seen) {
+          if (evict <= 0) break;
+          seen.delete(id);
+          evict -= 1;
+        }
+        devLog("panel", "自动打开已见集合封顶，逐最旧淘汰", {
+          上限: AUTO_OPEN_SEEN_CAP,
+          淘汰前: before,
+          淘汰后: seen.size,
+          action: "auto-open-evict",
         });
       }
     });
