@@ -186,7 +186,7 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
     expect(startAdapterProbe.current!.heading).toBe("想完成什么？直接说");
   });
 
-  it("D10 乙 分派者的工作目录还没读到：发起页画占位、说一声在读，不是一片空白；读到之后换成会话页", async () => {
+  it("D10 乙 分派者的工作目录还没读到：发起页画占位（骨架轮廓），不是一片空白；读到之后换成会话页", async () => {
     // 让「问后端要工作目录」那一步悬着
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -205,8 +205,8 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
       return el as HTMLElement;
     });
     expect(placeholder).toHaveAttribute("aria-busy", "true");
-    expect(placeholder).toHaveTextContent("读取中…");
-    // 占位画的是「标题 + 输入框」的轮廓，和读到之后那一屏大致对得上，不至于跳一下
+    // 需求27 批次03：占位画「标题 + 输入框」的轮廓（形状占位自己说话），不再写「读取中…」文字
+    expect(placeholder).not.toHaveTextContent("读取中…");
     expect(placeholder.querySelectorAll(".animate-pulse").length).toBeGreaterThanOrEqual(2);
     // 目录没到之前不挂会话页（没有目录它会画成「请选择项目」，闪一下又换掉）
     expect(screen.queryByRole("textbox", { name: START_INPUT_NAME })).toBeNull();
