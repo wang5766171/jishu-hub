@@ -614,6 +614,15 @@ export function useChatScroll({
   // 再算落点；不做的话按 200px 占位量出的落点，等路径行排版完就偏了。
   // smooth 途中高度还会变，滚完复核补滚（最多三次）。
   // 最底下那根走和「滚到底」按钮同一条路（含复核与贴底跟随）。
+  // v0.10.3 需求8 批次04（用户反馈：贴底时点导航条没反应，往上滚一下再点才好）：
+  // ① 贴底跟随循环还开着（「滚到底」按钮 / 打开会话恢复到底之后 10 秒内逐帧在跑）时，
+  //   它每帧把离底 >1px 的视图拉回底、当场掊掉刚起步的 smooth 滚动，真机上 scrollTo
+  //   发了四次、scrollTop 一帧都没动（探针实测）。跳转是非最后一根时的明确离底意图：
+  //   先把循环停掉、按「用户上翻」口径翻意图标记（流式增量的拉底一并停手），再起步；
+  //   定位后不再被拉回，用户再回底部仍由用户自己滚 / 点「滚到底」（那条路会重新开循环）。
+  // ② 窗口外目标扩窗后不等单个双 rAF：扩窗要等 React 重渲染（长会话整表重渲染上百毫秒，
+  //   双 rAF 早就跳过去了，目标行还没上树，旧写法就静默放弃、一次都不滚——探针实测
+  //   scrollTo 调用数 0）。改成逐帧再找，找到才定位（最多等 1.5s，超时如实放弃不硬拉）。
   const handleJumpToTurn = useCallback(
     (index: number) => {
       const el = messageAreaRef.current;
@@ -626,6 +635,11 @@ export function useChatScroll({
         handleScrollToBottom();
         return;
       }
+      // 需求8 批次04 ①：跳转前先停贴底跟随（见上方注释①；「滚到底」那条路不走这里，
+      // 它本来就往下、到座后接逐帧跟随）。
+      stopBottomFollow();
+      userScrollUpRef.current = true;
+      syncAwayFromBottom(el);
       const findTarget = () =>
         Array.from(el.querySelectorAll<HTMLElement>(TURN_ROW_SELECTOR)).find(
           (message) => Number(message.dataset.turnIndex) === index,
@@ -656,17 +670,25 @@ export function useChatScroll({
       const target = findTarget();
       if (!target) {
         setMessageExpandSignal((n) => n + 1);
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const t = findTarget();
-            if (t) scrollTargetToTop(t);
-          });
-        });
+        // 需求8 批次04 ②：扩窗提交要等 React 重渲染，双 rAF 不一定赶上——逐帧再找，
+        // 找到才定位（最多 1.5s；期间用户动了不拦——scrollTargetToTop 里的复核与
+        // restore 等待循环的让位条件都在，用户一滚定位照常让位）。行一直不在页面上
+        //（扩窗没覆盖到 / 会话已切走）就找不到，到时停，不硬拉。
+        const findStartedAt = performance.now();
+        const findAndGo = () => {
+          const t = findTarget();
+          if (t) {
+            scrollTargetToTop(t);
+            return;
+          }
+          if (performance.now() - findStartedAt < 1500) requestAnimationFrame(findAndGo);
+        };
+        requestAnimationFrame(findAndGo);
         return;
       }
       scrollTargetToTop(target);
     },
-    [turnSummaries, handleScrollToBottom, verifyAndCorrect],
+    [turnSummaries, handleScrollToBottom, verifyAndCorrect, stopBottomFollow, syncAwayFromBottom],
   );
 
   const lastScrollPositionOf = useCallback(
