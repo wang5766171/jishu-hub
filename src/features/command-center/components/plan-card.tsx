@@ -192,7 +192,7 @@ function PlanCardUnreadable({ code }: { code: string }) {
 /**
  * 方案卡的身体（胶囊展开的面板里画的就是它，v0.10.2 需求15 批次03）：数据取任务当前的步骤，
  * 状态跟着任务走（活的）；「主智能体正在调整方案…」「已开始执行」这些和代码块那张同一套。
- * 头（标题、版本行、调整记录）、步骤卡网格、底部的「＋ 追加步骤」和待确认时的「开始执行」都在这里。
+ * 头（标题、版本行、调整记录）、步骤卡网格、底部的「追加步骤」和待确认时的「开始执行」都在这里。
  */
 export function PlanCardBody({ title }: { title: string }) {
   const { t } = useTranslation();
@@ -413,7 +413,7 @@ function tilePropsEqual(prev: PlanCardStepTileProps, next: PlanCardStepTileProps
 
 /** 卡片上的步骤格。可直接调整的步骤（排队中 / 就绪 / 已暂缓）右下角有「…」（v0.10.2 需求15 第 2、4 条），
  *  编辑和插入的表单画在那一步的格子下面（「编辑」只管标题、内容和项目——执行者、模型在卡上改）；卡片
- *  底部有「＋ 追加步骤」。 */
+ *  底部有「追加步骤」。 */
 function PlanCardStepGrid({
   steps,
   task,
@@ -519,7 +519,7 @@ function PlanCardStepGrid({
           ];
         })}
       </div>
-      {/* 方案卡底部的「＋ 追加步骤」（v0.10.2 需求15 第 2 条）：和看板步骤区底部是同一个件。 */}
+      {/* 方案卡底部的「追加步骤」（v0.10.2 需求15 第 2 条；加号由图标承担，文案不带字面「＋」——v0.10.3 需求3 批次03）：和看板步骤区底部是同一个件。 */}
       <AppendStepControl task={stableTask} steps={stableSteps} />
     </div>
   );

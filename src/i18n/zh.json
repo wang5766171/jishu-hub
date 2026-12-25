@@ -3039,7 +3039,7 @@
       "worktreeBranchPending": "第一次备树时记下"
     },
     "stepAdjust": {
-      "append": "＋ 追加步骤",
+      "append": "追加步骤",
       "appendHint": "直接加一步，不经过主智能体；新步骤依赖满足就自动开跑",
       "edit": "编辑",
       "moveUp": "上移",

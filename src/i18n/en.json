@@ -3050,7 +3050,7 @@
       "worktreeBranchPending": "recorded when the first tree is prepared"
     },
     "stepAdjust": {
-      "append": "＋ Add step",
+      "append": "Add step",
       "appendHint": "Add a step directly, without going through the lead agent; it starts as soon as its dependencies are met",
       "edit": "Edit",
       "moveUp": "Move up",

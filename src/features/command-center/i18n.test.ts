@@ -85,8 +85,8 @@ const REQUIRED_ZH: Record<string, string> = {
   "commandCenter.attention.title": "需要你处理",
   "commandCenter.stepSessionPanel.openBoard": "进入任务看板",
   "commandCenter.timeline.title": "动态",
-  // v0.10.2 需求15：直接调整方案与「已暂缓」的入口（自动化按这些名字找）。
-  "commandCenter.stepAdjust.append": "＋ 追加步骤",
+  // v0.10.2 需求15：直接调整方案与「已暂缓」的入口（自动化按这些名字找）；追加步骤的加号由图标承担、文案不带字面「＋」（v0.10.3 需求3 批次03）。
+  "commandCenter.stepAdjust.append": "追加步骤",
   "commandCenter.stepAdjust.edit": "编辑",
   "commandCenter.stepAdjust.moveUp": "上移",
   "commandCenter.stepAdjust.moveDown": "下移",

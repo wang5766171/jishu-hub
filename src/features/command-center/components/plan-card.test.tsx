@@ -509,7 +509,7 @@ describe("方案卡的身体（PlanCardBody，胶囊展开的面板里画的就�
     expect(plain.querySelector("[data-plan-card-issue]")).toBeNull();
   });
 
-  it("卡片上的直接调整（v0.10.2 需求15 第 2、4 条）：可调步骤的卡右下角有「…」，编辑表单画在那一步的下面；卡片底部有「＋ 追加步骤」", () => {
+  it("卡片上的直接调整（v0.10.2 需求15 第 2、4 条）：可调步骤的卡右下角有「…」，编辑表单画在那一步的下面；卡片底部有「追加步骤」（加号由图标承担）", () => {
     const steps = [
       makeStep({ id: "task-1-q", position: 1, title: "排队中的一步", status: "queued", session_id: null }),
       makeStep({ id: "task-1-r", position: 2, title: "正在跑的一步", status: "running", session_id: "sess-r" }),
@@ -525,8 +525,8 @@ describe("方案卡的身体（PlanCardBody，胶囊展开的面板里画的就�
     const editor = section.querySelector('[data-step-editor="edit"]');
     expect(editor).not.toBeNull();
     expect(editor?.textContent).toContain("接在哪一步后面");
-    // 卡片底部：「＋ 追加步骤」。
-    expect(screen.getByRole("button", { name: "＋ 追加步骤" })).toBeInTheDocument();
+    // 卡片底部：「追加步骤」（加号由图标承担，文案不带字面「＋」——v0.10.3 需求3 批次03）。
+    expect(screen.getByRole("button", { name: "追加步骤" })).toBeInTheDocument();
   });
 
   it("「…」里的编辑只管标题、内容和项目（批次03 F2）：执行者、模型在卡上的两栏里改，表单里没有这两栏", () => {
