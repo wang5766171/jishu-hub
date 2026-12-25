@@ -6,14 +6,15 @@ use crate::command_center::launcher::ASK_WAIT_SLICES;
 use crate::command_center::model::*;
 use crate::command_center::prompts::FollowUpSource;
 
-const BLOCKED_VERDICT: &str = r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#;
-const INSTRUCT: &str = r#"{"action": "instruct", "instruction": "直接新建一个示例配置文件，不需要真实口令", "reason": "测试环境不需要真实凭据"}"#;
+pub(super) const BLOCKED_VERDICT: &str = r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#;
+pub(super) const INSTRUCT: &str = r#"{"action": "instruct", "instruction": "直接新建一个示例配置文件，不需要真实口令", "reason": "测试环境不需要真实凭据"}"#;
 const WAIT: &str = r#"{"action": "wait", "reason": "它在跑一条很长的命令"}"#;
 const INTERRUPT: &str = r#"{"action": "interrupt", "instruction": "跳过那步检查，直接改配置", "reason": "命令在等输入，不会自己返回"}"#;
 const DONE: &str = r#"{"verdict": "done", "note": "做得不错"}"#;
 
 /// 执行者以受阻结束 → 分派者复核判 blocked。返回复核是分派者的第几次调用。
-async fn block_step(h: &Harness, key: &str) -> usize {
+/// （`tests/lead_ask_gate.rs` 也用它搭「处置轮」的场景。）
+pub(super) async fn block_step(h: &Harness, key: &str) -> usize {
     let n = h.dispatcher_calls() + 1;
     h.push(
         key,
@@ -189,13 +190,17 @@ async fn manual_review_executes_the_action_after_the_lead_asked_and_the_user_ans
     );
     until(|| h.handle_sends().len() == 1).await;
     let handle_key = h.handle_key(1).await;
-    // 主会话出了一张提问卡（挂着等人答）：事件门放行它之前记进这一轮的追踪，登记簿像真实运行时那样记一条。
-    let card = interaction_event("ask-1", &[("go", "按建议做")]);
-    assert_eq!(h.push(&handle_key, vec![card]).len(), 1, "卡照常放行给界面");
-    crate::acp_runtime::pending_prompts::observe(
-        "dispatcher-agent",
+    // 主会话出了一张提问卡（挂着等人答）：走真实的事件门（v0.10.3 需求2 批次06）——卡过门到达界面，
+    // 放行之前记进这一轮的追踪，登记簿像运行时那样记一条（不再是用例手工塞的）。
+    let reached = h.push_through_gate(
         &handle_key,
-        &[question_prompt("ask-1")],
+        vec![question_card("ask-1", "这步要个口令，你定", &[])],
+    );
+    assert_eq!(event_kinds(&reached), ["interaction_request"], "卡到达界面");
+    assert_eq!(
+        crate::acp_runtime::pending_prompts::list(&handle_key).len(),
+        1,
+        "登记簿记上了到达界面的那张卡"
     );
     // 推钟过处置轮的时限。分片推（每片 15 秒、中间让执行权）：等它真的睡下、到点、
     // 看到挂着的提问卡、续下一片——提问卡挂着时不按超时放弃。
@@ -208,10 +213,21 @@ async fn manual_review_executes_the_action_after_the_lead_asked_and_the_user_ans
         !h.has_event("受阻后分派者的建议"),
         "挂着提问卡时不是只记建议，在等答复"
     );
-    // 用户答了（答复写回进行中的那一轮；登记簿摘卡），主智能体按答复回动作。
+    // 用户答了（答复写回进行中的那一轮；登记簿摘卡），主智能体按答复回动作——收场也走门（到达界面）。
     h.svc.note_interaction_answered(&handle_key, "ask-1");
     crate::acp_runtime::pending_prompts::remove(&handle_key, "ask-1");
-    h.push(&handle_key, vec![text_event(INSTRUCT), complete_event()]);
+    let reached = h.push_through_gate(
+        &handle_key,
+        vec![
+            text_delta(INSTRUCT),
+            turn_complete(crate::agent::normalized::TurnEndReason::Complete),
+        ],
+    );
+    assert_eq!(
+        event_kinds(&reached),
+        ["turn_complete"],
+        "出过卡的那一轮：收场到达界面，写给引擎的文字不刷"
+    );
     h.settle().await;
     // 这一次不是只记建议：动作照执行（等同用户点了推进）。
     assert_eq!(step_of(&h, &task).status, StepStatus::Running);
@@ -236,17 +252,32 @@ async fn manual_review_executes_the_action_when_the_user_answers_within_the_firs
     );
     until(|| h.handle_sends().len() == 1).await;
     let handle_key = h.handle_key(1).await;
-    // 主会话出卡（事件门放行之前记进追踪）。
-    h.push(&handle_key, vec![interaction_event("ask-1", &[])]);
-    crate::acp_runtime::pending_prompts::observe(
-        "dispatcher-agent",
+    // 主会话出卡：走真实的事件门（卡到达界面、放行之前记进追踪）。
+    let reached = h.push_through_gate(
         &handle_key,
-        &[question_prompt("ask-1")],
+        vec![question_card("ask-1", "这步要个口令，你定", &[])],
+    );
+    assert_eq!(event_kinds(&reached), ["interaction_request"], "卡到达界面");
+    assert_eq!(
+        crate::acp_runtime::pending_prompts::list(&handle_key).len(),
+        1,
+        "登记簿记上了"
     );
     // 用户马上答了：不推钟，还在第一片内。
     h.svc.note_interaction_answered(&handle_key, "ask-1");
     crate::acp_runtime::pending_prompts::remove(&handle_key, "ask-1");
-    h.push(&handle_key, vec![text_event(INSTRUCT), complete_event()]);
+    let reached = h.push_through_gate(
+        &handle_key,
+        vec![
+            text_delta(INSTRUCT),
+            turn_complete(crate::agent::normalized::TurnEndReason::Complete),
+        ],
+    );
+    assert_eq!(
+        event_kinds(&reached),
+        ["turn_complete"],
+        "快答：收场照样到达界面"
+    );
     h.settle().await;
     assert_eq!(
         step_of(&h, &task).status,
@@ -280,12 +311,11 @@ async fn a_question_nobody_answers_is_not_counted_as_answered_when_the_wait_give
     );
     until(|| h.handle_sends().len() == 1).await;
     let handle_key = h.handle_key(1).await;
-    h.push(&handle_key, vec![interaction_event("ask-1", &[])]);
-    crate::acp_runtime::pending_prompts::observe(
-        "dispatcher-agent",
+    let reached = h.push_through_gate(
         &handle_key,
-        &[question_prompt("ask-1")],
+        vec![question_card("ask-1", "这步要个口令，你定", &[])],
     );
+    assert_eq!(event_kinds(&reached), ["interaction_request"], "卡到达界面");
     // 一个不是这一轮出的请求号「答上来」：不算。
     h.svc.note_interaction_answered(&handle_key, "stale-9");
     // 推过全部分片（每片 60 秒）：卡一直挂着、没人答，续到上限不再等。
@@ -309,7 +339,25 @@ async fn a_question_nobody_answers_is_not_counted_as_answered_when_the_wait_give
         !h.has_event("这个任务要你审核，不自动执行"),
         "没有可执行的意见，也没走只记建议那一支（是「没能给出意见」）"
     );
-    crate::acp_runtime::pending_prompts::remove(&handle_key, "ask-1");
+    // 引擎放弃之后这一轮还挂着（记录留着等它收场）：运行时把它停掉、收场（中止）走门——出过卡的那一轮，
+    // 收场到达界面（关掉卡起的那条流）、登记簿销掉这张没人答的卡：下一轮引擎不会误以为卡还挂着。
+    assert!(
+        !crate::acp_runtime::pending_prompts::list(&handle_key).is_empty(),
+        "放弃之前卡一直挂着"
+    );
+    let reached = h.push_through_gate(
+        &handle_key,
+        vec![turn_complete(
+            crate::agent::normalized::TurnEndReason::Aborted,
+        )],
+    );
+    assert_eq!(
+        event_kinds(&reached),
+        ["turn_complete"],
+        "没人答的卡：这一轮的收场照样到达界面"
+    );
+    assert!(crate::acp_runtime::pending_prompts::list(&handle_key).is_empty());
+    h.settle().await;
 }
 
 /// 走查修复 B1「没问」：主会话没出卡、直接回了动作——人工审核档照旧只记建议，判定为假。
@@ -338,21 +386,6 @@ async fn manual_review_without_a_question_still_only_leaves_a_suggestion() {
 }
 
 /// 一条发往界面的提问事件（登记簿的形状，见 `acp_runtime::pending_prompts`）。
-fn question_prompt(request_id: &str) -> crate::agent::normalized::NormalizedEvent {
-    crate::agent::normalized::NormalizedEvent::InteractionRequest {
-        request_id: request_id.to_string(),
-        prompt: "这步要个口令，你定".to_string(),
-        options: vec![],
-        allow_multiple: false,
-        allow_custom_text: true,
-        required: true,
-        transport: Default::default(),
-        origin: Default::default(),
-        delivery_hint: Default::default(),
-        correlation: None,
-    }
-}
-
 #[tokio::test]
 async fn a_stuck_step_is_judged_by_the_dispatcher_without_being_interrupted() {
     let h = Harness::new();
