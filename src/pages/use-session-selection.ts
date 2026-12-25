@@ -47,6 +47,13 @@ export type ReloadSessionMessages = (sessionId: string, agentId: string | null, 
 // 里复位——「加载中」和「空」在这里分清，画面（骨架 / 发起屏）只认这一个布尔，别处不再各算一套。
 // 就地重读（刷新 / 方案落地重读 / 编辑回滚 / 流收口对账）不走打开函数，不置位——
 // 画面上旧内容不动、读完原位替换，不画骨架。
+//
+// 走查修复轮 F1（2026-12-25）：复位口少了一个——读盘途中点了「新对话」，读回来时选中态
+// 已不是它、show() 按选中态守卫直接 return 不复位，「加载中」就一直挂着；接着在新对话里
+// 发第一句，选中态变成新会话号，画面按「选中了且在读」画骨架，把整段回答盖到回合结束。
+// 弃读的路径也要复位（clearMessagesLoading）：新对话路径（chat-page 的 handleNewSession）、
+// 新会话首句（handleMessageSent 新会话分支）。show() 的早退分支**仍不复位**：早退有两种——
+// 弃读（新对话）与「切去别的会话、那条还在读」，后者复位会把还在读的那条的骨架提前撤掉。
 // 存放在模块级（不进 hook 体内的 React state）：钩子被包在跟滚动记忆等共用一个渲染闭包的
 // 测试台里，钩子体内的 setState 会在读盘路径上多出中间渲染、扰乱挂定位指令的 useLayoutEffect
 // 时序（React 19 并发渲染下实测：离开位置的记录丢失）；外部 store + useSyncExternalStore
@@ -96,6 +103,17 @@ export function setSessionRecovery(next: boolean): void {
 export function resetMessagesLoadingForTest(): void {
   setMessagesLoading(false);
   setSessionRecovery(false);
+}
+
+/**
+ * 弃读复位（走查修复轮 F1）：「新对话」= 不等在读的那条首屏了——新对话路径
+ *（chat-page 的 handleNewSession，选中态落到占位、消息手动清空）与新会话首句
+ *（handleMessageSent 新会话分支，选中态落到新会话号）就地清掉加载态，别让它挂着、
+ * 把新会话的回答盖进骨架。只有「不要在读的那条了」的路径调用；切到别的会话不算弃读
+ *（那次打开自己置位、自己的 show 复位），所以 show() 的选中态守卫早退仍不复位。
+ */
+export function clearMessagesLoading(): void {
+  setMessagesLoading(false);
 }
 
 function setMessagesLoading(next: boolean): void {
@@ -469,6 +487,10 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
       setOptimisticSessions(prev => [newOptSession, ...prev]);
       setSelectedSession(sid);
       selectedSessionRef.current = sid;
+      // 走查修复轮 F1：首句发出、选中态落到新会话号之前，先清掉可能在挂着的加载态——
+      // 读盘途中点过「新对话」的话，那条读的 show() 被选中态守卫拦住、永远轮不到复位；
+      // 不在这里清，骨架会把新会话的整段回答盖住直到回合结束。弃读复位口径见 store 注释。
+      clearMessagesLoading();
       // Seed the cache for this brand-new session with whatever the user is
       // currently looking at (an empty list for a fresh session).
       setCachedSessionMessages(sid, []);

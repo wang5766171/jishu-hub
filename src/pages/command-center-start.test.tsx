@@ -480,10 +480,14 @@ describe("发起页就是常规新会话页（第八轮反馈第 3 条）", () =
       bindLaunchTask("task-new");
       setPendingLeadFirstMessage("task-new", "给登录页加验证码", "pending-live-start-3");
     });
-    expect(document.querySelector('[data-command-center-main] [data-session-pending]')).not.toBeNull();
-    expect(document.querySelector('[data-command-center-main] [data-session-title]')).toHaveTextContent(STARTED.title);
-    expect(document.querySelector('[data-command-center-main] [aria-busy="true"]')).toBeNull();
-    expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(0);
+    // 走查修复轮 F6：这几句原先同步断言，而前一个 waitFor 刚成立时清单落定的 effect 可能还没跑——
+    // CPU 一紧就在同一拍里被换掉（全量跑时抖红过）。包进 waitFor 等它到，不等它迟到就红。
+    await waitFor(() => {
+      expect(document.querySelector('[data-command-center-main] [data-session-pending]')).not.toBeNull();
+      expect(document.querySelector('[data-command-center-main] [data-session-title]')).toHaveTextContent(STARTED.title);
+      expect(document.querySelector('[data-command-center-main] [aria-busy="true"]')).toBeNull();
+      expect(document.querySelectorAll("[data-lead-first-message]")).toHaveLength(0);
+    });
     expect(getLaunching()?.liveId).toBe("pending-live-start-3");
     // 这一段里输入框不能发（再按回车会建出第二个任务）
     expect(startAdapterProbe.current?.ready).toBe(false);

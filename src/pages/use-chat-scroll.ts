@@ -161,15 +161,17 @@ export function useChatScroll({
    * 同帧竞争，三种情形都会被拉回。滚轮 / 触摸 / 拖滚动条向上在事件回调里同步置位，
    * 增量拉底当帧就能看到；向下滚回底部附近（onScrollWork 里按滚动方向）才清除。
    *
-   * v0.10.3 需求8：人点「滚到底」复核到位后的收尾用 atMostPx = 1 重算（贴底跟随
-   * 循环的同一判据）——100px 死区是给流式增量防抢用的，明确意图的「到底」不被它拦
-   * 在门外（补滚到位后离底还差几十像素时，跟随循环第一帧就被它自停了）。写点仍是这一个。
+   * v0.10.3 需求8：人点「滚到底」复核收尾不再按 1px 口径重算（走查修复轮 F2）——原先是
+   * 收尾用 atMostPx = 1 重算，补满三次仍未到位时把标记算真，跟随循环第一帧自停
+   *（「补满也开跟随」落空），这个 1px 口径的标记还会压住后面的流式增量拉底。收尾改为
+   * 直接清标记（明确意图的「到底」，100px 死区不拦，口径不变；见 handleScrollToBottom
+   * 收尾处的注释），写点仍在这一个函数。
    */
-  const syncAwayFromBottom = useCallback((el: HTMLElement, atMostPx = 100) => {
+  const syncAwayFromBottom = useCallback((el: HTMLElement) => {
     isAwayFromBottomRef.current =
       restorePendingRef.current
       || userScrollUpRef.current
-      || el.scrollHeight - el.scrollTop - el.clientHeight > atMostPx;
+      || el.scrollHeight - el.scrollTop - el.clientHeight > 100;
   }, []);
 
   // ── 需求9 补充3：滚动武装遮蔽 ──
@@ -596,9 +598,14 @@ export function useChatScroll({
       (corrections) => {
         const el2 = messageAreaRef.current;
         if (!el2 || corrections < 0) return; // 让位（用户动了 / 新指令）：不强拉
-        // 到位后按「贴底」口径重算标记（100px 死区是防流式增量拉回用的，明确意图的
-        // 「到底」不被它拦在门外）；补满三次仍未到位也开启跟随——逐帧循环比补滚更彻底。
-        syncAwayFromBottom(el2, 1);
+        // 开跟随前清掉离底标记（走查修复轮 F2）：复核收尾只有两种——差 ≤1px 正常落定、
+        // 补满三次仍未到位（内容长得比补滚快）。原先按 1px 口径重算标记，第二种情况
+        // 标记为真，跟随循环第一帧就自停，「补满也开跟随」落空；这个 1px 口径的标记
+        // 还会让后面的流式增量不敢拉底。明确意图的「到底」不受 100px 死区拦（口径不变）
+        // ——标记清掉，最后一段交给逐帧循环拉满，流式增量照常跟；用户上翻仍由
+        // releaseFollow 当帧翻真解除。标记的写点仍是 syncAwayFromBottom，这里是唯一
+        // 的一处显式清（程序性到底视同在底）。
+        isAwayFromBottomRef.current = false;
         bottomFollowRef.current = true;
         devLog("session", "滚到底复核收尾，开启贴底跟随", { 补滚次数: corrections });
         beginBottomFollow();

@@ -249,5 +249,3 @@ export function InteractionCard({ code, reserveCopyZone = false }: { code: strin
 export function isInteractionCardCode(code: string): boolean {
   return parseInteractionCard(code) !== null;
 }
-
-export const interactionCardClasses = cn;
