@@ -39,10 +39,12 @@ import { CliPluginChangeCard, HybridInstallConfirmation } from "@/components/hyb
 import { AgentRuntimeBanner } from "@/components/agent-runtime-banner";
 // 5d（v0.9.5 需求1）：选中文本右键菜单（发送到插件）。
 import { SelectionContextMenu } from "@/components/selection-context-menu";
-// v0.10.1 反馈#11：外站链接不整窗跳走——全局拦截点。v0.10.3 需求29 批次02：
-// 落点改成系统默认浏览器（应用内不再承载任何外站，open-external 模块文档有案）。
+// v0.10.1 反馈#11：外站链接不整窗跳走——全局拦截点。v0.10.3 需求29 批次03：落点改回
+// 右侧栏网页面板（用户裁决「应用内侧边栏能显示外站」），面板的承载是独立 WebviewWindow
+// （不再与主 webview 共 HWND / 浏览器进程；web-panel 模块文档有案）；「用默认浏览器打开」
+// 按钮兑底（open-external）。
 import { installExternalLinkGate } from "@/lib/external-link";
-import { openExternalInBrowser } from "@/lib/open-external";
+import { WebPanelLayer, openWebPanel } from "@/components/sidebar/web-panel";
 // 7a/7b（v0.9.5 需求1）：pi 扩展发现卡（启动扫描一次 + 安全摘要两栏）。
 import { PiExtensionImportCard } from "@/components/pi-extension-import-card";
 // 5e（v0.9.5 需求1）：Ctrl+K 命令面板（搜索插件快速执行）。
@@ -202,10 +204,10 @@ function AppContent() {
     // v0.10.1 需求1 B2-3 补：经典滚动条在这个环境里占多宽（写 --classic-scrollbar-w，消息区和输入区靠它同宽）。
     installScrollMetrics();
     // v0.10.1 反馈#11：应用最外层的单一拦截点——任何地方渲染出来的外站链接
-    // 一律不再让主窗口整窗跳走（应用内部路由照旧走）。v0.10.3 需求29 批次02：
-    // 落点从「右侧栏网页面板」改成系统默认浏览器——应用内不再承载任何外站
-    // （批次01 的子 webview 承载在真机上把主窗口拖死，见需求29 批次02 的 02）。
-    const detachLinkGate = installExternalLinkGate(openExternalInBrowser);
+    // 一律不再让主窗口整窗跳走，改右侧栏网页面板打开（应用内部路由照旧走）。
+    // v0.10.3 需求29 批次03：面板承载按参考实现重做成独立 WebviewWindow（批次01 的子 webview
+    // 在真机上把主窗口拖死，批次02 一度改成系统浏览器；用户裁决恢复应用内显示外站）。
+    const detachLinkGate = installExternalLinkGate(openWebPanel);
     let unlistenRuntime: (() => void) | null = null;
     void attachRuntimeLogBridge().then((fn) => {
       unlistenRuntime = fn;
@@ -750,6 +752,8 @@ function AppContent() {
         <PiExtensionImportCard />
         {/* 5e：Ctrl+K 命令面板 */}
         <CommandPalette sessionId={null} />
+        {/* v0.10.1 反馈#11：右侧栏的网页面板（外站链接的落点；住户在壳层登记，主区让位共用 ViewerPushRow） */}
+        <WebPanelLayer />
         {/* 1c：CLI validate 信箱轮询（无 UI 纯逻辑钩子，与确认卡同区域挂载） */}
         <HybridErrorNotification />
       </div>

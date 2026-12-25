@@ -1,13 +1,13 @@
 /**
- * 外站链接 → 系统默认浏览器（v0.10.3 需求29 批次02，先红后绿）。
+ * 「用默认浏览器打开」的后端通路（v0.10.3 需求29 批次02 建立，先红后绿；批次03 改口径）。
  *
- * 批次01 的子 webview 承载外站在真机上把主窗口拖死（切会话消息不加载、会话
- * 列表花屏、整窗卡死关不掉，见需求29 批次02 的 02）——批次02 整体退役：拦截
- * 链（lib/external-link）拦下外站 http(s) 之后，处理函数直接把地址交给
- * `open_url` 命令（Rust 侧走系统默认应用，与标题栏「用默认浏览器打开」同一颗
- * 语义）；应用内不再承载任何外站——没有 iframe、没有网页面板、没有子 webview。
- * 这里盖住「拦截 → 系统浏览器」这整条链：处理函数本体 + app.tsx 同一根接线的
- * 行为；「主窗口不导航」（preventDefault）由 external-link.test.tsx 既有用例守。
+ * 批次02 时它是外链的唯一落点（应用内不承载外站）；批次03 用户裁决「应用内侧边栏能显示外站」
+ * 后，外链默认落点回到右侧栏网页面板（承载重做成独立 WebviewWindow，见 web-panel.test.tsx
+ * R29C），本模块变成面板上「用默认浏览器打开」按钮与错误卡出口的通路——地址交 `open_url`
+ * 命令（Rust 侧走系统默认应用，与标题栏「用默认浏览器打开」同一颗语义）。这里盖住：
+ * 处理函数本体 + 把它直接接在拦截链上时的行为（全链不产生 web_panel 系命令、不画面板）；
+ * app.tsx 那根接线的落点由 R29C-10 盖。「主窗口不导航」（preventDefault）由 external-link.test.tsx
+ * 既有用例守。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
@@ -38,7 +38,7 @@ describe("openExternalInBrowser（外链的落点：系统默认浏览器）", (
   });
 });
 
-describe("拦截链接线（installExternalLinkGate + openExternalInBrowser，app.tsx 的同一根接线）", () => {
+describe("拦截链接线（installExternalLinkGate + openExternalInBrowser 直接相接；面板兑底按钮的同一颗语义）", () => {
   let detach: (() => void) | null = null;
 
   beforeEach(() => {
@@ -51,7 +51,7 @@ describe("拦截链接线（installExternalLinkGate + openExternalInBrowser，ap
     cleanup();
   });
 
-  it("R29B-3：点外站链接 → open_url 带解析后的绝对地址；全链不产生任何 web_panel 系命令", () => {
+  it("R29B-3：处理函数接在拦截链上 → open_url 带解析后的绝对地址；全链不产生任何 web_panel 系命令、不画面板", () => {
     const { getByText } = render(<a href="https://example.com/a?b=1">外站</a>);
     fireEvent.click(getByText("外站"));
     expect(invokeCommand).toHaveBeenCalledTimes(1);
@@ -60,7 +60,7 @@ describe("拦截链接线（installExternalLinkGate + openExternalInBrowser，ap
     expect(commands.some((cmd) => cmd.startsWith("web_panel"))).toBe(false);
   });
 
-  it("R29B-4：应用内不再承载外站——点完链接，页面上没有任何 iframe / 网页面板残骸", () => {
+  it("R29B-4：这条通路不承载页面：页面上没有任何 iframe / 网页面板残骸（承载在独立窗口，由 web-panel 负责）", () => {
     const { getByText, container } = render(<a href="http://example.com/x">外站</a>);
     fireEvent.click(getByText("外站"));
     expect(container.querySelector("iframe")).toBeNull();
