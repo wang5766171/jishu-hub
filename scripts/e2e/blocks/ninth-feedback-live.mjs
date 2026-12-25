@@ -9,7 +9,8 @@
  * - NF-L4 一轮长文流到一半点「停止」，上下文环不显示 0%；切走再切回读数一样；
  * - NF-L5 名字很短的项目（OA）标签里文字居中；回合在跑的固定标签没有高亮底，
  *                     当前标签是标签条里唯一带底色的；
- * - NF-L6 点消息里的外站链接：主窗口不跳走，应用内不再承载外站（无面板无 iframe），地址交系统默认浏览器；
+ * - NF-L6 点消息里的外站链接：主窗口不跳走，右侧栏网页面板打开（面板里没有 iframe——承载在独立窗口），
+ *                     工具行有地址栏 / 前进后退刷新 / 用默认浏览器打开；切会话消息照常加载；
  * - NF-L7 超长的用户消息折叠、末尾「查看完整消息」开「完整消息」浮层能看全能关；
  *                     待发送区里的超长引导只显示 3 行，同一个浮层看全；
  * - NF-L8 在会话里发起任务：那句话发出去就显示、中途不消失；方案卡片落地就出现，
@@ -572,36 +573,71 @@ export const ninthFeedbackLiveCases = [
   },
   {
     id: "NF-L6",
-    name: "点消息里的外站链接：主窗口不跳走，应用内不再承载外站（v0.10.3 需求29 批次02：交系统默认浏览器）",
-    feature: "外站链接的落点（反馈 #11；需求29 批次02 改系统浏览器）",
-    steps: "新对话 → 让模型在回复里只写一个指向 https://example.com/ 的链接 → 等链接出来 → 记下主窗口地址 → 点它 → 主窗口地址没变；没有网页面板、没有 iframe（应用内不再承载外站）；系统默认浏览器会被拉起（预期行为）；收起后输入框还在，会话照常能用",
-    expect: "点了链接之后主窗口地址不变；右侧栏不出现网页面板（[data-web-panel]），页面上没有 iframe；会话照常能用（需求29 批次01 的子 webview 回归——切会话不加载 / 花屏 / 卡死——随退役消失，这里冒烟核主窗口还活着）。注：点链接会真的拉起系统默认浏览器，那是新行为本身",
+    name: "点消息里的外站链接：主窗口不跳走，右侧栏网页面板打开（v0.10.3 需求29 批次03：独立窗口承载，面板里无 iframe）",
+    feature: "外站链接的落点（反馈 #11；需求29 批次03 按参考实现重做成独立 WebviewWindow，用户裁决恢复应用内显示）",
+    steps: "新对话 → 让模型在回复里只写一个指向 https://example.com/ 的链接 → 等链接出来 → 记下主窗口地址 → 点它 → 主窗口地址没变；右侧栏出现网页面板（[data-web-panel]），面板里有地址栏 / 前进 / 后退 / 刷新 / 用默认浏览器打开，没有 iframe（承载在独立窗口，DOM 里看不到）；切到别的会话再切回，消息流正常加载；收起面板，输入框还在，会话照常能用",
+    expect: "点了链接之后主窗口地址不变；右侧栏网页面板出现、地址栏显示该地址、没有 iframe；切会话后消息流有内容（批次01 子 webview 回归「切会话不加载」的冒烟）；收起后面板消失、输入框可见。注：本用例不点「用默认浏览器打开」（会真的拉起系统浏览器，那条路由组件用例盯）",
     needs: "model",
     timeoutMs: 180000,
     restore: async (ctx) => stopTurn(ctx),
     run: async (ctx) => {
       const { app, page } = ctx;
       const target = "https://example.com/";
+      // 面板开着切会话再切回时按暗号搜回来：同题的会话每次跑都会多一条，标题一样。
+      const token = `nfl6-${Math.random().toString(36).slice(2, 8)}`;
       await begin(ctx);
-      await sendTurn(ctx, `请在回复里只写一个 Markdown 链接，链接文字是「示例站点」，地址是 ${target} ，不要加别的文字。`);
+      await sendTurn(ctx, `请在回复里只写一个 Markdown 链接，链接文字是「示例站点」，地址是 ${target} ，不要加别的文字。（备注 ${token}：正文里不用提到这个备注。）`);
       const link = page.locator(`.message-stream a[href="${target}"]`).first();
       await link.waitFor({ state: "visible", timeout: 60000 }).catch(() => null);
       if (!(await link.count())) ctx.skip("模型没有按要求给出这个链接，这条没量到");
       const before = await page.evaluate(() => window.location.href);
       await link.click();
-      // 应用内不再承载外站：无面板、无 iframe；主窗口不导航（open_url 由组件用例盯）。
-      await app.sleep(800);
-      const panelCount = await page.locator("[data-web-panel]").count();
-      const iframeCount = await page.locator("iframe").count();
+      // 独立窗口承载：面板出现、没有 iframe（原生窗口不在 DOM 里）；主窗口不导航。
+      await app.sleep(1200);
+      const panel = page.locator("[data-web-panel]");
+      await panel.first().waitFor({ state: "visible", timeout: 5000 }).catch(() => null);
+      const panelCount = await panel.count();
+      const iframeCount = await page.locator("[data-web-panel] iframe").count();
+      const address = await page.locator('[data-web-panel-address=""]').inputValue().catch(() => "");
+      const hasOpenExternal = await page.locator('[data-web-panel] [data-web-panel-open-external=""]').count();
       const after = await page.evaluate(() => window.location.href);
-      await ctx.shot("NF-L6-外站链接交系统浏览器");
+      await ctx.shot("NF-L6-外站链接进右侧栏网页面板");
+      // 面板开着切会话再切回：消息流要正常加载（批次01 回归的冒烟）。先切到别的会话，再按暗号搜回来
+      const streamBefore = await page.locator(".message-stream").first().innerText().catch(() => "");
+      const idBefore = (await app.sessionHeader())?.id;
+      const title = (await app.sessionHeader())?.title;
+      const titles = title ? await app.listSessionTitles(50) : [];
+      const other = titles.find((t) => t && t !== title && titles.filter((x) => x.startsWith(t)).length === 1) ?? null;
+      let streamAfter = "";
+      if (idBefore && other) {
+        await app.openSession({ title: other });
+        await app.sleep(800);
+        const search = app.sidebar().locator("input").first();
+        await search.fill(token);
+        const hit = app.sidebar().locator("button.flex-col.items-start").filter({ hasText: token });
+        await expect(hit).toHaveCount(1, { timeout: 8000 });
+        await hit.first().dblclick();
+        await expect.poll(async () => (await app.sessionHeader())?.id, { timeout: 8000 }).toBe(idBefore);
+        await app.sleep(1500);
+        streamAfter = await page.locator(".message-stream").first().innerText().catch(() => "");
+      } else {
+        ctx.skip("没有第二条可切的会话，切会话那一步没量到");
+      }
       await expect(app.composer()).toBeVisible({ timeout: 5000 });
+      // 收起面板：外壳消失、输入框还在
+      await page.locator('[data-web-panel] [data-right-sidebar-collapse=""]').first().click().catch(() => null);
+      await app.sleep(500);
+      const panelAfterCollapse = await panel.count();
       const bad = [];
       if (after !== before) bad.push(`主窗口地址从 ${before} 变成了 ${after}`);
-      if (panelCount) bad.push(`应用内还出现了网页面板（${panelCount} 个，应随子 webview 退役消失）`);
-      if (iframeCount) bad.push(`应用内还有 iframe（${iframeCount} 个，外站不应被承载）`);
+      if (!panelCount) bad.push("右侧栏没有出现网页面板");
+      if (iframeCount) bad.push(`面板里出现了 iframe（${iframeCount} 个，承载应在独立窗口）`);
+      if (address !== target) bad.push(`地址栏显示的是「${address}」，应为 ${target}`);
+      if (!hasOpenExternal) bad.push("面板上没有「用默认浏览器打开」入口");
+      if (!streamBefore || !streamAfter) bad.push("面板开着时切会话再切回，消息流为空（切会话不加载的回归）");
+      if (panelAfterCollapse) bad.push("收起后面板还在");
       if (bad.length) throw new Error(bad.join("；"));
-      return { 主窗口地址: after, 面板: "无（已退役）", iframe: "无" };
+      return { 主窗口地址: after, 面板: "出现（独立窗口承载，无 iframe）", 地址栏: address, 切会话后消息流: "有内容" };
     },
   },
   {
