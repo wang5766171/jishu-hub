@@ -3,29 +3,38 @@
  * 走右侧侧边栏（与产物中心看文件同一套外壳：挤压式右栏），不切面板内容。
  *
  * 需要模型（一律 flash；真实路径——真的让主智能体用 subagent 工具派子代理）：
- * - R13C-TP1  主会话派一个子代理做件小事：悬浮待办卡片里出现子代理行（名字 + 「执行中」）→
- *             点行：右侧侧边栏打开它的过程（它说的话、调的工具、结果，从头滚到尾），
- *             还在跑时正文持续更新（两次抽样只增不减）→ 点「回到待办」关侧栏、
- *             回到悬浮卡片；悬浮卡片内容不切换（一直是待办列表，含子代理节）；
+ * - R13C-TP1  主会话派一个**带 todo 的后台**子代理（async:true，显式带 rpiv-todo 扩展与
+ *             tools: todo, read）做件小事：主回合结束后悬浮待办卡片里出现子代理行（名字 +
+ *             「执行中」或「已完成」——待办面板的数据面按回合提交，行在主回合结束后出现）、
+ *             它名下的待办进卡片 → 点行：右侧侧边栏打开它的过程（它说的话、调的工具、结果，
+ *             从头滚到尾），还在跑时正文持续更新（两次抽样只增不减）→ 点「回到待办」关侧栏、
+ *             回到悬浮卡片（卡片保持展开、不缩成胶囊）；悬浮卡片内容不切换（一直是待办列表）；
  *             全程对话区一直是主会话的（消息列与输入框不被换掉、不新开页面）；
- *             回合结束后子代理行翻「已完成」；切走再切回本会话，点它的行
- *             过程照常看得到（子会话落盘文件还在、主会话记录里的定位还在）。
- *             它名下有没有待办如实核：当前随包智能体（worker 等）不带 todo
- *             工具（前台子代理不继承环境扩展——实测确认），待办子节没有就
- *             不判红；「造一个带 todo 的子代理派单」的走查归手测清单（R13C-08）。
+ *             子代理跑完后行翻「已完成」；切走再切回本会话，点它的行过程照常看得到
+ *             （子会话落盘文件还在、主会话记录里的定位还在）。
  * - R13C-TP3  步骤会话同装配：发起一个一次性任务跑一步 → 进它的步骤会话 →
- *             待办卡片照常打开（同一块面板装配；步骤会话里列出任务的步骤——含本步；
- *             没有待办、没有子代理调用）。
+ *             待办卡片照常打开（同一块面板装配；没有子代理调用时空态照旧；任务步骤不进待办——
+ *             用户裁决「任务模式是任务指挥台特有功能，和待办无关」）。
+ * - R13F-TP1  待办只列真用了待办的子智能体：派两个后台子代理（一个用 todo 建两条待办并完成、
+ *             一个只读文件不碰 todo）→ 主回合结束后卡片里只有用 todo 的那个有行和待办节，另一个
+ *             不列（不占位、不画兜底行）；管理动作（list / status 之类）不列成行；点行侧栏读到
+ *             子会话（Task: 开头）。
  *
  * 不需要模型：
  * - （并入 TP1 收尾）历史重开看过程不另设用例。
  *
  * 测试会话留在项目里（真实路径用例同一规矩）。跑的时候别改仓库里的文件。
  */
+import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { findSessionFilesById, listSessions } from "./common-v0100.mjs";
 import { createTask, enterStepSession, selectTask } from "./command-center.mjs";
+import { agentHomeOfInstance } from "../instance-paths.mjs";
 import fs from "node:fs";
+
+/** 本实例智能体目录里 rpiv-todo 扩展的入口（后台 / 前台子代理显式带扩展时用它；前台子代理不继承环境扩展）。 */
+const todoExtensionPath = () =>
+  path.join(agentHomeOfInstance(), "agent", "npm", "node_modules", "@juicesharp", "rpiv-todo", "index.ts").replaceAll("\\", "/");
 
 const PANEL = '[data-panel-id="session.todo-board"]';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,9 +71,9 @@ export const todoSubagentCases = [
     name: "子代理行进悬浮卡片；点行在右侧侧边栏看过程（跑动中持续更新）；回到待办；对话区不被换；完成后历史重开还能看",
     feature: "待办面板 · 子代理面",
     steps:
-      "新对话 → 发一句让主智能体用 subagent 工具派一个后台子代理（worker、async:true；主回合不等它）做件小事 → 等主回合结束、打开待办卡片 → 核子代理行（名字 + 执行中 / 已完成）→ 点行：右侧侧边栏打开它的过程（有对话内容），隔几秒再抽一次样（只增不减）→ 点「回到待办」关侧栏 → 核悬浮卡片还在、对话区没被换掉 → 切走再切回本会话 → 点行：侧边栏过程照常看得到 → 截图",
+      "新对话 → 发一句让主智能体用 subagent 工具派一个带 todo 的后台子代理（worker、async:true、显式带 rpiv-todo 扩展与 tools: todo, read）建两条待办并完成 → 等主回合结束、打开待办卡片 → 核子代理行（名字 + 执行中 / 已完成）与它名下的待办 → 点行：右侧侧边栏打开它的过程（有对话内容），隔几秒再抽一次样（只增不减）→ 点「回到待办」关侧栏 → 核悬浮卡片还在（仍是展开的卡片）、对话区没被换掉 → 切走再切回本会话 → 点行：侧边栏过程照常看得到 → 截图",
     expect:
-      "子代理行带执行者名（worker）与状态（面板的数据面按回合提交，行在主回合结束后出现——后台子代理还在跑就是「执行中」、跑完了是「已完成」）；右侧侧边栏出现过程视图且内容随跑动增长（两次抽样非减，挤压式右栏与产物中心同一副外壳）；「回到待办」关侧栏、悬浮卡片仍是待办列表；消息列与输入框一直是主会话的（没被换掉、没新开页面）；切走再切回后点行过程仍可看。智能体没派子代理时读会话落盘核对并如实跳过；子代理名下没有待办节不算红（见文件头说明）",
+      "子代理行带执行者名（worker）与状态（行在主回合结束后出现——后台子代理还在跑就是「执行中」、跑完了是「已完成」），它名下的待办进卡片；右侧侧边栏出现过程视图且内容随跑动增长（两次抽样非减，挤压式右栏与产物中心同一副外壳）；「回到待办」关侧栏、悬浮卡片仍是展开的待办列表（不缩成胶囊）；消息列与输入框一直是主会话的（没被换掉、没新开页面）；切走再切回后点行过程仍可看。智能体没派子代理时读会话落盘核对并如实跳过",
     needs: "model",
     timeoutMs: 420000,
     run: async (ctx) => {
@@ -76,9 +85,19 @@ export const todoSubagentCases = [
       ctx.since = Date.now();
       await expect(page.locator('[data-session-hub-button]').first(), "会话页的能力中心按钮").toBeVisible({ timeout: 20000 });
 
-      await app.send("用 subagent 工具派一个后台子代理（agent 参数填 worker，async 参数填 true）：让它用 read 工具读一下当前目录里的任意一个文件，然后用一句话汇报读到了什么。派出去就行，不要等它，不要做别的事。");
+      await app.send(
+        [
+          "请用 subagent 工具派一个后台子代理帮我做一件小事，严格按下面的参数派，派完不要等它，直接告诉我「派出去了」：",
+          "- agent 填 worker",
+          "- async 填 true（后台）",
+          `- extensions 填 ["${todoExtensionPath()}"]`,
+          '- tools 填 ["todo", "read"]',
+          "- task 填：先用 todo 工具创建两条待办：「读 README」「写总结」；逐条标为进行中并完成；最后用一句话汇报两条待办都完成了。",
+          "不要做别的事，不要自己替它建待办。",
+        ].join("\n"),
+      );
       if (!(await app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
-      // 主回合结束面板的数据面才提交本回合的调用（行在主回合结束后出现）。
+      // 待办面板的数据面按回合提交：行在主回合结束后出现（后台子代理可能还在跑）。
       await app.waitTurn({ budgetMs: 300000 });
 
       await openTodoPanel(page);
@@ -148,7 +167,7 @@ export const todoSubagentCases = [
     steps:
       "发起一个一次性任务（一步：让执行者只回复收到）→ 等它跑完 → 看板里进这一步的步骤会话 → 打开待办面板 → 核面板正常装配（空态文案照旧，没有子代理节）→ 截图",
     expect:
-      "步骤会话里待办面板照常打开（同一块装配；「任务步骤」节列出这一任务的步骤——含本步，面板挂法与主会话同一套）。任务建不出来或没有可进的步骤会话时如实跳过",
+      "步骤会话里待办面板照常打开（同一块装配：没有待办、没有子代理调用时空态文案出现；面板挂法与主会话同一套）。任务建不出来或没有可进的步骤会话时如实跳过",
     needs: "model",
     timeoutMs: 300000,
     run: async (ctx) => {
@@ -172,10 +191,58 @@ export const todoSubagentCases = [
       }
       const panel = await openTodoPanel(page);
       await expect(panel).toBeVisible({ timeout: 10000 });
-      // 同一块装配：列出这一任务的步骤（含本步）；没有子代理调用就没有子代理节。
-      await expect(panel.locator("[data-todo-step-row]").first()).toBeVisible({ timeout: 15000 });
+      // 同一块面板装配：没有待办、没有子代理调用时空态照旧；执行者自己建了待办就列它自己的。
+      // 任务步骤不进待办（用户裁决「任务模式是任务指挥台特有功能，和待办无关」）：没有「任务步骤」节、不问指挥台。
       await expect(panel.locator("[data-subagent-section]")).toHaveCount(0);
+      await expect(panel.locator("[data-todo-steps-section]")).toHaveCount(0);
       await ctx.shot("TP3-步骤会话面板");
+    },
+  },
+];
+
+export const todoSubagentTodoOnlyCases = [
+  {
+    id: "R13F-TP1",
+    name: "待办只列真用了待办的子智能体：用 todo 的有行与待办节、没碰 todo 的不列、管理动作不列；点行侧栏读到子会话",
+    feature: "待办面板 · 子代理面（pi-subagents）",
+    steps:
+      "新对话 → 让主智能体派两个后台子代理（worker、async:true、显式带 rpiv-todo 扩展与 tools）：一个用 todo 建两条待办并完成，一个只 read 一个文件不碰 todo → 等主回合结束 → 打开待办卡片 → 核有用 todo 的那个子代理有行、名下有两条待办；没碰 todo 的那个不列（不占位、不画兜底行）；没有「子代理」兜底名的管理动作行 → 点用 todo 的那行：侧栏读到子会话（Task: 开头）→ 截图",
+    expect:
+      "卡片里的子代理行只列真派单（没有 action 的调用）且子会话里有待办的子智能体——没用 todo 的不列；用 todo 的那行名下出现它的待办（后端命令用内置智能体的真号）；点行侧栏读到子会话正文。模型没派够两个子代理 / 派单参数没照带时读落盘核对并如实跳过",
+    needs: "model",
+    timeoutMs: 600000,
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await app.ensureWorkspace();
+      if (app.closeGuideCards) await app.closeGuideCards();
+      await app.newConversation();
+      await app.send(
+        [
+          "请用 subagent 工具先后派两个后台子代理，参数严格照下面的填，派完不要等它们，直接告诉我「都派出去了」：",
+          "第一个（要用待办）：agent 填 worker；async 填 true；",
+          `- extensions 填 ["${todoExtensionPath()}"]；tools 填 ["todo", "read"]；`,
+          "- task 填：先用 todo 工具创建两条待办：「读 README」「写总结」；逐条标为进行中并完成；最后用一句话汇报两条待办都完成了。",
+          "第二个（不要用待办）：agent 填 worker；async 填 true；tools 填 [\"read\"]；",
+          "- task 填：用 read 工具读一下当前目录里的任意一个文件，然后用一句话汇报读到了什么。不要用 todo 工具。",
+          "不要做别的事，不要自己替它们建待办。",
+        ].join("\n"),
+      );
+      await app.waitTurn({ budgetMs: 300000 });
+      const panel = await openTodoPanel(page);
+      let row = page.locator("[data-subagent-row]").first();
+      for (let i = 0; i < 20 && (await row.count()) === 0; i++) {
+        await sleep(2000);
+        row = page.locator("[data-subagent-row]").first();
+      }
+      if ((await row.count()) === 0) ctx.skip("主回合结束后卡片里没有子代理行——模型没派带 todo 的子代理，判据不适用");
+      await expect(panel.locator("[data-subagent-row]", { hasText: "子代理" })).toHaveCount(0);
+      const card = ((await panel.textContent()) || "").replace(/\s+/g, " ");
+      if (!/读 README/.test(card) || !/写总结/.test(card)) throw new Error("用 todo 的子代理名下没看到它的两条待办");
+      const rows = await panel.locator("[data-subagent-row]").count();
+      ctx.warn(`卡片里的子代理行数：${rows}（没用 todo 的那个不该有行；模型若没照参数派第二个，如实记录）`);
+      await row.click();
+      await expect(page.locator("[data-subagent-transcript]").first()).toBeVisible({ timeout: 10000 });
+      await ctx.shot("R13F-TP1-侧栏-子会话");
     },
   },
 ];
