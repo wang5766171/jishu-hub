@@ -135,3 +135,35 @@ pub(crate) async fn command_center_step_session_messages(
     })
     .await
 }
+
+/// 读主会话消息时要的三样档案数据（是不是主会话 / 落过地的方案 / 往来记录），
+/// 一次进阻塞线程池查齐（走查修复 B13：原先 `is_lead_session` / `adopted_plans` /
+/// `task_interactions` 三个同步 SQLite 读散在异步工作线程上——读正文早进了
+/// 阻塞池，这三样漏在外面，量大了会拖住别的异步活）。指挥台没起来 →
+/// 「不是主会话、两份都空」。
+pub(crate) async fn lead_projection_materials_off_thread(
+    cc: &CommandCenterState,
+    session_id: &str,
+) -> (
+    bool,
+    Vec<serde_json::Value>,
+    Vec<crate::command_center::interactions::Interaction>,
+) {
+    let Ok(service) = service(cc) else {
+        return (false, Vec::new(), Vec::new());
+    };
+    let session_id = session_id.to_string();
+    blocking(move || {
+        if !service.is_lead_session(&session_id) {
+            return Ok((false, Vec::new(), Vec::new()));
+        }
+        let adopted = service.adopted_plans(&session_id);
+        let interactions = service.interactions_for_lead_session(&session_id);
+        Ok((true, adopted, interactions))
+    })
+    .await
+    .unwrap_or_else(|error| {
+        log::warn!("[command-center] 读主会话的方案与往来失败（{error}），按没有处理");
+        (false, Vec::new(), Vec::new())
+    })
+}
