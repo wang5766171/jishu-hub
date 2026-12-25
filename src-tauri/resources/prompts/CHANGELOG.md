@@ -10,6 +10,12 @@
 
 ## 台账
 
+- 2026-12-25 v0.10.3 需求3 批次05 反馈（调整方案失败的处理：只进会话卡、自动重试、退回原因给建议）：
+  task-replan v7（调整规则 7 写全 session 的四种写法——序号 / 方案 id / 批内方案 id / 完整 id，
+  并写明「没开跑的不能沿用 → 依赖进 depends_on、自己开新会话」）；task-reasons v3（沿用族退回原因
+  各带「建议改成什么」：沿用 → depends_on 接在它后面 + session 写 "new" 开新会话、项目 / 执行者不符
+  → 换源头或开新会话、认不出 → 四种写法各给例）；新增 task-replan-retry v1（调整没成时交回主会话
+  请它改了再交的说明，`{{reason}}`，话术包 `<JISHU-TASK-REPLAN-RETRY>` 标记对）。
 - 2026-12-24 v0.10.3 需求3 批次02 反馈（方案步骤的 model / provider 要么生效要么报错）：
   task-split-rules v4（拆分要求加第 7 条：provider / model 成对写、没点名不写、写错退回；
   划树顺延第 8 条）；task-plan-format v3（样例带 provider / model 两个字段）；task-batch v5
@@ -311,14 +317,15 @@
 
 | task-dispatch | 2 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`；裁剪片段 `{{#corrective}}` | command_center::prompts::dispatcher_exam（分派者·首次出方案） |
 | task-worktree | 2 | `{{integration_branch}}` | command_center::prompts::worktree_mode_seg（【Worktree 模式】段，v0.10.2 需求16：开了模式的任务给主智能体的每一份话术都带；也填进说明块 `talk::talk_context_block_with`） |
-| task-replan | 6 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案）。v5（2026-12-23，需求3 第 2 件）：depends_on 也认任务里已有步骤的序号 / 方案 id / 完整 id（调整规则 5、当前方案行带「第 N 步」）；调整规则 3 同步新口径——在跑且内容变了的停下重来、停着的归位重派。v6（2026-12-24，需求3 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段 |
+| task-replan | 7 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案）。v5（2026-12-23，需求3 第 2 件）：depends_on 也认任务里已有步骤的序号 / 方案 id / 完整 id（调整规则 5、当前方案行带「第 N 步」）；调整规则 3 同步新口径——在跑且内容变了的停下重来、停着的归位重派。v6（2026-12-24，需求3 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段。v7（2026-12-25，需求3 批次05 反馈）：规则 7 写全 session 四种写法（序号 / 方案 id / 批内方案 id / 完整 id），写明没开跑的不能沿用 → depends_on + 开新会话 |
 | task-batch | 5 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批）。v5（2026-12-24，需求3 批次02 反馈）：安排要求加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段 |
 | task-review | 3 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步）。v3（2026-12-23，需求3 第 3 件）：「受阻」口径改「这一步停下来、由分派者处置」；结论可带可选的 release 数组（复核轮的放行出口） |
 | task-handle | 4 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`、`{{rule_ask}}`（v4）；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}`、`{{#manual_review}}`（v4） | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
 | task-decide | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}`、`{{choice_values}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
 | task-escalate | 3 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{choice_values}}`；裁剪片段 `{{#high_risk}}`（v3，含 `{{category}}`） | 同上（分派者·把请求带给用户：主智能体自己出提问卡，用户答复后回决定；全托管高风险同卷） |
-| task-reasons | 2 | `{{id}}`、`{{name}}`；沿用族占位符 `{{target_label}}` / `{{source_label}}` / `{{raw}}` / `{{position}}` / `{{target_project}}` / `{{source_project}}` / `{{target_agent}}` / `{{source_agent}}` / `{{status}}` / `{{a}}` / `{{b}}`；裁剪片段 `{{#project_locked}}` / `{{#project_open}}` 与沿用族十二个（session_cycle / session_kept_no_session / session_new_step / session_no_position / session_unknown / inherit_no_session / inherit_project / inherit_agent / inherit_running / inherit_status / session_same_no_deps） | command_center::prompts::reason_project_not_listed 与 reason_session（方案校验退回与人直接调整的原因） |
+| task-reasons | 3 | `{{id}}`、`{{name}}`；沿用族占位符 `{{target_label}}` / `{{source_label}}` / `{{raw}}` / `{{position}}` / `{{target_project}}` / `{{source_project}}` / `{{target_agent}}` / `{{source_agent}}` / `{{status}}` / `{{a}}` / `{{b}}`；裁剪片段 `{{#project_locked}}` / `{{#project_open}}` 与沿用族十二个（session_cycle / session_kept_no_session / session_new_step / session_no_position / session_unknown / inherit_no_session / inherit_project / inherit_agent / inherit_running / inherit_status / session_same_no_deps） | command_center::prompts::reason_project_not_listed 与 reason_session（方案校验退回与人直接调整的原因）。v3（2026-12-25，需求3 批次05 反馈）：沿用族退回原因各带「建议改成什么」（沿用 → depends_on + 开新会话、换源头或开新会话、四种写法各给例） |
 | task-long-session | 1 | （无） | command_center::prompts::long_session_hint_seg（考卷步骤行的「太长」提示，v0.10.3 需求10） |
+| task-replan-retry | 1 | `{{reason}}` | command_center::talk::replan_retry_message（调整没成时交回主会话请它改了再交的说明，v0.10.3 需求3 批次05；话术包 `<JISHU-TASK-REPLAN-RETRY>` 标记对） |
 | task-choice-values | 1 | （无；正文不带换行收尾——拼在整卷的行里） | command_center::prompts::approval_prompt（裁决 / 转述两份考卷共用的四个选项值） |
 | task-relay | 1 | `{{json_only}}`、`{{step}}`、`{{request}}`、`{{user_answer}}` | 同上（分派者·转达给执行者） |
 | task-executor | 4 | `{{goal}}`、`{{prior_lines}}`、`{{position}}`、`{{title}}`、`{{instruction}}`、`{{note}}`、`{{tier_handoff}}`、`{{completion}}`、`{{worktree_path}}`/`{{worktree_branch}}`/`{{integration_branch}}`（v0.10.2 需求16 的工作地点前缀）；裁剪片段 `{{#has_prior}}`、`{{#has_note}}`、`{{#tier_auto}}`/`{{#tier_review}}`、`{{#in_worktree}}` | command_center::prompts::executor_step_prompt（执行者·步骤指令，第 1 批与后续批同一个模板）。v4（2026-12-23，需求3 第 4 件）：【执行要求】加防呆规矩——长命令带超时或日志落盘、测试用跑完就退出的方式、提交带说明 |

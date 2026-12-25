@@ -337,13 +337,17 @@ pub const PROMPT_TASK_WORKTREE: VersionedPrompt = VersionedPrompt {
 /// `{{current_plan}}`，输出格式样例含 redo 字段、内联在正文里）；裁剪片段
 /// `{{#corrective}}`、`{{#no_steps}}`（还没有任何步骤）、`{{#worktree_format}}` /
 /// `{{#plain_format}}`（输出格式样例二选一：开了 Worktree 模式的任务带 `worktree` 字段）。
+/// v0.10.3 需求3 批次05（v7）：规则 7 写全 session 的四种写法（序号 / 方案 id / 批内方案 id /
+/// 完整 id），并写明「没开跑的不能沿用 → 依赖进 depends_on、自己开新会话」。
 pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     id: "task-replan",
     // v5（v0.10.3 需求3 第 2 件）：depends_on 也认任务里已有步骤的显示序号 / 方案 id /
     // 完整 id（【当前方案】的步骤行带上了序号），调整规则同步。
     // v6（2026-12-24 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名
     // 不写、写错退回），输出格式样例带上这两个字段。
-    version: 6,
+    // v7（2026-12-25 批次05 反馈）：规则 7 写全 session 的四种写法（序号 / 方案 id /
+    // 批内方案 id / 完整 id），写明「没开跑的不能沿用 → 依赖进 depends_on、自己开新会话」。
+    version: 7,
     body: include_str!("../../resources/prompts/task-replan.md"),
 };
 
@@ -422,9 +426,12 @@ pub const PROMPT_TASK_CHOICE_VALUES: VersionedPrompt = VersionedPrompt {
 /// （session 写法认不出）、`{{#inherit_no_session}}` / `{{#inherit_project}}` / `{{#inherit_agent}}` /
 /// `{{#inherit_running}}` / `{{#inherit_status}}`（确认45 的五个条件各一句）、`{{#session_same_no_deps}}`
 /// （同一批两步共用一个会话却没有先后依赖）。填进考卷的纠正说明（`{{reason}}`），所以也是话术。
+/// v3（v0.10.3 需求3 批次05）：沿用族的退回原因各带「建议改成什么」（沿用 → depends_on 接在
+/// 它后面 + session 写 "new" 开新会话；项目 / 执行者不符 → 换源头或开新会话；认不出 → 四种
+/// 写法各给例），让模型一轮就能改对。
 pub const PROMPT_TASK_REASONS: VersionedPrompt = VersionedPrompt {
     id: "task-reasons",
-    version: 2,
+    version: 3,
     body: include_str!("../../resources/prompts/task-reasons.md"),
 };
 
