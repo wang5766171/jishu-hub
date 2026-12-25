@@ -10,37 +10,7 @@ use super::plan_revisions::{
 };
 use super::service::CommandCenterService;
 
-/// 读一步执行者会话要用的几样（v0.10.3 需求13 批次05：会话页待办面板把任务步骤当子智能体列、
-/// 点开在右侧侧栏看它的会话）：跑这一步的智能体、按步骤项目路径换算的编码名、接得上的会话号
-/// （外加日志用的任务号）。只读档案库；读会话本身由命令层拿注册簿去做（与 `artifacts.rs` 的
-/// `collect_step_calls` 同一条读法）。
-#[derive(Debug, Clone)]
-pub(crate) struct StepSessionReadKey {
-    pub task_id: String,
-    pub agent_id: String,
-    pub encoded: String,
-    pub session_id: String,
-}
-
 impl CommandCenterService {
-    /// 一步执行者会话的读取键（见 [`StepSessionReadKey`]）。步骤不在了、还没有会话号
-    /// （或只是临时号）都如实报错，不猜。
-    pub fn step_session_read_key(&self, step_id: &str) -> Result<StepSessionReadKey, String> {
-        let (step, task) = self.store.get_step_with_task(step_id)?;
-        let session_id = super::engine::resumable_session(&step)
-            .map(str::to_string)
-            .ok_or_else(|| "这一步还没有会话".to_string())?;
-        // 先把借用的几样算出来（执行者 / 编码名），再搬标题——顺序反了就是「搬后借用」。
-        let agent_id = super::engine::executor_agent(&step, &task);
-        let encoded = crate::project::encode_project_path(&step.project_path);
-        Ok(StepSessionReadKey {
-            task_id: task.id,
-            agent_id,
-            encoded,
-            session_id,
-        })
-    }
-
     /// 任务 + 汇总计数（不带项目路径）。界面走 [`Self::task_list_items`]；这个
     /// 只给测试断言用。
     #[cfg(test)]

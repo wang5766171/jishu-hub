@@ -9,6 +9,9 @@
  * 文件预览的同一套宿主 / 槽位 / 打开关闭路）打开 TodoTranscriptSidebar
  * 渲染过程；「回到待办」清选中 + 只收侧栏（卡片是落点）。
  *
+ * 批次06（用户裁决「任务模式是我们任务指挥台特有功能，和待办无关」）：批次05 把任务步骤交给待办
+ * 插件的那段改回；待办只列真用了待办的子智能体（筛选在 todo-board.tsx），侧栏看子智能体会话照旧。
+ *
  * 轮询纪律（代定 E(需求13)-5）：面板 / 侧栏开着才拉；有在跑的子代理时每
  * 1.5s 一轮，都不在跑了拉完一轮就停；文件没变大就不重拉（解析有缓存，但传
  * Message[] 走 IPC，省一次是一次）。
@@ -20,16 +23,11 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";
 import type { SessionKernelContext, SidebarPanelProps } from "../types";
 import type { Message } from "@/types";
-import {
-  clearTodoStepSelection,
-  TodoStepTranscriptSidebar,
-  useTodoStepSelection,
-} from "@/features/command-center/todo-task-steps";
 import { childTodoProjection, deriveSubagentCalls, deriveTodoState, matchChildRun } from "./todo-subagent";
 import type { SubagentCallView, SubagentChildRun } from "./todo-subagent";
 import { SubagentTranscriptView } from "./subagent-transcript-view";
 
-// 过程视图（批次03 建于本模块，批次05 搬成独立模块——指挥台的任务步骤侧栏也用它）：这里按原路径再导出。
+// 过程视图（批次03 建于本模块，批次05 搬成独立模块）：这里按原路径再导出。
 export { SubagentTranscriptView };
 
 /** 插件 id（挂载声明与侧栏激活路由用；定义在本模块避免与 todo-board.tsx 循环引用）。 */
@@ -40,11 +38,8 @@ export const TODO_BOARD_PLUGIN_ID = "session.todo-board";
  * 批次03 写成了 "jishu"，后端一律回「仅内置智能体可用」、被面板按无数据处理——子代理的待办
  * 与过程视图一次也没读成过；两边常量由测试逐字锚定。 */
 export const JISHU_SELF_AGENT_ID = "jishu-self";
-
-// 任务步骤面（批次05）的数据、选中态、行 / 节 / 侧栏都在指挥台特性目录（内核零任务语义：内核里
-// 不出现任务实现的标识符）；这里再导出给卡片（todo-board.tsx）用。
-export { openTodoStepTranscript, TodoStepsSection, useTodoSteps } from "@/features/command-center/todo-task-steps";
-export type { TodoStepView } from "@/features/command-center/todo-task-steps";
+// 批次06（用户裁决「任务模式……和待办无关」）：批次05 加在这里的「任务步骤交给待办插件」那条路
+// （指挥台特性目录的 todo-task-steps + 按步骤号读会话的命令）整个退役；本模块只管子代理面。
 
 // ── 插件私有状态（当前选中要看过程的子代理；悬浮卡片点击写入，侧栏面板读取）──
 // 照产物中心 previewState 的样式（artifacts.tsx）：模块级 store + 会话作用域
@@ -89,8 +84,6 @@ export function openSubagentTranscript(
   callId: string,
   agentName: string,
 ): void {
-  // 两种选中态互斥：点的是子代理行，任务步骤的选中清掉（侧栏只画最新点的那一个）。
-  clearTodoStepSelection();
   setTranscriptSelection(callId, ctx.sessionId);
   ctx.openPanel(TODO_BOARD_PLUGIN_ID, { target: "sidebar" });
   devLog("panel", `子代理过程开到右侧侧栏：${agentName}`, {
@@ -302,9 +295,6 @@ export function TodoTranscriptSidebar({ ctx }: SidebarPanelProps) {
   const { t } = useTranslation();
   const tr = (key: string, fallback: string) => (t(key) === key ? fallback : t(key));
   const sel = useSyncExternalStore(subscribeTranscript, getTranscriptSnapshot);
-  // 批次05：当前会话作用域内选中了一步任务步骤时，画它的会话（画法与数据在指挥台特性目录；
-  // 与子代理行的选中互斥——后点的为准）。
-  const stepSelected = useTodoStepSelection(ctx.sessionId) !== null;
   const [messages, setMessages] = useState<Parameters<typeof deriveTodoState>[0] | null>(null);
   useEffect(() => ctx.subscribe.messages((msgs) => setMessages(msgs)), [ctx]);
   const calls = useMemo(() => (messages ? deriveSubagentCalls(messages) : []), [messages]);
@@ -318,8 +308,6 @@ export function TodoTranscriptSidebar({ ctx }: SidebarPanelProps) {
   );
   const children = useSubagentChildren(ctx, call ? [call] : []);
   const entry = call ? children.get(call.callId) : undefined;
-
-  if (stepSelected) return <TodoStepTranscriptSidebar ctx={ctx} />;
 
   if (!call) {
     return (

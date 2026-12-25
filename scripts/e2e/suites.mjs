@@ -99,8 +99,7 @@ import { lensCases } from "./blocks/lenses.mjs";
 import { noticeCases } from "./blocks/notices.mjs";
 import { trayCases } from "./blocks/tray.mjs";
 import { todoPanelCases } from "./blocks/todo-panel.mjs";
-import { todoSubagentCases } from "./blocks/todo-subagent.mjs";
-import { todoStepsCases } from "./blocks/todo-steps.mjs";
+import { todoSubagentCases, todoSubagentTodoOnlyCases } from "./blocks/todo-subagent.mjs";
 import { memoryTraceCases } from "./blocks/memory-trace-live.mjs";
 import { stepSessionReuseCases } from "./blocks/step-session-reuse.mjs";
 // 主会话的往来卡片（只写未跑：LI-4 要模型随集中测试）
@@ -547,9 +546,9 @@ export const SUITES = {
     cases: todoPanelCases,
   },
   "v0103-todo-subagent": {
-    name: "待办面板 · 子代理面与任务步骤面（v0.10.3 需求13 批次03 / 05；先写未跑）",
-    desc: "真实路径，要模型（一律 flash）：R13C-TP1 主会话派子代理——面板出子代理行（名字 + 执行中）→ 点行面板切成它的过程（它说的话、调的工具、结果；跑动中两次抽样只增不减）→ 「回到待办」切回；全程对话区一直是主会话的（不新开页面，确认61）；回合结束行翻「已完成」；切走再切回，点行过程照常可看（子会话落盘文件 + 主会话记录里的定位都在）。它名下待办有没有如实核：当前随包智能体不带 todo 工具（前台子代理不继承环境扩展——实测确认），待办子节没有不算红，「带 todo 的子代理派单」走查归 R13C-08（手测）。R13C-TP3 发起一次性任务进步骤会话：同一块面板照常装配（步骤会话里也列任务步骤——含本步）。R13E-TP1 任务主会话里待办卡片列出步骤执行者（执行中 / 已完成都能点），点开右侧侧栏看步骤会话、回到待办卡片不缩、跑完仍可点开；R13E-TP2 常规会话派带 todo 的后台子代理——只列真派单、它的待办进卡片、点行侧栏读到子会话。智能体没派子代理 / 任务建不出时如实跳过。测试会话与一次性任务留在项目里。跑的时候别改仓库里的文件",
-    cases: [...todoSubagentCases, ...todoStepsCases],
+    name: "待办面板 · 子代理面（v0.10.3 需求13 批次03 / 06；先写未跑）",
+    desc: "真实路径，要模型（一律 flash）：R13C-TP1 主会话派子代理——面板出子代理行（名字 + 执行中）→ 点行面板切成它的过程（它说的话、调的工具、结果；跑动中两次抽样只增不减）→ 「回到待办」切回；全程对话区一直是主会话的（不新开页面，确认61）；回合结束行翻「已完成」；切走再切回，点行过程照常可看（子会话落盘文件 + 主会话记录里的定位都在）。它名下待办有没有如实核：当前随包智能体不带 todo 工具（前台子代理不继承环境扩展——实测确认），待办子节没有不算红，「带 todo 的子代理派单」走查归 R13C-08（手测）。R13C-TP3 发起一次性任务进步骤会话：同一块面板照常装配（空态照旧；任务步骤不进待办——用户裁决「任务模式是任务指挥台特有功能，和待办无关」）。R13F-TP1 派两个后台子代理（一个用 todo、一个不碰 todo）：卡片只列用 todo 的那个（行 + 它的待办），没碰 todo 的与管理动作都不列，点行侧栏读到子会话。智能体没派子代理 / 任务建不出时如实跳过。测试会话与一次性任务留在项目里。跑的时候别改仓库里的文件",
+    cases: [...todoSubagentCases, ...todoSubagentTodoOnlyCases],
   },
   "lead-ask": {
     name: "「问」的工具、面板去掉与落点、看板上的往来（v0.10.3 需求2 后半；先写未跑）",

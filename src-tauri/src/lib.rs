@@ -882,8 +882,6 @@ pub fn run() {
             commands::command_center::command_center_answer_request,
             commands::command_center::command_center_step_for_session,
             commands::command_center::command_center_lead_task_for_session,
-            // v0.10.3 需求13 批次05：会话页待办面板只读看一步执行者的会话（步骤会话正文）。
-            commands::command_center::command_center_step_session_messages,
             commands::command_center::command_center_task_context,
             commands::command_center::command_center_attention_count,
             // v0.10.2 需求16 第一步：档案被另一个活实例占着 → 指挥台顶部的占用提示。

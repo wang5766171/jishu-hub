@@ -202,11 +202,9 @@ export const BUILTIN_TO_OUTSIDE: DirectionRule = {
     "features/session-kernel/plugins/builtin/dialog-memory.tsx -> features/memory/dialog-memory-panel.tsx":
       "对话记忆面板：内容件在记忆特性目录（同上，登记存量）",
     "features/session-kernel/plugins/builtin/subagent-transcript-view.tsx -> components/sessions/message-view.tsx":
-      "子代理过程视图（v0.10.3 需求13 批次03 建于 todo-board-subagent.tsx，批次05 搬成独立模块——指挥台的任务步骤侧栏也用它）：确认61 定的「用常规会话页那套消息的画法、不自画一套」——渲染器就是页面目录的 MessageView 本体，不是另画的一套；按既有先例登记存量，整改时若把 MessageView 搬进内核可引用的位置一并删掉这一条",
+      "子代理过程视图（v0.10.3 需求13 批次03 建于 todo-board-subagent.tsx，批次05 搬成独立模块）：确认61 定的「用常规会话页那套消息的画法、不自画一套」——渲染器就是页面目录的 MessageView 本体，不是另画的一套；按既有先例登记存量，整改时若把 MessageView 搬进内核可引用的位置一并删掉这一条",
     "features/session-kernel/plugins/builtin/subagent-transcript-view.tsx -> types/index.ts":
       "同上那条的配套纯类型：子会话正文用 get_session_messages 同形的 Message[]（后端 session::Message 的序列化形状），视图把它原样交给 MessageView；纯类型，不担值引用",
-    "features/session-kernel/plugins/builtin/todo-board-subagent.tsx -> features/command-center/todo-task-steps.tsx":
-      "待办面板的任务步骤面（v0.10.3 需求13 批次05）：任务指挥台的步骤执行者是引擎拉起的常规会话、消息流里认不出，面板经指挥台按步骤列——内核零任务语义，任务数据、选中态、行与侧栏的画法都在指挥台特性目录，待办插件只挂载（与侧边任务面板同一先例）；整改时若任务数据面搬进内核可引用的位置一并删掉这一条",
     "features/session-kernel/plugins/builtin/todo-board-subagent.tsx -> types/index.ts":
       "待办子代理面的配套纯类型（批次03）：子会话正文用 get_session_messages 同形的 Message[]（childTodoState 吃它），纯类型，不担值引用；过程视图本身批次05 搬去 subagent-transcript-view.tsx（见上两条）",
   },

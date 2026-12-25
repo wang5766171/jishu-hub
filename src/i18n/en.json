@@ -2004,9 +2004,7 @@
       "transcriptTitle": "Subagent transcript",
       "transcriptEmpty": "Pick a subagent on the todo card to view its transcript",
       "transcriptLoading": "Loading its transcript…",
-      "transcriptUnavailable": "Transcript unavailable right now",
-      "taskSteps": "Task steps",
-      "taskStepPosition": "Step {{n}}"
+      "transcriptUnavailable": "Transcript unavailable right now"
     },
     "toolResult": {
       "notTable": "Not a table (JSON needs columns + rows)",
