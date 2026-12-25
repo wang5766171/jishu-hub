@@ -59,7 +59,8 @@ export type RequestRisk = "normal" | "high";
 export type EscalatedReason = "high_risk";
 
 /** 分派者被引擎请过的那一轮的种类。`batch` = 安排下一批（任务批次）；
- * `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）。
+ * `handle`：步骤受阻 / 失败 / 疑似卡住时请分派者判断怎么处置（v0.10.0 公司实测反馈轮第 9 条后半、第 14 条）；
+ * `replan_confirm`：调整方案会停掉在跑的步骤时，落地前先请分派者确认影响面（v0.10.3 需求3 批次06）。
  * 人在常规会话页里和分派者说话不是这里的一种轮次——那是会话里的普通消息。 */
 export type DispatcherTurnKind =
   | "dispatch"
@@ -69,7 +70,8 @@ export type DispatcherTurnKind =
   | "relay"
   | "ask"
   | "batch"
-  | "handle";
+  | "handle"
+  | "replan_confirm";
 
 /**
  * 任务的一个批次（任务批次）：任务里的一轮安排——人对这一批的要求 + 分派者据此拆出的步骤。
