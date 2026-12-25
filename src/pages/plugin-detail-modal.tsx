@@ -37,6 +37,7 @@ import { invokeCommand } from "@/hooks/use-invoke";
 import { CodeEditor } from "@/components/code-editor";
 import { FolderOpen } from "lucide-react";
 import { generalizeEngineCodename } from "./engine-codename";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 /** plugins-page 的描述符投影（避免循环依赖：仅取模态所需字段）。 */
 export interface DrawerPluginInfo {
@@ -575,8 +576,9 @@ function SourceSection({ plugin }: { plugin: DrawerPluginInfo }) {
         </div>
       ) : null}
       {loading ? (
-        <div className="flex items-center justify-center py-10">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        // 需求27 批次03：详情读取期画行骨架，不再画转圈
+        <div className="flex flex-col gap-2 py-6" data-plugin-detail-loading="">
+          <SkeletonLines lines={6} widths={["w-2/5", "w-full", "w-1/4", "w-full", "w-2/3", "w-1/2"]} />
         </div>
       ) : (
         <>
@@ -851,12 +853,16 @@ export function PluginDetailModal({
                   </>
                 ) : (
                   // 已存的值还没读到、或者读取失败：这时表单上只有默认值，改了、存了会把别的已存项写回默认。
-                  // 不摆表单，失败时把原因写出来。
-                  <p className="text-xs text-muted-foreground" data-plugin-config-loading="">
-                    {savedError !== null
-                      ? t("plugins.configLoadFailed", { error: savedError })
-                      : t("plugins.configLoading", "正在读取已保存的设置…")}
-                  </p>
+                  // 不摆表单，失败时把原因写出来；读取中画行骨架（需求27 批次03），不再写「正在读取」文字。
+                  savedError !== null ? (
+                    <p className="text-xs text-muted-foreground" data-plugin-config-loading="">
+                      {t("plugins.configLoadFailed", { error: savedError })}
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-2 py-2" data-plugin-config-loading="">
+                      <SkeletonLines lines={5} widths={["w-1/3", "w-full", "w-2/3", "w-full", "w-3/4"]} />
+                    </div>
+                  )
                 )
               ) : (
                 <p className="text-xs text-muted-foreground/70">

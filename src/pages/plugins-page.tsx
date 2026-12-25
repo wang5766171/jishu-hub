@@ -40,6 +40,7 @@ import { renderExtLoading, renderExtUnreadable, renderPluginListUnreadable, rend
 import { renderExtDetailDialog } from "./plugins-page/ext-detail-dialog";
 import { renderPluginPanelDialog, usePluginPanel } from "./plugins-page/plugin-panel";
 import { DevLogCard } from "./plugins-page/dev-log-card";
+import { SkeletonCards } from "@/components/ui/skeleton-blocks";
 export { localizedPluginText, pluginDisplayName } from "./plugins-page/model";
 
 
@@ -634,9 +635,10 @@ export function PluginsPage({
         {/* 插件清单本身还没读到（进页面那一下，plugin_list 还没回来）：哪个页签都还没法下结论（同上，D9 丙落地时一并改）。
             读不到的那一下不写这句——上面那条提示接手，页面不能一直像在读。 */}
         {!result && !listUnreadable && (
-          <p data-plugin-list-loading="" className="col-span-full py-10 text-center text-sm text-muted-foreground">
-            {tr("plugins.listLoading", "正在读取插件清单…")}
-          </p>
+          /* 需求27 批次03：清单读取期画卡片骨架，不再写「正在读取插件清单…」文字 */
+          <div data-plugin-list-loading="" className="col-span-full">
+            <SkeletonCards cards={6} />
+          </div>
         )}
         {result && visiblePlugins.length === 0 && visibleExts.length === 0 && !extUnreadableShown && !extLoadingShown && (
           <p className="col-span-full py-10 text-center text-sm text-muted-foreground">

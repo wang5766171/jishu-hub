@@ -215,7 +215,8 @@ describe("插件中心 · 搜索", () => {
  * 清单那一轮读取里最慢的是「读实装版本」（要跑 npm），读到之前页签计数是 0、卡片区落「暂无插件」。
  */
 describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
-  const LOADING = "正在读取已安装的扩展…";
+  // 需求27 批次03：读取期画卡片骨架（data-ext-list-loading），不再写「正在读取已安装的扩展…」文字
+  const extLoadingSkeleton = () => document.querySelectorAll("[data-ext-list-loading] [data-skeleton-cards]").length;
 
   /** 让「读实装版本」先不回来（清单那一轮要等它）；放行之后再来的一轮直接回来。 */
   function holdVersions(sources: string[]) {
@@ -248,7 +249,7 @@ describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
     await waitFor(() => expect(cardIds()).toEqual(["p-core"]));
   };
 
-  it("FT-12 清单还没读到：扩展包页签的计数写「–」不写 0；卡片区写「正在读取」不下「暂无插件」的结论；读到之后是数量和卡片", async () => {
+  it("FT-12 清单还没读到：扩展包页签的计数写「–」不写 0；卡片区画骨架不下「暂无插件」的结论；读到之后是数量和卡片", async () => {
     setup();
     const held = holdVersions(["npm:pkg-x@1.0.0", "npm:pkg-y@2.0.0"]);
     await openPageWhileHeld();
@@ -258,30 +259,30 @@ describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
     await click(tabButton(/^扩展包/));
     // 修前：卡片区落「暂无插件」
     expect(screen.queryByText("暂无插件")).toBeNull();
-    expect(screen.getByText(LOADING)).toBeTruthy();
+    expect(extLoadingSkeleton()).toBeGreaterThan(0);
     await held.release();
     await waitFor(() => expect(tabButton(/^扩展包/).textContent).toBe("扩展包2"));
-    expect(screen.queryByText(LOADING)).toBeNull();
+    expect(document.querySelector("[data-ext-list-loading]")).toBeNull();
     await screen.findByText("pkg-x");
     expect(screen.getByText("pkg-y")).toBeTruthy();
   });
 
-  it("FT-13 读完了、确实一个都没装：计数是 0，卡片区写「暂无插件」——「还没读到」和「确实没有」分得开", async () => {
+  it("FT-13 读完了、确实一个都没装：计数是 0，卡片区写「暂无插件」——「还没读到（骨架）」和「确实没有」分得开", async () => {
     setup();
     const held = holdVersions([]);
     await openPageWhileHeld();
     expect(tabButton(/^扩展包/).textContent).toBe("扩展包–");
     await click(tabButton(/^扩展包/));
-    expect(screen.getByText(LOADING)).toBeTruthy();
-    // 「正在读取」在的时候不下「暂无插件」的结论（变异对照查出来漏了这一句）
+    expect(extLoadingSkeleton()).toBeGreaterThan(0);
+    // 骨架在的时候不下「暂无插件」的结论（变异对照查出来漏了这一句）
     expect(screen.queryByText("暂无插件")).toBeNull();
     await held.release();
     await waitFor(() => expect(tabButton(/^扩展包/).textContent).toBe("扩展包0"));
-    expect(screen.queryByText(LOADING)).toBeNull();
+    expect(document.querySelector("[data-ext-list-loading]")).toBeNull();
     expect(screen.getByText("暂无插件")).toBeTruthy();
   });
 
-  it("FT-14 之前读到过、这一轮重读还没回来：页签计数和卡片都是上一次的，不闪回「–」和「正在读取」", async () => {
+  it("FT-14 之前读到过、这一轮重读还没回来：页签计数和卡片都是上一次的，不闪回「–」和骨架", async () => {
     setup();
     const held = holdVersions(["npm:pkg-x@1.0.0", "npm:pkg-y@2.0.0"]);
     await openPageWhileHeld();
@@ -297,7 +298,7 @@ describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
       onChanged({});
     });
     expect(tabButton(/^扩展包/).textContent).toBe("扩展包2");
-    expect(screen.queryByText(LOADING)).toBeNull();
+    expect(document.querySelector("[data-ext-list-loading]")).toBeNull();
     expect(screen.getByText("pkg-x")).toBeTruthy();
     await held.release();
     await waitFor(() => expect(tabButton(/^扩展包/).textContent).toBe("扩展包2"));
@@ -319,21 +320,21 @@ describe("插件中心 · 已装扩展清单还没读到（D9 丙）", () => {
         <PluginsPage />
       </AgentProvider>,
     );
-    // 修前：清单没到的时候卡片区落「暂无插件」
-    await waitFor(() => expect(screen.getByText("正在读取插件清单…")).toBeTruthy());
+    // 修前：清单没到的时候卡片区落「暂无插件」；需求27 批次03 起画卡片骨架（data-plugin-list-loading）
+    await waitFor(() => expect(document.querySelectorAll("[data-plugin-list-loading] [data-skeleton-cards]").length).toBeGreaterThan(0));
     expect(screen.queryByText("暂无插件")).toBeNull();
     // 别的页签也一样：清单没到，计数是「–」不是 0（扩展包页签也还没读到，同样「–」）
     for (const re of [/^核心引擎/, /^技能/, /^MCP/, /^扩展包/, /^自定义与外观/]) expect(tabButton(re).textContent).toMatch(/–$/);
-    // 停到「扩展包」页签时（这一页自己那一行「正在读取」的出场条件是成立的）只写「正在读取插件清单…」这一行：
-    // 不叠「正在读取已安装的扩展…」，也不下「暂无插件」的结论（变异对照查出来：只停在核心引擎页签量不到这一条）
+    // 停到「扩展包」页签时（这一页自己那份「还没读到」的出场条件是成立的）只有清单骨架这一份：
+    // 不叠扩展清单骨架，也不下「暂无插件」的结论（变异对照查出来：只停在核心引擎页签量不到这一条）
     await click(tabButton(/^扩展包/));
-    expect(screen.getByText("正在读取插件清单…")).toBeTruthy();
+    expect(document.querySelectorAll("[data-plugin-list-loading] [data-skeleton-cards]").length).toBeGreaterThan(0);
     expect(document.querySelectorAll("[data-ext-list-loading]")).toHaveLength(0);
     expect(screen.queryByText("暂无插件")).toBeNull();
     await act(async () => {
       release();
     });
-    await waitFor(() => expect(screen.queryByText("正在读取插件清单…")).toBeNull());
+    await waitFor(() => expect(document.querySelector("[data-plugin-list-loading]")).toBeNull());
   });
 });
 
