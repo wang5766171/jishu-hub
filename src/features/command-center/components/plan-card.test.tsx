@@ -141,7 +141,9 @@ describe("方案卡片：画出来什么", () => {
     expect(section).toHaveTextContent("进行中");
     expect(section).toHaveTextContent("步骤 3 · 收尾");
     expect(section).toHaveTextContent("排队中");
-    expect(section).toHaveTextContent("共 3 步");
+    // 头部是统一进度串（R25C-6）：liveSteps = 1 完成 + 1 进行中（带注意标记）+ 1 排队。
+    expect(section).toHaveTextContent("1/3 · 进行中 1 · 排队 1 · 需要你处理 1");
+    expect(section).not.toHaveTextContent("共 3 步");
     // 代码块那一版里的步骤不出现：卡片不画快照。
     expect(section).not.toHaveTextContent("写接口");
     expect(section).not.toHaveTextContent("写测试");
@@ -160,7 +162,8 @@ describe("方案卡片：画出来什么", () => {
     );
     const section = screen.getByRole("region", { name: "调整后的方案" });
     expect(section).toHaveTextContent("步骤 2 · 补一份说明");
-    expect(section).toHaveTextContent("共 2 步");
+    // 1 完成 + 1 排队：统一进度串（R25C-6）。
+    expect(section).toHaveTextContent("1/2 · 排队 1");
     expect(section).not.toHaveTextContent("收尾");
   });
 
@@ -449,14 +452,15 @@ describe("方案卡的身体（PlanCardBody，胶囊展开的面板里画的就�
     };
   }
 
-  it("画任务当前的步骤（活的）：序号、状态和代码块那张同一套；「共 N 步」", () => {
+  it("画任务当前的步骤（活的）：序号、状态和代码块那张同一套；头部是统一进度串（R25C-6，原「共 N 步」）", () => {
     mountBody({});
     const section = screen.getByRole("region", { name: "调整后的方案" });
     expect(section).toHaveAttribute("data-plan-card-latest", "true");
     expect(section).toHaveAttribute("data-plan-card-state", "running");
     expect(section).toHaveTextContent("步骤 1 · 接口与测试");
     expect(section).toHaveTextContent("步骤 3 · 收尾");
-    expect(section).toHaveTextContent("共 3 步");
+    // 胶囊收起行同源同串（批次03）：跳过算了结、状态数列全；liveSteps = 1 完成 + 1 进行中（带注意标记）+ 1 排队。
+    expect(section).toHaveTextContent("1/3 · 进行中 1 · 排队 1 · 需要你处理 1");
   });
 
   it("标题下有版本行「第 N 版 · 时间 · 谁改的」，旁边折叠的「调整记录」：每次一条（时间、谁改的、一句话），点开看那一版的完整方案（只读）", async () => {

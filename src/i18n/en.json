@@ -2968,7 +2968,6 @@
     "plan": {
       "title": "Dispatch plan",
       "summary": "Total steps: {{n}}. Nothing runs until you confirm",
-      "summaryCount": "Total steps: {{n}}",
       "start": "Start",
       "adjust": "Adjust plan",
       "adjustHint": "Tell the lead agent what to change in the conversation; the revised plan comes back here for confirmation"
@@ -2986,10 +2985,7 @@
       "raw": "Show original text",
       "capsule": {
         "open": "Show the current plan",
-        "awaiting": "Plan awaiting confirmation · open to confirm",
-        "progress": "{{done}}/{{total}}",
-        "running": "{{n}} running",
-        "attention": "{{n}} need your attention"
+        "awaiting": "Plan awaiting confirmation · open to confirm"
       },
       "revision": {
         "line": "Revision {{revision}} · {{time}} · {{who}}",
@@ -3088,6 +3084,15 @@
     "actionNote": {
       "name": "Lead agent's decisions",
       "description": "Lead agent's decisions: the lead agent's instructions to the engine (how to do a step, adjust the plan, plan the next batch, set the acceptance criteria) appear as one line in the conversation"
+    },
+    "progress": {
+      "fraction": "{{done}}/{{total}}",
+      "allSettled": "Completed",
+      "running": "{{n}} running",
+      "queued": "{{n}} queued",
+      "paused": "{{n}} paused",
+      "skipped": "{{n}} skipped",
+      "attention": "{{n}} need your attention"
     },
     "batch": {
       "named": "Batch {{no}}",

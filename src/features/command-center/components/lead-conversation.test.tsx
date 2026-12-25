@@ -257,7 +257,8 @@ describe("会话页签", () => {
     await waitFor(() => expect(mounts.length).toBe(1));
     const capsule = withPlan.container.querySelector("[data-lead-plan-capsule]") as HTMLElement | null;
     expect(capsule).not.toBeNull();
-    expect(capsule).toHaveTextContent("给登录页加验证码 · 1/1");
+    // 一步已完成（全了结）：统一进度串显示「已完成」（批次03 口径，原「1/1」）。
+    expect(capsule).toHaveTextContent("给登录页加验证码 · 已完成");
     expect(withPlan.container.querySelector("[data-plan-card]")).toBeNull();
     withPlan.unmount();
     // 还没有方案：胶囊不出现（别的什么都不多画）。

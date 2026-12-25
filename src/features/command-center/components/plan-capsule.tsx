@@ -5,7 +5,7 @@
  * 挂在会话页「输入框上方」的悬浮位（`composerAbove`，浮在消息区上、不挤占它），只在分派者那条会话里出现
  * （`LeadConversation` 挂的；步骤会话里没有）。任务还没出方案（没有步骤）时不显示。
  *
- * - 默认折叠成一枚：一行摘要「任务名（截断）· 12/25 · 进行中 2 · 需要你处理 1」；「方案待确认」时用醒目
+ * - 默认折叠成一枚：一行摘要「任务名（截断）· 73/76 · 进行中 1 · 排队 2 · 跳过 3 · 需要你处理 1」（进度串三处同一份，批次03 起跳过算了结）；「方案待确认」时用醒目
  *   描边，文字写「方案待确认 · 点开确认」。视觉与侧栏「会话工作区」入口按钮（`SidebarEntryButton`）同一档
  *   （批次08，用户 2026-12-20 夜：「目前胶囊太小，也太不明显……大小大约和会话工作区这种菜单按钮差不多即可」）：
  *   字号 text-sm、图标 16px、内边距 py-1.5（胶囊高度 ≈ 34px，与 32px 行档差在 4px 内）；边框比浮层默认
@@ -24,6 +24,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, 
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ListChecks } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { stepProgressSummary } from "../batch-collapse";
 import { CommandCenterContext } from "../use-command-center";
 import type { CommandCenterStep, TaskDetail } from "../types";
 import { LeadTaskNotices } from "./lead-task-notices";
@@ -156,7 +157,7 @@ export function LeadPlanFloating({ taskId }: { taskId: string }) {
   );
 }
 
-/** 胶囊那行摘要：任务名（截断）· 完成数/总数 · 进行中 n · 需要你处理 n（后两段是 0 就不写）。 */
+/** 胶囊那行摘要：任务名（截断）· 进度串（了结数/总数 · 状态段全列，`stepProgressSummary`——批次03 起跳过算了结、排队也列出）。 */
 export function capsuleSummaryOf(
   t: (key: string, options?: Record<string, string>) => string,
   detail: TaskDetail,
@@ -164,15 +165,7 @@ export function capsuleSummaryOf(
   const state = planCardStateOf(detail.task.status);
   if (state === "awaiting") return t("commandCenter.planCard.capsule.awaiting");
   const steps = detail.steps as readonly CommandCenterStep[];
-  const done = steps.filter((step) => step.status === "completed").length;
-  const running = steps.filter((step) => step.status === "running").length;
-  const attention = steps.filter((step) => step.attention !== "none").length;
-  return [
-    detail.task.title,
-    t("commandCenter.planCard.capsule.progress", { done: String(done), total: String(steps.length) }),
-    ...(running > 0 ? [t("commandCenter.planCard.capsule.running", { n: String(running) })] : []),
-    ...(attention > 0 ? [t("commandCenter.planCard.capsule.attention", { n: String(attention) })] : []),
-  ].join(" · ");
+  return [detail.task.title, stepProgressSummary(t, steps)].join(" · ");
 }
 
 function LeadPlanCapsule({ taskId }: { taskId: string }) {

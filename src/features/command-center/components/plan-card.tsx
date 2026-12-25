@@ -34,7 +34,7 @@ import { ChevronDown, MessageSquareMore } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { openStepSession } from "@/lib/command-center-nav";
 import { cn } from "@/lib/utils";
-import { setBatchExpanded, groupByBatchNo, useBatchExpandedState } from "../batch-collapse";
+import { setBatchExpanded, groupByBatchNo, stepProgressSummary, useBatchExpandedState } from "../batch-collapse";
 import { CommandCenterContext } from "../use-command-center";
 import type { CommandCenterStep, CommandCenterTask } from "../types";
 import { canAdjustStep, canSwitchExecutor } from "../executor-mode";
@@ -235,9 +235,12 @@ export function PlanCardBody({ title }: { title: string }) {
           <MessageSquareMore className="h-3.5 w-3.5 text-primary-ink" aria-hidden="true" />
           {title}
         </h4>
-        {/* 拿不到任务详情时（这张卡片出现在指挥台之外）不写「加载中」——那是永远等不到的状态，宁可不写步数。 */}
-        {steps !== null && (
-          <span className="text-xs text-muted-foreground">{t("commandCenter.plan.summaryCount", { n: steps.length })}</span>
+        {/* 拿不到任务详情时（这张卡片出现在指挥台之外）不写进度——那是永远等不到的状态。头部是统一进度串
+           （批次03，R25C-6）：与胶囊收起行同源同串，展开里的文字口径一致。 */}
+        {steps !== null && steps.length > 0 && (
+          <span className="text-xs tabular-nums text-muted-foreground" data-plan-card-progress="">
+            {stepProgressSummary(t, steps)}
+          </span>
         )}
       </div>
       {/* 版本行 + 调整记录（v0.10.2 需求15 第 7 条第 3 点）。 */}

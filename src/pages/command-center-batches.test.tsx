@@ -146,9 +146,29 @@ describe("任务批次：详情的步骤区", () => {
     fireEvent.click(secondToggle);
     expect(secondToggle).toHaveAttribute("aria-expanded", "false");
     expect(groups[1]!.querySelectorAll("li[data-step-id]").length).toBe(0);
-    // 步骤区标题旁的整体进度按全部步骤算。
+    // 步骤区标题旁的整体进度按统一口径算（R25C-4）：全了结时不再显示分数，显示「已完成」。
     const stepsSection = container.querySelector('[data-detail-steps="all"]') as HTMLElement;
-    expect(within(stepsSection).getByText("3/3")).toBeInTheDocument();
+    expect(stepsSection.querySelector("[data-detail-progress]")!.textContent).toBe("已完成");
+  });
+
+  it("步骤区表头进度串：跳过算了结、状态数列全（R25C-4）——剩余一眼 = 进行中 + 排队；批次行步数照旧", async () => {
+    // 反馈场景小样：1 完成 + 1 跳过 + 1 进行中 + 1 排队 = 4 → 2/4（原来会写 1/4，看着剩 3 步）。
+    const { container } = await openDetail(
+      detailOf("active", {
+        steps: [
+          makeStep({ id: "task-1-s1", position: 1, batch_no: 1, title: "写接口", status: "completed" }),
+          makeStep({ id: "task-1-s2", position: 2, batch_no: 1, title: "写测试", status: "skipped" }),
+          makeStep({ id: "task-1-s3", position: 3, batch_no: 1, title: "合并文件", status: "running", session_id: "sess-3" }),
+          makeStep({ id: "task-1-s4", position: 4, batch_no: 1, title: "收尾", status: "queued" }),
+        ],
+        batches: [makeBatch({ no: 1, status: "active" })],
+      }),
+    );
+    const stepsSection = container.querySelector('[data-detail-steps="all"]') as HTMLElement;
+    expect(stepsSection.querySelector("[data-detail-progress]")!.textContent).toBe("2/4 · 进行中 1 · 排队 1 · 跳过 1");
+    // 批次行的步数是批内总数（无完成口径），照旧。
+    const toggle = container.querySelector("[data-batch-toggle]") as HTMLElement;
+    expect(within(toggle).getByText("4 步")).toBeInTheDocument();
   });
 
   it("只有一个批次时也显示「第 1 批」；还没有任何步骤时不显示批次行（BF-3）", async () => {
