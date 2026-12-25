@@ -929,11 +929,18 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
             .iter()
             .map(|event| to_tap(event, &memo, session_key))
             .collect();
-        // 引擎正问着分派者（出方案 / 复核 / 处置）：复核 / 处置那一轮是引擎和分派者之间的事，不给人看——
-        // 事件照常交给引擎（它等着回音），但不发往界面；出方案那一轮发思考与工具、只扣文字（见下）。
-        // 人在会话页里和分派者说话的轮次照常放行（v0.10.0 公司实测反馈轮装包后第二轮反馈）。
-        // 要在交给引擎**之前**判：引擎收到回合结束就把「在等回音」撤了。
+        // 引擎正问着分派者（出方案 / 复核 / 处置）：复核 / 处置那一轮是引擎和分派者之间的事，中间事件不给人看
+        // ——事件照常交给引擎（它等着回音），但不发往界面；只有主会话把事带到你面前的提问卡、和出过卡那一轮的
+        // 收场例外（v0.10.3 需求2 批次06，口径在 `EngineTurnView::event_reaches_ui`）。出方案那一轮发思考与工具、
+        // 只扣文字（同上）。人在会话页里和分派者说话的轮次照常放行（v0.10.0 公司实测反馈轮装包后第二轮反馈）。
+        // 要在交给引擎**之前**判：引擎收到回合结束就把「在等回音」撤了。这一轮出没出过卡也在之前看：
+        // 引擎收到收场可能当场换新一轮的追踪（人在会话里排着的话），那时再问就问的是新一轮了；同一批里
+        // 刚出的卡也算「出过」。
         let engine_view = svc.engine_turn_view(session_key);
+        let asked = svc.lead_turn_asked(session_key)
+            || taps
+                .iter()
+                .any(|tap| matches!(tap, TapEvent::InteractionRequest { .. }));
         // 出方案的轮次头一批事件（收场的那一批不算）：最前面给界面加一条「正在出方案」的阶段分隔线。
         // 分派者不出思考、不调工具时，方案出来之前会话页上什么都没有。分隔线只在直播期间存在——
         // 前端把回合提交进消息列表时会去掉它。
@@ -970,20 +977,13 @@ pub(crate) fn command_center_gate(svc: Arc<CommandCenterService>, memo: Memo) ->
         };
         // v0.10.0 装包后第七轮反馈第 2 条（用户：「一开始分配阶段用户啥也看不到，应该在会话页面直接
         // 流式输出」）：出方案的轮次，思考、工具、回合起落照常发界面；文字是写给引擎的方案（JSON），
-        // 不发——方案落了地会以卡片出现在会话里。其余引擎轮次一条都不发。
-        let out = match engine_view {
-            EngineTurnView::NotEngine => out,
-            EngineTurnView::Hidden => Vec::new(),
-            EngineTurnView::PlanVisible => out
-                .into_iter()
-                .filter(|event| {
-                    !matches!(
-                        event,
-                        NormalizedEvent::TextDelta { .. } | NormalizedEvent::Message { .. }
-                    )
-                })
-                .collect(),
-        };
+        // 不发——方案落了地会以卡片出现在会话里。其余引擎轮次只发主会话的提问卡和出过卡那一轮的收场
+        // （v0.10.3 需求2 批次06：以前这里整轮 `Vec::new()`，卡到不了界面）。口径单一来源：
+        // `EngineTurnView::event_reaches_ui`，这里不另写分支。
+        let out: Vec<NormalizedEvent> = out
+            .into_iter()
+            .filter(|event| engine_view.event_reaches_ui(asked, event))
+            .collect();
         let mut out = out;
         if let Some(event) = retitle {
             out.insert(0, event);

@@ -301,6 +301,12 @@ impl TurnTracker {
         self.user_answered
     }
 
+    /// 这一轮主会话出过提问卡（挂着的、答过的都算；v0.10.3 需求2 批次06）：事件门据此决定这一轮的收场
+    /// 发不发界面（[`super::EngineTurnView::event_reaches_ui`](crate::command_center::EngineTurnView::event_reaches_ui)）。
+    pub(super) fn asked(&self) -> bool {
+        self.user_answered || !self.open_questions.is_empty()
+    }
+
     /// 记一条工具进展，只留最近几条。
     fn push_progress(&mut self, kind: &str, text: &str, now: i64) {
         self.progress.push(ProgressSnippet {
