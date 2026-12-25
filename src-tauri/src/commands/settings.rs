@@ -53,13 +53,44 @@ pub(crate) fn load_last_project() -> Result<Option<String>, String> {
     hub::load_last_project().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub(crate) fn open_url(url: String) -> Result<(), String> {
+/// `open_url` 的地址校验：只放行 http(s)。这是 IPC 面——网页面板退役后（
+/// v0.10.3 需求29 批次02）它是外链进系统浏览器的唯一通道，不能信前端传什么
+/// 就开什么：`file:`、命令行等交给系统 ShellExecute 有风险。抽纯函数使可测。
+fn ensure_http_url(url: &str) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return Err("Only http(s) URLs can be opened".to_string());
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn open_url(url: String) -> Result<(), String> {
+    ensure_http_url(&url)?;
     open::that(&url).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v0.10.3 需求29 批次02：外链的唯一后端通道，校验口径用例钉住
+    /// （红绿用变异核对：把校验改成恒 Ok → 本用例红；还原 → 绿）。
+    #[test]
+    fn open_url_validation_only_allows_http_https() {
+        assert!(ensure_http_url("https://example.com/a?b=1").is_ok());
+        assert!(ensure_http_url("http://172.16.57.212:3001/").is_ok());
+        // scheme 大小写不敏感（与既有 open_url 行为一致，按前缀小写后判）
+        assert!(ensure_http_url("HTTPS://EXAMPLE.COM/PAGE").is_ok());
+        assert!(ensure_http_url("Http://Example.com").is_ok());
+        assert!(ensure_http_url("file:///C:/Windows/explorer.exe").is_err());
+        assert!(ensure_http_url("javascript:alert(1)").is_err());
+        assert!(ensure_http_url("ftp://example.com/pub").is_err());
+        assert!(ensure_http_url("").is_err());
+        assert!(ensure_http_url("example.com/page").is_err()); // 无 scheme 不猜
+        let err = ensure_http_url("file:///etc/passwd").unwrap_err();
+        assert!(err.contains("Only http(s)"), "错误要说明原因：{err}");
+    }
 }
 
 #[tauri::command]

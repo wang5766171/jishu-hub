@@ -3248,7 +3248,11 @@
   "webPanel": {
     "title": "网页",
     "openInBrowser": "用默认浏览器打开",
-    "loadFailedTitle": "内置打开失败"
+    "loadFailedTitle": "内置打开失败",
+    "addressPlaceholder": "地址",
+    "back": "后退",
+    "forward": "前进",
+    "reload": "刷新"
   },
   "window": {
     "closeTitle": "要关闭 Jishu Hub 吗？",

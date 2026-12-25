@@ -100,7 +100,7 @@ describe("installExternalLinkGate（应用最外层的拦截）", () => {
     }
   });
 
-  it("拦在默认导航之前：React 冒泡处理器（preventDefault）来不及先跑——外站 http(s) 一律进面板（artifact 引用是应用协议，本就不在此列）", () => {
+  it("拦在默认导航之前：React 冒泡处理器（preventDefault）来不及先跑——外站 http(s) 一律拦下交给接线方（artifact 引用是应用协议，本就不在此列）", () => {
     const { getByText } = render(
       <a
         href="https://example.com/x"
@@ -113,7 +113,7 @@ describe("installExternalLinkGate（应用最外层的拦截）", () => {
     );
     fireEvent.click(getByText("已被处理"));
     // 拦截点在 document 捕获阶段：比 React 的根容器冒泡处理器早一拍，
-    // 外站链接统一进面板（唯一口径），不依赖各渲染点自己处理。
+    // 外站链接统一交给接线方（唯一口径），不依赖各渲染点自己处理。
     expect(opened).toEqual(["https://example.com/x"]);
   });
 

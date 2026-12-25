@@ -3259,7 +3259,11 @@
   "webPanel": {
     "title": "Web page",
     "openInBrowser": "Open in default browser",
-    "loadFailedTitle": "Failed to open in the built-in panel"
+    "loadFailedTitle": "Failed to open in the built-in panel",
+    "addressPlaceholder": "Address",
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload"
   },
   "window": {
     "closeTitle": "Close Jishu Hub?",

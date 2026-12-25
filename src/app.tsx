@@ -39,7 +39,10 @@ import { CliPluginChangeCard, HybridInstallConfirmation } from "@/components/hyb
 import { AgentRuntimeBanner } from "@/components/agent-runtime-banner";
 // 5d（v0.9.5 需求1）：选中文本右键菜单（发送到插件）。
 import { SelectionContextMenu } from "@/components/selection-context-menu";
-// v0.10.1 反馈#11：外站链接改右侧栏打开——全局拦截点 + 右侧栏网页面板。
+// v0.10.1 反馈#11：外站链接不整窗跳走——全局拦截点。v0.10.3 需求29 批次03：落点改回
+// 右侧栏网页面板（用户裁决「应用内侧边栏能显示外站」），面板的承载是独立 WebviewWindow
+// （不再与主 webview 共 HWND / 浏览器进程；web-panel 模块文档有案）；「用默认浏览器打开」
+// 按钮兑底（open-external）。
 import { installExternalLinkGate } from "@/lib/external-link";
 import { WebPanelLayer, openWebPanel } from "@/components/sidebar/web-panel";
 // 7a/7b（v0.9.5 需求1）：pi 扩展发现卡（启动扫描一次 + 安全摘要两栏）。
@@ -202,6 +205,8 @@ function AppContent() {
     installScrollMetrics();
     // v0.10.1 反馈#11：应用最外层的单一拦截点——任何地方渲染出来的外站链接
     // 一律不再让主窗口整窗跳走，改右侧栏网页面板打开（应用内部路由照旧走）。
+    // v0.10.3 需求29 批次03：面板承载按参考实现重做成独立 WebviewWindow（批次01 的子 webview
+    // 在真机上把主窗口拖死，批次02 一度改成系统浏览器；用户裁决恢复应用内显示外站）。
     const detachLinkGate = installExternalLinkGate(openWebPanel);
     let unlistenRuntime: (() => void) | null = null;
     void attachRuntimeLogBridge().then((fn) => {
