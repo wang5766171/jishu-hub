@@ -269,6 +269,28 @@ impl CommandCenterService {
         }
     }
 
+    /// 用户答了主会话上一张提问卡（`chat::respond_chat_interaction` 答复写回进行中的那一轮之后调，
+    /// v0.10.3 需求2 后半，走查修复 B1）：在册的分派者轮次里，这一轮出的那张卡销号、记「答过」——
+    /// 人工审核档的处置据此决定按答复执行还是只记建议。只认分派者的轮次、只认这一轮出的卡
+    /// （引擎替执行者答的、别的轮次 / 别的会话的请求号不算）；什么都不匹配就什么都不做。只改内存。
+    pub fn note_interaction_answered(&self, session_key: &str, request_key: &str) {
+        let mut rt = self.lock_rt();
+        let Some(canonical) = rt.canonical_key(session_key) else {
+            return;
+        };
+        let Some(tracked) = rt.sessions.get_mut(&canonical) else {
+            return;
+        };
+        if tracked.role != Role::Dispatcher {
+            return;
+        }
+        let task_id = tracked.task_id.clone();
+        if tracked.turn.note_answer(request_key) {
+            // 分支决策 / 关键数据：答上来的那一刻记一行（任务号 + 请求号），和出卡、收场两行对得上。
+            log::info!("[command-center] 提问卡已答：{task_id} {request_key}");
+        }
+    }
+
     /// 运行时自己中止了滞留的一轮（`pi_rpc_runtime` 的两处自愈：Prompting 态收到新提示词、
     /// 「already processing」状态失同步），事件门看到标记事件时调用（只改内存）。在册的步骤回合
     /// 记下「这是系统做的」，收场时引擎按系统中止处理；`resent` 为真时这份收场多半是旧一轮的

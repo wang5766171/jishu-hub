@@ -2054,6 +2054,13 @@ pub(crate) async fn respond_chat_interaction_inner(
             }
             // 答上去了：登记簿里的这一条销掉（页面再回来不再把它当挂着的请求补回来）。
             crate::acp_runtime::pending_prompts::remove(&session_id, &request_id);
+            // 主会话的提问卡答上来了（v0.10.3 需求2 后半，走查修复 B1）：在册的分派者轮次记「问过且答了」
+            // ——答复已写回进行中的那一轮，人工审核档的处置据此按答复执行；不是主会话 / 不是这一轮出的卡就不做。
+            crate::commands::command_center::note_lead_interaction_answered(
+                app,
+                &session_id,
+                &request_id,
+            );
             if let Err(error) = persist_answer() {
                 log::warn!(
                     "interaction answer delivered but immediate persistence failed for session {}: {}",

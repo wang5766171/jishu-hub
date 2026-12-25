@@ -2,6 +2,7 @@
 //! 被标疑似卡住 / 下游被挡时，引擎请分派者看一眼；它补一句话、调整方案、继续等、打断并继续，或者交给人。
 
 use super::support::*;
+use crate::command_center::launcher::ASK_WAIT_SLICES;
 use crate::command_center::model::*;
 use crate::command_center::prompts::FollowUpSource;
 
@@ -170,8 +171,9 @@ async fn under_manual_review_the_dispatcher_only_leaves_a_suggestion() {
     until(|| h.has_event("这个任务要你审核，不自动执行")).await;
 }
 
-/// v0.10.3 需求2 后半：人工审核档，主智能体把问题用提问卡带给用户、用户答了——
-/// 按答复选的动作照执行（等同用户亲自处置）。
+/// v0.10.3 需求2 后半：人工审核档，主智能体把问题用提问卡带给用户、挂了一阵用户答了——
+/// 按答复选的动作照执行（等同用户亲自处置）。走查修复 B1 之后「问过且答了」按请求号配对：
+/// 出卡（事件门放行那张卡）记在追踪上，答上来（`note_interaction_answered`）销号。
 #[tokio::test]
 async fn manual_review_executes_the_action_after_the_lead_asked_and_the_user_answered() {
     let h = Harness::new();
@@ -187,7 +189,9 @@ async fn manual_review_executes_the_action_after_the_lead_asked_and_the_user_ans
     );
     until(|| h.handle_sends().len() == 1).await;
     let handle_key = h.handle_key(1).await;
-    // 主会话出了一张提问卡（挂着等人答）：登记簿记一条，像真实运行时那样。
+    // 主会话出了一张提问卡（挂着等人答）：事件门放行它之前记进这一轮的追踪，登记簿像真实运行时那样记一条。
+    let card = interaction_event("ask-1", &[("go", "按建议做")]);
+    assert_eq!(h.push(&handle_key, vec![card]).len(), 1, "卡照常放行给界面");
     crate::acp_runtime::pending_prompts::observe(
         "dispatcher-agent",
         &handle_key,
@@ -204,7 +208,8 @@ async fn manual_review_executes_the_action_after_the_lead_asked_and_the_user_ans
         !h.has_event("受阻后分派者的建议"),
         "挂着提问卡时不是只记建议，在等答复"
     );
-    // 用户答了（登记簿摘卡），主智能体按答复回动作。
+    // 用户答了（答复写回进行中的那一轮；登记簿摘卡），主智能体按答复回动作。
+    h.svc.note_interaction_answered(&handle_key, "ask-1");
     crate::acp_runtime::pending_prompts::remove(&handle_key, "ask-1");
     h.push(&handle_key, vec![text_event(INSTRUCT), complete_event()]);
     h.settle().await;
@@ -212,6 +217,124 @@ async fn manual_review_executes_the_action_after_the_lead_asked_and_the_user_ans
     assert_eq!(step_of(&h, &task).status, StepStatus::Running);
     assert!(h.executor_sends().len() > 1, "执行者收到了用户答复里的话");
     assert!(!h.has_event("这个任务要你审核，不自动执行"));
+    assert!(h.svc.lead_ask_user_answered(&task.id), "判成「问过且答了」");
+}
+
+/// 走查修复 B1「快答」：用户在分派者超时窗口内（第一片）就答了提问卡——回音第一片就到。以前只有
+/// 「超时那一刻卡还挂着」才算问过，这一轮被判成「没问」、只记建议，用户答的那下白答了。现在
+/// 「问过且答了」按请求号配对（出卡记在追踪上、答上来销号），回音连着判定一起回。
+#[tokio::test]
+async fn manual_review_executes_the_action_when_the_user_answers_within_the_first_slice() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![None]);
+    let (task, _, key) = h.start_single(Tier::ManualReview).await;
+    let review = block_step(&h, &key).await;
+    let review_key = h.dispatcher_key(review).await;
+    h.push(
+        &review_key,
+        vec![text_event(BLOCKED_VERDICT), complete_event()],
+    );
+    until(|| h.handle_sends().len() == 1).await;
+    let handle_key = h.handle_key(1).await;
+    // 主会话出卡（事件门放行之前记进追踪）。
+    h.push(&handle_key, vec![interaction_event("ask-1", &[])]);
+    crate::acp_runtime::pending_prompts::observe(
+        "dispatcher-agent",
+        &handle_key,
+        &[question_prompt("ask-1")],
+    );
+    // 用户马上答了：不推钟，还在第一片内。
+    h.svc.note_interaction_answered(&handle_key, "ask-1");
+    crate::acp_runtime::pending_prompts::remove(&handle_key, "ask-1");
+    h.push(&handle_key, vec![text_event(INSTRUCT), complete_event()]);
+    h.settle().await;
+    assert_eq!(
+        step_of(&h, &task).status,
+        StepStatus::Running,
+        "用户答了：按答复选的动作照执行，不是只记建议"
+    );
+    assert!(h.executor_sends().len() > 1, "执行者收到了用户答复里的话");
+    assert!(
+        !h.has_event("这个任务要你审核，不自动执行"),
+        "不能再走「只记建议」那一支"
+    );
+    assert!(!h.has_event("受阻后分派者的建议"), "没记建议");
+    assert!(h.svc.lead_ask_user_answered(&task.id), "判成「问过且答了」");
+}
+
+/// 走查修复 B1「超时不答」：卡挂着、没人答，分片续等到上限放弃——判定是「问过、没人答」（以前
+/// 超时那一刻卡还挂着就记成「问过且答了」）；别的请求号答上来也不算（只认这一轮出的卡）；
+/// 这一步留给你处理，不执行任何动作。
+#[tokio::test]
+async fn a_question_nobody_answers_is_not_counted_as_answered_when_the_wait_gives_up() {
+    let h = Harness::new();
+    // 等待窗拨到下限 60 秒（设置的最小值）：分片一片 60 秒，120 片用假时钟推得完。
+    h.set_dispatch_timeout(60);
+    h.launcher.script_handle(vec![None]);
+    let (task, _, key) = h.start_single(Tier::ManualReview).await;
+    let review = block_step(&h, &key).await;
+    let review_key = h.dispatcher_key(review).await;
+    h.push(
+        &review_key,
+        vec![text_event(BLOCKED_VERDICT), complete_event()],
+    );
+    until(|| h.handle_sends().len() == 1).await;
+    let handle_key = h.handle_key(1).await;
+    h.push(&handle_key, vec![interaction_event("ask-1", &[])]);
+    crate::acp_runtime::pending_prompts::observe(
+        "dispatcher-agent",
+        &handle_key,
+        &[question_prompt("ask-1")],
+    );
+    // 一个不是这一轮出的请求号「答上来」：不算。
+    h.svc.note_interaction_answered(&handle_key, "stale-9");
+    // 推过全部分片（每片 60 秒）：卡一直挂着、没人答，续到上限不再等。
+    for _ in 0..ASK_WAIT_SLICES + 3 {
+        h.clock.advance_secs(60);
+        yield_a_few().await;
+    }
+    until(|| h.has_event("它没能给出意见")).await;
+    h.settle().await;
+    assert_eq!(
+        step_of(&h, &task).status,
+        StepStatus::Blocked,
+        "没人答：步骤不动，留给你处理"
+    );
+    assert_eq!(h.executor_sends().len(), 1, "没替人给执行者发消息");
+    assert!(
+        !h.svc.lead_ask_user_answered(&task.id),
+        "超时不答 ≠ 问过且答了"
+    );
+    assert!(
+        !h.has_event("这个任务要你审核，不自动执行"),
+        "没有可执行的意见，也没走只记建议那一支（是「没能给出意见」）"
+    );
+    crate::acp_runtime::pending_prompts::remove(&handle_key, "ask-1");
+}
+
+/// 走查修复 B1「没问」：主会话没出卡、直接回了动作——人工审核档照旧只记建议，判定为假。
+#[tokio::test]
+async fn manual_review_without_a_question_still_only_leaves_a_suggestion() {
+    let h = Harness::new();
+    h.launcher.script_handle(vec![Some(INSTRUCT.to_string())]);
+    let (task, _, key) = h.start_single(Tier::ManualReview).await;
+    let review = block_step(&h, &key).await;
+    h.dispatcher_reply(review, BLOCKED_VERDICT).await;
+    until(|| h.handle_sends().len() == 1).await;
+    h.settle().await;
+    assert_eq!(
+        step_of(&h, &task).status,
+        StepStatus::Blocked,
+        "人工审核：步骤不动"
+    );
+    assert_eq!(h.executor_sends().len(), 1, "没有替人给执行者发消息");
+    until(|| {
+        h.has_event(
+            "受阻后分派者的建议：让这一步接着做，并交代「直接新建一个示例配置文件，不需要真实口令」",
+        )
+    })
+    .await;
+    assert!(!h.svc.lead_ask_user_answered(&task.id), "没问就是没问");
 }
 
 /// 一条发往界面的提问事件（登记簿的形状，见 `acp_runtime::pending_prompts`）。

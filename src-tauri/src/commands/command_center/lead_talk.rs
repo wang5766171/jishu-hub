@@ -32,6 +32,19 @@ pub(crate) async fn lead_memory_project(app: &AppHandle, session_key: &str) -> O
     service_of(app)?.lead_memory_project_for(session_key).await
 }
 
+/// 用户答了主会话上一张提问卡（`chat::respond_chat_interaction` 答复写回进行中的那一轮之后调，
+/// v0.10.3 需求2 后半，走查修复 B1）：在册的分派者轮次记下「问过且答了」——人工审核档的处置
+/// 据此决定按答复执行还是只记建议。指挥台没起来 / 不是在册的分派者会话 / 不是这一轮出的卡 → 什么都不做。
+pub(crate) fn note_lead_interaction_answered(
+    app: &AppHandle,
+    session_key: &str,
+    request_key: &str,
+) {
+    if let Some(service) = service_of(app) {
+        service.note_interaction_answered(session_key, request_key);
+    }
+}
+
 /// 人的那一轮没发出去：把发言权还回去。
 pub(crate) fn release_lead_turn(app: &AppHandle, task_id: &str) {
     let Some(cc) = app.try_state::<CommandCenterState>() else {

@@ -59,8 +59,8 @@ use tokio::sync::{mpsc, oneshot, Notify, Semaphore};
 
 use super::engine::{self, TrackedInfo};
 use super::launcher::{
-    BoxFut, NewRequest, RequestMeta, Role, Timer, TokioTimer, Tracked, TurnLauncher, TurnSignal,
-    TurnTracker,
+    BoxFut, DispatcherReply, NewRequest, RequestMeta, Role, Timer, TokioTimer, Tracked,
+    TurnLauncher, TurnSignal, TurnTracker,
 };
 use super::model::*;
 use super::recover::recover_in_store;
@@ -117,8 +117,9 @@ pub(super) enum Work {
 /// 正在等分派者回音的一次调用。
 pub(super) struct PendingDispatch {
     /// 这次提问的号（[`Runtime::next_ask_seq`]）：这一轮的收场只认这个号的那一份记录（[`Runtime::absorb`]）。
+    /// 回音连着这一轮「问过且答了」的判定（[`DispatcherReply`]）。
     pub seq: u64,
-    pub tx: oneshot::Sender<Result<String, String>>,
+    pub tx: oneshot::Sender<DispatcherReply>,
     /// 这一轮是什么（DispatcherTurn 的 kind）。出方案的轮次（dispatch / replan / batch）思考与工具
     /// 给人看，其余轮次整轮不给看（v0.10.0 装包后第七轮反馈第 2 条）。
     pub kind: String,

@@ -205,10 +205,31 @@ pub(super) struct TurnTracker {
     pub tools_open: u32,
     /// 最近进展（R3）：最多 [`MAX_PROGRESS_SNIPPETS`] 条，旧的在前。只有执行者会话维护。
     pub progress: Vec<ProgressSnippet>,
+    /// 本轮里主会话出过、还没答的提问卡（请求号，按先后；v0.10.3 需求2 后半，走查修复 B1）：
+    /// 主会话（分派者）在引擎问它的那一轮里用提问工具把事带到用户面前，事件门放行那张卡之前在这里
+    /// 记一笔；用户答上去（[`CommandCenterService::note_interaction_answered`]）就把那张销掉、
+    /// [`TurnTracker::user_answered`] 置真。「问过且答了」= 置真——**按请求号配对**，不靠超时推断
+    /// （超时那一刻卡还挂着只能说明「问过、没人答」；用户很快答完的那一轮第一片就拿到回音，
+    /// 以前被当成「没问」）。只有分派者的轮次用：执行者的提问卡由指挥台接管，不走这里。
+    /// 为什么不按工具配对：pi 与 ACP 两条运行时对提问类工具都抑制 `ToolStart` / `ToolEnd`
+    /// （`pi_rpc_runtime.rs` 的 `suppressed_interaction_calls`、`normalized::is_elicitation_only_tool`），
+    /// 引擎只看得到 `InteractionRequest`——出卡记在它身上，回音记在答复送达那一刻。
+    pub open_questions: Vec<String>,
+    /// 本轮里用户答过主会话的提问卡（至少一张答上去了、答复写回了这一轮）。
+    pub user_answered: bool,
 }
 
 /// 「最近进展」保留几条。
 pub(super) const MAX_PROGRESS_SNIPPETS: usize = 3;
+
+/// 分派者一轮的回音，连同这一轮「问过且答了」的判定（事件门在收场那一刻从追踪上取的，走查修复 B1）。
+/// 判定随回音一起交，不等回音回来再读追踪：收场之后排在后面的用户话可能已经换了新的一轮。
+#[derive(Debug, Clone)]
+pub(super) struct DispatcherReply {
+    pub text: Result<String, String>,
+    /// 这一轮里主会话出过提问卡、且用户答了（至少一张）。
+    pub asked_and_answered: bool,
+}
 
 /// 一轮的外部中止是谁发起的（v0.10.2 需求15 批次02，02 的 16.2 第 3 点）。引擎自己要求的中止
 /// （人点打断 / 跳过 / 取消、处置的「打断并继续」、新方案不再保留这一步）走 [`TurnTracker::abort_requested`]，
@@ -252,7 +273,32 @@ impl TurnTracker {
             abort_pending: false,
             tools_open: 0,
             progress: Vec::new(),
+            open_questions: Vec::new(),
+            user_answered: false,
         }
+    }
+
+    /// 主会话这一轮出了一张提问卡（请求号）。同一张只记一次。
+    pub(super) fn note_question(&mut self, request_key: &str) {
+        if !self.open_questions.iter().any(|k| k == request_key) {
+            self.open_questions.push(request_key.to_string());
+        }
+    }
+
+    /// 用户答了这一轮的某张提问卡：销号、记「答过」。只认这一轮出的卡（别的轮次 / 别的会话的
+    /// 请求号不算）；答上了返回 `true`。
+    pub(super) fn note_answer(&mut self, request_key: &str) -> bool {
+        let Some(at) = self.open_questions.iter().position(|k| k == request_key) else {
+            return false;
+        };
+        self.open_questions.remove(at);
+        self.user_answered = true;
+        true
+    }
+
+    /// 这一轮「问过且答了」：用户答过至少一张这一轮出的提问卡。
+    pub(super) fn asked_and_answered(&self) -> bool {
+        self.user_answered
     }
 
     /// 记一条工具进展，只留最近几条。
@@ -680,7 +726,7 @@ pub(super) const LAUNCH_GRACE: Duration = Duration::from_millis(15_000);
 /// 「等用户」最多续多少片（v0.10.3 需求2 后半，E(需求2)-1）：每片都是一个分派者超时的窗口，
 /// 默认 120 秒一片 × 120 片 ≈ 4 小时——提问卡挂着时引擎一直等，但给一个上限兑底，
 /// 免得进程失联后残留的登记项把一轮任务的水远挂住。
-const ASK_WAIT_SLICES: u32 = 120;
+pub(super) const ASK_WAIT_SLICES: u32 = 120;
 
 /// 等上一轮收场时多久再看一次。收场时会立刻被叫醒，这个间隔只是叫醒丢了时的兜底。
 const SETTLE_POLL: Duration = Duration::from_millis(200);
@@ -938,7 +984,7 @@ impl CommandCenterService {
                         );
                     }
                 }
-                let (outcome, saw_card) = self
+                let outcome = self
                     .wait_dispatcher_reply(
                         &task.id,
                         &sent.session_key,
@@ -948,12 +994,19 @@ impl CommandCenterService {
                         remaining(),
                     )
                     .await;
-                // v0.10.3 需求2 后半：这一轮里主会话有没有出过提问卡——人工审核档的处置据此
-                // 区分「问过了、用户答了」（动作照执行）与「没问 / 没人答」（只记建议）。
+                // v0.10.3 需求2 后半（走查修复 B1）：这一轮里主会话「问过且答了」——出过提问卡、用户
+                // 答了（至少一张，按请求号配对，事件门在收场那一刻随回音交来）——人工审核档的处置
+                // 据此区分「问过了、用户答了」（动作照执行）与「没问 / 没人答」（只记建议）。
+                // 超时 / 没等到回音：没人答（卡还挂着也只是「问过」，不算答了）。
+                let asked_and_answered = outcome
+                    .as_ref()
+                    .ok()
+                    .map(|reply| reply.asked_and_answered)
+                    .unwrap_or(false);
                 self.lock_rt()
                     .ask_user_answered
-                    .insert(task.id.clone(), saw_card);
-                outcome
+                    .insert(task.id.clone(), asked_and_answered);
+                outcome.and_then(|reply| reply.text)
             }
         };
         // v0.10.3 需求2 并入第 6 件：名额到这一轮有了结果（回音 / 超时 / 没能发起）就还回去——
@@ -1008,17 +1061,18 @@ impl CommandCenterService {
     /// 每片都是一个分派者超时的窗口，到点看主会话上有没有挂着的提问卡 / 审批卡
     /// （`acp_runtime::pending_prompts`：只记过了事件门、发往界面的；执行者的请求被扣着不进这里，
     /// 所以这个判定只对主会话生效）；挂着就续一片，最多 [`ASK_WAIT_SLICES`] 片。
-    /// 返回（回音结果，这一轮里主会话有没有出过提问卡）；后者给人工审核档的处置用。
     /// 进入 / 结束「等用户」各记一行日志（时序锚点，真机排隷靠它）。
     async fn wait_dispatcher_reply(
         &self,
         task_id: &str,
         session_key: &str,
         kind: &str,
-        rx: oneshot::Receiver<Result<String, String>>,
+        rx: oneshot::Receiver<DispatcherReply>,
         timeout_ms: i64,
         first_slice: Duration,
-    ) -> (Result<String, String>, bool) {
+    ) -> Result<DispatcherReply, String> {
+        // 回音连着这一轮「问过且答了」的判定一起回（[`DispatcherReply`]，走查修复 B1）：判定是事件门
+        // 在收场那一刻从追踪上取的，这里不拿「超时那一刻卡还挂着」当「问过」。
         const ASKED_KINDS: [&str; 3] = [
             DispatcherTurn::RELAY,
             DispatcherTurn::ASK,
@@ -1026,7 +1080,6 @@ impl CommandCenterService {
         ];
         let waits_for_user = ASKED_KINDS.contains(&kind);
         let mut rx = std::pin::pin!(rx);
-        let mut saw_card = false;
         let mut announced = false;
         let mut slices_left = ASK_WAIT_SLICES;
         let mut first = true;
@@ -1042,7 +1095,6 @@ impl CommandCenterService {
                 Err(TimedOut) => {
                     let pending = waits_for_user && self.lead_has_pending_prompts(session_key);
                     if pending {
-                        saw_card = true;
                         if !announced {
                             announced = true;
                             log::info!(
@@ -1060,8 +1112,7 @@ impl CommandCenterService {
                     break Err(DISPATCH_TIMEOUT_ERR.to_string());
                 }
                 Ok(Err(_)) => break Err("没能等到分派者的回音".to_string()),
-                Ok(Ok(Err(e))) => break Err(e),
-                Ok(Ok(Ok(text))) => break Ok(text),
+                Ok(Ok(reply)) => break Ok(reply),
             }
         };
         if announced {
@@ -1074,7 +1125,7 @@ impl CommandCenterService {
                 }
             );
         }
-        (outcome, saw_card)
+        outcome
     }
 
     /// 主会话上此刻有没有挂着的提问卡 / 审批卡（等用户的延长判定用）：事件换成真实会话号后
