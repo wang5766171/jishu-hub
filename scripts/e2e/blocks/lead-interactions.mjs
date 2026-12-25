@@ -15,6 +15,10 @@
  * 合用的没有时如实跳过并写明怎么造（跑 command-live 建真实任务）。LI-3 打开事件多的任务即可。
  * LI-4 要建真实任务并让模型交动作（随集中测试跑，平时不跑）。
  *
+ * 还原口径（走查修复 O3 登记）：LI-4 随集中测试跑时建的真实任务**留痕不还原、由收尾归档**
+ * （run.mjs 默认保留测试数据，要清理显式加 --cleanup；集中测试报告里记任务号，版本收尾统一
+ * 归档）。本块不做删除动作。
+ *
  * 判据以 DOM 为准：往来卡片 data-interaction-card / 折叠行 data-interaction-title /
  * 展开钮 data-interaction-expand / 条目 data-interaction-entry / 结果 data-interaction-result；
  * 决定行查「主智能体的决定」「附带了一个决定」文字不再出现。

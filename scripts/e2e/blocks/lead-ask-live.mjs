@@ -17,6 +17,11 @@
  * 并写明怎么造）。LA-1 ~ LA-3 要模型（一律 flash，真实路径）：建对应审批档的真实任务、让执行者
  * 到达「该你答」的时刻，随集中测试跑（scripts/e2e/README.md 的 command-live 同款建法）。
  *
+ * 还原口径（走查修复 O3 登记）：本块建的真实任务 / 测试会话**留痕不还原、由收尾归档**——
+ * run.mjs 的默认就是「测试建的任务 / 会话 / 项目全部保留，要清理显式加 --cleanup」（README
+ * 「按用户裁决，测试数据保留」那条），LA-1 ~ LA-3 随集中测试跑时建的审批任务照这个默认留档，
+ * 集中测试报告里逐条记任务号；收尾归档（版本收尾步骤）统一处置。本块不做删除动作。
+ *
  * 判据以 DOM 为准：角标 data-board-hub-attention / 条数 data-board-hub-attention-count；
  * 主会话提问卡 data-interaction-composer；转达卡 / 往来卡 data-interaction-card +
  * data-interaction-title / 展开 data-interaction-expand；步骤卡往来行 data-step-interaction；

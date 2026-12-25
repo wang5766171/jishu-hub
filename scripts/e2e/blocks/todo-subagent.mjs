@@ -20,7 +20,10 @@
  * 不需要模型：
  * - （并入 TP1 收尾）历史重开看过程不另设用例。
  *
- * 测试会话留在项目里（真实路径用例同一规矩）。跑的时候别改仓库里的文件。
+ * 还原口径（走查修复 O3 登记）：TP1 的测试会话与 TP3 建的一次性任务**留痕不还原、由收尾归档**
+ * ——测试会话留在项目里是真实路径用例的既有规矩，任务 / 会话按 run.mjs 默认保留（要清理显式
+ * 加 --cleanup），集中测试报告里记任务号与会话短号，版本收尾统一归档。本块不做删除动作；
+ * TP3 建的任务经 createTask 记进 ccTasks，带 --cleanup 跑时随 ccRestore 收走。
  */
 import { expect } from "../lib-pw.mjs";
 import { findSessionFilesById, listSessions } from "./common-v0100.mjs";
