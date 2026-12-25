@@ -1046,6 +1046,27 @@ describe("useChatScroll · 需求8：量高定位、复核补滚、贴底跟随�
     expect(h.el.scrollTop).toBe(2000);
   });
 
+  // 走查修复轮 F2：复核收尾原先按 1px 口径重算离底标记——补满三次仍未到位（内容长得
+  // 比补滚快）时标记为真，跟随循环第一帧自停，「补满也开跟随」落空。修后开跟随前清标记，
+  // 最后一段交给逐帧循环拉满，流式增量也照常跟。
+  it("⑥ 滚到底复核补满仍未到位：贴底跟随照样开启跟走（修复轮 F2）", () => {
+    const h = mountTurns(3);
+    const calls = recordScrollTo(h); // 只记不落位——smooth 一直没把视图送到位
+    act(() => {
+      h.result.current.handleScrollToBottom();
+    });
+    // 三次补滚都发了、视图纹丝没动（补满收尾）
+    for (let i = 0; i < 40; i++) { clock.now += 16; runFrames(); }
+    expect(calls).toHaveLength(4); // 首滚 + 补满三次，收尾
+    // 收尾开启跟随：循环第一帧把视图拉到底（修前标记按 1px 口径算真、第一帧自停不拉）
+    runFrames();
+    expect(h.el.scrollTop).toBe(h.el.scrollHeight - h.el.clientHeight);
+    // 内容再长高，视图跟着走（跟随真的开着，不是只拉了一帧）
+    act(() => { h.size.scrollHeight = 2300; });
+    runFrames();
+    expect(h.el.scrollTop).toBe(1800);
+  });
+
   it("⑥ 导航条最底下那根走「滚到底」同一条路：到文档底并接贴底跟随；非最后一轮走行定位（对照）", () => {
     const h = mountTurns(3);
     h.rerender([message, message, message]); // 3 轮：第 2 轮是最底下那根
