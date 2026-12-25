@@ -768,10 +768,11 @@ fn resolve_source_ref(
             ),
             _ => {
                 // 它自己没写沿用：是不是已有步骤（调整方案时保留的）？行上有会话就能被沿用。
-                let row = ctx
-                    .steps
-                    .iter()
-                    .find(|e| plan_id_of(e, ctx.task_id) == Some(raw));
+                // 批次05 起也认完整 id——模型照「当前方案」抄回完整 id 是最常见的写法，
+                // 别让写法本身把可沿用的行当成「新步骤」。
+                let row = ctx.steps.iter().find(|e| {
+                    plan_id_of(e, ctx.task_id) == Some(raw) || e.id == raw
+                });
                 match row {
                     Some(row) => {
                         let resumable = row
@@ -813,6 +814,16 @@ fn resolve_source_ref(
                     ],
                 )
             })?;
+        return Ok(row.id.clone());
+    }
+    // 任务里的步骤：按完整 id 或批内方案 id 找（v0.10.3 需求3 批次05：模型照「当前方案」抄回
+    // 完整 id 是最常见的写法，也认批内的 b2-s3——写法本身不再把方案挡在门外；能不能沿用
+    // 仍由条件校验说原因）。
+    if let Some(row) = ctx
+        .steps
+        .iter()
+        .find(|s| s.id == raw || plan_id_of(s, ctx.task_id) == Some(raw))
+    {
         return Ok(row.id.clone());
     }
     // 方案 id 也对不上、序号也不是：写法认不出，整份退回。

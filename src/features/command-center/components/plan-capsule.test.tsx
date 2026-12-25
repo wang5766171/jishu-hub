@@ -5,8 +5,8 @@
  * 覆盖：默认折叠成一枚一行摘要；点了在胶囊正上方展开面板（面板里就是方案卡的全部）；落位——竖中线对准胶囊、
  * 下沿离胶囊上方那一组 8px、宽度按列数给再被会话区域截住、高度上限是到会话区域顶上；展开 / 收起的动效——
  * 收起时先换成收起的样子、动效走完才从页面上拿掉，收走的那一小会儿不接指针；Esc / 点面板外收起；
- * 「方案待确认」时醒目描边、文字写「方案待确认 · 点开确认」；任务还没出方案不显示；和任务有关的小条
- * 浮在胶囊上方。改一步只重画一张卡在 plan-card.test.tsx。
+ * 「方案待确认」时醒目描边、文字写「方案待确认 · 点开确认」；任务还没出方案不显示；「调整没成功」的小条
+ * 不再浮在胶囊上方（v0.10.3 需求3 批次05，失败只进会话卡片与方案卡）。改一步只重画一张卡在 plan-card.test.tsx。
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -37,9 +37,11 @@ interface MountOptions {
   taskId?: string;
   status?: TaskStatus;
   steps?: CommandCenterStep[] | null;
+  /** 上次的「调整方案没成功」那句（v0.10.3 需求3 批次05：有它也不再浮小条，失败只进会话卡片）。 */
+  planIssue?: string;
 }
 
-function stateFor({ taskId = "task-1", status = "active", steps }: MountOptions = {}) {
+function stateFor({ taskId = "task-1", status = "active", steps, planIssue }: MountOptions = {}) {
   installBackend(invokeMock, {
     planRevisions: { [taskId]: [] },
     planRevisionPlan: () => [],
@@ -54,7 +56,13 @@ function stateFor({ taskId = "task-1", status = "active", steps }: MountOptions 
     detail:
       steps !== null
         ? makeDetail({
-            task: makeTask({ id: taskId, status, title: "给登录页加验证码", plan_revision: 1 }),
+            task: makeTask({
+              id: taskId,
+              status,
+              title: "给登录页加验证码",
+              plan_revision: 1,
+              last_plan_issue: planIssue ? { text: planIssue, at: 1 } : null,
+            }),
             steps: steps ?? defaultSteps(),
             batches: [makeBatch()],
           })
@@ -377,14 +385,17 @@ describe("方案胶囊（默认折叠、点了在胶囊上方展开、Esc 收起
     expect(active.className).toContain("text-primary-ink");
   });
 
-  it("和任务有关的小条浮在胶囊上方（有才画，批次08 第 4 件起只剩「调整没成功」一条）；停住的浮条已退役不画", () => {
-    const withIssue = mountFloating({});
-    // 这套 fixtures 没带 last_plan_issue：不画任何小条（停住浮条也已退役，带 stop_note 的步骤
-    // 不再让胶囊上方出现小条——情况改由主会话在对话里反馈）。
+  it("胶囊上方不再浮「调整没成功」的小条（v0.10.3 需求3 批次05：失败只进会话卡片与方案卡）；停住的浮条照旧退役不画", () => {
+    // last_plan_issue 挂着也不画：失败的那句在方案卡与往来卡片里看得见（用户 2026-12-25 夜的截图反馈）。
+    const withIssue = mountFloating({ planIssue: "没通过校验：步骤「s1」要沿用的步骤「s1」是新步骤，还没有自己的会话，不能被沿用" });
     expect(withIssue.container.querySelector("[data-lead-stop-note]")).toBeNull();
     expect(withIssue.container.querySelector("[data-lead-plan-issue]")).toBeNull();
+    expect(withIssue.container.textContent).not.toContain("上次的调整没有成功");
     const capsuleNode = withIssue.container.querySelector("[data-lead-plan-capsule]") as HTMLElement;
     expect(capsuleNode).not.toBeNull();
     withIssue.unmount();
+    const quiet = mountFloating({});
+    expect(quiet.container.querySelector("[data-lead-plan-issue]")).toBeNull();
+    quiet.unmount();
   });
 });

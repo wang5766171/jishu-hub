@@ -17,8 +17,8 @@
  *   待确认时的「开始执行」）。
  * - 展开和收起是一个动效（样式表里的 `.lead-plan-panel`）：面板以自己的底边中点为锚点，从缩到 32%、往下错
  *   26px 的样子放大、淡入到位，收起时倒着走一遍，走完才从页面上拿掉。收走的那一小会儿里它不接指针。
- * - 和任务有关的小条（任务停下来等你 / 上次的调整没成功，`lead-task-notices.tsx`）和胶囊挂在同一个悬浮位，
- *   在胶囊上面；面板展开时从这一组的顶上起，不压着它们。
+ * - 「上次的调整没成功」的小条不再浮在胶囊上方（v0.10.3 需求3 批次05，用户 2026-12-25 夜的截图反馈：
+ *   失败只进会话卡片与方案卡，不另浮一层）——悬浮位现在只剩胶囊自己。
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,7 +27,6 @@ import { cn } from "@/lib/utils";
 import { stepProgressSummary } from "../batch-collapse";
 import { CommandCenterContext } from "../use-command-center";
 import type { CommandCenterStep, TaskDetail } from "../types";
-import { LeadTaskNotices } from "./lead-task-notices";
 import { PlanCardBody, planCardStateOf, planCardTitleOf } from "./plan-card";
 
 /** 收起那一程动效的时间上限（毫秒）：样式表里那一程是 500ms，加上余量。走完了会提前拿掉，到点没走完也拿掉。 */
@@ -145,16 +144,9 @@ function usePanelPresence(open: boolean) {
   return { ...view, finishExit };
 }
 
-/** 输入框上方那一组浮动的东西：小条（有才画）在上、方案胶囊在下。`LeadConversation` 把它交给会话页。 */
+/** 输入框上方的方案胶囊（v0.10.3 需求3 批次05 起不再带「调整没成功」小条——失败只进会话卡片）。`LeadConversation` 把它交给会话页。 */
 export function LeadPlanFloating({ taskId }: { taskId: string }) {
-  return (
-    <>
-      <div className="pointer-events-auto flex w-full max-w-2xl justify-center">
-        <LeadTaskNotices taskId={taskId} />
-      </div>
-      <LeadPlanCapsule taskId={taskId} />
-    </>
-  );
+  return <LeadPlanCapsule taskId={taskId} />;
 }
 
 /** 胶囊那行摘要：任务名（截断）· 进度串（了结数/总数 · 状态段全列，`stepProgressSummary`——批次03 起跳过算了结、排队也列出）。 */

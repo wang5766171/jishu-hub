@@ -1004,6 +1004,61 @@ fn session_inheritance_is_rejected_with_a_named_reason() {
     }
 }
 
+/// session 引用认完整 id 与批内方案 id（v0.10.3 需求3 批次05：模型照「当前方案」抄完整 id
+/// 是最常见的写法，别让写法本身把可沿用的行当成「新步骤」挡在门外）；保留的步骤按完整 id
+/// 写进方案时，链条也走得到任务里那一行。
+#[test]
+fn session_refs_accept_full_ids_and_plan_ids_of_task_steps() {
+    // 完整 id。
+    let text = format!("[{}]", session_doc("s1", PROJECT_A, "\"t-s3\"", &[]));
+    let plan = check_with(vec![ran_step()], &text).unwrap();
+    assert_eq!(plan[0].session, SessionPlan::Inherit("t-s3".into()));
+    // 批内方案 id（第 3 步在第 1 批，批内方案 id 就是 s3）。
+    let text = format!("[{}]", session_doc("s1", PROJECT_A, "\"s3\"", &[]));
+    let plan = check_with(vec![ran_step()], &text).unwrap();
+    assert_eq!(plan[0].session, SessionPlan::Inherit("t-s3".into()));
+    // 保留的步骤按完整 id 写进方案（带全字段），另一条沿用它：链条走到任务里那行。
+    let kept = format!(
+        "[{},{}]",
+        format!(
+          r#"{{"id": "t-s3", "title": "装依赖", "instruction": "装", "project": "{PROJECT_A}"}}"#
+        ),
+        session_doc("s1", PROJECT_A, "\"t-s3\"", &[])
+    );
+    let plan = check_with(vec![ran_step()], &kept).unwrap();
+    assert_eq!(plan[1].session, SessionPlan::Inherit("t-s3".into()));
+}
+
+/// 退回原因带「建议改成什么」（批次05）：没会话的叫它 depends_on + 开新会话；认不出的四种
+/// 写法各给例；项目不符的建议换源头或开新会话。
+#[test]
+fn rejected_session_reasons_carry_a_suggestion() {
+    // 被沿用的行还没开跑（排队中，没有会话号）。
+    let mut queued = ran_step();
+    queued.status = StepStatus::Queued;
+    queued.session_id = None;
+    let text = format!("[{}]", session_doc("s1", PROJECT_A, "3", &[]));
+    let reason = check_with(vec![queued], &text).unwrap_err();
+    assert!(reason.contains("还没有会话"), "{reason:?}");
+    assert!(
+        reason.contains("depends_on") && reason.contains("新会话"),
+        "给改法：{reason:?}"
+    );
+    // 写法认不出：四种写法各给例。
+    let text = format!("[{}]", session_doc("s1", PROJECT_A, "\"明天再说\"", &[]));
+    let reason = check_with(vec![ran_step()], &text).unwrap_err();
+    assert!(reason.contains("认不出"), "{reason:?}");
+    assert!(
+        reason.contains("显示序号") && reason.contains("完整 id"),
+        "给写法：{reason:?}"
+    );
+    // 不是同一个项目：建议换源头或开新会话。
+    let text = format!("[{}]", session_doc("s1", PROJECT_B, "3", &[]));
+    let reason = check_with(vec![ran_step()], &text).unwrap_err();
+    assert!(reason.contains("不是同一个项目"), "{reason:?}");
+    assert!(reason.contains("新会话"), "给改法：{reason:?}");
+}
+
 /// 同一批里两步沿用同一个会话、又没有先后依赖：整份退回，原因写清是哪两步（验收 4）。
 #[test]
 fn two_steps_on_the_same_session_without_a_dependency_are_rejected() {

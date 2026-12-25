@@ -988,7 +988,7 @@ pub(super) fn reason_project_not_listed(id: &str, name: &str, locked: bool) -> S
     .to_string()
 }
 
-/// 沿用会话这一族的原因（v0.10.3 需求10，话术 `task-reasons` v2）：`kind` 选片段，其余是占位符。
+/// 沿用会话这一族的原因（v0.10.3 需求10，话术 `task-reasons`，批次05 起 v3 带建议）：`kind` 选片段，其余是占位符。
 /// 方案校验的退回原因填进考卷的纠正说明、人直接调整的原因报给用户——同一份措辞，去掉尾随空白。
 pub fn reason_session(kind: SessionReason, fills: &[(&str, &str)]) -> String {
     let clips: [(&str, bool); 13] = [
