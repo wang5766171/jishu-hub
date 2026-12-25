@@ -121,17 +121,27 @@ pub(crate) fn delete_pi_session_in_dir(session_dir: &Path, session_id: &str) -> 
 /// get_session_messages 每次全量解析 JSONL（大会话数百 ms~秒级），前端虽有
 /// session-cache 但仅覆盖本生命周期打开过的会话；跨项目切换/重启后首次
 /// 仍要付全量解析。此处按 (mtime, size) 缓存解析结果——文件未变直接返回
-/// 克隆（克隆成本远低于解析）。容量粗上限，超限整体清空（简单且足够——
-/// 缓存价值集中在「反复切换的少数会话」）。
+/// 克隆（克隆成本远低于解析）。
 ///
 /// v0.10.3 需求5 ⑤：缓存从「只存消息」扩成「存整份解析结果」（Session，含
 /// 标题 / 起始时间——读列表要用的就是这些），读列表与读正文共用同一份缓存：
 /// 打开过的会话在列表里不再重解析，列过一遍的项目再切回时正文也不再重解析。
+///
+/// v0.10.3 走查修复 O2：满了不再 `clear()` 全清（连热的一起丢、下次切换全部
+/// 重解析）——换简单 LRU，逐出最近最少使用的那一份；条数上限与内存量估算
+/// 记在决策清单（E(走查C)-k）。
 struct ParseCacheEntry {
     mtime: std::time::SystemTime,
     size: u64,
     session: crate::session::Session,
+    /// 最近一次被使用的时刻（LRU 依据：满了逐这个时刻最旧的）。
+    last_used: std::time::Instant,
 }
+
+/// 解析缓存的条数上限（走查修复 O2 登记的代定 E(走查C)-k）：每份是整段会话
+/// 的解析结果，大会话几 MB、小会话几十 KB，按平均 1~3 MB 估、64 份 ≈ 一百多
+/// MB 封顶；不够再调这个数。
+const PARSE_CACHE_CAP: usize = 64;
 
 fn parse_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, ParseCacheEntry>> {
     static CACHE: std::sync::OnceLock<
@@ -157,27 +167,37 @@ fn session_parse_cache_peek_hit(path: &Path) -> bool {
 }
 
 /// 命中缓存（文件 mtime/size 未变）→ 返回整份解析结果的克隆；未命中返回 None。
+/// 命中会刷新该条的「最近使用」时刻（LRU 依据）。
 fn session_parse_cache_get(path: &Path) -> Option<crate::session::Session> {
     let meta = fs::metadata(path).ok()?;
     let mtime = meta.modified().ok()?;
     let size = meta.len();
-    let cache = parse_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let entry = cache.get(path)?;
+    let mut cache = parse_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let entry = cache.get_mut(path)?;
     if entry.mtime == mtime && entry.size == size {
+        entry.last_used = std::time::Instant::now();
         Some(entry.session.clone())
     } else {
         None
     }
 }
 
-/// 写入缓存（超上限整体清空）。
+/// 写入缓存：已存在（热条目）直接覆盖；超上限时只逐出「最近最少使用」的
+/// 那一份（走查修复 O2，不再全清）。
 fn session_parse_cache_put(path: &Path, session: crate::session::Session) {
     let Ok(meta) = fs::metadata(path) else { return };
     let Ok(mtime) = meta.modified() else { return };
     let size = meta.len();
     let mut cache = parse_cache().lock().unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= 64 && !cache.contains_key(path) {
-        cache.clear();
+    if !cache.contains_key(path) && cache.len() >= PARSE_CACHE_CAP {
+        // 逐最近使用时刻最旧的一份；条目拿不到时刻的当最旧（先走）。
+        let victim = cache
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used)
+            .map(|(path, _)| path.clone());
+        if let Some(victim) = victim {
+            cache.remove(&victim);
+        }
     }
     cache.insert(
         path.to_path_buf(),
@@ -185,6 +205,7 @@ fn session_parse_cache_put(path: &Path, session: crate::session::Session) {
             mtime,
             size,
             session,
+            last_used: std::time::Instant::now(),
         },
     );
 }
@@ -2708,5 +2729,57 @@ mod read_speed_tests {
             body.contains("find_pi_session_file_in_dir"),
             "读正文先用第一行会话头定位，不再逐个全文解析：{body}"
         );
+    }
+
+    /// 走查修复 O2：解析缓存满员不再全清——只逐「最近最少使用」的一份，
+    /// 刚用过的热条目留得住（旧 clear() 把热的也丢、下次切换全部重解析）。
+    /// 注：缓存是进程级全局、cargo 并行跑测试时别的用例也在写入，所以这里
+    /// 只断言对并行鲁棒的两件事（热条目存活、条数不超上限）；「逐出的恰好
+    /// 是最旧那份」由变异检查钉（把逐出改回 clear()，本用例变红）。
+    #[test]
+    fn parse_cache_evicts_only_the_least_recently_used() {
+        let tmp = tempfile::tempdir().unwrap();
+        let make_file = |name: &str| {
+            let path = tmp.path().join(name);
+            fs::write(&path, "{}").unwrap();
+            path
+        };
+        let session = |id: &str| crate::session::Session {
+            id: id.to_string(),
+            path: PathBuf::new(),
+            messages: Vec::new(),
+            started_at: None,
+            display_name: None,
+            last_active: None,
+            project_path: None,
+            agent_id: None,
+        };
+        // 清场（进程级全局，别把前面用例留的条目算进来），塞满上限。
+        parse_cache().lock().unwrap().clear();
+        let mut paths = Vec::new();
+        for i in 0..PARSE_CACHE_CAP {
+            let path = make_file(&format!("s{i:02}.jsonl"));
+            session_parse_cache_put(&path, session(&format!("id{i:02}")));
+            paths.push(path);
+        }
+        // 访问最后一份（变热），再写第 65 份：旧 clear() 会把热的也清掉，
+        // LRU 只逐最旧、最后一份留得住（选最后放的那份，是为了不被并行
+        // 跑的其他用例的写入当成「最旧」逐掉）。
+        let hot = paths.last().unwrap();
+        assert!(session_parse_cache_get(hot).is_some(), "预热命中");
+        let extra = make_file("extra.jsonl");
+        session_parse_cache_put(&extra, session("extra"));
+        assert!(
+            session_parse_cache_get(hot).is_some(),
+            "刚用过的热条目不得被全清（旧 clear() 行为不得回归）"
+        );
+        assert!(session_parse_cache_get(&extra).is_some(), "最新的在");
+        // 条数不超上限（put 自身保证不涨过上限）。
+        assert!(
+            parse_cache().lock().unwrap().len() <= PARSE_CACHE_CAP,
+            "缓存条数超上限"
+        );
+        // 清场：不把本用例的条目留给后面的用例。
+        parse_cache().lock().unwrap().clear();
     }
 }

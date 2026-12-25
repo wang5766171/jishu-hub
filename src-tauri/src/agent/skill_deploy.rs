@@ -109,6 +109,21 @@ fn own_key(agent_id: &str, plugin_id: &str) -> String {
     format!("{agent_id}:{plugin_id}")
 }
 
+/// 回收路径里登记的技能目录名能不能信（走查修复 O1）：目录名来自归属登记
+/// 文件的 key，登记文件损坏 / 被改过的话可能带着 `..`、分隔符、盘符——join
+/// 之前拦一道，不过就只清记录不删目录（宁可留一个孤记录，不把别的目录整棵
+/// 删掉）。真实目录名由 [`skill_dir_name`] 拼出（`<pid>__<name>`，name 来自
+/// SKILL.md frontmatter、可以是中文），所以**不限字符集**，只拒能让 join
+/// 跳出 root 或指到别处的东西：分隔符、冒号（盘符）、`.` / `..` 段。
+fn is_safe_skill_dir_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains(':')
+        && name != "."
+        && name != ".."
+}
+
 fn deploy_registry_path() -> PathBuf {
     super::manifest::hub_home().join("skill-deploy.json")
 }
@@ -751,6 +766,17 @@ fn sync_with(
             owned.remove(&key); // 目标 agent 已不在表中：仅清记录
             continue;
         };
+        // 走查修复 O1：登记的目录名先过一道防穿越校验——登记文件损坏 / 被改过
+        // 时（key 里带 `..`、分隔符、盘符），只清记录不删目录，别把别的目录
+        // 整棵删掉。
+        if !is_safe_skill_dir_name(skill_dir) {
+            log::warn!(
+                "[skill-deploy] 归属记录的技能目录名不可信（{skill_dir:?}），只清记录不删目录"
+            );
+            owned.remove(&key);
+            report.push(agent_id, skill_dir, "InvalidName");
+            continue;
+        }
         let dir = root.join(skill_dir);
         if who == Some(DeployWho::Preexisting) {
             if !dir.exists() {
@@ -819,6 +845,90 @@ mod tests {
     /// 测试用固定时间基（未来时刻，保证显式抬高的 mtime 恒大于部署写入
     /// 产生的真实当前时刻——秒级同刻会走「目标胜」分支）。
     const MTIME_BASE: u64 = 1_800_000_000;
+
+    /// 走查修复 O1：归属登记的目录名带穿越（`..`、分隔符）时，回收只清记录
+    /// 不删目录——登记文件损坏 / 被改过时，别把别的目录整棵删掉。
+    #[test]
+    fn reclaim_rejects_unsafe_skill_dir_names_without_deleting() {
+        let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        let dst_root = tempfile::tempdir().unwrap();
+        let skills = dst_root.path().join("skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        // 「别的目录」：穿越术的猎物——`..` 跳到 dst_root、`../treasure` 指到它。
+        let treasure = dst_root.path().join("treasure");
+        std::fs::create_dir_all(&treasure).unwrap();
+        std::fs::write(treasure.join("keep.txt"), "别删我").unwrap();
+        // 预置归属登记（v2 形态）：两条 key 的目录名带穿越，模拟登记文件被改坏。
+        let registry = tmp.path().join("skill-deploy.json");
+        let file = serde_json::json!({
+            "version": 2,
+            "entries": [
+                {"key": "test-agent:..", "who": "hub"},
+                {"key": "test-agent:../treasure", "who": "hub"},
+                {"key": "test-agent:C:\\evil", "who": "hub"}
+            ]
+        });
+        std::fs::write(&registry, serde_json::to_string(&file).unwrap()).unwrap();
+
+        let targets = vec![("test-agent".to_string(), skills.clone())];
+        let report = sync_with(Vec::new(), &targets, false);
+
+        // 三条坏记录都只清记录；目标树与「别的目录」原样。
+        let after = load_deploy_registry();
+        assert!(
+            after.is_empty(),
+            "不可信的目录名只清记录：{:?}",
+            after.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            treasure.join("keep.txt").is_file(),
+            "`..` 穿越不得删到别的目录"
+        );
+        assert!(skills.is_dir(), "技能根目录本身不得被动");
+        assert_eq!(
+            report
+                .actions
+                .iter()
+                .filter(|a| a.contains("InvalidName"))
+                .count(),
+            3,
+            "上报口径：{}",
+            report.actions.join("; ")
+        );
+    }
+
+    /// 走查修复 O1 防误伤对照：合法目录名（含中文——`skill_dir_name` 允许）
+    /// 照旧整目录删、记录清掉；校验只拒穿越不拒字符。
+    #[test]
+    fn reclaim_still_removes_hub_owned_dirs_with_unicode_names() {
+        let _guard = env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_HUB_HOME", tmp.path());
+        let dst_root = tempfile::tempdir().unwrap();
+        let skills = dst_root.path().join("skills");
+        let dir = skills.join("p1__周报助手");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "---\nname: 周报助手\n---\nbody").unwrap();
+        let registry = tmp.path().join("skill-deploy.json");
+        let file = serde_json::json!({
+            "version": 2,
+            "entries": [{"key": "test-agent:p1__周报助手", "who": "hub"}]
+        });
+        std::fs::write(&registry, serde_json::to_string(&file).unwrap()).unwrap();
+
+        let targets = vec![("test-agent".to_string(), skills.clone())];
+        let report = sync_with(Vec::new(), &targets, false);
+
+        assert!(!dir.exists(), "hub 写的合法目录照常回收");
+        assert!(load_deploy_registry().is_empty());
+        assert!(
+            report.actions.iter().any(|a| a.contains("Removed")),
+            "{}",
+            report.actions.join("; ")
+        );
+    }
 
     fn set_mtime(path: &Path, secs: u64) {
         filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(secs as i64, 0)).unwrap();

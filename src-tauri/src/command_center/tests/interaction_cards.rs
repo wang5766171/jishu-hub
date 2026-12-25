@@ -4,7 +4,7 @@
 
 use super::support::{sample_task, temp_db, BASE_MS};
 use crate::command_center::interaction_cards::{
-    interaction_card_messages, merge_interaction_cards,
+    card_docs, interaction_card_messages, merge_interaction_cards,
 };
 use crate::command_center::interactions::{
     Interaction, InteractionDirection, InteractionKind, InteractionResult, InteractionResultState,
@@ -48,6 +48,58 @@ fn text_of(message: &Message) -> String {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn card_docs_and_card_messages_are_the_same_json() {
+    // 同一组输入，看板动态的卡片 JSON（card_docs）与会话里代码块里的 JSON
+    //（interaction_card_messages）必须同形——前端同一个卡片组件画两处。
+    // 走查修复 B8 抽 card_doc 后两边只差序列化方式，这条钉住两边不漂移。
+    let records = vec![
+        record(
+            1,
+            InteractionDirection::ToExecutor,
+            InteractionKind::Message,
+            "dispatch",
+            Some(3),
+            Some("codex"),
+            "派活（第 3 步）",
+            BASE_MS,
+        ),
+        record(
+            2,
+            InteractionDirection::ToExecutor,
+            InteractionKind::Message,
+            "dispatch",
+            Some(3),
+            Some("codex"),
+            "补话",
+            BASE_MS + 1000,
+        ),
+        record(
+            3,
+            InteractionDirection::FromExecutor,
+            InteractionKind::Tool,
+            "report",
+            Some(3),
+            Some("codex"),
+            "上报",
+            BASE_MS + 2000,
+        ),
+    ];
+    let docs = card_docs(&records);
+    let messages = interaction_card_messages(&records);
+    assert_eq!(docs.len(), 2, "前两条同向同类合一张、第三条另一张");
+    assert_eq!(messages.len(), 2);
+    for (doc, message) in docs.iter().zip(&messages) {
+        let text = text_of(message);
+        let json = text
+            .strip_prefix("```jishu-interaction\n")
+            .and_then(|t| t.strip_suffix("\n```"))
+            .expect("卡片在 jishu-interaction 代码块里");
+        let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(&parsed, doc, "会话里代码块的 JSON 与看板动态的 JSON 同形");
+    }
 }
 
 fn user_msg(timestamp: i64, text: &str) -> Message {

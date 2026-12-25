@@ -2,12 +2,12 @@
  * 积木：记忆追踪（用例编号 R12-MT1~MT6）。
  *
  * 「对话记忆」面板加一块只读的「记忆追踪」：本会话每一笔注入（时间、为什么带、带了哪几条），
- * 数据源是按会话存的注入追踪（`<hub_home>/memory-inject-trace.json`，每会话最多 200 笔、
+ * 数据源是按会话存的注入追踪（`<hub_home>/memory-inject-trace/` 目录下一会话一文件，每会话最多 200 笔、
  * 临时号回改真实号）。设置页「注入记录」表每行补「哪个会话」、点一下进那个会话。
  *
  * 各条（真实路径，要模型，一律 flash）：
  * - R12-MT1  新对话发第一句 → 面板「记忆追踪」有一笔「首轮」、点开能看到带的那条测试记忆
- *            （与记忆库对得上）；落盘核对：该会话键下 timing=first、带 project_path；
+ *            （与记忆库对得上）；落盘核对：该会话文件里 timing=first、带 project_path；
  *            设置页「注入记录」里这一行显示会话标题、点一下回到那个会话。
  * - R12-MT2  同一会话发一条超长消息把水位顶过线 → 追踪多一笔「过线补发」；水位没过线
  *            （模型没吃满）时如实跳过。
@@ -16,16 +16,19 @@
  * - R12-MT4  同项目两个会话各发一句 → 两个会话的面板追踪各是自己的（互不串）；落盘两个
  *            键各自一串。
  * - R12-MT5  （重启核对，接着 MT4）重启开发实例后回到原会话 → 面板追踪还在；首轮那笔
- *            的临时号已回改成真实号（落盘键与行内 session_id 都不是 pending- 开头）。
+ *            的临时号已回改成真实号（落盘文件名与行内 session_id 都不是 pending- 开头）。
  *            要先跑 MT4 再重启实例（run.mjs --restart-script scripts/e2e/restart-dev.mjs），
  *            状态对不上时如实跳过。
  * - R12-MT6  第三方智能体（要 Claude Code 已装）：切到 Claude Code 的新对话发一句 →
  *            面板追踪第一笔（最老那笔）带「这家智能体只有第一条消息带」标注。没装时跳过。
  *
- * 数据读法：`<hub_home>/memory-inject-trace.json` 的 `sessions` 表（会话号 → 记录串，
- * 新在前）；全局 20 条表在 memory-settings.json 的 inject_log，不受追踪影响。
+ * 数据读法：`<hub_home>/memory-inject-trace/` 目录下一会话一文件（
+ * `memory-inject-trace/<会话号>.json`，走查修复 B7 改的存法；文件内容
+ * `{ session_id, entries }`，entries 新在前）；全局 20 条表在
+ * memory-settings.json 的 inject_log，不受追踪影响。
  * 测试记忆与会话用完删掉（真实路径用例同一规矩）。跑的时候别改仓库里的文件。
  */
+import fs from "node:fs";
 import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { Skip } from "../kit.mjs";
@@ -34,15 +37,26 @@ import { hubHome, readText } from "./common-v0100.mjs";
 const nonce = () => String(Date.now()).slice(-6);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 按会话存的注入追踪（memory-inject-trace.json 的 sessions 表；读不到 → 空表）。 */
+/** 按会话存的注入追踪（memory-inject-trace/ 目录下一会话一文件；读不到 → 空表）。 */
 function traceOf() {
-  const raw = readText(path.join(hubHome(), "memory-inject-trace.json"));
-  if (!raw) return {};
+  const dir = path.join(hubHome(), "memory-inject-trace");
+  let names = [];
   try {
-    return JSON.parse(raw).sessions ?? {};
+    names = fs.readdirSync(dir);
   } catch {
     return {};
   }
+  const out = {};
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const parsed = JSON.parse(readText(path.join(dir, name)) ?? "null");
+      if (parsed?.session_id && Array.isArray(parsed.entries)) out[parsed.session_id] = parsed.entries;
+    } catch {
+      /* 损坏的单文件当空（一会话一文件，坏一个不拖垮别的会话） */
+    }
+  }
+  return out;
 }
 
 /** 「对话记忆」面板（内容件根元素带会话短号）与「记忆追踪」块。 */
@@ -164,12 +178,12 @@ const traceCases = [
     name: "首轮一笔记「首轮」：面板追踪看得到、点开条目与记忆库对得上；落盘带真实号与项目路径；设置页行显示会话标题、点一下进得去",
     feature: "记忆追踪（面板 + 按会话存 + 设置页补列）",
     steps:
-      "经界面放一条全局测试记忆（含暗号）→ 新对话发一句 → 回合结束 → 能力中心打开「对话记忆」→「记忆追踪」里有一笔「首轮」→ 点开：条目里有这条记忆 → 读 memory-inject-trace.json 核对（真实号、timing=first、project_path、entries 含文件名）→ 设置页「注入记录」找到这行：显示会话标题、点一下回到该会话 → 还原（删记忆、删会话）",
+      "经界面放一条全局测试记忆（含暗号）→ 新对话发一句 → 回合结束 → 能力中心打开「对话记忆」→「记忆追踪」里有一笔「首轮」→ 点开：条目里有这条记忆 → 读 memory-inject-trace/ 目录下该会话的文件核对（真实号、timing=first、project_path、entries 含文件名）→ 设置页「注入记录」找到这行：显示会话标题、点一下回到该会话 → 还原（删记忆、删会话）",
     expect:
-      "面板追踪新在前列着这一笔、时机文案是「首轮」；点开看得到「全局 · 文件名 · 概览」一行且暗号对得上；落盘键是真实会话号（不是 pending- 开头）、project_path 是本会话项目根；设置页行里显示「会话 <标题>」，点一下切回那个会话",
+      "面板追踪新在前列着这一笔、时机文案是「首轮」；点开看得到「全局 · 文件名 · 概览」一行且暗号对得上；落盘文件是真实会话号（不是 pending- 开头）、project_path 是本会话项目根；设置页行里显示「会话 <标题>」，点一下切回那个会话",
     needs: "model",
     timeoutMs: 480000,
-    // 判别线：追踪块空 / 时机文案不对 / 点开没有条目 / 落盘键还是 pending- / 设置页行没有会话标题、点了不切 —— 会红
+    // 判别线：追踪块空 / 时机文案不对 / 点开没有条目 / 落盘文件名还是 pending- / 设置页行没有会话标题、点了不切 —— 会红
     run: async (ctx) => {
       const n = nonce();
       const codeword = `E2E追踪${n}`;
@@ -190,7 +204,7 @@ const traceCases = [
         await expect(detail).toContainText(codeword, { timeout: 4000 });
         await ctx.shot(`R12-MT1-面板追踪-${n}`);
 
-        // 落盘核对：真实号、timing=first、project_path、entries 含文件名
+        // 落盘核对：真实号、timing=first、project_path、entries 含文件名（一会话一文件，走查修复 B7 的存法）
         const trace = traceOf();
         const list = trace[sessionShort] ?? [];
         const entry = list.find((e) => e.timing === "first");
@@ -228,7 +242,7 @@ const traceCases = [
     name: "过线补发也记一笔：长消息把水位顶过线后，追踪里多一笔「过线补发」",
     feature: "记忆追踪（补发时机）",
     steps:
-      "放一条全局测试记忆 → 新对话发一句（首轮落笔）→ 同会话发一条超长消息（约 3 万字）把上下文水位顶过注入阈值 → 等回合结束 → 读 memory-inject-trace.json：该会话键下多一笔 timing=threshold、水位带值；面板追踪里能看到「过线补发」那笔",
+      "放一条全局测试记忆 → 新对话发一句（首轮落笔）→ 同会话发一条超长消息（约 3 万字）把上下文水位顶过注入阈值 → 等回合结束 → 读 memory-inject-trace/ 目录下该会话的文件：多一笔 timing=threshold、水位带值；面板追踪里能看到「过线补发」那笔",
     expect: "追踪里 first 之后多一笔 threshold，water_percent 不是 null；水位没过线（模型不吃长消息）时如实跳过",
     needs: "model",
     timeoutMs: 600000,
@@ -268,7 +282,7 @@ const traceCases = [
     name: "钉住变动多一笔：钉住页面加一条后发句，追踪多笔、钉住条数对得上",
     feature: "记忆追踪（钉住变动时机）",
     steps:
-      "新对话发一句（首轮落笔）→ 钉住页面手动添加一条 → 回会话再发一句 → 读 memory-inject-trace.json：多出 pinned_count=1 的笔目；面板追踪里那笔点开写着「钉住 1 条」",
+      "新对话发一句（首轮落笔）→ 钉住页面手动添加一条 → 回会话再发一句 → 读 memory-inject-trace/ 目录：该会话文件里多出 pinned_count=1 的笔目；面板追踪里那笔点开写着「钉住 1 条」",
     expect: "钉住变动那笔 pinned_count=1、面板点开显示「钉住 1 条」；追踪笔数比钉入前多",
     needs: "model",
     timeoutMs: 480000,
@@ -303,8 +317,8 @@ const traceCases = [
     name: "两个会话互不串：各自面板追踪各是自己的；落盘两个键各自一串",
     feature: "记忆追踪（按会话存·隔离）",
     steps:
-      "放一条全局测试记忆 → 会话甲发一句 → 会话乙发一句 → 分别打开两个会话的面板追踪：甲里只有甲的笔（时间对得上）、乙里只有乙的 → 读 memory-inject-trace.json：两个真实号各自一串、first 笔互不串",
-    expect: "切到哪个会话，追踪就是哪个会话自己的；落盘两个键各自一串，条目不含对方的会话号",
+      "放一条全局测试记忆 → 会话甲发一句 → 会话乙发一句 → 分别打开两个会话的面板追踪：甲里只有甲的笔（时间对得上）、乙里只有乙的 → 读 memory-inject-trace/ 目录：两个真实号各自一份文件、first 笔互不串",
+    expect: "切到哪个会话，追踪就是哪个会话自己的；落盘两个会话各自一份文件，条目不含对方的会话号",
     needs: "model",
     timeoutMs: 480000,
     // 判别线：乙的面板里出现甲的笔 / 落盘一个键里混着两会话的条目 —— 会红
@@ -344,8 +358,8 @@ const traceCases = [
     id: "R12-MT5",
     name: "重启还在（接着 MT4，开发实例已重启）：回到原会话面板追踪还在；首轮那笔以真实号落盘",
     feature: "记忆追踪（重启持久 + 临时号回改）",
-    steps: "（先跑 R12-MT4，再重启开发实例：run.mjs --restart-script scripts/e2e/restart-dev.mjs）回到 MT4 的会话乙 → 打开面板：追踪还在、笔数一致 → 读 memory-inject-trace.json：键是真实号、行内 session_id 不带 pending-",
-    expect: "重启后面板追踪笔数与 MT4 一致；落盘没有 pending- 开头的键",
+    steps: "（先跑 R12-MT4，再重启开发实例：run.mjs --restart-script scripts/e2e/restart-dev.mjs）回到 MT4 的会话乙 → 打开面板：追踪还在、笔数一致 → 读 memory-inject-trace/ 目录：会话文件都是真实号、行内 session_id 不带 pending-",
+    expect: "重启后面板追踪笔数与 MT4 一致；落盘没有 pending- 开头的会话文件",
     needs: "model",
     timeoutMs: 300000,
     // 判别线：重启后追踪空了 / 落盘还留着 pending- 键 —— 会红；不是接着 MT4 跑的如实跳过

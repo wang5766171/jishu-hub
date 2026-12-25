@@ -281,9 +281,12 @@ pub(crate) async fn get_session_messages(
     // 那些轮次（出方案 / 复核 / 处置，带 <JISHU-LEAD-TURN> 标记）整轮不给人看，只留人和它的对话。
     // 要在剥注入块之前做：剥完标记就认不出来了。
     // 装包后第四轮反馈：出方案轮次里落了地的方案换成方案卡片（```jishu-plan 代码块），其余照旧藏。
-    if crate::commands::command_center::is_lead_session(&cc, &session_id) {
-        let adopted = crate::commands::command_center::adopted_plans(&cc, &session_id);
-        let interactions = crate::commands::command_center::task_interactions(&cc, &session_id);
+    // v0.10.3 走查修复 B13：是不是主会话、方案记录、往来记录三样档案数据一次进阻塞线程池
+    // 查齐（原先三个同步 SQLite 读散在异步工作线程上）。
+    let (is_lead, adopted, interactions) =
+        crate::commands::command_center::lead_projection_materials_off_thread(&cc, &session_id)
+            .await;
+    if is_lead {
         let mut projected =
             crate::command_center::talk::project_lead_engine_turns(messages, &adopted);
         // v0.10.3 需求2 前半：往来记录合成卡片，按时刻插回对话流——主会话里看得到主智能体和执行者
@@ -872,6 +875,33 @@ mod tests {
             !before_pool.contains(".get_session_messages("),
             "适配器读取要发生在阻塞线程池里，不能在池外（振锁）先读：{before_pool}"
         );
+    }
+
+    /// v0.10.3 走查修复 B13：主会话的三样档案数据（是不是主会话 / 方案 / 往来）
+    /// 也是 SQLite 读，跟着读正文一起进阻塞线程池——命令体里不得再有同步的
+    /// `is_lead_session` / `adopted_plans` / `task_interactions` 直调（它们都
+    /// 收进 `lead_projection_materials_off_thread` 里在池内做）。读源码钉住。
+    #[test]
+    fn get_session_messages_reads_lead_materials_off_thread() {
+        // 先归一换行：仓库源是 CRLF，直接 split("\n}\n") 截不住函数尾，
+        // 窗口会盖到 tests 模块自己、把本用例写的禁词字面量也咬进去。
+        let src = include_str!("sessions.rs").replace("\r\n", "\n");
+        let signature = ["pub(crate) async fn get_", "session_messages("].concat();
+        let head = src
+            .split(&signature)
+            .nth(1)
+            .expect("get_session_messages 必须能找到");
+        let body = head.split("\n}\n").next().expect("找到命令体");
+        assert!(
+            body.contains("lead_projection_materials_off_thread"),
+            "三样档案数据要经一次进阻塞池的入口拿：{body}"
+        );
+        for banned in ["is_lead_session(&", "adopted_plans(&", "task_interactions("] {
+            assert!(
+                !body.contains(banned),
+                "命令体里不得同步直调 {banned}（SQLite 读要在阻塞线程池里）：{body}"
+            );
+        }
     }
 
     fn user_msg(text: &str) -> session::Message {
