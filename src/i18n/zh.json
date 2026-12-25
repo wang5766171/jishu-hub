@@ -2004,7 +2004,9 @@
       "transcriptTitle": "子代理过程",
       "transcriptEmpty": "在待办卡片里点一个子代理，看它的过程",
       "transcriptLoading": "正在读它的过程记录…",
-      "transcriptUnavailable": "暂时读不到它的过程记录"
+      "transcriptUnavailable": "暂时读不到它的过程记录",
+      "taskSteps": "任务步骤",
+      "taskStepPosition": "第 {{n}} 步"
     },
     "toolResult": {
       "notTable": "非表格 JSON（需含 columns + rows）",

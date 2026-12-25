@@ -15,17 +15,36 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Bot, CircleAlert, CircleCheck, Loader2 } from "lucide-react";
-import { MessageView } from "@/components/sessions/message-view";
+import { Bot, CircleAlert, CircleCheck, Loader2 } from "lucide-react";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";
 import type { SessionKernelContext, SidebarPanelProps } from "../types";
 import type { Message } from "@/types";
+import {
+  clearTodoStepSelection,
+  TodoStepTranscriptSidebar,
+  useTodoStepSelection,
+} from "@/features/command-center/todo-task-steps";
 import { childTodoProjection, deriveSubagentCalls, deriveTodoState, matchChildRun } from "./todo-subagent";
 import type { SubagentCallView, SubagentChildRun } from "./todo-subagent";
+import { SubagentTranscriptView } from "./subagent-transcript-view";
+
+// 过程视图（批次03 建于本模块，批次05 搬成独立模块——指挥台的任务步骤侧栏也用它）：这里按原路径再导出。
+export { SubagentTranscriptView };
 
 /** 插件 id（挂载声明与侧栏激活路由用；定义在本模块避免与 todo-board.tsx 循环引用）。 */
 export const TODO_BOARD_PLUGIN_ID = "session.todo-board";
+
+/** 内置智能体在登记簿里的号（后端 `JISHU_SELF_AGENT_ID`，src-tauri/src/agent/mod.rs）——
+ * `subagent_child_*` 两条命令只对它开放（与 session_records 同一道门）。批次05 修：
+ * 批次03 写成了 "jishu"，后端一律回「仅内置智能体可用」、被面板按无数据处理——子代理的待办
+ * 与过程视图一次也没读成过；两边常量由测试逐字锚定。 */
+export const JISHU_SELF_AGENT_ID = "jishu-self";
+
+// 任务步骤面（批次05）的数据、选中态、行 / 节 / 侧栏都在指挥台特性目录（内核零任务语义：内核里
+// 不出现任务实现的标识符）；这里再导出给卡片（todo-board.tsx）用。
+export { openTodoStepTranscript, TodoStepsSection, useTodoSteps } from "@/features/command-center/todo-task-steps";
+export type { TodoStepView } from "@/features/command-center/todo-task-steps";
 
 // ── 插件私有状态（当前选中要看过程的子代理；悬浮卡片点击写入，侧栏面板读取）──
 // 照产物中心 previewState 的样式（artifacts.tsx）：模块级 store + 会话作用域
@@ -70,6 +89,8 @@ export function openSubagentTranscript(
   callId: string,
   agentName: string,
 ): void {
+  // 两种选中态互斥：点的是子代理行，任务步骤的选中清掉（侧栏只画最新点的那一个）。
+  clearTodoStepSelection();
   setTranscriptSelection(callId, ctx.sessionId);
   ctx.openPanel(TODO_BOARD_PLUGIN_ID, { target: "sidebar" });
   devLog("panel", `子代理过程开到右侧侧栏：${agentName}`, {
@@ -151,7 +172,7 @@ export function useSubagentChildren(
       if (unchanged) return false;
       try {
         const messages = await invokeCommand<Message[]>("subagent_child_messages", {
-          agentId: "jishu",
+          agentId: JISHU_SELF_AGENT_ID,
           sessionId,
           encodedName,
           runId,
@@ -182,7 +203,7 @@ export function useSubagentChildren(
       let runs: SubagentChildRun[] = [];
       try {
         runs = await invokeCommand<SubagentChildRun[]>("subagent_child_runs", {
-          agentId: "jishu",
+          agentId: JISHU_SELF_AGENT_ID,
           sessionId,
           encodedName,
         });
@@ -271,89 +292,6 @@ export function SubagentCallRow({
 }
 
 /**
- * 过程视图：一个子代理的完整过程（它说的话、调的工具、结果），常规会话页
- * 同一套消息画法（MessageView，只读 flat）；还在跑时数据面在上层按节奏拉，
- * 视图只管「贴底跟随」。批次04 起它活在右侧侧栏里（对话区不动）。
- */
-export function SubagentTranscriptView({
-  call,
-  messages,
-  error,
-  running,
-  sessionId,
-  projectPath,
-  onBack,
-}: {
-  call: SubagentCallView;
-  messages: Message[];
-  error: string | null;
-  running: boolean;
-  sessionId: string | null;
-  projectPath: string | null;
-  onBack: () => void;
-}) {
-  const { t } = useTranslation();
-  const tr = (key: string, fallback: string) => (t(key) === key ? fallback : t(key));
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const stickRef = useRef(true);
-  const messageCount = messages.length;
-
-  // 还在跑持续更新：用户没往上翻（贴底）时，新内容到了跟到底部。
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !stickRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [messageCount]);
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col" data-subagent-transcript={call.callId}>
-      <div className="flex items-center gap-2 border-b border-l1 px-2 py-1.5">
-        <button
-          type="button"
-          onClick={onBack}
-          data-subagent-back=""
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-fast hover:bg-hover hover:text-foreground"
-        >
-          <ArrowLeft className="h-3 w-3" />
-          {tr("sessionPlugins.todoBoard.backToTodos", "回到待办")}
-        </button>
-        <span className="ml-auto inline-flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
-          {running && <Loader2 className="h-3 w-3 animate-spin text-primary-ink" />}
-          <span className="truncate font-medium text-foreground/85">{call.agentName}</span>
-        </span>
-      </div>
-      <div
-        ref={scrollRef}
-        className="min-h-0 flex-1 overflow-y-auto py-1"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-        }}
-      >
-        {error ? (
-          <div className="p-3 text-xs text-muted-foreground" data-subagent-transcript-error="">
-            {tr("sessionPlugins.todoBoard.transcriptUnavailable", "暂时读不到它的过程记录")}
-            {`: ${error}`}
-          </div>
-        ) : messages.length === 0 ? (
-          <div className="p-3 text-xs text-muted-foreground">
-            {tr("sessionPlugins.todoBoard.transcriptLoading", "正在读它的过程记录…")}
-          </div>
-        ) : (
-          <MessageView
-            messages={messages}
-            sessionId={sessionId}
-            flat
-            scrollContainerRef={scrollRef}
-            projectPath={projectPath}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
  * 子代理过程侧栏（v0.10.3 需求13 批次04）：sidebar-panel 挂载的组件，照
  * 产物中心侧栏的挂法——悬浮卡片点子代理时选中态写进模块 store、
  * ctx.openPanel(target:"sidebar") 把右侧栏顶开，这里读选中态拉正文渲染；
@@ -364,6 +302,9 @@ export function TodoTranscriptSidebar({ ctx }: SidebarPanelProps) {
   const { t } = useTranslation();
   const tr = (key: string, fallback: string) => (t(key) === key ? fallback : t(key));
   const sel = useSyncExternalStore(subscribeTranscript, getTranscriptSnapshot);
+  // 批次05：当前会话作用域内选中了一步任务步骤时，画它的会话（画法与数据在指挥台特性目录；
+  // 与子代理行的选中互斥——后点的为准）。
+  const stepSelected = useTodoStepSelection(ctx.sessionId) !== null;
   const [messages, setMessages] = useState<Parameters<typeof deriveTodoState>[0] | null>(null);
   useEffect(() => ctx.subscribe.messages((msgs) => setMessages(msgs)), [ctx]);
   const calls = useMemo(() => (messages ? deriveSubagentCalls(messages) : []), [messages]);
@@ -377,6 +318,8 @@ export function TodoTranscriptSidebar({ ctx }: SidebarPanelProps) {
   );
   const children = useSubagentChildren(ctx, call ? [call] : []);
   const entry = call ? children.get(call.callId) : undefined;
+
+  if (stepSelected) return <TodoStepTranscriptSidebar ctx={ctx} />;
 
   if (!call) {
     return (

@@ -18,7 +18,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionKernelContext, SidebarPanelProps } from "../types";
 import { dockPanelsOf, sidebarPanelsOf } from "../types";
 import { todoBoardPlugin } from "./todo-board";
-import { resetTranscriptSelectionForTest } from "./todo-board-subagent";
+import { JISHU_SELF_AGENT_ID, resetTranscriptSelectionForTest } from "./todo-board-subagent";
+import { clearTodoStepSelection, openTodoStepTranscript, toTodoSteps } from "@/features/command-center/todo-task-steps";
+import type { LeadInfo } from "@/features/command-center/types";
 
 type HubMsg = Parameters<Parameters<NonNullable<SessionKernelContext["subscribe"]>["messages"]>[0]>[0];
 
@@ -110,12 +112,56 @@ const ctxWith = (msgs: HubMsg[]): { ctx: SessionKernelContext; spy: CtxSpy } => 
   return { ctx, spy };
 };
 
-function invokeRoutes(opts: { runs: unknown; messages: unknown[] | Error }) {
+/** 一个任务（主会话结论）：两步有会话号（一步跑完、一步在跑），一步还没开跑。 */
+const LEAD_INFO: LeadInfo = {
+  task_id: "task-1",
+  task_title: "待办演练",
+  executor_agent_id: "jishu-self",
+  executor_mode: "unified",
+  steps: [
+    {
+      id: "s1",
+      position: 1,
+      batch_no: 1,
+      title: "创建并完成两条待办后汇报",
+      status: "completed",
+      attention: "none",
+      project_path: "C:\\proj",
+      session_id: "sess-s1",
+      agent_id: null,
+      suspected_stuck: false,
+    },
+    {
+      id: "s2",
+      position: 2,
+      batch_no: 1,
+      title: "在跑的那步",
+      status: "running",
+      attention: "none",
+      project_path: "C:\\proj",
+      session_id: "sess-s2",
+      agent_id: null,
+      suspected_stuck: false,
+    },
+    { id: "s3", position: 3, batch_no: 1, title: "还没开跑", status: "queued", attention: "none", project_path: "C:\\proj", session_id: null, agent_id: null, suspected_stuck: false },
+  ],
+};
+
+const STEP_MESSAGES = [
+  { role: "user", content: [{ type: "text", text: "在项目里做一件小事…" }], timestamp: 1 },
+  { role: "assistant", content: [{ type: "text", text: "两条待办都完成了" }], timestamp: 2 },
+];
+
+function invokeRoutes(opts: { runs: unknown; messages: unknown[] | Error; lead?: LeadInfo | null }) {
   invokeMock.mockImplementation((command: string) => {
     if (command === "subagent_child_runs") return Promise.resolve(opts.runs);
     if (command === "subagent_child_messages") {
       return opts.messages instanceof Error ? Promise.reject(opts.messages) : Promise.resolve(opts.messages);
     }
+    // 批次05：会话属于哪个任务（先问属于哪一步，再问是不是主会话）与步骤会话正文。
+    if (command === "command_center_step_for_session") return Promise.resolve(null);
+    if (command === "command_center_lead_task_for_session") return Promise.resolve(opts.lead ?? null);
+    if (command === "command_center_step_session_messages") return Promise.resolve(STEP_MESSAGES);
     return Promise.reject(new Error(`unexpected command ${command}`));
   });
 }
@@ -131,6 +177,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   invokeMock.mockReset();
   resetTranscriptSelectionForTest();
+  clearTodoStepSelection();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -279,10 +326,14 @@ describe("源断言：画法与挂法的裁决钉（12-01/12-16「不自画会�
   it("过程视图的渲染器就是常规会话页的 MessageView（不是另画的一套）", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
+    // 批次05 起过程视图在独立模块（指挥台的任务步骤侧栏也用它），待办子代理面按原路径再导出。
+    const view = fs.readFileSync(path.join(__dirname, "subagent-transcript-view.tsx"), "utf8");
+    expect(view).toContain('import { MessageView } from "@/components/sessions/message-view"');
+    expect(view).toContain("<MessageView");
     const source = fs.readFileSync(path.join(__dirname, "todo-board-subagent.tsx"), "utf8");
-    expect(source).toContain('import { MessageView } from "@/components/sessions/message-view"');
-    expect(source).toContain("<MessageView");
+    expect(source).toContain('from "./subagent-transcript-view"');
     // 不得出现手绘消息气泡之类的第二套渲染（本轮只认 MessageView 一个渲染器）。
+    expect(view).not.toMatch(/role === "assistant"/);
     expect(source).not.toMatch(/role === "assistant"/);
   });
 
@@ -302,5 +353,94 @@ describe("源断言：画法与挂法的裁决钉（12-01/12-16「不自画会�
     const source = fs.readFileSync(path.join(__dirname, "todo-board.tsx"), "utf8");
     expect(source).not.toContain("SubagentTranscriptView");
     expect(source).not.toContain("useSubagentSelection");
+  });
+});
+
+describe("批次05：后端命令用内置智能体的真号（子代理面此前一次也没读成）", () => {
+  it("前端常量与后端 JISHU_SELF_AGENT_ID 逐字一致（跨端契约锚定；批次03 写成 \"jishu\" 时这里红）", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const rust = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "..", "src-tauri", "src", "agent", "mod.rs"), "utf8");
+    const m = /pub const JISHU_SELF_AGENT_ID: &str = "([^"]+)"/.exec(rust);
+    if (!m) throw new Error("src-tauri/src/agent/mod.rs 里找不到 JISHU_SELF_AGENT_ID");
+    expect(JISHU_SELF_AGENT_ID).toBe(m[1]);
+    expect(JISHU_SELF_AGENT_ID).not.toBe("jishu");
+  });
+
+  it("subagent_child_runs / subagent_child_messages 两条命令带的 agentId 就是这个号", async () => {
+    invokeRoutes({ runs: [RUN_A], messages: CHILD_MESSAGES });
+    const { ctx } = ctxWith([subagentCallMsg("s1", false)]);
+    render(<Panel ctx={ctx} />);
+    await flushTimers(10);
+    for (const cmd of ["subagent_child_runs", "subagent_child_messages"]) {
+      const call = invokeMock.mock.calls.find(([c]) => c === cmd);
+      expect(call, cmd).toBeTruthy();
+      expect(call![1]).toMatchObject({ agentId: JISHU_SELF_AGENT_ID });
+    }
+  });
+});
+
+describe("批次05：任务指挥台的步骤当子智能体列（主会话 / 步骤会话都认）", () => {
+  it("会话属于任务：卡片列有会话号的步骤（已完成 / 在跑都在、没会话号的不列），点行开右侧侧栏", async () => {
+    invokeRoutes({ runs: [], messages: [], lead: LEAD_INFO });
+    const { ctx, spy } = ctxWith([]);
+    const { container } = render(<Panel ctx={ctx} />);
+    await flushTimers(10);
+    // 没有待办、没有子代理调用，但任务有步骤 → 不是空态，画任务步骤节。
+    expect(screen.queryByText(/暂无待办/)).toBeNull();
+    const rows = [...container.querySelectorAll("[data-todo-step-row]")];
+    expect(rows.map((r) => r.getAttribute("data-todo-step-row"))).toEqual(["s1", "s2"]);
+    expect(rows[0]!.getAttribute("data-todo-step-status")).toBe("completed");
+    expect(rows[0]!.textContent).toContain("第 1 步");
+    expect(rows[0]!.textContent).toContain("创建并完成两条待办后汇报");
+    // 概要头的「N 个子代理执行中」把在跑的步骤也算进去。
+    expect(container.textContent).toContain("1 个子代理执行中");
+    fireEvent.click(rows[0]!);
+    expect(spy.openPanel).toHaveBeenCalledWith("session.todo-board", { target: "sidebar" });
+  });
+
+  it("普通会话（不属于任务）：不画任务步骤节，空态照旧", async () => {
+    invokeRoutes({ runs: [], messages: [] });
+    const { ctx } = ctxWith([]);
+    const { container } = render(<Panel ctx={ctx} />);
+    await flushTimers(10);
+    expect(container.querySelector('[data-todo-steps-section=""]')).toBeNull();
+    expect(screen.getByText(/暂无待办/)).toBeTruthy();
+  });
+
+  it("侧栏：选中一步任务步骤时画它的会话（步骤会话正文 + MessageView 替身）；「回到待办」清选中只收侧栏", async () => {
+    invokeRoutes({ runs: [], messages: [], lead: LEAD_INFO });
+    const card = ctxWith([]);
+    const cardView = render(<Panel ctx={card.ctx} />);
+    await flushTimers(10);
+    fireEvent.click(cardView.container.querySelector('[data-todo-step-row="s1"]')!);
+    expect(card.spy.openPanel).toHaveBeenCalledWith("session.todo-board", { target: "sidebar" });
+    const side = ctxWith([]);
+    const sideView = render(<Sidebar ctx={side.ctx} requested />);
+    await flushTimers(10);
+    expect(invokeMock).toHaveBeenCalledWith("command_center_step_session_messages", { stepId: "s1" });
+    expect(sideView.container.querySelector('[data-subagent-transcript="step:s1"]')).toBeTruthy();
+    expect(sideView.container.textContent).toContain("第 1 步 · 创建并完成两条待办后汇报");
+    expect(screen.getByTestId("message-view-stub").textContent).toContain("2 条");
+    fireEvent.click(sideView.container.querySelector("[data-subagent-back]")!);
+    expect(side.spy.closePanel).toHaveBeenCalledWith({ target: "sidebar" });
+    expect(sideView.container.querySelector("[data-subagent-transcript]")).toBeNull();
+  });
+
+  it("两种选中互斥：点了任务步骤再点子代理行，侧栏画的是子代理那一路", async () => {
+    invokeRoutes({ runs: [RUN_A], messages: CHILD_MESSAGES, lead: LEAD_INFO });
+    const card = ctxWith([subagentCallMsg("s1", false)]);
+    const cardView = render(<Panel ctx={card.ctx} />);
+    await flushTimers(10);
+    fireEvent.click(cardView.container.querySelector('[data-todo-step-row="s1"]')!);
+    openTodoStepTranscript(card.ctx, toTodoSteps(LEAD_INFO)[0]!, "session.todo-board");
+    fireEvent.click(cardView.container.querySelector('[data-subagent-row="s1"]')!);
+    const side = ctxWith([subagentCallMsg("s1", false)]);
+    const sideView = render(<Sidebar ctx={side.ctx} requested />);
+    await flushTimers(10);
+    // 子代理行与第一步的 callId 都叫 s1：按前缀分得清——画的是子代理（无 step: 前缀）。
+    expect(sideView.container.querySelector('[data-subagent-transcript="s1"]')).toBeTruthy();
+    expect(sideView.container.querySelector('[data-subagent-transcript="step:s1"]')).toBeNull();
+    expect(sideView.container.textContent).toContain("worker");
   });
 });

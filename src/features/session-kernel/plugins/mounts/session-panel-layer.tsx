@@ -326,6 +326,11 @@ export function SessionPanelLayer({ ctx }: { ctx: SessionKernelContext }) {
       setHubOpen(false);
       if (isWindowMaximized()) return;
       if (layerRef.current?.contains(target)) return;
+      // v0.10.3 需求13 批次05：右侧侧栏（产物中心文件预览 / 待办的子代理过程，公共 RightSidebar）
+      // 是面板面、不是「外面」——在它里面点（如过程侧栏的「回到待办」）不把悬浮卡片缩成胶囊；
+      // 批次04 定的「回到待办 = 关侧栏、卡片是落点」才落得下来（此前那一击同时把卡片缩成了胶囊，
+      // 落点变成一枚小牌）。侧栏外真正的「外面」照旧缩。
+      if (target.closest("[data-right-sidebar]")) return;
       setLayout((prev) => {
         // 需求13 五轮（用户裁决）：非最大化点击外部 = 缩小——float 悬浮窗
         // 缩为胶囊（hidden+collapsed，与手动缩小同形态）。
