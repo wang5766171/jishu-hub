@@ -1,56 +1,82 @@
 /**
- * 启动首屏骨架（需求27 批次03 · 加载场景全面换骨架，用户原话「包括启动时的loading」）。
+ * 启动壳骨架（需求27 批次04：启动单一连续加载页——「应该直接进入一个页面就行」）。
  *
- * 应用从窗口开出、React 挂上，到首屏数据读回来这段时间（onboarded 查询、scan_projects /
- * get_session_names 在读、懒块加载），不再出独立的 loading 画面（转圈 + logo 的启动加载框已删）、也不再空白——首屏就按主布局画骨架：标题栏条 + 侧栏几条 + 内容区占位 + 底部状态条，
- * 真实界面挂上后覆盖层淡出、内容显现（交叉溶解、不跳版）。
+ * 批次03 的教训：整窗骨架是「另一副架子」，与真实壳布局不同 → 两段换壳整页跳；半透明主题
+ * （colorful 带壁纸）下整窗覆盖层的 bg-background 压不住真实壳，骨架和真实标题栏叠成鬼影。
+ * 这一批起骨架不再是另一副架子——第一帧就画最终布局：
  *
- * 链路与性能零改动：启动判定时序（blockingLoading / onboarded / Suspense）原样，只换等待期
- * 画的画面。颜色全走主题变量（Skeleton 基元，主题中性灰呼吸微光），系统开了「减少动效」
- * 由 index.css 全站 prefers-reduced-motion 规则压停。不新引依赖。
+ * - 标题栏：直接渲染真实 `TitleBar` 组件（禁用态，与读盘期真实壳同款），几何由组件本身保证；
+ * - 标题栏左区宽度：壳骨架上报 `--titlebar-left-w = var(--sidebar-width)`（窗框融合，
+ *   `left-column.ts`），真实侧栏挂上后报的是同一个值——左区从第一帧就是最终宽度，零变化；
+ * - 侧栏列：真实侧栏宽度令牌 `w-(--sidebar-width)`（与 `workspace-sidebar.tsx` 同一令牌；
+ *   `sidebarCollapsed` 恒从展开起步不落盘，chat-page.tsx:401），内部形状照真实侧栏顶块；
+ * - 内容列：直接复用批次01 的会话页骨架件（SessionHeaderSkeleton / SessionMessagesSkeleton），
+ *   与 ChatPage 挂上后画的骨架是同一批组件。
  *
- * 形状与淡出窗口的口径沿用批次01 E119 / 覆盖层窗口模式（淡出途中数据又没就绪时翻回不卸载）。
+ * 读盘期（真实壳已挂、ChatPage 未挂）内容区画 `ChatMainSkeleton`——和壳骨架里的主区是同一副；
+ * 项目落定 ChatPage 挂上时同宽同位置原位替换，只有内容淡入，不再出现第二种布局。
+ *
+ * 启动判定时序与性能零改动：onboarded 门、IPC 发出时机、blockingLoading 判定、ChatPageGate
+ * 上报都原样；骨架基元与 reduced-motion 约定沿用批次01（Skeleton 主题中性灰 + animate-pulse，
+ * index.css 全站规则压停；不新引依赖）。
  */
-import { useEffect, useState } from "react";
+import { TitleBar } from "@/components/titlebar/title-bar";
+import { useTitlebarLeftColumn } from "@/components/titlebar/left-column";
+import { SessionHeaderSkeleton, SessionMessagesSkeleton } from "@/components/sessions/session-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-/** 淡出窗口（毫秒）：与覆盖层 transition-opacity 时长一致（200ms），过了才卸载。 */
-const FADE_OUT_MS = 240;
-
-/** 主布局骨架（整窗）：标题栏条 + 侧栏几条 + 内容区占位 + 底部状态条，形状对位真实主界面。 */
-export function AppBootSkeleton({ className }: { className?: string }) {
+/** 侧栏列 + 内容列：聊天区还没挂上时的主区骨架（壳骨架与读盘期共用同一副）。 */
+export function ChatMainSkeleton({ className }: { className?: string }) {
+  // 窗框融合：标题栏左区宽度在这里报（壳骨架与读盘期都渲染本件，两段交接在同一提交里、变量不空窗；
+  // 真实侧栏挂上后报的是同一个值，零变化）。
+  useTitlebarLeftColumn({ width: "var(--sidebar-width)", surface: "sidebar", stage: "expanded" });
   return (
-    <div data-app-boot-skeleton="" aria-hidden="true" className={cn("flex h-full w-full flex-col bg-background", className)}>
-      {/* 标题栏条：左标志位 + 中间标签条 + 右侧窗口钮位 */}
-      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-l1 px-3">
-        <Skeleton className="h-4 w-20 rounded-md" />
-        <Skeleton className="h-4 w-40 rounded-md" />
-        <div className="flex-1" />
-        <Skeleton className="h-4 w-10 rounded-md" />
-      </div>
-      <div className="flex min-h-0 flex-1">
-        {/* 左侧栏：新对话钮位 + 搜索位 + 几条会话行 */}
-        <div className="flex w-60 shrink-0 flex-col gap-2 border-r border-l1 p-3">
+    <div data-chat-main-skeleton="" className={cn("flex min-h-0 w-full flex-1", className)}>
+      {/* 侧栏列：真实侧栏宽度（--sidebar-width，与 workspace-sidebar 同一令牌）；顶块照真实侧栏（动作行 / 入口 / 搜索），列表画行骨架 */}
+      <div data-chat-sidebar-skeleton="" aria-hidden="true" className="flex w-(--sidebar-width) shrink-0 flex-col">
+        <div className="flex flex-col gap-2 p-2.5" style={{ background: "var(--color-layer-1)" }}>
           <Skeleton className="h-8 w-full rounded-md" />
-          <Skeleton className="h-6 w-full rounded-md" />
-          <div className="mt-2 flex flex-col gap-2">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div key={i} className="flex items-center justify-between gap-2 px-1">
-                <Skeleton className={cn("h-3.5 rounded-md", i % 2 === 0 ? "w-3/5" : "w-2/5")} />
-                <Skeleton className="h-3 w-8 rounded-md" />
-              </div>
-            ))}
-          </div>
+          <Skeleton className="h-6 w-3/4 rounded-md" />
+          <Skeleton className="h-7 w-full rounded-md" />
         </div>
-        {/* 内容区：头部条 + 两个块 */}
-        <div className="flex min-w-0 flex-1 flex-col gap-4 p-5">
-          <Skeleton className="h-5 w-1/3 rounded-md" />
-          <Skeleton className="h-28 w-full rounded-lg" />
-          <Skeleton className="h-40 w-full rounded-lg" />
+        <div className="flex flex-col gap-1.5 px-2.5 pt-2">
+          <Skeleton className="h-3.5 w-24 rounded-md" />
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="flex items-center justify-between gap-2 py-1 pl-3">
+              <Skeleton className={cn("h-3.5 rounded-md", i % 2 === 0 ? "w-1/2" : "w-2/5")} />
+              <Skeleton className="h-3 w-9 shrink-0 rounded-md" />
+            </div>
+          ))}
         </div>
       </div>
-      {/* 底部状态条（真实界面 h-6「N projects」的位置） */}
+      {/* 内容列：会话页同款——头部骨架（44px，批次01 同一件）+ 消息列骨架 + 输入框轮廓 */}
+      <div data-chat-content-skeleton="" aria-hidden="true" className="flex min-w-0 flex-1 flex-col">
+        <SessionHeaderSkeleton />
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <SessionMessagesSkeleton className="pt-4" />
+        </div>
+        <div className="p-4 pt-0">
+          <Skeleton className="h-20 w-full rounded-xl" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 启动壳骨架：onboarded 查询期的第一帧——真实标题栏 + 主区骨架 + 底条，就是最终布局。
+ * 真实壳挂上后（读盘期）画面不变：真实 TitleBar 在（禁用态与这里一致）、主区还是同一副骨架、
+ * 底条换成真条——位置零变化。
+ */
+export function AppBootSkeleton() {
+  return (
+    <div data-app-boot-skeleton="" className="flex h-screen w-full flex-col bg-background">
+      <TitleBar currentPage="chat" onNavigate={() => {}} disabled={true} />
+      <div className="flex min-h-0 flex-1">
+        <ChatMainSkeleton />
+      </div>
+      {/* 底条：与真实壳同款（h-6、border-t，projects 计数的位置） */}
       <div className="flex h-6 shrink-0 items-center border-t border-l1 px-4">
         <Skeleton className="h-3 w-16 rounded-md" />
       </div>
@@ -58,7 +84,7 @@ export function AppBootSkeleton({ className }: { className?: string }) {
   );
 }
 
-/** 内容区骨架（懒加载页块的 Suspense fallback 用）：只占内容列，不画整窗。 */
+/** 内容列骨架（懒加载页块的 Suspense fallback 用）：只占内容区，不整窗。 */
 export function AppBootContentSkeleton({ className }: { className?: string }) {
   return (
     <div data-app-content-skeleton="" aria-hidden="true" className={cn("flex h-full w-full flex-col gap-4 p-5", className)}>
@@ -66,40 +92,6 @@ export function AppBootContentSkeleton({ className }: { className?: string }) {
       <Skeleton className="h-6 w-2/3 rounded-md" />
       <Skeleton className="h-32 w-full rounded-lg" />
       <Skeleton className="h-32 w-full rounded-lg" />
-    </div>
-  );
-}
-
-/**
- * 启动覆盖层：`active` 期间盖住整窗（不透明底 + 主布局骨架）；翻 false 后保持挂载、透明度淡到
- * 0（真实界面在下层已就位，淡出即交叉溶解），淡出窗口过了才卸载。淡出途中翻回 true（标签切换
- * 等再次阻塞）则取消卸载恢复不透明。绝对定位 inset-0、z-50（与原启动加载框同层，盖在
- * 全部内容上）。
- */
-export function AppBootSkeletonOverlay({ active }: { active: boolean }) {
-  const [mounted, setMounted] = useState(active);
-  // active 翻变时在渲染期同步调整状态（React 官方「props 变化时调整 state」模式）——不用 effect 里
-  // 同步 setState（React Compiler 体检规则 react(set-state-in-effect) 会记一笔，批次01 同款先例已收过一次）。
-  const [prevActive, setPrevActive] = useState(active);
-  if (active !== prevActive) {
-    setPrevActive(active);
-    if (active) setMounted(true);
-  }
-  useEffect(() => {
-    // 只管淡出：active 期间不安排定时器（翻回 true 由上面的渲染期调整恢复不透明）；
-    // 定时器里的 setState 是异步回调，不在同步 effect 里。
-    if (active || !mounted) return;
-    const timer = window.setTimeout(() => setMounted(false), FADE_OUT_MS);
-    return () => window.clearTimeout(timer);
-  }, [active, mounted]);
-  if (!mounted) return null;
-  return (
-    <div
-      data-app-boot-overlay=""
-      aria-hidden="true"
-      className={cn("absolute inset-0 z-50 bg-background transition-opacity duration-200", active ? "opacity-100" : "pointer-events-none opacity-0")}
-    >
-      <AppBootSkeleton />
     </div>
   );
 }
