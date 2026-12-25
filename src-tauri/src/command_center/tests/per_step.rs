@@ -298,11 +298,39 @@ async fn a_unified_task_now_accepts_per_step_executors() {
     assert_eq!(h.step(&task.id, "干活").agent_id, Some(OTHER.to_string()));
     let changed = events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT);
     assert_eq!(changed.len(), 1, "时间线记一条");
-    let records = h.store.list_dispatch_records().unwrap();
+    let records = h
+        .store
+        .list_dispatch_records_for(&[OTHER.to_string()], &[])
+        .unwrap();
     assert_eq!(records.len(), 1, "数据集记一笔");
     assert_eq!(records[0].source.as_deref(), Some("changed"));
     assert_eq!(records[0].previous_agent.as_deref(), None);
     assert_eq!(records[0].agent_id, OTHER);
+}
+
+/// 走查 B2（P1）的服务层钉子：统一任务的步骤换执行者时给的模型一起生效（命令层不再按
+/// 执行者方式分支丢模型），时间线同一句里带「模型用 …」。
+#[tokio::test]
+async fn a_unified_task_step_carries_the_model_when_the_executor_changes() {
+    let h = Harness::new();
+    let task = h.create_gated(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    let s1 = h.step(&task.id, "干活");
+    let model = ModelRef {
+        provider: "zhipu".to_string(),
+        model: "glm-5.4".to_string(),
+    };
+    let next = h
+        .svc
+        .set_step_agent(&s1.id, Some(OTHER), Some(&model))
+        .await
+        .expect("统一任务换执行者也带模型");
+    assert_eq!(next.provider.as_deref(), Some("zhipu"));
+    assert_eq!(next.model.as_deref(), Some("glm-5.4"));
+    assert_eq!(h.step(&task.id, "干活").model.as_deref(), Some("glm-5.4"));
+    let changed = &events_of_kind(&h, step_agent::STEP_AGENT_CHANGED_EVENT)[0];
+    assert!(changed.text.contains("模型用"), "{}", changed.text);
 }
 
 /// 叫不出显示名时时间线上写「未知智能体」，不露内部代号。

@@ -23,7 +23,7 @@ use rusqlite::params;
 use serde::Serialize;
 
 use super::model::NewEvent;
-use super::store::{db_err, query_all, query_one};
+use super::store::{db_err, placeholders, query_all, query_one};
 use super::Store;
 
 /// 分派的来源（确认16）四种之一。落库用 snake_case。
@@ -255,17 +255,8 @@ impl Store {
     ) -> Result<(), String> {
         let conn = self.connect()?;
         let tx = super::task_state::immediate(&conn)?;
-        let rows = tx
-            .execute(
-                "UPDATE agent_tags SET tag = ?3, updated_at = ?4 WHERE agent_id = ?1 AND tag = ?2",
-                params![agent_id, old, new, at],
-            )
-            .map_err(db_err)?;
-        if rows == 0 {
-            return Err(format!("「{agent_id}」身上没有「{old}」这个标签"));
-        }
-        // 新名撞上了它已有的另一个标签：改名是对已有行 UPDATE（主键不会在 UPDATE 时撞自己），
-        // 撞的是另一行——查出来再报，别让主键错误直接漏给人。
+        // 新名撞上了它已有的另一个标签：先查再改（走查 B3：修复前 UPDATE 在前，主键先撞、
+        // 界面看到的是数据库原始错误，下面那句人话根本到不了）。
         let dup: Option<i64> = query_one(
             &tx,
             "SELECT 1 FROM agent_tags WHERE agent_id = ?1 AND tag = ?2 AND tag != ?3 LIMIT 1",
@@ -274,6 +265,15 @@ impl Store {
         )?;
         if dup.is_some() {
             return Err(format!("「{agent_id}」已经带着「{new}」这个标签"));
+        }
+        let rows = tx
+            .execute(
+                "UPDATE agent_tags SET tag = ?3, updated_at = ?4 WHERE agent_id = ?1 AND tag = ?2",
+                params![agent_id, old, new, at],
+            )
+            .map_err(db_err)?;
+        if rows == 0 {
+            return Err(format!("「{agent_id}」身上没有「{old}」这个标签"));
         }
         tx.commit().map_err(db_err)
     }
@@ -290,26 +290,93 @@ impl Store {
         Ok(rows > 0)
     }
 
-    /// 台账里全部记录（旧的在前）。标签事件也在表里（kind 不同），推荐计算自己滤。
-    pub fn list_dispatch_records(&self) -> Result<Vec<RecordRow>, String> {
+    /// 台账里与一个任务相关的记录（旧→新，最近 [`DISPATCH_RECORDS_READ_LIMIT`] 笔）。
+    /// 「相关」按 [`task_record_scope`] 给的两份清单过滤：智能体在任务的默认执行者 /
+    /// 各步骤执行者里，或角色是步骤里出现过的、或这些智能体现挂的标签（走查 B6：主会话
+    /// 每轮为【执行者推荐】读台账，别的任务的历史不进来、台账只增不删也不整表读）。
+    /// 标签事件也在表里（kind 不同），推荐计算自己滤。
+    pub fn list_dispatch_records_for(
+        &self,
+        agents: &[String],
+        roles: &[String],
+    ) -> Result<Vec<RecordRow>, String> {
+        if agents.is_empty() && roles.is_empty() {
+            return Ok(Vec::new());
+        }
         let conn = self.connect()?;
-        query_all(
-            &conn,
-            "SELECT agent_id, previous_agent, role_tag, kind, source, at \
-             FROM agent_task_records ORDER BY at, id",
-            params![],
-            |row| {
-                Ok(RecordRow {
-                    agent_id: row.get(0)?,
-                    previous_agent: row.get(1)?,
-                    role_tag: row.get(2)?,
-                    kind: row.get(3)?,
-                    source: row.get(4)?,
-                    at: row.get(5)?,
-                })
-            },
-        )
+        let mut where_parts: Vec<String> = Vec::new();
+        let mut binds: Vec<String> = Vec::new();
+        if !agents.is_empty() {
+            where_parts.push(format!(
+                "(agent_id IN ({0}) OR previous_agent IN ({0}))",
+                placeholders(agents.len())
+            ));
+            binds.extend(agents.iter().cloned());
+            binds.extend(agents.iter().cloned());
+        }
+        if !roles.is_empty() {
+            where_parts.push(format!("role_tag IN ({})", placeholders(roles.len())));
+            binds.extend(roles.iter().cloned());
+        }
+        // 最近 N 笔（新的在前取限量），再转回旧→新交给推荐计算（排序对顺序不敏感，
+        // 保持与旧全表读同一份顺序语义）。
+        let sql = format!(
+            "SELECT agent_id, previous_agent, role_tag, kind, source, at FROM (\
+             SELECT agent_id, previous_agent, role_tag, kind, source, at, id FROM agent_task_records \
+             WHERE {} ORDER BY at DESC, id DESC LIMIT {}) ORDER BY at, id",
+            where_parts.join(" OR "),
+            DISPATCH_RECORDS_READ_LIMIT,
+        );
+        let bind_refs: Vec<&dyn rusqlite::ToSql> =
+            binds.iter().map(|b| b as &dyn rusqlite::ToSql).collect();
+        query_all(&conn, &sql, bind_refs.as_slice(), |row| {
+            Ok(RecordRow {
+                agent_id: row.get(0)?,
+                previous_agent: row.get(1)?,
+                role_tag: row.get(2)?,
+                kind: row.get(3)?,
+                source: row.get(4)?,
+                at: row.get(5)?,
+            })
+        })
     }
+}
+
+/// 台账按任务读的限量（走查 B6）：最近 500 笔。台账只增不删，全表读会随使用时长线性涨；
+/// 推荐只看「当前任务相关的智能体 / 角色」，再往前的历史不参与计分。
+pub(crate) const DISPATCH_RECORDS_READ_LIMIT: i64 = 500;
+
+/// 一个任务相关的台账过滤口径（走查 B6，用户裁决「只读当前任务的数据」）：任务的默认
+/// 执行者与各步骤执行者，加上步骤里出现过的角色、这些智能体现挂着的角色标签。空清单一并
+/// 由 [`Store::list_dispatch_records_for`] 兜住（直接回空）。
+pub(crate) fn task_record_scope(
+    task: &super::model::Task,
+    steps: &[super::model::Step],
+    tags: &[AgentTagRow],
+) -> (Vec<String>, Vec<String>) {
+    let mut agents: Vec<String> = Vec::new();
+    let mut roles: Vec<String> = Vec::new();
+    let push = |value: &Option<String>, out: &mut Vec<String>| {
+        if let Some(v) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            if !out.iter().any(|x| x == v) {
+                out.push(v.to_string());
+            }
+        }
+    };
+    push(&task.executor_agent_id, &mut agents);
+    for step in steps {
+        push(&step.agent_id, &mut agents);
+        push(&step.role_tag, &mut roles);
+    }
+    // 这些智能体现挂着的标签也算任务相关角色：主智能体说了「以后这类活找它」，
+    // 它在这个任务里的分派史按那个角色参与计分。
+    for tag in tags {
+        if agents.iter().any(|a| a == &tag.agent_id) && !roles.iter().any(|r| r == &tag.tag) {
+            roles.push(tag.tag.clone());
+        }
+    }
+    roles.sort();
+    (agents, roles)
 }
 
 /// 用书名号包住角色名（推荐文本里给人 / 模型看）；名字里的书名号换成单书名号，不破坏排版。
@@ -507,17 +574,8 @@ impl super::CommandCenterService {
             tag: new.clone(),
             detail: Some(old.to_string()),
         };
-        let event = NewEvent::new(
-            "",
-            None,
-            AGENT_TAG_CHANGED_EVENT,
-            text.clone(),
-            Some(serde_json::json!({ "agent_id": agent_id, "tag": new, "old": old })),
-            now,
-        );
-        // 标签可以在任务外改（管理页）：没有任务挂时间线，事件不落（`add_event` 对空任务号
-        // 也拦得住，但这里干脆不调）；台账照记（task_id 留空）。
-        let _ = event;
+        // 标签可以在任务外改（管理页）：没有任务挂时间线，事件不落；台账照记（task_id 留空）。
+        // （走查 B9：修复前这里还拼了一个 `event` 又 `let _ = event;` 扔掉。）
         self.db(move |s| s.insert_tag_record(&record, now)).await?;
         log::info!(
             "[command-center] agent_dataset: 标签改名（智能体 {agent_id}，「{old}」→「{new}」）"

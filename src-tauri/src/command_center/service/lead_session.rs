@@ -248,9 +248,12 @@ impl CommandCenterService {
             // 出方案要用的材料（v0.10.1 第三段 1）：任务还没有方案时说明块里要带上考卷上的那几样。
             let context = s.load_task_context(&task.id)?;
             let used: Vec<String> = steps.iter().map(|s| s.project_path.clone()).collect();
-            // 【执行者推荐】的取料（v0.10.3 需求1）。
-            let records = s.list_dispatch_records()?;
+            // 【执行者推荐】的取料（v0.10.3 需求1）：台账按任务范围读（走查 B6：别的任务的
+            // 历史不进来、也不整表读）。
             let tags = s.list_agent_tags()?;
+            let (scope_agents, scope_roles) =
+                crate::command_center::agent_dataset::task_record_scope(&task, &steps, &tags);
+            let records = s.list_dispatch_records_for(&scope_agents, &scope_roles)?;
             let plan_materials = crate::command_center::talk::PlanMaterials::of_task(
                 &task, &context, &used, &records, &tags,
             );
@@ -379,8 +382,10 @@ impl CommandCenterService {
                 .flatten(),
         };
         let Some(task_id) = task_id else {
-            // 分支决策：不是任何任务的主会话——照旧按会话目录（分派者目录里也可能有不带任务的会话）。
-            log::info!("[command-center] {key} 不是主会话");
+            // 分支决策：不是任何任务的主会话——照旧按会话目录（分派者目录里也可能有
+            // 不带任务的会话）。这条是每句话都走的常态路径，不打日志（走查 B5：逐条
+            // 刷屏）；判定本身对非任务会话只有一次运行态内存查找加一次按列查询，无写入、
+            // 无追踪记录。
             return Vec::new();
         };
         let wanted = task_id.clone();

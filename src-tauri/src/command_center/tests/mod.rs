@@ -77,3 +77,5 @@ mod interactions;
 mod interaction_cards;
 // v0.10.3 需求2 批次06：主会话出的提问卡要真的过事件门到达界面（走查修复轮新发现-1）；用例走真实的门。
 mod lead_ask_gate;
+// v0.10.3 走查修复轮 B3 / B6：智能体任务数据集——标签改名撞名的人话、台账按任务范围读与限量。
+mod agent_dataset;
