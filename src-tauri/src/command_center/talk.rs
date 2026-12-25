@@ -2059,7 +2059,8 @@ impl CommandCenterService {
             }
             TalkAction::TagAgent { agent, tag } => {
                 // 贴标签（v0.10.3 需求1，确认14）：智能体要在任务能分派的清单里；同名的沿用已有的。
-                // 写档案库是异步的，这里直接做（收尾在后台任务里，不等它）。
+                // 写档案库是异步的，这里直接 `.await` 等它（收尾 notes 按结果写；走查 B11：
+                // 注释原来写「不等它」，与代码相反）。
                 let wanted = task.id.clone();
                 let known = self
                     .db(move |s| s.load_task_context(&wanted))
