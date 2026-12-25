@@ -177,4 +177,36 @@ describe("双挂载插件的激活路由（需求13 批次04）", () => {
     expect(document.querySelector(`[data-session-hub] button[title*="便签"]`)).toBeNull();
     expect(todoFrame()).toBeTruthy();
   });
+
+  it("T6（批次05）点在右侧侧栏里（如过程侧栏的「回到待办」）不算「点外面」：悬浮卡片不缩成胶囊；侧栏外照旧缩", async () => {
+    // 非最大化窗口（jsdom 的 screen 是 0×0，不覆盖 isWindowMaximized 恒真、「点外面」分支走不到）。
+    Object.defineProperty(window, "screen", { value: { width: 1920, height: 1080 }, configurable: true });
+    Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 768, configurable: true });
+    render(<SessionPanelLayer ctx={ctxWith("s1")} />);
+    requestPanelActivation(TODO_ID);
+    await waitFor(() => expect(todoFrame()).toBeTruthy());
+    requestPanelActivation(TODO_ID, "sidebar");
+    await waitFor(() => expect(getSessionSidebarState().openId).toBe(TODO_ID));
+    // 公共右侧栏不在本层里（SessionSidebarLayer 渲染）：造一个带同样根标记的侧栏，里面一枚「回到待办」。
+    const sidebar = document.createElement("aside");
+    sidebar.setAttribute("data-right-sidebar", "");
+    const back = document.createElement("button");
+    back.setAttribute("data-subagent-back", "");
+    back.textContent = "回到待办";
+    sidebar.appendChild(back);
+    document.body.appendChild(sidebar);
+    try {
+      fireEvent.pointerDown(back);
+      // 卡片是「回到待办」的落点：这一击不能把它缩成胶囊（修前真机：缩成了小牌）。
+      expect(todoFrame()).toBeTruthy();
+      expect(document.querySelector('[data-session-hub] button[title="展开待办"]')).toBeNull();
+      // 侧栏外真正的「外面」照旧缩（非最大化窗口点外面 = 缩小，需求13 五轮裁决不变）。
+      fireEvent.pointerDown(document.body);
+      await waitFor(() => expect(todoFrame()).toBeNull());
+      expect(document.querySelector('[data-session-hub] button[title="展开待办"]')).toBeTruthy();
+    } finally {
+      sidebar.remove();
+    }
+  });
 });

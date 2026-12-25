@@ -4,10 +4,13 @@
 //! v0.10.1 需求4 L5：从 `commands/command_center.rs` 拆出，只搬位置、不改逻辑。命令名、入参、返回都不变；
 //! `lib.rs` 里的注册路径（`commands::command_center::<命令名>`）照旧——门面原样再导出。
 
+use std::sync::Arc;
+
 use tauri::{AppHandle, Manager};
 
-use super::{blocking, service, CommandCenterState};
+use super::{blocking, registry_of, service, CommandCenterState};
 use crate::command_center::{LeadBusy, LeadInfo, StepInfo, TaskContextInfo};
+use crate::session::Message;
 
 /// 这个任务的主会话忙不忙（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的那一轮还活着时，
 /// 人在主会话里发的话会排队——前端用这个只读状态显示「正在出方案 / 调整方案，你的话已排队」。
@@ -91,6 +94,44 @@ pub(crate) async fn command_center_task_context(
         Ok(TaskContextInfo {
             is_task_session: service.is_task_session(&project_path, &session_id),
         })
+    })
+    .await
+}
+
+/// 一步执行者会话的完整正文（v0.10.3 需求13 批次05：会话页待办面板把任务步骤当子智能体列，
+/// 点开在右侧侧栏只读看它的会话——任务指挥台的步骤是引擎拉起的常规会话，不是 pi-subagents
+/// 的子会话，待办面板从消息流里认不出它们，经指挥台按步骤号读）。返回与 `get_session_messages`
+/// 同形的 `Message[]`，前端照常规会话页同一套画法渲染。读法与界面上打开步骤会话、看板的产物
+/// 查询同一条：跑这一步的智能体 + 按步骤项目路径换算的编码名 + 接得上的会话号；步骤还没有
+/// 会话号（或只是临时号）如实报错。跑动期间前端按节奏轮询，这里每次整份读（解析有缓存）。
+#[tauri::command]
+pub(crate) async fn command_center_step_session_messages(
+    app: AppHandle,
+    cc: tauri::State<'_, CommandCenterState>,
+    step_id: String,
+) -> Result<Vec<Message>, String> {
+    let service = service(&cc)?;
+    let registry = registry_of(&app)?;
+    let key = blocking({
+        let service = Arc::clone(&service);
+        let step_id = step_id.clone();
+        move || service.step_session_read_key(&step_id)
+    })
+    .await?;
+    blocking(move || {
+        let started = std::time::Instant::now();
+        let messages = registry
+            .require_agent(&key.agent_id)?
+            .get_session_messages(&key.session_id, &key.encoded)?;
+        // 时序锚点 + 关键数据（任务号、步骤号、会话号、条数、耗时；不打正文）。
+        log::info!(
+            "[command-center] 步骤会话正文：task={} step={step_id} session={} messages={} took={}ms",
+            key.task_id,
+            key.session_id,
+            messages.len(),
+            started.elapsed().as_millis()
+        );
+        Ok(messages)
     })
     .await
 }

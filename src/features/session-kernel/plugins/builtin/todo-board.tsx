@@ -18,6 +18,12 @@
  * 第二挂载 + ctx.openPanel 带 target，见 todo-board-subagent.tsx）。派生逻辑
  *（切批 / 分组 / 子代理调用识别）在 todo-subagent.ts（主会话与子会话同一把
  * 尺子），UI 装配在 todo-board-subagent.tsx。
+ *
+ * v0.10.3 需求13 批次05（用户装包反馈「没有进入子 agent 的方法、侧边栏没出现过」）：任务指挥台的
+ * 步骤执行者是引擎拉起的常规会话、消息流里没有 subagent 调用，面板认不出——改为当前会话属于某个
+ * 任务（主会话 / 步骤会话）时把有会话号的步骤列成子智能体行（数据与选中态在
+ * features/command-center/todo-task-steps.ts，内核零任务语义），有会话号的不管运行中 / 已完成 /
+ * 失败都能点开在右侧侧栏看；子代理面的后端命令改用内置智能体的真号（jishu-self）。
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,11 +37,15 @@ import type { TodoState, TodoTask } from "./todo-subagent";
 import {
   childTodoState,
   openSubagentTranscript,
+  openTodoStepTranscript,
   SubagentCallRow,
   TODO_BOARD_PLUGIN_ID,
+  TodoStepsSection,
   TodoTranscriptSidebar,
   useSubagentChildren,
+  useTodoSteps,
 } from "./todo-board-subagent";
+import type { TodoStepView } from "./todo-board-subagent";
 
 // v0.10.3 需求13 批次03：deriveTodoState 与类型搬去 todo-subagent.ts（主会话
 // 与子代理待办派生只有一份）；这里按原路径再导出，既有消费方（测试、可能
@@ -76,8 +86,13 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
   // 点行不再切换卡片内容，而是把过程视图开到右侧侧栏（卡片恒显示待办列表）。
   const calls = useMemo(() => (messages ? deriveSubagentCalls(messages) : []), [messages]);
   const children = useSubagentChildren(ctx, calls);
+  // 批次05：当前会话所属任务的步骤（主会话 / 步骤会话都认）——任务指挥台的步骤执行者是引擎拉起的
+  // 常规会话，消息流里没有 subagent 调用，面板从指挥台按步骤列；有会话号的都能点开看。
+  const steps = useTodoSteps(ctx.sessionId);
   const openTranscript = (callId: string, agentName: string) =>
     openSubagentTranscript(ctx, callId, agentName);
+  const openStep = (step: TodoStepView) => openTodoStepTranscript(ctx, step, TODO_BOARD_PLUGIN_ID);
+  const runningSteps = steps.steps.filter((step) => step.running).length;
 
   // v0.10.3 需求13：批次结构变化打给日志中心（面板类别）——状态变化留痕，
   // 不逐快照刷屏（批数不变不记）。
@@ -95,7 +110,7 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
 
   // v0.10.3 需求13 批次04：卡片不再内容切换——过程视图在右侧侧栏（照产物中心的
   // 挂法，见 TodoTranscriptSidebar）；这里永远是待办列表（含子代理节）。
-  if ((!state || state.batches.length === 0) && calls.length === 0) {
+  if ((!state || state.batches.length === 0) && calls.length === 0 && steps.steps.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
         {tr("sessionPlugins.todoBoard.empty", "暂无待办——让智能体「创建几条待办并跟踪执行」")}
@@ -235,12 +250,12 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
         <span className="font-mono">
           {completedOf(state)}/{visible.length}
         </span>
-        {(state?.subagentsRunning ?? 0) > 0 && (
+        {(state?.subagentsRunning ?? 0) + runningSteps > 0 && (
           <span className="ml-auto inline-flex items-center gap-1 font-medium text-primary-ink">
             <Loader2 className="h-3 w-3 animate-spin" />
             {tr("sessionPlugins.todoBoard.agents", "{{n}} 个子代理执行中").replace(
               "{{n}}",
-              String(state?.subagentsRunning ?? 0),
+              String((state?.subagentsRunning ?? 0) + runningSteps),
             )}
           </span>
         )}
@@ -272,6 +287,8 @@ function TodoBoardPanel({ ctx }: { ctx: SessionKernelContext }) {
         )}
         {/* 批次03：子代理节（在跑 / 已完成各一行；它名下的待办自成一批、标执行者名）。 */}
         {calls.map(subagentSection)}
+        {/* 批次05：任务步骤节——任务指挥台的步骤执行者当子智能体列，有会话号的都能点开看。 */}
+        <TodoStepsSection steps={steps.steps} onOpen={openStep} />
         {/* 旧的批照旧折叠，排在当前批与子代理节下面。 */}
         {historicalBatches.map((batch, i) => {
           return (
