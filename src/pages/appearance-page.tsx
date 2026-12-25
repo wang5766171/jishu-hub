@@ -162,9 +162,10 @@ function PluginThemeCard({ plugin, css, selected, status, enabled, busy, onSelec
       </span>
     );
   } else if (selected && status.state === "loading") {
+    // 需求27 批次03：装载期画小骨架条（形状占位），不再写「装载中…」文字
     footer = (
-      <span className="text-muted-foreground" data-theme-card-loading="">
-        {t("theme.loadingTheme")}
+      <span className="flex items-center" data-theme-card-loading="">
+        <Skeleton className="h-3 w-16 rounded-md" />
       </span>
     );
   }

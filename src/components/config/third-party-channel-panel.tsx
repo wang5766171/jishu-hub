@@ -25,6 +25,7 @@ import { ModelForm } from "./model-form";
 import { byVersionDesc } from "./model-sort";
 import type { PiModelEntry } from "./model-types";
 import { devLog } from "@/lib/dev-log";
+import { SkeletonRows } from "@/components/ui/skeleton-blocks";
 
 /** 面向三 agent 的渠道字段形状（jishu 走自身 ProviderDetailPanel）。 */
 export interface ThirdPartyChannelFields {
@@ -472,13 +473,16 @@ export function ThirdPartyChannelPanel({
         {renderInlineForm("add")}
 
         {rows.length === 0 && !inlineAddOpen ? (
-          <p className="px-1 text-2xs text-muted-foreground/70">
-            {keyReady
-              ? probing
-                ? t("common.loading")
-                : t("config.noModelsHint")
-              : t("config.probeNoKey")}
-          </p>
+          keyReady && probing ? (
+            /* 需求27 批次03：探测期间画行骨架，不再写「加载中」 */
+            <div className="px-1 py-2" data-models-probing="">
+              <SkeletonRows rows={3} />
+            </div>
+          ) : (
+            <p className="px-1 text-2xs text-muted-foreground/70">
+              {keyReady ? t("config.noModelsHint") : t("config.probeNoKey")}
+            </p>
+          )
         ) : (
           <ul className="space-y-1">
             {rows.map(({ model: m, probeOnly }) => {

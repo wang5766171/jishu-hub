@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, RotateCcw, Sparkles } from "lucide-react";
+import { RotateCcw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SettingRow } from "@/components/ui/setting-row";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,7 @@ import type { Project } from "@/types";
 import { ProjectProfileBlock } from "./recommend-page/project-profile-block";
 import { MyScenesBlock } from "./recommend-page/my-scenes-block";
 import { OriginsBlock } from "./recommend-page/origins-block";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface Row {
   key: keyof Omit<EquipConfig, "session_limit">;
@@ -121,10 +122,13 @@ export function RecommendPage({ projects }: { projects?: Project[] } = {}) {
   };
 
   if (!config) {
+    // 需求27 批次03：读取期画页面骨架（标题 + 卡块），不再画转圈与「加载中」文字
     return (
-      <div className="flex h-full items-center justify-center text-muted-foreground">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        {t("common.loading", "加载中...")}
+      <div className="flex h-full flex-col gap-4 p-6" data-recommend-loading="">
+        <Skeleton className="h-5 w-48 rounded-md" />
+        <Skeleton className="h-24 w-full rounded-lg" />
+        <Skeleton className="h-16 w-full rounded-lg" />
+        <Skeleton className="h-16 w-full rounded-lg" />
       </div>
     );
   }

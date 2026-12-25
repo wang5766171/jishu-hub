@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Download, Save, Upload } from "lucide-react";
 import type { ClaudeConfig } from "@/types";
 import type { AdapterConfigPageProps } from "./index";
+import { Skeleton } from "@/components/ui/skeleton";
 
 /**
  * Config page for agents with structured (typed) configuration.
@@ -119,10 +120,14 @@ export function StructuredConfigPage({
   };
 
   if (loading) {
+    // 需求27 批次03：配置读取期画页面骨架（页头条 + 分区块），不再写「加载中」文字
     return (
       <ConfigPageShell switcherSlot={switcherSlot}>
-        <div className="py-16 text-center text-sm text-muted-foreground">
-          {t("common.loading")}
+        <div className="flex flex-col gap-4 py-4" data-config-page-loading="">
+          <Skeleton className="h-5 w-48 rounded-md" />
+          <Skeleton className="h-24 w-full rounded-lg" />
+          <Skeleton className="h-24 w-full rounded-lg" />
+          <Skeleton className="h-16 w-full rounded-lg" />
         </div>
       </ConfigPageShell>
     );

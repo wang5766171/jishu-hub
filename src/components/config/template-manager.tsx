@@ -22,6 +22,7 @@ import { PERMISSION_MODE_LABEL_KEYS } from "@/agents/permissions";
 import { devLog } from "@/lib/dev-log";
 import { byVersionDesc } from "./model-sort";
 import type { ConfigTemplate, ClaudeConfig, Preset } from "@/types";
+import { SkeletonLines } from "@/components/ui/skeleton-blocks";
 
 interface TemplateManagerProps {
   onApplied: () => void;
@@ -1038,7 +1039,12 @@ export function TemplateManager({ onApplied }: TemplateManagerProps) {
   };
 
   if (loadingSystem || loadingUser) {
-    return <div className="text-muted-foreground">{t("config.loadingTemplates")}</div>;
+    // 需求27 批次03：读取期画行骨架，不再写「加载模板中...」文字
+    return (
+      <div className="flex flex-col gap-2" data-templates-loading="">
+        <SkeletonLines lines={4} widths={["w-1/3", "w-full", "w-full", "w-2/3"]} />
+      </div>
+    );
   }
 
   const activeAgentName = active?.display_name ?? activeId ?? "";

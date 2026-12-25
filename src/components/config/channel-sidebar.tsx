@@ -6,8 +6,9 @@
 // 组件无业务状态：数据组装与点击行为全部由调用方注入。
 
 import { useTranslation } from "react-i18next";
-import { Loader2, Plus, Trash2, Zap } from "lucide-react";
+import { Plus, Trash2, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export interface ChannelSidebarItem {
   /** 渠道 id（预置 = 预设 id；自定义 = provider key / "custom"） */
@@ -60,8 +61,10 @@ export function ChannelSidebar({
       </span>
       <div className="space-y-1 rounded-lg border border-l1 p-1.5">
         {loading ? (
-          <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
-            <Loader2 className="h-3 w-3 animate-spin" /> {t("common.loading")}
+          /* 需求27 批次03：读取期画行骨架，不再画转圈与「加载中」 */
+          <div className="px-2 py-2" data-channel-loading="">
+            <Skeleton className="h-6 w-full rounded-md" />
+            <Skeleton className="mt-1.5 h-6 w-4/5 rounded-md" />
           </div>
         ) : (
           <>

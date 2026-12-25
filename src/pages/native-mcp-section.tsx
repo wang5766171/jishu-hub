@@ -31,6 +31,7 @@ import {
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { devLog } from "@/lib/dev-log";
+import { SkeletonRows } from "@/components/ui/skeleton-blocks";
 
 interface NativeMcpEntry {
   name: string;
@@ -126,9 +127,9 @@ export function NativeMcpSection() {
         </div>
       </div>
       {entries === null ? (
-        <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {tr("nativeMcp.loading", "读取 mcp.json…")}
+        /* 需求27 批次03：读取期画行骨架，不再画转圈与「读取 mcp.json…」 */
+        <div className="py-3" data-native-mcp-loading="">
+          <SkeletonRows rows={3} />
         </div>
       ) : entries.length === 0 ? (
         <p className="py-2 text-xs text-muted-foreground">
