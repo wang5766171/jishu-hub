@@ -348,8 +348,15 @@ impl CommandCenterService {
         // 主智能体上一轮没答完的那一轮还在跑的话（上一次调整方案超时留下的），按人这次的决定先停下。
         self.supersede_stale_plan_turn(&task.id).await;
         let id = task.id.clone();
-        self.clone()
+        let landed = self
+            .clone()
             .run_dispatch(id, DispatchJob::Replan(instruction.to_string()), None)
-            .await
+            .await;
+        match &landed {
+            // 方案成功落地：交回重试的轮数清零（v0.10.3 需求3 批次05）——下次再没成从头计。
+            Ok(task) => self.clear_replan_retries(&task.id),
+            Err(_) => {}
+        }
+        landed
     }
 }

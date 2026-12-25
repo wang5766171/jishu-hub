@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::dispatch::MAX_REPLAN_RETRIES;
 use super::launcher::Role;
 use super::model::*;
 use super::service::CommandCenterService;
@@ -2145,13 +2146,21 @@ impl CommandCenterService {
                                     now,
                                 ))
                                 .await;
-                        } else if let Some(record) = &record {
-                            me.finish_interaction(
-                                record.id,
-                                true,
-                                "方案已调整（重出方案的那一轮结束后看新步骤）",
-                            )
-                            .await;
+                            // 校验没过的别急着停（v0.10.3 需求3 批次05）：把原因交回主智能体，
+                            // 让它把要求改对再交；最多交回 MAX_REPLAN_RETRIES 轮，仍不过才停下等人。
+                            me.after_replan_failed(&id, &e).await;
+                        } else {
+                            if let Some(record) = &record {
+                                me.finish_interaction(
+                                    record.id,
+                                    true,
+                                    "方案已调整（重出方案的那一轮结束后看新步骤）",
+                                )
+                                .await;
+                            }
+                            // 成了就清零（v0.10.3 需求3 批次05；replan_task 成功路径对来路
+                            // 全清，这里对主智能体来路再保一道，谁先到都一样）。
+                            me.clear_replan_retries(&id);
                         }
                     });
                 }
@@ -2515,6 +2524,84 @@ impl CommandCenterService {
                 self.now(),
             ))
             .await;
+    }
+
+    /// 把失败原因交回主智能体的那句话（v0.10.3 需求3 批次05）：引子（留在用户气泡里的事实）
+    /// + 话术块（改法建议，包标记走在后缀位，回放剥掉）。
+    pub(crate) fn replan_retry_message(round: u32, max: u32, reason: &str) -> String {
+        let body = super::prompt_render::render(
+            &internal_prompts::PROMPT_TASK_REPLAN_RETRY,
+            &[],
+            &[("reason", reason.trim())],
+        );
+        format!(
+            "调整方案没有成功（第 {round}/{max} 次自动重试）：{}\n\n{}\n{}\n{}",
+            truncate_chars(reason.trim(), 300),
+            internal_prompts::TASK_REPLAN_RETRY_OPEN,
+            body,
+            internal_prompts::TASK_REPLAN_RETRY_CLOSE
+        )
+    }
+
+    /// 调整方案没成之后（v0.10.3 需求3 批次05）：校验没过的别急着停——把原因交回主智能体
+    /// （`send_lead_messages`，按「用户在主会话里说话」的正常路径送进它的会话），让它自己把
+    /// 要求改对再交（自动重试）；交回最多 [`MAX_REPLAN_RETRIES`] 轮，仍不过才停下，在往来卡、
+    /// 时间线与方案卡里等人决定下一步。超时 / 没发出去 / 人点停不算参数问题（不是它能改的），
+    /// 不交回。来源只接主智能体经 jishu_action / 动作块交的 replan（人在方案面板直接交的调整
+    /// 不经过这里——人自己就是司机）。
+    async fn after_replan_failed(self: &Arc<Self>, task_id: &str, error: &str) {
+        let why = error.trim();
+        if why == super::launcher::DISPATCH_TIMEOUT_ERR
+            || why == super::launcher::DISPATCH_BUSY_ERR
+            || why == super::launcher::DISPATCH_STOPPED_ERR
+        {
+            return;
+        }
+        let round = {
+            let mut rt = self.lock_rt();
+            let round = rt.replan_retries.entry(task_id.to_string()).or_insert(0);
+            *round += 1;
+            *round
+        };
+        let reason = truncate_chars(why, 300);
+        if round > MAX_REPLAN_RETRIES {
+            log::info!("[command-center] 任务 {task_id} 的调整方案连败 {round} 轮，停下等人决定");
+            let _ = self
+                .push_event(NewEvent::new(
+                    task_id,
+                    None,
+                    "replan_retry_gave_up",
+                    format!(
+                        "连续 {round} 轮调整都没通过校验（交回主智能体自动重试已用完），先停在原方案。可以在会话里换个说法再让它调、或打开方案面板手动调整步骤"
+                    ),
+                    None,
+                    self.now(),
+                ))
+                .await;
+            return;
+        }
+        let _ = self
+            .push_event(NewEvent::new(
+                task_id,
+                None,
+                "replan_retry",
+                format!(
+                    "第 {round}/{MAX_REPLAN_RETRIES} 次把没成的原因交回主智能体，让它改了再交：{reason}"
+                ),
+                None,
+                self.now(),
+            ))
+            .await;
+        let message = Self::replan_retry_message(round, MAX_REPLAN_RETRIES, &reason);
+        self.send_lead_messages(task_id, vec![message]);
+        log::info!(
+            "[command-center] 任务 {task_id} 的调整方案没成，第 {round}/{MAX_REPLAN_RETRIES} 次交回主智能体重试"
+        );
+    }
+
+    /// 方案成功落地：交回重试的轮数清零（v0.10.3 需求3 批次05）——下次再没成从头计。
+    pub(crate) fn clear_replan_retries(&self, task_id: &str) {
+        self.lock_rt().replan_retries.remove(task_id);
     }
 
     /// 「给某一步补一句话」怎么做：话送到那一步的执行者那里——正在跑就插进这一轮，停着或已经做完

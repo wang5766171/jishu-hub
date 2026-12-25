@@ -216,6 +216,10 @@ pub(super) struct Runtime {
     /// 人工审核档的处置据此区分「问过了、用户答了（动作照执行）」与「没问 / 没人答（只记建议）」。
     /// 按任务记、每次问完覆盖；处置流程读完即弃，不落库。
     pub ask_user_answered: HashMap<String, bool>,
+    /// 「调整方案没成 → 交回主智能体重试」已经交回过几轮，按任务记（v0.10.3 需求3 批次05）：
+    /// 交回最多 [`MAX_REPLAN_RETRIES`] 轮，仍不过才停下等人；方案成功落地时清零（`replan_task`），
+    /// 重启归零（内存态，重启后第一次再没成从头计）。
+    pub replan_retries: HashMap<String, u32>,
 }
 
 /// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
@@ -310,6 +314,7 @@ impl Default for Runtime {
             completion_reporting: HashSet::new(),
             lead_slots: Arc::new(Semaphore::new(LEAD_TURN_LIMIT)),
             ask_user_answered: HashMap::new(),
+            replan_retries: HashMap::new(),
         }
     }
 }

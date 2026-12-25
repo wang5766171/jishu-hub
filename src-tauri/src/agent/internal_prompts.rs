@@ -90,6 +90,13 @@ pub const TASK_COMPLETION_CLOSE: &str = "</JISHU-TASK-COMPLETION-REPORT>";
 /// 胶囊上方（用户 2026-12-20 夜的截图反馈，逐字见批次08 的 01）。
 pub const TASK_STOPPED_REPORT_OPEN: &str = "<JISHU-TASK-STOPPED-REPORT>";
 pub const TASK_STOPPED_REPORT_CLOSE: &str = "</JISHU-TASK-STOPPED-REPORT>";
+/// v0.10.3 需求3 批次05：调整方案校验没过时，引擎把原因交回主会话请它改了再交（自动重试）的话术块
+/// （command_center/talk.rs 的 `replan_retry_message`，经 send_lead_messages 按「用户在主会话里说话」
+/// 的正常路径送进主会话）。话术正文包在这一对标记里走在消息的后缀位（回放剥掉），用户气泡只留引子
+/// （「调整方案没有成功（第 R/N 次自动重试）：原因」）；主会话的回答是一轮普通轮次，改对了它自己
+/// 会重新交 jishu_action 的 replan。
+pub const TASK_REPLAN_RETRY_OPEN: &str = "<JISHU-TASK-REPLAN-RETRY>";
+pub const TASK_REPLAN_RETRY_CLOSE: &str = "</JISHU-TASK-REPLAN-RETRY>";
 
 // ---------------------------------------------------------------------------
 // 话术版本登记（resources/prompts/，台账见该目录 CHANGELOG.md）
@@ -428,6 +435,16 @@ pub const PROMPT_TASK_LONG_SESSION: VersionedPrompt = VersionedPrompt {
     id: "task-long-session",
     version: 1,
     body: include_str!("../../resources/prompts/task-long-session.md"),
+};
+
+/// 调整方案校验没过时交回主会话的说明（v0.10.3 需求3 批次05）：主智能体经 jishu_action 交的
+/// 调整没过校验，引擎不再只把失败挂在卡片上——把原因连着改法建议交回给它（`send_lead_messages`
+/// 的正常说话路径），让它自己把要求改对再交，最多交回 [`crate::command_center::dispatch::MAX_REPLAN_RETRIES`]
+/// 轮，仍不过才停下等人。占位符 `{{reason}}`（校验退回的原因，含改法建议）。
+pub const PROMPT_TASK_REPLAN_RETRY: VersionedPrompt = VersionedPrompt {
+    id: "task-replan-retry",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-replan-retry.md"),
 };
 
 /// 分派者·把用户的答复转达给执行者。占位符 `{{json_only}}`、`{{step}}`、`{{request}}`、
@@ -822,6 +839,8 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_CHOICE_VALUES,
         &PROMPT_TASK_REASONS,
         &PROMPT_TASK_LONG_SESSION,
+        // v0.10.3 需求3 批次05：调整方案没成时交回主会话请它改了再交的说明。
+        &PROMPT_TASK_REPLAN_RETRY,
         &PROMPT_TASK_RULE_INTERRUPT,
         &PROMPT_TASK_RULE_ESCALATE,
         &PROMPT_TASK_RULE_ASK,
@@ -873,14 +892,16 @@ pub fn version_anchor_line() -> String {
 /// 工具块。各类块互不嵌套，顺序不改变结果——按逆序写只是让阅读顺序与
 /// chat.rs compose_tool_message 的追加顺序一一对应。
 pub fn strip_internal_prompts(text: &str) -> String {
-    strip_task_stopped_report_block(&strip_task_completion_report_block(
-        &strip_worktree_notice_block(&strip_handoff_block(&strip_lead_turn_marker(
-            &strip_task_talk_block(&strip_equip_catalog_block(&strip_image_dispatch_block(
-                &strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
-                    &strip_session_pinned_block(&strip_memory_guide_block(text)),
+    strip_task_replan_retry_block(&strip_task_stopped_report_block(
+        &strip_task_completion_report_block(
+            &strip_worktree_notice_block(&strip_handoff_block(&strip_lead_turn_marker(
+                &strip_task_talk_block(&strip_equip_catalog_block(&strip_image_dispatch_block(
+                    &strip_mcp_hint_block(&strip_plugins_block(&strip_exec_contract_block(
+                        &strip_session_pinned_block(&strip_memory_guide_block(text)),
+                    ))),
                 ))),
             ))),
-        ))),
+        ),
     ))
 }
 
@@ -894,6 +915,13 @@ fn strip_task_stopped_report_block(text: &str) -> String {
         false,
     )
     .unwrap_or_else(|| text.to_string())
+}
+
+/// 剥离 <JISHU-TASK-REPLAN-RETRY>…</JISHU-TASK-REPLAN-RETRY>（调整方案没成时交回主会话、
+/// 请它改了再交的说明，v0.10.3 需求3 批次05）：回放剥掉，用户气泡只留引子句。
+fn strip_task_replan_retry_block(text: &str) -> String {
+    strip_block(text, TASK_REPLAN_RETRY_OPEN, TASK_REPLAN_RETRY_CLOSE, false)
+        .unwrap_or_else(|| text.to_string())
 }
 
 /// 剥离 <JISHU-TASK-COMPLETION-REPORT>…</JISHU-TASK-COMPLETION-REPORT>（任务完成后请主会话

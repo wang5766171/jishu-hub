@@ -4,7 +4,9 @@
 //! 不把引擎轮次发往界面。
 
 use super::support::*;
-use crate::agent::internal_prompts::{LEAD_TURN_CLOSE, LEAD_TURN_OPEN, TASK_TALK_OPEN};
+use crate::agent::internal_prompts::{
+    LEAD_TURN_CLOSE, LEAD_TURN_OPEN, TASK_REPLAN_RETRY_OPEN, TASK_TALK_OPEN,
+};
 use crate::agent::normalized::NormalizedEvent;
 use crate::command_center::model::*;
 use crate::command_center::talk::{
@@ -1184,6 +1186,158 @@ async fn landing_a_plan_records_it_and_a_replan_records_another() {
     assert_eq!(adopted[1]["adjusted"], true);
     assert_eq!(adopted[1]["reason"], "先只做登录页");
     assert_eq!(adopted[1]["plan"]["steps"][0]["title"], "登录页");
+}
+
+// ── v0.10.3 需求3 批次05：调整方案没成 → 交回主智能体让它改了再交（自动重试）──
+
+/// 让主智能体经动作块交一次 replan、考卷三轮全都答不上 JSON（校验不过）。
+async fn replan_failing_validation(h: &Harness, pending: &str, ask_base: usize) {
+    human_turn(
+        h,
+        pending,
+        "好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"随便改改\"}\n```",
+    )
+    .await;
+    for offset in 0..3 {
+        h.await_dispatcher(ask_base + offset).await;
+        h.dispatcher_reply(ask_base + offset, "这不是 JSON，就是一段话").await;
+    }
+}
+
+/// 校验没过别急着停：失败原因交回主会话（引子 + 话术块，回放剥块），时间线记一笔，计数记一轮。
+#[tokio::test]
+async fn a_failed_replan_is_handed_back_to_the_lead_for_an_auto_retry() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    h.settle().await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+
+    replan_failing_validation(&h, &pending, 2).await;
+    h.settle().await;
+
+    let msgs = h.lead_messages();
+    assert_eq!(msgs.len(), 1, "失败原因交回主会话一次：{msgs:?}");
+    assert!(
+        msgs[0].contains("调整方案没有成功（第 1/2 次自动重试）"),
+        "引子带轮数：{:?}",
+        msgs[0]
+    );
+    assert!(msgs[0].contains("输出里没有 JSON 对象"), "带上原因：{:?}", msgs[0]);
+    assert!(
+        msgs[0].contains(TASK_REPLAN_RETRY_OPEN),
+        "话术块带标记：{:?}",
+        msgs[0]
+    );
+    // 回放剥掉话术块，用户气泡只剩引子。
+    let shown = crate::agent::internal_prompts::strip_internal_prompts(&msgs[0]);
+    assert!(
+        !shown.contains("再交一次"),
+        "话术块回放时剥掉：{shown:?}"
+    );
+    assert!(shown.contains("调整方案没有成功"), "引子留在气泡里：{shown:?}");
+    assert!(h.has_kind("replan_retry"), "时间线记交回一笔");
+    assert!(!h.has_kind("replan_retry_gave_up"), "还没到停下等人的时候");
+}
+
+/// 连续三轮都没过：前两轮各交回一次，第三轮不再交回，时间线记「停下等人」。
+#[tokio::test]
+async fn the_handback_stops_after_max_rounds_and_asks_the_human() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    h.settle().await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+
+    // 第 1、2 轮：各交回一次。
+    replan_failing_validation(&h, &pending, 2).await;
+    h.settle().await;
+    replan_failing_validation(&h, &pending, 5).await;
+    h.settle().await;
+    assert_eq!(h.lead_messages().len(), 2, "前两轮各交回一次");
+    assert!(h.lead_messages()[1].contains("第 2/2 次自动重试"), "{:?}", h.lead_messages()[1]);
+
+    // 第 3 轮：不再交回，停下等人。
+    replan_failing_validation(&h, &pending, 8).await;
+    h.settle().await;
+    assert_eq!(
+        h.lead_messages().len(),
+        2,
+        "第三轮不再交回：{:?}",
+        h.lead_messages()
+    );
+    assert!(h.has_kind("replan_retry_gave_up"), "时间线记停下等人一笔");
+}
+
+/// 中间调成一次：计数清零，之后的失败又从第 1 轮交回。
+#[tokio::test]
+async fn a_successful_replan_resets_the_retry_rounds() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    h.settle().await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+
+    // 没成一次：交回第 1 轮。
+    replan_failing_validation(&h, &pending, 2).await;
+    h.settle().await;
+    assert_eq!(h.lead_messages().len(), 1);
+
+    // 调成了：方案落地，计数清零。
+    human_turn(
+        &h,
+        &pending,
+        "好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"把标题改对\"}\n```",
+    )
+    .await;
+    h.await_dispatcher(5).await;
+    h.dispatcher_reply(5, &plan(&[("s1", "干活（改）", PROJECT_A, &[])]))
+        .await;
+    h.settle().await;
+    assert_eq!(h.lead_messages().len(), 1, "成功不交回");
+
+    // 再没成一次：又从第 1 轮交回（计数清过零）。
+    replan_failing_validation(&h, &pending, 6).await;
+    h.settle().await;
+    let msgs = h.lead_messages();
+    assert_eq!(msgs.len(), 2, "清零后的失败照常交回：{msgs:?}");
+    assert!(
+        msgs[1].contains("第 1/2 次自动重试"),
+        "从头计，不是第 2/2：{:?}",
+        msgs[1]
+    );
+}
+
+/// 超时不是参数问题：不交回。
+#[tokio::test]
+async fn a_timed_out_replan_is_not_handed_back() {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    h.dispatch_plan(&task.id, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    h.settle().await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, LEAD_REAL).await;
+
+    human_turn(
+        &h,
+        &pending,
+        "好。\n\n```jishu-action\n{\"type\": \"replan\", \"instruction\": \"随便改改\"}\n```",
+    )
+    .await;
+    h.await_dispatcher(2).await;
+    h.clock.advance_secs(600);
+    until(|| h.lead_messages().is_empty() && h.has_kind("plan_issue")).await;
+    h.settle().await;
+    assert!(h.lead_messages().is_empty(), "超时不交回：{:?}", h.lead_messages());
+    assert!(!h.has_kind("replan_retry"));
+    assert!(h.has_kind("plan_issue"), "超时照旧记 plan_issue");
 }
 
 // ── 装包后第四轮反馈实测：动作块没收尾 / 写坏 ──
