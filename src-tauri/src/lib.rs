@@ -576,11 +576,6 @@ pub fn run() {
             commands::settings::save_theme,
             commands::settings::load_last_project,
             commands::settings::open_url,
-            // v0.10.3 需求29：右侧网页面板的内容承载换成 Tauri 子 webview（面板区域创建 / 换址 /
-            // 对齐 / 销毁；安全边界——无 capability、导航只放行 http(s)——在 commands/web_panel.rs）。
-            commands::web_panel::web_panel_open,
-            commands::web_panel::web_panel_set_bounds,
-            commands::web_panel::web_panel_close,
             commands::sessions::open_html_external,
             commands::sessions::desktop_notify_send,
             commands::sessions::validate_preview_file,

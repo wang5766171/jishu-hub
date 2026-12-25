@@ -41,8 +41,6 @@ pub(crate) mod session_tools;
 pub(crate) mod settings;
 pub(crate) mod skill_import;
 pub(crate) mod terminal;
-// v0.10.3 需求29：右侧网页面板的子 webview 承载（创建 / 换址 / 对齐 / 销毁；安全边界在模块文档）。
-pub(crate) mod web_panel;
 pub(crate) mod update;
 // v0.10.0 需求7：关闭窗口 / 托盘 / 退出的命令（逻辑在 crate::window_lifecycle）。
 pub(crate) mod window_lifecycle;
