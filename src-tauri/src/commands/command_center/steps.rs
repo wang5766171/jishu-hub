@@ -16,7 +16,7 @@ use super::tasks::AnswerDto;
 use super::{blocking, registry_of, service, CommandCenterState};
 use crate::command_center::artifacts::collect_step_calls;
 use crate::command_center::{
-    ExecutorMode, ModelRef, MoveDirection, NewStepContent, Step, StepEditPatch, StepToolCalls,
+    ModelRef, MoveDirection, NewStepContent, Step, StepEditPatch, StepToolCalls,
 };
 
 /// 这一步要换成哪个执行者（v0.10.1 需求4 S3）：不给 / 空白 = 改回任务的默认执行者；给了就按**此刻**的候选
@@ -373,11 +373,12 @@ pub(crate) async fn command_center_release_step(
 }
 
 /// 改某一步的执行者，顺带这一步自己的模型（v0.10.1 需求4「按步骤指定执行智能体」S3；
-/// v0.10.2 需求15 第 8 条加 `provider` / `model`）。只对分步指定的任务、只对还没开始的步骤生效
-/// （任务层守卫）；执行者按此刻的候选校验，模型走第 8 条的守卫（这一步换完执行者是谁：
-/// 不给执行者 = 任务的默认那一个）。`agent_id` 不给 / 空白 = 改回任务的默认执行者；
-/// `provider` / `model` 不给 = 跟任务（清掉步骤自己记的）——选择器存的是全量状态，
-/// 「跟任务（…）」那一项就是不给。返回改完的步骤。
+/// v0.10.2 需求15 第 8 条加 `provider` / `model`）。只对还没开始的步骤生效（服务层守卫）；
+/// 执行者按此刻的候选校验，模型走第 8 条的守卫（这一步换完执行者是谁：不给执行者 = 任务的
+/// 默认那一个）。`agent_id` 不给 / 空白 = 改回任务的默认执行者；`provider` / `model` 不给 =
+/// 跟任务（清掉步骤自己记的）——选择器存的是全量状态，「跟任务（…）」那一项就是不给。
+/// v0.10.3 需求1 起「执行者方式」退休，统一任务与分步指定同一条路（走查 B2：修复前这里
+/// 还有个按方式分支丢统一任务模型的口子）。返回改完的步骤。
 #[tauri::command]
 pub(crate) async fn command_center_set_step_agent(
     app: AppHandle,
@@ -397,12 +398,6 @@ pub(crate) async fn command_center_set_step_agent(
         move || service.step_with_task(&step_id)
     })
     .await?;
-    if task.executor_mode != ExecutorMode::PerStep {
-        // 统一执行者的任务模型守卫不看了：换执行者这件事本身任务层就会拦下（消息以它为准）。
-        return service
-            .set_step_agent(&step_id, agent_id.as_deref(), None)
-            .await;
-    }
     let executor = agent_id
         .clone()
         .or_else(|| task.executor_agent_id.clone())
@@ -509,6 +504,31 @@ mod tests {
     use serde_json::Value;
 
     use super::{as_patch_field, Clearable};
+
+    /// 走查 B2（P1）：换执行者的模型守卫不再按执行者方式分支——需求1 起「统一执行」的
+    /// 任务一样能换执行者、一样能选模型，修复前 `executor_mode != PerStep` 的分支把
+    /// 统一任务的模型静默丢掉（步骤卡选了模型点下去什么也不发生，和需求3 批次02 的
+    /// 「写了模型静默丢」同类病）。命令要 Tauri 应用才起得来，照 `sessions.rs` 删会话
+    /// 那条的写法读源码钉住：命令体里没有方式分支，给了模型统一走候选守卫。
+    #[test]
+    fn set_step_agent_carries_the_model_for_unified_tasks_too() {
+        let src = include_str!("steps.rs");
+        let signature = ["pub(crate) async fn command_center_", "set_step_agent("].concat();
+        let head = src
+            .split(&signature)
+            .nth(1)
+            .expect("command_center_set_step_agent 必须能找到");
+        let normalized = head.replace("\r\n", "\n");
+        let body = normalized.split("\n}\n").next().expect("找到命令体");
+        assert!(
+            !body.contains("executor_mode"),
+            "换执行者不再看执行者方式（B2）：统一任务一样走模型守卫：{body}"
+        );
+        assert!(
+            body.contains("switchable_step_model"),
+            "给了模型统一走候选守卫（v0.10.2 需求15 第 8 条）：{body}"
+        );
+    }
 
     #[test]
     fn clearable_splits_null_and_missing_from_a_value() {
