@@ -213,9 +213,11 @@ impl CommandCenterService {
                 let task = s.get_task(&wanted)?;
                 let context = s.load_task_context(&wanted)?;
                 let steps = s.list_steps(&wanted)?;
-                // 【执行者推荐】的取料（v0.10.3 需求1）。
-                let records = s.list_dispatch_records()?;
+                // 【执行者推荐】的取料（v0.10.3 需求1）：台账按任务范围读（走查 B6）。
                 let tags = s.list_agent_tags()?;
+                let (scope_agents, scope_roles) =
+                    super::agent_dataset::task_record_scope(&task, &steps, &tags);
+                let records = s.list_dispatch_records_for(&scope_agents, &scope_roles)?;
                 Ok((task, context, steps, records, tags))
             })
             .await

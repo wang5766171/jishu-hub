@@ -1143,7 +1143,7 @@ pub(super) fn db_err(e: rusqlite::Error) -> String {
     format!("任务档案库操作失败：{e}")
 }
 
-fn placeholders(n: usize) -> String {
+pub(super) fn placeholders(n: usize) -> String {
     vec!["?"; n].join(", ")
 }
 
@@ -1383,7 +1383,8 @@ pub(super) fn update_step_row(
             )
             .map_err(db_err)?,
         Some(lease) => {
-            // `?1` 是 id，SET 用到 ?2..?32，租约比对在它们后面（?33）。
+            // `?1` 是 id，SET 用到 ?2..?33（session_from / role_tag 两列加了之后同步过），
+            // 租约比对在它们后面（?34）。（走查 B10：注释原来说 ?32 / ?33，两列加进去时没跟上。）
             let sql = format!("{UPDATE_STEP_SQL} AND lease_token IS ?34");
             let values: Vec<&dyn rusqlite::ToSql> = bindings(&owned)
                 .chain(std::iter::once(&lease as &dyn rusqlite::ToSql))

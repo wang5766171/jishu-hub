@@ -67,9 +67,12 @@ impl CommandCenterService {
                     let context = s.load_task_context(&task_id)?;
                     let steps = s.list_steps(&task_id)?;
                     let batches = s.list_batches(&task_id)?;
-                    // 【执行者推荐】的取料（v0.10.3 需求1）：台账与标签和别的一起读，少开一条连接。
-                    let records = s.list_dispatch_records()?;
+                    // 【执行者推荐】的取料（v0.10.3 需求1）：台账按任务范围读（走查 B6），与别的
+                    // 一起读，少开一条连接。
                     let tags = s.list_agent_tags()?;
+                    let (scope_agents, scope_roles) =
+                        super::agent_dataset::task_record_scope(&task, &steps, &tags);
+                    let records = s.list_dispatch_records_for(&scope_agents, &scope_roles)?;
                     Ok((task, context, steps, batches, records, tags))
                 }
             })

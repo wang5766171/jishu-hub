@@ -75,3 +75,5 @@ mod lead_gate;
 mod interactions;
 // v0.10.3 需求2 前半：读会话时的往来卡片投影（相邻同向同类合成一组）。
 mod interaction_cards;
+// v0.10.3 走查修复轮 B3 / B6：智能体任务数据集——标签改名撞名的人话、台账按任务范围读与限量。
+mod agent_dataset;
