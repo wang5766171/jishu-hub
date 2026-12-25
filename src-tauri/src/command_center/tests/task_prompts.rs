@@ -103,6 +103,7 @@ fn cases() -> Vec<(&'static str, String)> {
         prompts::dispatcher_exam(
             ExamKind::Initial,
             &ExamArgs {
+                task_id: "t",
                 goal: GOAL,
                 acceptance: Some(ACCEPTANCE),
                 instruction: "",
@@ -203,6 +204,7 @@ fn cases() -> Vec<(&'static str, String)> {
         prompts::dispatcher_exam(
             ExamKind::Initial,
             &ExamArgs {
+                task_id: "t",
                 goal: GOAL,
                 acceptance: Some(ACCEPTANCE),
                 instruction: "",
@@ -344,6 +346,7 @@ fn cases() -> Vec<(&'static str, String)> {
         prompts::dispatcher_exam(
             kind,
             &ExamArgs {
+                task_id: "t",
                 goal: GOAL,
                 acceptance: Some(ACCEPTANCE),
                 instruction: if kind == ExamKind::Replan {
@@ -832,6 +835,7 @@ fn dispatcher_exam(
     prompts::dispatcher_exam(
         kind,
         &ExamArgs {
+            task_id: "t",
             goal,
             acceptance,
             instruction,

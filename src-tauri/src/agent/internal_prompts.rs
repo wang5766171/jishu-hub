@@ -336,8 +336,21 @@ pub const PROMPT_TASK_REPLAN: VersionedPrompt = VersionedPrompt {
     // 完整 id（【当前方案】的步骤行带上了序号），调整规则同步。
     // v6（2026-12-24 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名
     // 不写、写错退回），输出格式样例带上这两个字段。
-    version: 6,
+    // v7（2026-12-26 批次06 反馈）：【当前方案】每步列方案 id（短 id，由代码填）；调整规则写清
+    // 「保留的步骤 id 写它的方案 id」、在跑的内容变了默认不打断（要停下重来写 restart）、删掉
+    // 「或完整 id」；输出格式样例带 restart。
+    version: 7,
     body: include_str!("../../resources/prompts/task-replan.md"),
+};
+
+/// 分派者·调整方案落地前的影响面确认考卷（v0.10.3 需求3 批次06 反馈）：校验通过的调整方案会停掉
+/// 正在执行的步骤时，落地前先让分派者核对影响面、答 land / drop（审批档同款的确认门）。占位符
+/// `{{json_only}}`、`{{instruction}}`、`{{impact}}`（四个计数那一句）；裁剪片段 `{{#stop_running}}`
+/// （有要停掉的在跑步骤时带名单与一句说明，填 `{{stop_running}}`）。
+pub const PROMPT_TASK_REPLAN_CONFIRM: VersionedPrompt = VersionedPrompt {
+    id: "task-replan-confirm",
+    version: 1,
+    body: include_str!("../../resources/prompts/task-replan-confirm.md"),
 };
 
 /// 分派者·安排下一批考卷。占位符 `{{json_only}}`、`{{goal}}`、`{{instruction}}`、
@@ -788,6 +801,7 @@ pub fn registered_prompts() -> &'static [&'static VersionedPrompt] {
         &PROMPT_TASK_DISPATCH,
         &PROMPT_TASK_WORKTREE,
         &PROMPT_TASK_REPLAN,
+        &PROMPT_TASK_REPLAN_CONFIRM,
         &PROMPT_TASK_BATCH,
         &PROMPT_TASK_REVIEW,
         &PROMPT_TASK_HANDLE,
@@ -1271,6 +1285,20 @@ mod tests {
                     "\"redo\": false",
                     // v0.10.2 需求15（02 第 7 节）：没改的步骤只写 id。
                     "{\"id\": \"s1\"}",
+                    // v0.10.3 需求3 批次06：默认不打断、要停下重来写 restart。
+                    "\"restart\": false",
+                ],
+            ),
+            (
+                &PROMPT_TASK_REPLAN_CONFIRM,
+                vec![
+                    "{{json_only}}",
+                    "{{instruction}}",
+                    "{{impact}}",
+                    "{{#stop_running}}",
+                    "{{stop_running}}",
+                    "\"decision\": \"land\"",
+                    "\"decision\": \"drop\"",
                 ],
             ),
             (

@@ -10,6 +10,11 @@
 
 ## 台账
 
+- 2026-12-26 v0.10.3 需求3 批次06 反馈（调整方案落地：认完整 id、对不上退回、在跑默认续跑、影响面先确认）：
+  task-replan v7（【当前方案】每步列方案 id（代码填）；调整规则 2 写「保留的步骤 id 写它的方案 id」、
+  规则 3 写「在跑的内容变了默认不打断、要停下重来写 restart」、规则 5 删掉「或完整 id」；输出格式
+  样例带 restart）；新增 task-replan-confirm v1（落地前影响面确认考卷：四个计数 + 要停掉的在跑步骤，
+  答 land / drop）。
 - 2026-12-24 v0.10.3 需求3 批次02 反馈（方案步骤的 model / provider 要么生效要么报错）：
   task-split-rules v4（拆分要求加第 7 条：provider / model 成对写、没点名不写、写错退回；
   划树顺延第 8 条）；task-plan-format v3（样例带 provider / model 两个字段）；task-batch v5
@@ -311,7 +316,8 @@
 
 | task-dispatch | 2 | `{{json_only}}`、`{{goal}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`（v0.10.2 需求16：开了 Worktree 模式的任务带【Worktree 模式】段，没开填空）、`{{split_rules}}`、`{{plan_format}}`；裁剪片段 `{{#corrective}}` | command_center::prompts::dispatcher_exam（分派者·首次出方案） |
 | task-worktree | 2 | `{{integration_branch}}` | command_center::prompts::worktree_mode_seg（【Worktree 模式】段，v0.10.2 需求16：开了模式的任务给主智能体的每一份话术都带；也填进说明块 `talk::talk_context_block_with`） |
-| task-replan | 6 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案）。v5（2026-12-23，需求3 第 2 件）：depends_on 也认任务里已有步骤的序号 / 方案 id / 完整 id（调整规则 5、当前方案行带「第 N 步」）；调整规则 3 同步新口径——在跑且内容变了的停下重来、停着的归位重派。v6（2026-12-24，需求3 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段 |
+| task-replan | 7 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案）。v5（2026-12-23，需求3 第 2 件）：depends_on 也认任务里已有步骤的序号 / 方案 id / 完整 id（调整规则 5、当前方案行带「第 N 步」）；调整规则 3 同步新口径——在跑且内容变了的停下重来、停着的归位重派。v6（2026-12-24，需求3 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段。v7（2026-12-26，需求3 批次06 反馈）：【当前方案】每步列方案 id（短 id，代码填）；规则 2 写「保留的步骤 id 写它的方案 id」、规则 3 写「在跑的内容变了默认不打断、要停下重来写 `restart`」、规则 5 删掉「或完整 id」（引擎两头都认，不再教）；样例带 restart |
+| task-replan-confirm | 1 | `{{json_only}}`、`{{instruction}}`、`{{impact}}`、`{{stop_running}}`；裁剪片段 `{{#stop_running}}`（有要停掉的在跑步骤时带名单） | 同上（分派者·调整方案落地前的影响面确认，v0.10.3 需求3 批次06 反馈：会停掉在跑步骤的调整先交分派者答 land / drop，确认了才落地） |
 | task-batch | 5 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批）。v5（2026-12-24，需求3 批次02 反馈）：安排要求加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段 |
 | task-review | 3 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步）。v3（2026-12-23，需求3 第 3 件）：「受阻」口径改「这一步停下来、由分派者处置」；结论可带可选的 release 数组（复核轮的放行出口） |
 | task-handle | 4 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`、`{{rule_ask}}`（v4）；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}`、`{{#manual_review}}`（v4） | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
