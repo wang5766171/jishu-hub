@@ -130,6 +130,25 @@ fn the_nine_actions_parse_from_the_tool_and_the_block() {
         add,
         TalkAction::Scheduling(LeadSchedulingAction::AddStep { .. })
     ));
+    // add_step 带 session（v0.10.3 需求3 批次04：工具面补上沿用会话的入口，引擎本就收）：
+    // 数字序号收成串，写法与需求10 的方案侧同族。
+    let add_session = parse_lead_tool_action(
+        &serde_json::json!({"type": "add_step", "title": "接着改", "instruction": "二次修复", "session": 3}),
+    )
+    .unwrap();
+    assert_eq!(
+        add_session,
+        TalkAction::Scheduling(LeadSchedulingAction::AddStep {
+            title: "接着改".into(),
+            instruction: "二次修复".into(),
+            project: None,
+            agent: None,
+            provider: None,
+            model: None,
+            after_step: None,
+            session: Some("3".into()),
+        })
+    );
     let edit = parse_lead_tool_action(
         &serde_json::json!({"type": "edit_step", "step": 2, "instruction": "改成只做登录页"}),
     )
@@ -145,11 +164,11 @@ fn the_nine_actions_parse_from_the_tool_and_the_block() {
         parse_lead_tool_action(&serde_json::json!({"type": "add_step", "title": "x"})).is_err()
     );
     // edit_step 的 agent 写 null = 改回默认执行者（和「没给」分得开）。
-    let edit =
+    let edit_null =
         parse_lead_tool_action(&serde_json::json!({"type": "edit_step", "step": 1, "agent": null}))
             .unwrap();
     assert_eq!(
-        edit,
+        edit_null,
         TalkAction::Scheduling(LeadSchedulingAction::EditStep {
             step: "1".into(),
             title: None,
@@ -160,6 +179,18 @@ fn the_nine_actions_parse_from_the_tool_and_the_block() {
             model: None,
             depends_on: None,
         })
+    );
+    // tag 动作（v0.10.3 需求1 落的、需求3 批次04 补进工具面）：agent + tag，都认。
+    let tag = parse_lead_tool_action(
+        &serde_json::json!({"type": "tag", "agent": "claude", "tag": "前端"}),
+    )
+    .unwrap();
+    assert_eq!(
+        tag,
+        TalkAction::TagAgent {
+            agent: "claude".into(),
+            tag: "前端".into()
+        }
     );
 }
 
@@ -363,6 +394,60 @@ async fn move_add_step_and_edit_step_by_the_lead_share_the_store_and_record_lead
     );
     let positions: Vec<u32> = h.steps(&task.id).iter().map(|s| s.position).collect();
     assert_eq!(positions, vec![1, 2, 3], "编号连续 1..N");
+}
+
+/// add_step 带 session（批次04 主修的入口）：沿用做完那步的会话；引用不合法当场退回、原因点名
+/// （沿用校验不重复造——就是人直接调整那套 `resolve_session_source` + 五条件校验）。
+#[tokio::test]
+async fn an_add_step_action_with_session_reuses_the_ran_step_and_says_why_when_refused() {
+    let h = Harness::new();
+    let (task, _second) = task_with_two_steps(&h, Tier::FullAuto).await;
+    // 第 1 步做完、带真实会话号（现场摆好，不走真执行）。
+    let mut done = h.step(&task.id, "干活");
+    done.status = StepStatus::Completed;
+    done.session_id = Some("native-done-1".into());
+    done.finished_at = Some(1_000);
+    h.write_step(&done);
+    open_lead_turn(&h).await;
+
+    // 数字序号的沿用写法：新步骤开在原会话里，来源记被沿用那步的 id。
+    let receipt = hand(
+        &h,
+        serde_json::json!({"type": "add_step", "title": "二次修复", "instruction": "接着改", "session": 1}),
+    )
+    .await
+    .expect("做成了");
+    assert!(receipt.contains("二次修复"), "{receipt}");
+    let added = h.step(&task.id, "二次修复");
+    assert_eq!(
+        added.session_id.as_deref(),
+        Some("native-done-1"),
+        "会话号抄被沿用那步的"
+    );
+    assert_eq!(
+        added.session_from.as_deref().map(|id| id.ends_with("-s1")),
+        Some(true),
+        "来源记被沿用那步的 id（带任务前缀）"
+    );
+    assert!(h.has_event("主会话加了步骤"), "时间线记 lead 动作");
+
+    // 引用不存在的序号：当场退回，原因把现有步骤列出来。
+    let reason = hand(
+        &h,
+        serde_json::json!({"type": "add_step", "title": "再一步", "instruction": "x", "session": 9}),
+    )
+    .await
+    .unwrap_err();
+    assert!(reason.contains("第 9 步"), "{reason}");
+
+    // 被沿用对象没开跑过（第 2 步还在排队、没有会话）：退回说差在哪。
+    let reason = hand(
+        &h,
+        serde_json::json!({"type": "add_step", "title": "又一", "instruction": "x", "session": 2}),
+    )
+    .await
+    .unwrap_err();
+    assert!(reason.contains("还没有会话"), "{reason}");
 }
 
 #[tokio::test]
