@@ -11,12 +11,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::batch::DispatchJob;
+use super::engine::step_event;
 use super::executor_mode::runs_automatically;
 use super::launcher::{AskTurn, DISPATCH_BUSY_ERR, DISPATCH_STOPPED_ERR, DISPATCH_TIMEOUT_ERR};
 use super::model::*;
 use super::plan_build::{
-    allocate_step_id, expand_kept_steps, plan_summary, replan_landing, steps_from_plan,
-    ReplanLanding,
+    allocate_step_id, check_replan_refs, expand_kept_steps, plan_summary, replan_landing,
+    steps_from_plan, ReplanLanding,
 };
 use super::prompts::PlannedStep;
 use super::reply_parse;
@@ -28,16 +29,18 @@ pub(crate) const MAX_PLAN_TRIES: u32 = 3;
 
 /// 解析分派者交的方案，重出方案的那一种把简写展开（v0.10.2 需求15，02 第 7 节）：只写了 id 的
 /// 步骤按当前方案补成完整的一步，校验、登记、记录用的都是展开后的。初次出方案和安排下一批没有
-/// 「当前方案」，简写了也不展开（校验会以「要给这一步写个标题」拦下）。
+/// 「当前方案」，简写了也不展开（校验会以「要给这一步写个标题」拦下）。`all_steps` 是任务全部步骤
+/// （简写展开时依赖可能指到前面批次，2026-12-26 批次06）。
 fn parse_replan_output(
     text: &str,
     job: &DispatchJob,
     current: &[Step],
+    all_steps: &[Step],
     task_id: &str,
 ) -> Option<reply_parse::PlanDoc> {
     let mut doc = prompts::parse_plan(text)?;
     if matches!(job, DispatchJob::Replan(_)) {
-        expand_kept_steps(&mut doc, current, task_id);
+        expand_kept_steps(&mut doc, current, all_steps, task_id);
     }
     Some(doc)
 }
@@ -160,6 +163,7 @@ impl CommandCenterService {
                 &prompts::ExamArgs {
                     goal: &task.goal,
                     acceptance: task.acceptance.as_deref(),
+                    task_id: &task.id,
                     instruction: match &job {
                         DispatchJob::Replan(text) => text.as_str(),
                         _ => batch_instruction.as_deref().unwrap_or_default(),
@@ -195,19 +199,30 @@ impl CommandCenterService {
                     Some(e)
                 }
                 Ok(text) => {
-                    let checked = match parse_replan_output(&text, &job, &current, &task.id) {
-                        Some(doc) => {
-                            self.admit_and_validate_plan(
-                                &task,
-                                &doc,
-                                &all_steps,
-                                &mut projects,
-                                &context.known_agents,
-                            )
-                            .await
-                        }
-                        None => Err("输出里没有 JSON 对象".to_string()),
-                    };
+                    let checked =
+                        match parse_replan_output(&text, &job, &current, &all_steps, &task.id) {
+                            Some(doc) => {
+                                self.admit_and_validate_plan(
+                                    &task,
+                                    &doc,
+                                    &all_steps,
+                                    &mut projects,
+                                    &context.known_agents,
+                                )
+                                .await
+                                // 调整方案：依赖换算对着此刻的行再查一道（2026-12-26 批次06 反馈）——校验层
+                                // 只查了「存在」，换算落空以前静默变空串；对不上点名是哪一条，带着纠正说明重出。
+                                .and_then(|validated| {
+                                    if matches!(job, DispatchJob::Replan(_)) {
+                                        check_replan_refs(
+                                            &task.id, &current, &all_steps, &validated,
+                                        )?;
+                                    }
+                                    Ok(validated)
+                                })
+                            }
+                            None => Err("输出里没有 JSON 对象".to_string()),
+                        };
                     match checked {
                         Ok(validated) => {
                             plan = Some((validated, text));
@@ -298,7 +313,14 @@ impl CommandCenterService {
             DispatchJob::Replan(text) => (latest_no, Some(text.trim().to_string()), true),
             DispatchJob::Batch { batch_no } => (*batch_no, batch_instruction.clone(), false),
         };
-        let parsed = parse_replan_output(&text, &job, &current, &task.id);
+        let parsed = parse_replan_output(&text, &job, &current, &all_steps, &task.id);
+        // 调整方案落地前的影响面回执与确认门（v0.10.3 需求3 批次06 反馈，`replan_gate.rs`）：校验通过先算
+        // 「将停掉 N 个在跑 / 新建 M 个 / 跳过 K 个 / 原地改 R 个」写进时间线；会停掉在跑步骤的（N > 0）先把回执
+        // 连同「确认落地 / 放弃」交回分派者（审批档同款），确认了才落地。收场（任务回原状态、plan_issue）在那边做过。
+        if let DispatchJob::Replan(instruction) = &job {
+            self.replan_impact_gate(&permit, &task, instruction, &all_steps, &validated)
+                .await?;
+        }
         // 方案就要落地：它用到的、清单外的目录这时才真正登记成项目。登记不成这一版方案不落地。
         if let Some(doc) = &parsed {
             if let Err(error) = self.register_new_projects(&task, doc, &listed).await {
@@ -344,7 +366,26 @@ impl CommandCenterService {
                 )
                 .await
             }
-            DispatchJob::Replan(_) => self.apply_replan(task, &validated, record.as_ref()).await,
+            // 落地事务里退回（依赖对着此刻的行对不上，2026-12-26 批次06 的第二道）或写库出错：方案没有
+            // 改动，任务回原方案该在的状态、记一条 `plan_issue`——以前这种错直接往上抛，任务停在「分派中」。
+            DispatchJob::Replan(_) => {
+                let task_for_close = task.clone();
+                match self.apply_replan(task, &validated, record.as_ref()).await {
+                    Ok(next) => Ok(next),
+                    Err(error) => {
+                        let text = format!("没能落地调整方案：{error}；原方案保持不变");
+                        self.close_dispatch(
+                            &task_for_close,
+                            confirm::status_when_plan_unchanged(&task_for_close, &all_steps),
+                            text,
+                        )
+                        .await;
+                        self.note_plan_issue(&task_for_close.id, format!("没能落地：{error}"))
+                            .await;
+                        Err(error)
+                    }
+                }
+            }
             DispatchJob::Batch { batch_no } => {
                 self.apply_batch_plan(task, batch_no, &all_steps, &validated, record.as_ref())
                     .await
@@ -401,7 +442,7 @@ impl CommandCenterService {
     /// 没有步骤的任务转「需要你处理」，时间线上写明是人点的停止；已有步骤的方案没有改动、任务回到
     /// 「方案没改动时该在的状态」（正在跑的步骤照常跑；还没人确认过的方案仍在等人确认）；安排下一批时停下的，
     /// 这一批撤掉、任务回到上一批的状态。
-    async fn dispatch_stopped(&self, task: &Task, job: &DispatchJob, steps: &[Step]) {
+    pub(super) async fn dispatch_stopped(&self, task: &Task, job: &DispatchJob, steps: &[Step]) {
         match job {
             DispatchJob::Batch { batch_no } => self.batch_stopped(task, *batch_no).await,
             _ if steps.is_empty() => {
@@ -443,7 +484,7 @@ impl CommandCenterService {
     /// 记一条「调整方案没成功」（v0.10.2 需求15 批次02，02 的 17.3）：说清是等待超时、被什么搅了
     /// 还是没通过校验。任务不停（现状）；这条经 14.1 那一段带给主会话，任务详情带着它
     /// （`Task.last_plan_issue`，之后有方案成功落地时清空）。
-    async fn note_plan_issue(&self, task_id: &str, text: String) {
+    pub(super) async fn note_plan_issue(&self, task_id: &str, text: String) {
         let _ = self
             .push_event(NewEvent::new(
                 task_id,
@@ -845,14 +886,9 @@ impl CommandCenterService {
         let landed = self
             .db(move |s| {
                 s.apply_replan(&task.id, |steps| {
-                    Ok(replan_landing(
-                        &task,
-                        steps,
-                        &owned,
-                        record.as_ref(),
-                        now,
-                        &|id| agent_name_with(&*labels, id),
-                    ))
+                    replan_landing(&task, steps, &owned, record.as_ref(), now, &|id| {
+                        agent_name_with(&*labels, id)
+                    })
                 })
             })
             .await?;
@@ -863,6 +899,7 @@ impl CommandCenterService {
         let ReplanLanding {
             stored: next,
             redone,
+            overwritten,
             skipped_running,
             abort_running,
             skipped_ids,
@@ -899,14 +936,50 @@ impl CommandCenterService {
             self.register_redo_handoffs(&next, &redone, &reason).await;
         }
         drop(_hold_tick);
-        // 先落盘再起副作用：新方案不再保留的、和内容变了的在跑步骤，现在才中止
-        //（前者标跳过，后者带新内容回排队中重派）。
+        // 先落盘再起副作用：新方案不再保留的、标了 restart 的在跑步骤，现在才中止
+        //（前者标跳过，后者带新内容回排队中重派）。被新方案丢弃的在跑步骤（2026-12-26 批次06 反馈）：
+        // 追踪留到那一轮收场（照 `interrupt_step` 的样子：这一轮还活着的 `hands_off`，不再当场撕——
+        // 以前撕了追踪，中止的收场落不到引擎手里，人看到的是一句没有来由的「被系统中止：原因没有报上来」），
+        // 并**每一步各写一条**明确的「已停掉」回执——发起方写时间线。
         for step_id in skipped_running.iter().chain(abort_running.iter()) {
             if let Some(key) = self.tracked_key_for_step(step_id) {
                 self.mark_abort_requested(&key);
                 let _ = self.launcher.abort(key).await;
             }
         }
+        let skipped_running_rows: Vec<&Step> = skipped_running
+            .iter()
+            .filter_map(|id| overwritten.iter().find(|row| &row.id == id))
+            .collect();
+        for step in skipped_running_rows {
+            let event = step_event(
+                step,
+                "step_interrupted",
+                format!(
+                    "{}正在执行，新方案不再包含它：已停掉（已有产出保留）",
+                    step.label()
+                ),
+                now,
+            );
+            self.push_event(event).await?;
+            let keep_session = self
+                .tracked_key_for_step(&step.id)
+                .is_some_and(|key| self.turn_active(&key));
+            if keep_session {
+                self.mark_hands_off(&step.id);
+            }
+            self.retire_step(
+                &step.id,
+                "新方案不再包含这一步，请求作废",
+                now,
+                keep_session,
+            )
+            .await;
+        }
+        let skipped_ids: Vec<String> = skipped_ids
+            .into_iter()
+            .filter(|id| !skipped_running.iter().any(|stopped| stopped == id))
+            .collect();
         for step_id in &skipped_ids {
             self.retire_step(step_id, "新方案不再包含这一步，请求作废", now, false)
                 .await;

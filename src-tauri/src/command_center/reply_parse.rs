@@ -146,6 +146,11 @@ pub struct PlanStep {
     /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14）：只对已完成的步骤有意义。
     #[serde(default, deserialize_with = "lenient_bool")]
     pub redo: bool,
+    /// 调整方案时要把正在执行的这一步停下来、带着新内容重来（2026-12-26 批次06 反馈）：只对在跑的步骤
+    /// 有意义。没写 = **不打断**——新内容记在行上，这一轮收场后的下一次派发生效；写了 true 才停下重来。
+    /// 宽松布尔，同 `redo`。
+    #[serde(default, deserialize_with = "lenient_bool")]
+    pub restart: bool,
     /// 这一步用不用工作树（v0.10.2 需求16，D7 甲）：`"own"` 独占一棵 / `"share:<名字>"` 共用 / `""` 不用。
     /// 没写（null / 缺字段）按独占；取值认不出时整份方案退回（[`validate_plan`]）。
     #[serde(default)]
@@ -383,6 +388,71 @@ pub(crate) fn plan_id_of<'a>(step: &'a Step, task_id: &str) -> Option<&'a str> {
     Some(rest.split('~').next().unwrap_or(rest))
 }
 
+/// 方案里写的一个 id 对回任务里的步骤行（2026-12-26 批次06 反馈）：**先按短方案 id 对**（[`plan_id_of`]），
+/// 对不上再按**完整行 id** 兜底——`e.id == wanted`，或去掉 `~n` 后缀的行 id 以 `-{wanted}` 收尾
+/// （`b2-s1` 这类带批次前缀的方案 id 落这一臂）。落地对号、简写展开、沿用校验都从这里出，不抄两份。
+///
+/// 为什么要兜底：考卷【当前方案】以前写的是完整行 id，分派者照抄回去就对不上——对不上就被当成新步骤
+/// 重建（再套一层前缀），旧的在跑行被标跳过（12-26 之前连出的调度事故）。现在考卷列方案 id、引擎两头都认。
+pub fn find_step_by_plan_ref<'a>(
+    steps: &'a [Step],
+    task_id: &str,
+    wanted: &str,
+) -> Option<&'a Step> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    steps
+        .iter()
+        .find(|s| plan_id_of(s, task_id) == Some(wanted))
+        .or_else(|| steps.iter().find(|s| s.id == wanted))
+        .or_else(|| {
+            steps.iter().find(|s| {
+                s.id.split('~')
+                    .next()
+                    .is_some_and(|base| base.ends_with(&format!("-{wanted}")))
+            })
+        })
+}
+
+/// 一条依赖已经落到具体的步骤行上时，方案里该写什么（2026-12-26 批次06 反馈）：**最新批次**的行写方案 id
+/// （和本方案里的 id 同一个空间，落地合并时对得上号）；**前面批次**的行写完整行 id（方案 id 跨批次会撞名
+/// ——第 1 批和第 2 批都可以有 `s1`，完整 id 不会）。`latest_batch` 是任务此刻最大的批次号。
+/// 落地时 `real_id_of` 按完整 id 精确对回，不再落空变空串。
+pub fn dep_ref_for_row(step: &Step, task_id: &str, latest_batch: u32) -> String {
+    if step.batch_no >= latest_batch {
+        plan_id_of(step, task_id)
+            .map(str::to_string)
+            .unwrap_or_else(|| step.id.clone())
+    } else {
+        step.id.clone()
+    }
+}
+
+/// 分派者对「影响面确认」的答复（2026-12-26 批次06 反馈，[`super::prompts::replan_confirm_prompt`]）：
+/// 一个 JSON 对象 `{{"decision": "land"}}`（确认落地）或 `{{"decision": "drop"}}`（放弃）；
+/// 宽松识别大小写与同义词（confirm / approve / yes ↔ land；abort / cancel / no / 放弃 ↔ drop）。
+/// 认不出返回 `None`，调用方带着纠正说明再问一次。
+pub fn parse_replan_confirm(text: &str) -> Option<bool> {
+    #[derive(serde::Deserialize)]
+    struct Doc {
+        #[serde(default)]
+        decision: String,
+    }
+    let doc: Doc = parse_json(text)?;
+    let raw = doc.decision.trim().to_lowercase();
+    match raw.as_str() {
+        "land" | "confirm" | "confirmed" | "approve" | "approved" | "yes" | "落地" | "确认" => {
+            Some(true)
+        }
+        "drop" | "abort" | "cancel" | "cancelled" | "deny" | "denied" | "no" | "放弃" => {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
 /// 校验方案时对照的清单。
 pub struct PlanContext<'a> {
     pub projects: &'a [KnownProject],
@@ -420,6 +490,8 @@ pub struct PlannedStep {
     pub source: DispatchSource,
     /// 用户要求把已经做完的这一步换成别的执行者重做（v0.10.1 需求6 H14；落库时只对已完成的步骤生效）。
     pub redo: bool,
+    /// 调整方案时把在跑的这一步停下来、带着新内容重来（2026-12-26 批次06 反馈；没写 = 不打断，新内容记在行上）。
+    pub restart: bool,
     /// 这一步的工作树标注（v0.10.2 需求16）：没开 Worktree 模式的任务一律 [`WorktreeUse::None`]。
     pub worktree: WorktreeUse,
     /// 这一步对会话的安排（v0.10.3 需求10）：方案里写没写 `session`、写了的话经校验解析出来的结果。
@@ -511,6 +583,55 @@ pub fn valid_tree_name(name: &str) -> bool {
             .is_some_and(|c| c.is_ascii_alphanumeric())
 }
 
+/// 方案里每一步的 id（校验用）：缺 id 的按顺序补 `s<n>`；写成完整行 id 的规范化成那一行的方案 id
+/// （2026-12-26 批次06 反馈——分派者照旧考卷抄了 `<任务 id>-s5` / `b2-s5` 回来也要对得上号）；
+/// 重复的、规范化后指向同一行的，整份退回。
+fn normalize_written_ids(doc: &PlanDoc, ctx: &PlanContext<'_>) -> Result<Vec<String>, String> {
+    let mut ids: Vec<String> = Vec::with_capacity(doc.steps.len());
+    for (i, step) in doc.steps.iter().enumerate() {
+        let mut id = step.id.trim().to_string();
+        if id.is_empty() {
+            id = format!("s{}", i + 1);
+        }
+        if ids.contains(&id) {
+            return Err(format!("步骤 id「{id}」重复"));
+        }
+        // 只动「不是任何行的方案 id、却对得上完整 id / 尾巴」的那种；新步骤的 id 碰巧等于某行的方案 id
+        // 不算（那是原有口径）。对得多行（尾巴撞名）的不动，留给后面的校验报。
+        let by_plan_id = ctx
+            .steps
+            .iter()
+            .any(|s| plan_id_of(s, ctx.task_id) == Some(id.as_str()));
+        if !by_plan_id {
+            let hits: Vec<&Step> = ctx
+                .steps
+                .iter()
+                .filter(|s| {
+                    s.id == id
+                        || s.id
+                            .split('~')
+                            .next()
+                            .is_some_and(|base| base.ends_with(&format!("-{id}")))
+                })
+                .collect();
+            if hits.len() == 1 {
+                id = plan_id_of(hits[0], ctx.task_id)
+                    .unwrap_or(hits[0].id.as_str())
+                    .to_string();
+            }
+        }
+        if let Some(earlier) = ids.iter().position(|other| *other == id) {
+            return Err(format!(
+                "步骤 id「{}」与「{}」都指向同一步，同一步只能写一次",
+                doc.steps[earlier].id.trim(),
+                step.id.trim()
+            ));
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
 /// 校验一整份方案。任何一步不合格都整份退回，错误消息说明是哪一步、为什么。
 ///
 /// 校验项：至少一步；id 唯一（缺 id 时按顺序补 `s<n>`）；标题与指令非空；
@@ -529,17 +650,8 @@ pub fn validate_plan(
     if doc.steps.is_empty() {
         return Err("方案里没有任何步骤".to_string());
     }
-    let mut ids: Vec<String> = Vec::with_capacity(doc.steps.len());
-    for (i, step) in doc.steps.iter().enumerate() {
-        let mut id = step.id.trim().to_string();
-        if id.is_empty() {
-            id = format!("s{}", i + 1);
-        }
-        if ids.contains(&id) {
-            return Err(format!("步骤 id「{id}」重复"));
-        }
-        ids.push(id);
-    }
+    let ids = normalize_written_ids(doc, ctx)?;
+    let latest_batch = ctx.steps.iter().map(|s| s.batch_no).max().unwrap_or(1);
     let known_agents: Vec<String> = ctx
         .known_agents
         .iter()
@@ -547,9 +659,10 @@ pub fn validate_plan(
         .filter(|a| !a.is_empty())
         .collect();
     // 依赖解析（v0.10.3 需求3 第 2 件）：本方案里的 id 之外，也认任务里已有步骤的写法——
-    // 显示序号、方案 id、完整 id、id 尾巴，都落到那一步的方案 id 上（落地时引擎按它
-    // 换算回真实步骤号）。被引用的已有步骤作为没有依赖的节点补进边表，存在性检查与
-    // 环检测在同一个空间里做。
+    // 显示序号、方案 id、完整 id、id 尾巴，都落到那一步上（落地时引擎按它换算回真实步骤号）：
+    // 最新批次的行写方案 id、前面批次的行写完整行 id（[`dep_ref_for_row`]，2026-12-26 批次06 反馈——
+    // 以前一律写方案 id，跨批次撞名时换算落空变空串）。被引用的已有步骤作为没有依赖的节点补进边表，
+    // 存在性检查与环检测在同一个空间里做。
     let mut edges: Vec<(String, Vec<String>)> = Vec::with_capacity(doc.steps.len());
     let mut outside: Vec<String> = Vec::new();
     for (step, id) in doc.steps.iter().zip(&ids) {
@@ -562,12 +675,11 @@ pub fn validate_plan(
             }
             let found = resolve_step_ref(ctx.steps, ctx.task_id, dep)
                 .ok_or_else(|| format!("步骤「{id}」依赖的步骤「{dep}」不存在"))?;
-            let plan_id = plan_id_of(found, ctx.task_id).unwrap_or(found.id.as_str());
-            if !deps.iter().any(|known| known == plan_id) {
-                deps.push(plan_id.to_string());
+            let plan_id = dep_ref_for_row(found, ctx.task_id, latest_batch);
+            if !deps.iter().any(|known| *known == plan_id) {
+                deps.push(plan_id.clone());
             }
-            if !ids.contains(&plan_id.to_string()) && !outside.iter().any(|known| known == plan_id)
-            {
+            if !ids.contains(&plan_id) && !outside.iter().any(|known| *known == plan_id) {
                 outside.push(plan_id.to_string());
             }
         }
@@ -647,6 +759,7 @@ pub fn validate_plan(
             // 来源（v0.10.3 需求1，确认16）：没写、认不出都按推荐。
             source: DispatchSource::parse_or_default(step.agent_source.as_deref()),
             redo: step.redo,
+            restart: step.restart,
             worktree,
             session,
             provider,
@@ -768,10 +881,8 @@ fn resolve_source_ref(
             ),
             _ => {
                 // 它自己没写沿用：是不是已有步骤（调整方案时保留的）？行上有会话就能被沿用。
-                let row = ctx
-                    .steps
-                    .iter()
-                    .find(|e| plan_id_of(e, ctx.task_id) == Some(raw));
+                // 写完整行 id 也对得上（批次06：统一的引用解析）。
+                let row = find_step_by_plan_ref(ctx.steps, ctx.task_id, raw);
                 match row {
                     Some(row) => {
                         let resumable = row

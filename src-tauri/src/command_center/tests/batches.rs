@@ -940,6 +940,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
     let prompt = crate::command_center::prompts::dispatcher_exam(
         crate::command_center::prompts::ExamKind::Batch,
         &crate::command_center::prompts::ExamArgs {
+            task_id: "t",
             goal: "给 alpha 项目补上登录功能",
             acceptance: Some("登录接口有测试"),
             instruction: "把登录页也做成深色模式",
@@ -990,6 +991,7 @@ fn batch_prompt_carries_the_goal_the_request_and_every_earlier_batch() {
     let corrected = crate::command_center::prompts::dispatcher_exam(
         crate::command_center::prompts::ExamKind::Batch,
         &crate::command_center::prompts::ExamArgs {
+            task_id: "t",
             goal: "目标",
             acceptance: None,
             instruction: "要求",
@@ -1344,6 +1346,7 @@ fn batch_landing_copies_session_tree_and_writes_the_inherit_line() {
         role: None,
         source: DispatchSource::Recommended,
         redo: false,
+        restart: false,
         worktree: WorktreeUse::Own,
         session: SessionPlan::Inherit("t1-s1".into()),
         provider: None,

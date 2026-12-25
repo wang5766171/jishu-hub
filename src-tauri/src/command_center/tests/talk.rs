@@ -5021,6 +5021,7 @@ fn the_rendered_exams_and_talk_block_carry_no_step_count_cap() {
     use crate::command_center::prompts::{dispatcher_exam, ExamArgs, ExamKind};
     use crate::command_center::talk::{talk_context_block_with, LeadHandoff};
     let exam_args = |instruction: &'static str| ExamArgs {
+        task_id: "t",
         goal: "给 alpha 项目补上登录功能",
         acceptance: Some("登录接口有测试"),
         instruction,
