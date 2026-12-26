@@ -132,7 +132,7 @@ pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLaunch
 pub use model::*;
 pub use plan_revisions::{ExecutionSettingsView, PlanRevisionSummary, PlanSnapshotStep};
 pub use service::{
-    CommandCenterService, EngineTurnView, HubTurn, HubTurnEnd, HubTurnEndedEvent, LeadMessageKind,
+    CommandCenterService, EngineTurnView, HubTurn, HubTurnEndedEvent, LeadMessageKind,
     LeadTurnStarted, LEAD_TURN_LIMIT,
 };
 pub use store::Store;

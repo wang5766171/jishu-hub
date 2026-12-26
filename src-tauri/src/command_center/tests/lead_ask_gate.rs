@@ -272,7 +272,10 @@ fn the_gate_asks_the_single_source_and_the_emitter_records_what_the_gate_lets_th
 // 显式事件，界面据此接流 / 补读（2026-12-26 08:37 完成汇报那一轮在开着的页面上看不见：页面不在那条会话上，
 // `agent-event` 整串落地即丢，回来看到的是旧缓存）────────────────────────────────────────────────
 
-use crate::command_center::{HubTurnEnd, LeadMessageKind};
+// `HubTurnEnd` 不在 `command_center` 的转出表里（非测试构建没有使用者，cargo check 报 unused_imports——收口M 对账）；
+// 测试从 service 直接取，与 per_step / steer_queue / support 取 service 其它类型的写法一致。
+use crate::command_center::service::HubTurnEnd;
+use crate::command_center::LeadMessageKind;
 
 /// 把分派者的临时键解析成真实会话号（与 `steer_queue` 同款）。
 async fn resolve_lead(h: &Harness, pending: &str, real: &str) {

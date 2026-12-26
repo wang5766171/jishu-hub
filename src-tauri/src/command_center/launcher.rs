@@ -924,7 +924,10 @@ impl CommandCenterService {
             "[command-center] 发问 {}#{seq}：任务 {} → 会话 {}（头带身份）",
             identity.kind.as_str(),
             task.id,
-            known.as_deref().or(fresh.as_deref()).unwrap_or("（待解析）")
+            known
+                .as_deref()
+                .or(fresh.as_deref())
+                .unwrap_or("（待解析）")
         );
         let mut send = self.launcher.send(SendRequest {
             agent_id: task.dispatcher_agent_id.clone(),
@@ -1008,7 +1011,14 @@ impl CommandCenterService {
                     }
                 }
                 let outcome = self
-                    .wait_dispatcher_reply(&task.id, &sent.session_key, &identity, rx, timeout_ms, remaining())
+                    .wait_dispatcher_reply(
+                        &task.id,
+                        &sent.session_key,
+                        &identity,
+                        rx,
+                        timeout_ms,
+                        remaining(),
+                    )
                     .await;
                 // v0.10.3 需求2 后半（走查修复 B1）：这一轮里主会话「问过且答了」——出过提问卡、用户
                 // 答了（至少一张，按请求号配对，事件门在收场那一刻随回音交来）——人工审核档的处置

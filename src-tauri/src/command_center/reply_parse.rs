@@ -257,8 +257,9 @@ struct VerdictDoc {
 }
 
 /// `release` 字段的口径探针：与 [`VerdictDoc::release`] 同一个反序列化，只给 [`verdict_field_errors`]
-/// 单独试这一个字段用。
+/// 单独试这一个字段用。只借它的 `Deserialize`、不读字段（非测试构建 dead_code——收口M 对账）。
 #[derive(Deserialize)]
+#[allow(dead_code)]
 struct ReleaseField(#[serde(deserialize_with = "string_or_vec")] Vec<String>);
 
 pub fn parse_verdict(text: &str) -> Option<Verdict> {
