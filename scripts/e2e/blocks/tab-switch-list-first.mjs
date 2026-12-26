@@ -274,34 +274,40 @@ export const tabSwitchListFirstCases = [
     run: async (ctx) => {
       const { current, pinned } = await pinnedTargets(ctx);
       const target = pinned[0];
-      const rowsBefore = await visibleRowIds(ctx);
-      const m = await measureSwitch(ctx, target);
-      if (m.listSwapMs === null) throw new Error("15s 内侧栏可见行集合没有变化——列表没有换成目标项目的");
-      // 直调清单当基准（经探针已就位的 invoke 直调；结果不算进量数窗口——已清零）
-      const calls = await ctx.page.evaluate(() => window.__r5calls || []);
-      const last = [...calls].reverse().find((c) => c.cmd === "list_sessions");
-      const direct = await ctx.page.evaluate(
-        ([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a),
-        ["list_sessions", last ? { agentId: last.args.agentId, encodedName: last.args.encodedName } : {}],
-      );
-      const targetIds = new Set(direct.map((s) => s.id));
-      const beforeSet = new Set(rowsBefore);
-      const idsAfter = await visibleRowIds(ctx);
-      const notInTarget = idsAfter.filter((id) => !targetIds.has(id));
-      if (notInTarget.length) {
-        throw new Error(`列表换上后仍有 ${notInTarget.length} 行不属于目标项目（如 ${notInTarget[0]}）——旧清单没换干净`);
+      try {
+        const rowsBefore = await visibleRowIds(ctx);
+        const m = await measureSwitch(ctx, target);
+        if (m.listSwapMs === null) throw new Error("15s 内侧栏可见行集合没有变化——列表没有换成目标项目的");
+        // 直调清单当基准：agentId 从当前智能体拿（窗口里录到的最后一次调用的入参可能不带全键），
+        // encodedName 用窗口里录到的目标项目那一次
+        const calls = await ctx.page.evaluate(() => window.__r5calls || []);
+        const last = [...calls].reverse().find((c) => c.cmd === "list_sessions" && c.args && c.args.encodedName);
+        const agentId = await ctx.app.chatAgentId();
+        if (!agentId || !last) throw new Error(`凑不出直调入参（agentId=${agentId}，窗口里没有带 encodedName 的 list_sessions）`);
+        const direct = await ctx.page.evaluate(
+          ([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a),
+          ["list_sessions", { agentId, encodedName: last.args.encodedName }],
+        );
+        const targetIds = new Set(direct.map((s) => s.id));
+        const beforeSet = new Set(rowsBefore);
+        const idsAfter = await visibleRowIds(ctx);
+        const notInTarget = idsAfter.filter((id) => !targetIds.has(id));
+        if (notInTarget.length) {
+          throw new Error(`列表换上后仍有 ${notInTarget.length} 行不属于目标项目（如 ${notInTarget[0]}）——旧清单没换干净`);
+        }
+        const carriedOver = idsAfter.filter((id) => beforeSet.has(id));
+        await ctx.shot("R5-01-列表已换");
+        return {
+          目标项目: target,
+          listSwapMs: m.listSwapMs,
+          换上行数: idsAfter.length,
+          与切换前重合的行: carriedOver.length,
+          切换前行数: rowsBefore.length,
+          直调清单行数: targetIds.size,
+        };
+      } finally {
+        await switchBack(ctx, current).catch(() => {});
       }
-      const carriedOver = idsAfter.filter((id) => beforeSet.has(id));
-      await switchBack(ctx, current);
-      await ctx.shot("R5-01-列表已换");
-      return {
-        目标项目: target,
-        listSwapMs: m.listSwapMs,
-        换上行数: idsAfter.length,
-        与切换前重合的行: carriedOver.length,
-        切换前行数: rowsBefore.length,
-        直调清单行数: targetIds.size,
-      };
     },
   },
   {
@@ -315,15 +321,18 @@ export const tabSwitchListFirstCases = [
     run: async (ctx) => {
       const { current, pinned } = await pinnedTargets(ctx);
       const target = pinned[0];
-      const m = await measureSwitch(ctx, target);
-      if (m.listSwapMs === null) throw new Error("15s 内列表没有换（没法核先后顺序）");
-      if (m.contentMs === null) throw new Error("15s 内正文没有出现（没法核先后顺序）");
-      await switchBack(ctx, current);
-      await ctx.shot("R5-02-先后顺序");
-      if (m.contentMs < m.listSwapMs) {
-        throw new Error(`正文（${m.contentMs}ms）早于列表（${m.listSwapMs}ms）出现——正文没等清单确认（需求5 ②）`);
+      try {
+        const m = await measureSwitch(ctx, target);
+        if (m.listSwapMs === null) throw new Error("15s 内列表没有换（没法核先后顺序）");
+        if (m.contentMs === null) throw new Error("15s 内正文没有出现（没法核先后顺序——目标项目里是不是没停在一条有正文的会话上？）");
+        await ctx.shot("R5-02-先后顺序");
+        if (m.contentMs < m.listSwapMs) {
+          throw new Error(`正文（${m.contentMs}ms）早于列表（${m.listSwapMs}ms）出现——正文没等清单确认（需求5 ②）`);
+        }
+        return { 目标项目: target, listSwapMs: m.listSwapMs, contentMs: m.contentMs, 顺序: "先列表后正文" };
+      } finally {
+        await switchBack(ctx, current).catch(() => {});
       }
-      return { 目标项目: target, listSwapMs: m.listSwapMs, contentMs: m.contentMs, 顺序: "先列表后正文" };
     },
   },
   {
@@ -337,24 +346,27 @@ export const tabSwitchListFirstCases = [
     run: async (ctx) => {
       const { current, pinned } = await pinnedTargets(ctx);
       const target = pinned[0];
-      const m = await measureSwitch(ctx, target);
-      if (m.contentMs === null) throw new Error("15s 内正文没有出现（读取没落定，数次数没意义）");
-      const log = backendLogLines(m.windowStart);
-      const logListLines = log.lines.filter((l) => l.includes("list_sessions"));
-      await switchBack(ctx, current);
-      await ctx.shot("R5-03-读取计数");
-      if (m.listInvokes !== 1) {
-        throw new Error(`一次切换前端发了 ${m.listInvokes} 次 list_sessions（应为 1 次——需求5 ③去重复读）`);
+      try {
+        const m = await measureSwitch(ctx, target);
+        if (m.contentMs === null) throw new Error("15s 内正文没有出现（读取没落定，数次数没意义——目标项目里是不是没停在一条有正文的会话上？）");
+        const log = backendLogLines(m.windowStart);
+        const logListLines = log.lines.filter((l) => l.includes("list_sessions"));
+        await ctx.shot("R5-03-读取计数");
+        if (m.listInvokes !== 1) {
+          throw new Error(`一次切换前端发了 ${m.listInvokes} 次 list_sessions（应为 1 次——需求5 ③去重复读）`);
+        }
+        if (logListLines.length > 1) {
+          throw new Error(`后端日志里同窗口有 ${logListLines.length} 行 list_sessions（应为 1 行）：${logListLines.join(" | ")}`);
+        }
+        return {
+          目标项目: target,
+          前端读取次数: m.listInvokes,
+          后端日志行数: logListLines.length,
+          后端日志: logListLines[0] || log.note,
+        };
+      } finally {
+        await switchBack(ctx, current).catch(() => {});
       }
-      if (logListLines.length > 1) {
-        throw new Error(`后端日志里同窗口有 ${logListLines.length} 行 list_sessions（应为 1 行）：${logListLines.join(" | ")}`);
-      }
-      return {
-        目标项目: target,
-        前端读取次数: m.listInvokes,
-        后端日志行数: logListLines.length,
-        后端日志: logListLines[0] || log.note,
-      };
     },
   },
   {
@@ -368,15 +380,18 @@ export const tabSwitchListFirstCases = [
     run: async (ctx) => {
       const { current, pinned } = await pinnedTargets(ctx);
       const target = pinned[0];
-      const m = await measureSwitch(ctx, target, { responsiveProbe: true });
-      const maxLatency = m.evalLatencyMax;
-      await switchBack(ctx, current);
-      await ctx.shot("R5-05-响应延迟");
-      if (maxLatency === null) throw new Error("等待窗里没有量到任何 evaluate 往返（探针没跑起来）");
-      if (maxLatency >= 1000) {
-        throw new Error(`切换过程中主线程卡了：evaluate 往返最大 ${maxLatency}ms（阈值 1000ms）——列表读取不该占死界面`);
+      try {
+        const m = await measureSwitch(ctx, target, { responsiveProbe: true });
+        const maxLatency = m.evalLatencyMax;
+        await ctx.shot("R5-05-响应延迟");
+        if (maxLatency === null) throw new Error("等待窗里没有量到任何 evaluate 往返（探针没跑起来）");
+        if (maxLatency >= 1000) {
+          throw new Error(`切换过程中主线程卡了：evaluate 往返最大 ${maxLatency}ms（阈值 1000ms）——列表读取不该占死界面`);
+        }
+        return { 目标项目: target, contentMs: m.contentMs, evaluate最大延迟ms: maxLatency };
+      } finally {
+        await switchBack(ctx, current).catch(() => {});
       }
-      return { 目标项目: target, contentMs: m.contentMs, evaluate最大延迟ms: maxLatency };
     },
   },
   {
@@ -391,29 +406,34 @@ export const tabSwitchListFirstCases = [
       const { app } = ctx;
       const { current, pinned } = await pinnedTargets(ctx);
       const target = pinned[0];
-      // 在当前项目里确定一个明确的落点：打开侧栏第一行（落点校验由 openSession 自带）
-      const titles = await app.listSessionTitles(5);
-      if (!titles.length) throw new Skip("当前项目侧栏没有会话行——先建一个会话再来");
-      const head = await app.openSession({ title: titles[0] });
-      const beforeId = head.id;
-      await measureSwitch(ctx, target);
-      await switchBack(ctx, current);
-      // 等落定的会话头出现（正文出了才算落点落定）
-      const deadline = Date.now() + 15000;
-      let afterId = null;
-      while (Date.now() < deadline) {
-        const h = await headerId(ctx);
-        if (h && h === beforeId && (await messageAreaHasContent(ctx))) {
-          afterId = h;
-          break;
+      try {
+        // 在当前项目里确定一个明确的落点：打开侧栏第一行（按关键词挑候选里文字最短的那行——
+        // 标题前缀重复的会话行不止一行时按 title 精确匹配会炸，不是本用例要验的东西）
+        const titles = await app.listSessionTitles(5);
+        if (!titles.length) throw new Skip("当前项目侧栏没有会话行——先建一个会话再来");
+        const head = await app.openSession({ keyword: titles[0].slice(0, 12) });
+        const beforeId = head.id;
+        await measureSwitch(ctx, target);
+        await switchBack(ctx, current);
+        // 等落定的会话头出现（正文出了才算落点落定）
+        const deadline = Date.now() + 15000;
+        let afterId = null;
+        while (Date.now() < deadline) {
+          const h = await headerId(ctx);
+          if (h && h === beforeId && (await messageAreaHasContent(ctx))) {
+            afterId = h;
+            break;
+          }
+          await sleep(POLL_MS);
         }
-        await sleep(POLL_MS);
+        await ctx.shot("R5-06-落点");
+        if (afterId !== beforeId) {
+          throw new Error(`切回后落点变了：离开时是 ${beforeId}，回来是 ${afterId}（验收 #6 落点不变）`);
+        }
+        return { 离开时: beforeId, 回来: afterId, 落点: "一致" };
+      } finally {
+        await switchBack(ctx, current).catch(() => {});
       }
-      await ctx.shot("R5-06-落点");
-      if (afterId !== beforeId) {
-        throw new Error(`切回后落点变了：离开时是 ${beforeId}，回来是 ${afterId}（验收 #6 落点不变）`);
-      }
-      return { 离开时: beforeId, 回来: afterId, 落点: "一致" };
     },
   },
 ];
