@@ -194,11 +194,16 @@ export const sessionExpCases = [
       await expect(attachmentImg(page)).toBeVisible({ timeout: 10000 });
       await ctx.shot("R28-A1-切回草稿还在");
 
-      // 深浅主题各一张（收尾切回）
+      // 深浅主题各一张（收尾切回）：切主题要进外观页，切完先回工作区再核草稿还在
       await selectTheme(ctx, "light");
+      await page.locator("[data-manage-back]").click();
+      await composerArea(app).waitFor({ state: "visible", timeout: 15000 });
+      await expect(composerArea(app)).toHaveValue(draftText, { timeout: 8000 });
       await expect(attachmentImg(page)).toBeVisible({ timeout: 8000 });
       await ctx.shot("R28-A1-草稿含图-浅色");
       await selectTheme(ctx, themeBefore);
+      await page.locator("[data-manage-back]").click();
+      await composerArea(app).waitFor({ state: "visible", timeout: 15000 });
 
       // 清掉这条草稿（不留半截输入给后面的用例）
       await composerArea(app).fill("");
