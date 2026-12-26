@@ -30,6 +30,22 @@ const groupSection = (ctx, id) => ctx.page.locator(`section[data-task-group="${i
 const listGroups = (ctx) => ctx.app.invoke("command_center_list_groups");
 const deleteGroup = (ctx, id) => ctx.app.invoke("command_center_delete_group", { groupId: id });
 
+/** 收尾删分组：分组已经被用例自己删掉（走界面删过的那种）不再报错——收尾是清扫不是断言，
+ *  这里抛错会把已经过去的关键步骤的成败盖掉。 */
+const deleteGroupQuiet = async (ctx, id) => {
+  await deleteGroup(ctx, id).catch((error) => {
+    if (!String(error).includes("分组已经不在了")) throw error;
+  });
+};
+
+/** 一个任务此刻的分组号：从任务清单里查（command_center_get_task 的详情里没有 group_id——
+ *  分组归属只在清单行 TaskListItem 上，读详情里没有的键恒 null；TG-1 / TG-6 的界面证据都在）。 */
+const taskGroupId = async (ctx, taskId) => {
+  const list = await ctx.app.invoke("command_center_list_tasks");
+  const row = (list ?? []).find((task) => task.id === taskId);
+  return row?.group_id ?? null;
+};
+
 /** 右键这一行 → 悬停展开「加入分组」子菜单。真机上悬停即展开（radix 子菜单）。 */
 async function openGroupSubmenu(ctx, id) {
   await taskRow(ctx, id).click({ button: "right", timeout: 6000 });
@@ -115,7 +131,10 @@ export const taskGroupCases = [
         } catch (error) {
           limitError = String(error);
         }
-        if (!limitError.startsWith("GROUP_LIMIT:")) throw new Error(`第 6 个分组没被拦住：${limitError}`);
+        // page.evaluate 的报错带「Error: page.evaluate: 」前缀——后端拦住了、GROUP_LIMIT 前缀也在，
+        // startsWith 匹配不上：剥掉包装再认前缀。
+        const plainError = limitError.replace(/^Error:\s*page\.evaluate:\s*/, "");
+        if (!plainError.startsWith("GROUP_LIMIT:")) throw new Error(`第 6 个分组没被拦住：${limitError}`);
         await openCommand(ctx);
         // 分组节按建的先后；空分组的标题条是名字 + (0)。
         for (let i = 0; i < ids.length; i += 1) {
@@ -155,7 +174,7 @@ export const taskGroupCases = [
       const stamp = Date.now().toString(36).slice(-4);
       const g1 = await ctx.app.invoke("command_center_create_group", { name: `甲组-${stamp}` });
       const g2 = await ctx.app.invoke("command_center_create_group", { name: `乙组-${stamp}` });
-      const membership = async () => (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.group_id ?? null;
+      const membership = async () => await taskGroupId(ctx, task.id);
       try {
         await openCommand(ctx);
         await joinGroupViaMenu(ctx, task.id, g1.name);
@@ -218,11 +237,13 @@ export const taskGroupCases = [
         await ctx.page.getByRole("button", { name: /删除分组|Delete group/ }).click();
         await expect(groupSection(ctx, group.id)).toHaveCount(0, { timeout: 10000 });
         await expect(taskRow(ctx, task.id)).toBeVisible({ timeout: 10000 });
-        const membership = (await ctx.app.invoke("command_center_get_task", { taskId: task.id })).task.group_id ?? null;
+        // 归属读清单行（详情里没有 group_id，见 taskGroupId）。
+        const membership = await taskGroupId(ctx, task.id);
         if (membership !== null) throw new Error("删除分组后任务还在分组里");
         return { 分组: renamed, 改名: "行内生效", 删除: "任务没删" };
       } finally {
-        await deleteGroup(ctx, group.id);
+        // 界面那路已经删过：收尾的清扫不再对「已经不在了」报错。
+        await deleteGroupQuiet(ctx, group.id);
       }
     },
   },
@@ -250,7 +271,10 @@ export const taskGroupCases = [
         await expect(groupSection(ctx, group.id).locator(`button[data-task-id="${task.id}"]`)).toHaveCount(0, { timeout: 10000 });
         await expect(groupHeader(ctx, group.id)).toContainText("(0)", { timeout: 10000 });
         await ctx.shot("TG5-归档后不占分组位置");
-        // 取消归档：数据没动过，它自己回分组。
+        // 取消归档：数据没动过，它自己回分组。已归档的行收在默认收起的「已归档」节里
+        //（归档口径：每次进指挥台都是收起的）——先展开节再右键，不然行不在 DOM 里。
+        await groupHeader(ctx, "archived").click({ timeout: 6000 });
+        await expect(groupHeader(ctx, "archived")).toBeVisible({ timeout: 6000 });
         await taskRow(ctx, task.id).click({ button: "right", timeout: 6000 });
         await ctx.page.getByRole("menuitem", { name: /^取消归档|^Unarchive/ }).click();
         await expect(groupSection(ctx, group.id).locator(`button[data-task-id="${task.id}"]`)).toBeVisible({ timeout: 10000 });
@@ -310,9 +334,16 @@ export const taskGroupCases = [
       try {
         await openCommand(ctx);
         await switchToEnglish(ctx);
+        // switchToEnglish 收在管理页（它等的是「Back to workspace」钮出现）：回到指挥台再右键，
+        // 不然 taskRow 的页面都不在。
+        await openCommand(ctx);
         await openGroupSubmenu(ctx, task.id);
         await expect(ctx.page.getByRole("menuitem", { name: group.name, exact: true })).toBeVisible({ timeout: 6000 });
         await ctx.shot("TG7-英文子菜单");
+        // 这一步只看不算：菜单没点任何项，还开着——Esc 关掉再右键标题条，不然下一发右键被
+        // 开着的菜单挡住（元素被盖住，点不进去）。
+        await ctx.page.getByRole("menu").first().press("Escape");
+        await expect(ctx.page.getByRole("menu")).toHaveCount(0, { timeout: 6000 });
         await groupHeader(ctx, group.id).click({ button: "right", timeout: 8000 });
         await expect(ctx.page.getByRole("menuitem", { name: "Rename group" })).toBeVisible({ timeout: 6000 });
         await expect(ctx.page.getByRole("menuitem", { name: "Delete group" })).toBeVisible({ timeout: 6000 });
