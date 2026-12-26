@@ -69,7 +69,8 @@ function readAppLogSince(sinceMs) {
     const lines = text.split(/\r?\n/);
     const out = [];
     for (const line of lines) {
-      const m = line.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
+      // 两种行首都认：文件日志「[2026-12-26][21:13:42][INFO]…」与 stdout「2026-12-26T21:13:42…」
+      const m = line.match(/^\[?(\d{4}-\d{2}-\d{2})\]?(?:\[|T| )(\d{2}:\d{2}:\d{2})/);
       if (m) {
         const ts = new Date(`${m[1]}T${m[2]}`).getTime();
         if (Number.isFinite(ts) && ts >= sinceMs) out.push(line);

@@ -324,7 +324,9 @@ export const sessionHeaderCases = [
       // 先在数据层挑一条有落盘原始文件的会话（发起中/空的导不出；直接查命令，不依赖侧栏行序），再打开它
       let target = null;
       for (const s of sessions.slice(0, 8)) {
-        const loc = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: s.id, encodedName: project.encodedName }).catch(() => null);
+        const loc = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: s.id, encodedName: project.encodedName }).catch((e) => {
+          throw new Error(`locate_session_record 调用失败（${s.id.slice(0, 8)}）：${String(e?.message ?? e).slice(0, 200)}`);
+        });
         if (loc?.path) { target = s; break; }
       }
       if (!target) ctx.skip("前 8 条会话都没有落盘的原始文件（前提不成立）");
