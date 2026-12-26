@@ -190,6 +190,8 @@ export const skillDeployLiveCases = [
       await expect(dialog, "编辑表单").toBeVisible({ timeout: 10000 });
       await sleep(500);
       await dialog.getByRole("button", { name: "保存修改", exact: true }).click();
+      // 保存成功后产品先关表单再弹「插件已保存」提示卡：先把提示卡消掉（点「知道了」），再等表单收起
+      await page.getByRole("button", { name: "知道了", exact: true }).first().click({ timeout: 15000 }).catch(() => {});
       await expect(dialog, "保存后表单收起").toBeHidden({ timeout: 15000 });
       await sleep(800);
       const raw1 = fs.readFileSync(file, "utf8");
@@ -212,6 +214,7 @@ export const skillDeployLiveCases = [
       const before = await desc.inputValue();
       await desc.fill(`${before}（SD-1 验证）`);
       await dialog.getByRole("button", { name: "保存修改", exact: true }).click();
+      await page.getByRole("button", { name: "知道了", exact: true }).first().click({ timeout: 15000 }).catch(() => {});
       await expect(dialog, "保存后表单收起（第二轮）").toBeHidden({ timeout: 15000 });
       await sleep(800);
       const raw2 = fs.readFileSync(file, "utf8");
@@ -370,6 +373,7 @@ export const skillDeployLiveCases = [
       const before = await desc.inputValue();
       await desc.fill(`${before}（SD-3）`);
       await dialog.getByRole("button", { name: "保存修改", exact: true }).click();
+      await page.getByRole("button", { name: "知道了", exact: true }).first().click({ timeout: 15000 }).catch(() => {});
       await expect(dialog).toBeHidden({ timeout: 15000 });
 
       // 原会话下一句：发送前按漂移回收换新进程。

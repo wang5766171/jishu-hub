@@ -197,7 +197,10 @@ export const sessionHeaderCases = [
       if (!separatorAt) throw new Error(`菜单里没有分隔线（行：${JSON.stringify(rows1)}）`);
       const beforeSeparator = await overflowMenu(ctx).evaluate((menu) => {
         const sep = menu.querySelector("[data-session-overflow-separator]");
-        return [...menu.querySelectorAll("[role='menuitem']")].filter((el) => sep.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).length;
+        // 分隔线**前面**的行：el 在 sep 之前 = sep.compareDocumentPosition(el) 含 PRECEDING
+        return [...menu.querySelectorAll("[role='menuitem']")].filter(
+          (el) => sep.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING,
+        ).length;
       });
       if (beforeSeparator !== 2) throw new Error(`分隔线前面应当是会话自己的操作两行（刷新 / 悬浮），实际 ${beforeSeparator}`);
       if (!rows1.some((r) => r.includes("刷新会话")) || !rows1.some((r) => r.includes("悬浮窗口"))) throw new Error(`菜单第一组缺「刷新会话 / 悬浮窗口」：${JSON.stringify(rows1)}`);
@@ -320,7 +323,7 @@ export const sessionHeaderCases = [
       // 导出会话（菜单第二组）
       await overflowTrigger(ctx).click();
       await expect(overflowMenu(ctx)).toBeVisible({ timeout: 5000 });
-      await overflowMenu(ctx).locator("[role='menuitem']", { hasText: "导出会话" }).first().click();
+      await overflowMenu(ctx).locator("[role='menuitem']").filter({ hasText: "导出会话文件" }).first().click();
       await expect(overflowMenu(ctx)).toHaveCount(0, { timeout: 5000 });
       await pickFolderInNativeDialog(targetDir);
       const dialog = page.getByRole("dialog").filter({ hasText: "已导出会话文件" });
@@ -441,7 +444,7 @@ export const sessionHeaderCases = [
     restore: shRestore,
     // 判别线：输出中刷新行没灰 / 没写原因 / 灰的还能触发 / 结束后还灰着 —— 会红
     run: async (ctx) => {
-      const { app } = ctx;
+      const { app, page } = ctx;
       await settleWorkspace(ctx);
       await app.newConversation();
       ctx.since = Date.now();

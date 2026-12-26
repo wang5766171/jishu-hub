@@ -32,7 +32,7 @@ const PKG = "pi-lens";
 /** pi-lens 装载的工具名（判定「会话里有没有 pi-lens」就用工具调用记录）。 */
 const LENS_TOOL_RE = /^(lens_diagnostics|symbol_search|project_report|module_report|read_symbol|read_enclosing|pi_lens_activate_tools|ast_grep_\w+|lsp_navigation)$/;
 /** 让模型调诊断工具的话（两轮用同一句，落盘好比对）。 */
-const PROMPT = "请调用 lens_diagnostics 工具对当前项目做一次诊断检查，然后把这一轮你实际调用过的工具名原样列给我。";
+const PROMPT = "请调用 lens_diagnostics 工具对当前项目做一次诊断检查，然后把这一轮你实际调用过的工具名原样列给我。这一步必须真的调用 lens 系列工具（不许只用文字回答、也不许改用别的工具）；如果调不了，请直接说明原因。";
 
 const dialogOf = (page) => page.getByRole("alertdialog").or(page.getByRole("dialog")).first();
 const extTabButton = (page) => page.getByRole("button", { name: /^扩展包/ });

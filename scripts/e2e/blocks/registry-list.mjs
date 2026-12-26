@@ -16,8 +16,22 @@
  * 纪律同 market.mjs：用例正文只走用户能走的路；不安装、不改设置、无还原负担。
  */
 import { expect } from "../lib-pw.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { hubHome } from "./common-v0100.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 包名是否已被清单收录（读磁盘缓存的两份清单；读不到时返回 false，照原流程走）。 */
+function inRegistryList(pkg) {
+  try {
+    const cache = JSON.parse(fs.readFileSync(path.join(hubHome(), "registry-cache.json"), "utf8"));
+    const names = new Set([...(cache.popular?.packages ?? []), ...(cache.all?.packages ?? [])].map((x) => x.name));
+    return names.has(pkg);
+  } catch {
+    return false;
+  }
+}
 
 /** 清单状态条（data-registry-notice；前端在扩展生态页签顶部渲染）。 */
 const noticeOf = (page, kind) => page.locator(`[data-registry-notice="${kind}"]`);
@@ -77,11 +91,16 @@ export const registryListCases = [
       const search = page.getByPlaceholder("搜索…");
       // ① 清单里大概率没有的冷门 pi 扩展：直查镜像出卡（找不到包名时用例如实跳过）。
       await search.fill("pi-sleep-agent");
+      if (inRegistryList("pi-sleep-agent")) {
+        await search.fill("");
+        ctx.warn("清单已收录 pi-sleep-agent——「按包名直查镜像出卡」那半段构造不出清单外的真实 pi 扩展，没测到；「这不是 pi 扩展」半段照验");
+      } else {
       await expect(page.locator("[data-source-note]").first()).toBeVisible({ timeout: 15000 });
       const note = (await page.locator("[data-source-note]").first().textContent()) || "";
       // 标注要么是「按包名从镜像查的」（直查命中）要么无（清单里有它）——不是
       // 「按关键词从 npm 搜的」（那是现搜兜底，包名形态不走向这条路）。
       expect(note.includes("按关键词从 npm 搜的")).toBeFalsy();
+      }
       // ② 不是 pi 扩展的包名 → 提示「这不是 pi 扩展」（后端文案，前端展示）。
       await search.fill("left-pad");
       await expect(page.locator("[data-lookup-miss]")).toBeVisible({ timeout: 15000 });
