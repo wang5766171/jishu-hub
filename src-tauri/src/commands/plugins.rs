@@ -196,8 +196,13 @@ pub(crate) fn plugin_remove(
             .unwrap_or(false);
     if is_dir_form {
         let dir = source.parent().expect("plugin.toml has parent");
-        std::fs::remove_dir_all(dir)
-            .map_err(|e| format!("Cannot remove {}: {e}", dir.display()))?;
+        // 删目录只走 safe_delete（根 = 组合插件根；去向回收站；v0.10.3 需求32）
+        crate::safe_delete::remove_under(
+            dir,
+            &[agent::plugin::composed_plugins_dir()],
+            crate::safe_delete::DeleteOrigin::user("卸载插件"),
+        )
+        .map_err(|e| format!("Cannot remove {}: {e}", dir.display()))?;
     } else {
         std::fs::remove_file(source).map_err(|e| format!("Cannot remove {source_path}: {e}"))?;
     }

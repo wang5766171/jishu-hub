@@ -67,7 +67,7 @@ tauri-plugin-notification = "2.4.0"
 # 路由分别由 deep-link / single-instance 承担。
 tauri-plugin-deep-link = "2"
 tauri-plugin-single-instance = "2"
-windows = { version = "0.61", features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows = { version = "0.61", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 # v0.9.3 测试期：桌面通知直发命令（与插件同底层 notify-rust，同步执行不吞错）
 notify-rust = "4.18"
 

@@ -120,8 +120,12 @@ pub fn ensure_builtin_composed_manifests() {
         if !dir.exists() {
             continue;
         }
-        match std::fs::remove_dir_all(&dir) {
-            Ok(()) => {
+        match crate::safe_delete::remove_under(
+            &dir,
+            &[composed_plugins_root()],
+            crate::safe_delete::DeleteOrigin::system("回收退役内置插件"),
+        ) {
+            Ok(_) => {
                 log::info!("[composition] retired builtin composed plugin removed: {retired}")
             }
             Err(e) => {
@@ -741,7 +745,12 @@ pub fn delete_composed_plugin(id: &str) -> Result<(), String> {
     if !dir.join("plugin.toml").is_file() {
         return Err(format!("组合插件 {id} 不存在"));
     }
-    std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    // 删目录只走 safe_delete（根 = 组合插件根；去向回收站）
+    crate::safe_delete::remove_under(
+        &dir,
+        &[composed_plugins_root()],
+        crate::safe_delete::DeleteOrigin::user("删除组合插件"),
+    )?;
     forget_plugin_disabled(id);
     Ok(())
 }

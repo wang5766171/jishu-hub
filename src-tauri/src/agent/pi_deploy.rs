@@ -115,7 +115,14 @@ fn undeploy_stale(agent_dir: &std::path::Path, active: &[(String, PathBuf, Strin
     for id in &stale {
         let dir = agent_dir.join("extensions").join(id);
         if dir.is_dir() {
-            let _ = std::fs::remove_dir_all(&dir);
+            let roots = [agent_dir.join("extensions")];
+            if let Err(e) = crate::safe_delete::remove_under(
+                &dir,
+                &roots,
+                crate::safe_delete::DeleteOrigin::system("回收失联 pi 扩展部署"),
+            ) {
+                log::warn!("[pi-deploy] 回收失联 pi 扩展部署 {id} 没删掉：{e}");
+            }
         }
         log::info!("[pi-deploy] 回收失联 pi 扩展部署：{id}");
     }

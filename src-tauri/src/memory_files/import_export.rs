@@ -482,7 +482,18 @@ fn rollback_overwrite(
     let memory_dir = MemoryLayer::global().root()?;
     let settings = settings_path();
     if memory_dir.exists() {
-        std::fs::remove_dir_all(&memory_dir).map_err(|e| format!("清除未完成的导入失败：{e}"))?;
+        // 刚装进去的那份记忆清掉：只走 safe_delete（根 = 记忆根的上一级，去向回收站——回滚也不把用户的
+        // 记忆目录直接永久删，备份挂回去之前它在回收站里）
+        let roots = [memory_dir
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| memory_dir.clone())];
+        crate::safe_delete::remove_under(
+            &memory_dir,
+            &roots,
+            crate::safe_delete::DeleteOrigin::system("覆盖导入回滚"),
+        )
+        .map_err(|e| format!("清除未完成的导入失败：{e}"))?;
     }
     if settings.exists() {
         std::fs::remove_file(&settings).map_err(|e| format!("清除未完成的导入失败：{e}"))?;

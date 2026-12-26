@@ -398,9 +398,29 @@ pub(crate) fn extract_zip_to_temp(zip_path: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&dest).map_err(|e| format!("create temp dir: {e}"))?;
     let extracted = extract_zip_entries(zip_path, &dest);
     if extracted.is_err() {
-        let _ = std::fs::remove_dir_all(&dest);
+        let _ = clear_temp_bundle(&dest);
     }
     extracted.map(|_| dest)
+}
+
+/// 运行时级的删除阈值（显式写出来，审计里记）：随包的 pi 运行时整份 node_modules 有几万个文件，
+/// 安装 / 回滚时整目录换掉是预期内的——比设置里给用户数据的默认值宽，但也不是没有上限。
+pub(crate) const RUNTIME_LIMITS: crate::safe_delete::DeleteLimits = crate::safe_delete::DeleteLimits {
+    max_files: 1_000_000,
+    max_bytes: 64 * 1024 * 1024 * 1024,
+    max_depth: 64,
+};
+
+/// 安装器的临时解压目录清掉：hub 自己刚在系统临时目录里建的东西，永久删（显式 opt-in，
+/// 根 = 系统临时目录）；没删掉只记日志。
+pub(crate) fn clear_temp_bundle(dir: &Path) -> Result<(), String> {
+    crate::safe_delete::remove_under_permanently(
+        dir,
+        &[std::env::temp_dir()],
+        RUNTIME_LIMITS,
+        crate::safe_delete::DeleteOrigin::system("安装器临时解压目录"),
+    )
+    .map(|_| ())
 }
 
 /// 逐条目解压（仅做 IO，不负责临时目录生命周期——清理归 [`extract_zip_to_temp`]）。
@@ -587,7 +607,7 @@ async fn install_runtime_locked(
     // 完旧进程里的代码与新文件对不上。启动期有闸门保证没有；这里兜手动入口
     // 与「钩子关闸前刚好起了一个」的窄窗口。
     if let Some(reason) = crate::pi_rpc_runtime::live_pi_session_block_reason() {
-        let _ = std::fs::remove_dir_all(&temp_bundle);
+        let _ = clear_temp_bundle(&temp_bundle);
         return Err(reason);
     }
 
@@ -604,14 +624,14 @@ async fn install_runtime_locked(
     {
         Ok(msg) => msg,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&temp_bundle);
+            let _ = clear_temp_bundle(&temp_bundle);
             return Err(e);
         }
     };
     // 安装期间在途 spawn、躲过插池复查的预热进程跑的是旧代码——清掉，下面
     // 按记忆的焦点用新运行时重建。
     crate::preconnect::drain("agent-runtime-installed");
-    let _ = std::fs::remove_dir_all(&temp_bundle);
+    let _ = clear_temp_bundle(&temp_bundle);
     log::info!("[agent-runtime] {output}");
 
     // MCP 条目与 pi 扩展的确保逻辑收编进安装序列（Ready 路径零动作——

@@ -320,7 +320,13 @@ async fn repair_step(
         .unwrap_or(0);
     let moved_to = root.join(format!("{dir}.broken-{ts}"));
     if moved_to.exists() {
-        let _ = std::fs::remove_dir_all(&moved_to);
+        // 挪走前的旧现场清掉：hub 自己的运行时包，永久删（显式 opt-in，根 = 包根，运行时级阈值）
+        let _ = crate::safe_delete::remove_under_permanently(
+            &moved_to,
+            std::slice::from_ref(&root.to_path_buf()),
+            crate::agent_runtime_init::RUNTIME_LIMITS,
+            crate::safe_delete::DeleteOrigin::system("pi 完整性修复现场清理"),
+        );
     }
     if let Err(e) = std::fs::rename(&pkg_path, &moved_to) {
         log::warn!("[pi-integrity] 挪走坏包 {dir} 失败（有进程占着？）: {e}");
@@ -345,7 +351,12 @@ async fn repair_step(
 /// 复核通过：删挪走的那份、清「修没好」记号、刷新指纹。
 fn settle_repaired(record: &mut IntegrityRecord, root: &Path, attempts: &[RepairAttempt]) {
     for attempt in attempts {
-        let _ = std::fs::remove_dir_all(&attempt.moved_to);
+        let _ = crate::safe_delete::remove_under_permanently(
+            &attempt.moved_to,
+            std::slice::from_ref(&root.to_path_buf()),
+            crate::agent_runtime_init::RUNTIME_LIMITS,
+            crate::safe_delete::DeleteOrigin::system("pi 完整性修复现场清理"),
+        );
         record.repair_failed.remove(attempt.dir.as_str());
         record.pending_repair.retain(|d| d != &attempt.dir);
         log::info!("[pi-integrity] {} 修好（重装后试装载通过）", attempt.dir);

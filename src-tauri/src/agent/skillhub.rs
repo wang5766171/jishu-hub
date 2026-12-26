@@ -540,13 +540,13 @@ pub async fn skillhub_install(slug: &str) -> Result<String, String> {
     if plugin_root.join("plugin.toml").exists() && ledger_had {
         // 更新（目录源「文件即权威」语义）：覆写 skills/<slug>/，manifest 不动。
         let skill_dir = plugin_root.join("skills").join(slug);
-        write_skill_files(&skill_dir, &root_files)?;
+        write_skill_files(&skill_dir, std::slice::from_ref(&plugin_root), &root_files)?;
     } else {
         // 首装：暂存技能目录 → 目录形式插件安装（id 冲突由
         // ensure_plugin_id_free 守门；装完 hub 侧重建/分发由命令层触发）。
         let stage = std::env::temp_dir().join(format!("jishu-skillhub-{slug}"));
-        let _ = std::fs::remove_dir_all(&stage);
-        write_skill_files(&stage, &root_files)?;
+        let _ = clear_stage(&stage);
+        write_skill_files(&stage, &[std::env::temp_dir()], &root_files)?;
         let description = if detail.description.len() > 1000 {
             format!(
                 "{}…",
@@ -591,7 +591,7 @@ pub async fn skillhub_install(slug: &str) -> Result<String, String> {
         };
         super::plugin::install_skill_folder_plugin(&file, &content_toml, &stage, slug, &skill_md)
             .map_err(|e| format!("注册进 jishu hub 失败: {e}"))?;
-        let _ = std::fs::remove_dir_all(&stage);
+        let _ = clear_stage(&stage);
     }
     // 分发同步（命令层 rebuild_registry 也会触发，此处覆盖批量更新等
     // 直调路径——幂等）。
@@ -604,12 +604,38 @@ pub async fn skillhub_install(slug: &str) -> Result<String, String> {
     Ok(format!("{slug}@{version} 已安装并注册到 jishu hub"))
 }
 
-/// 技能文件落盘到目标目录（清旧覆写；路径安全校验同安装链）。
+/// 暂存目录清掉（临时目录下 hub 自己刚建的东西：永久删、显式 opt-in，根 = 系统临时目录）。
+fn clear_stage(stage: &std::path::Path) -> Result<(), String> {
+    crate::safe_delete::remove_under_permanently(
+        stage,
+        &[std::env::temp_dir()],
+        STAGE_LIMITS,
+        crate::safe_delete::DeleteOrigin::system("技能市场暂存目录"),
+    )
+    .map(|_| ())
+}
+
+/// 暂存目录的阈值：技能包不大，但比默认值宽一点免得大包被拦（显式写出来，审计里记）。
+const STAGE_LIMITS: crate::safe_delete::DeleteLimits = crate::safe_delete::DeleteLimits {
+    max_files: 20_000,
+    max_bytes: 512 * 1024 * 1024,
+    max_depth: 64,
+};
+
+/// 技能文件落盘到目标目录（清旧覆写；路径安全校验同安装链）。清旧只走 safe_delete：根由调用方给。
 fn write_skill_files(
     target_root: &std::path::Path,
+    roots: &[PathBuf],
     files: &[(String, Vec<u8>)],
 ) -> Result<(), String> {
-    let _ = std::fs::remove_dir_all(target_root);
+    if target_root.exists() {
+        crate::safe_delete::remove_under_permanently(
+            target_root,
+            roots,
+            STAGE_LIMITS,
+            crate::safe_delete::DeleteOrigin::system("技能文件覆写"),
+        )?;
+    }
     std::fs::create_dir_all(target_root).map_err(|e| e.to_string())?;
     for (name, content) in files {
         let out = target_root.join(name);
@@ -641,8 +667,12 @@ pub fn skillhub_uninstall(slug: &str) -> Result<String, String> {
         for dir in skill_target_dirs() {
             let target = dir.join(slug);
             if target.exists() {
-                std::fs::remove_dir_all(&target)
-                    .map_err(|e| format!("remove {}: {e}", target.display()))?;
+                crate::safe_delete::remove_under(
+                    &target,
+                    std::slice::from_ref(&dir),
+                    crate::safe_delete::DeleteOrigin::user("卸载技能"),
+                )
+                .map_err(|e| format!("remove {}: {e}", target.display()))?;
             }
         }
     }

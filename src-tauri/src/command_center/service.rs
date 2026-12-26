@@ -520,6 +520,9 @@ pub struct CommandCenterService {
     /// 「怎么把会话的引擎停掉并等退出」——接入层建服务之后告诉引擎
     /// （[`Self::set_engine_stopper`]）。收场清树删一棵树之前用它收掉住在树里的进程。
     engine_stopper: Mutex<Option<EngineStopper>>,
+    /// v0.10.3 需求32：`safe_delete` 的审计记录先落这里（观察者在阻塞线程池上跑，任务层不起异步任务），
+    /// 巡检每轮取走写时间线（[`Self::record_safe_delete`]）。
+    pub(super) safe_delete_queue: Arc<Mutex<Vec<crate::safe_delete::AuditRecord>>>,
     /// 事件门有新东西时叫醒巡检循环。
     wake: Notify,
     /// 分派者会话上一轮收场了：等上一轮收场的提问（`launcher.rs` 的 `await_dispatcher_idle`）靠它立刻继续。
@@ -597,6 +600,7 @@ impl CommandCenterService {
             session_reader: Mutex::new(None),
             lead_message_sender: Mutex::new(None),
             engine_stopper: Mutex::new(None),
+            safe_delete_queue: Arc::new(Mutex::new(Vec::new())),
             wake: Notify::new(),
             turn_settled: Notify::new(),
             jobs: Arc::new(AtomicUsize::new(0)),
@@ -682,6 +686,42 @@ impl CommandCenterService {
             .engine_stopper
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(stopper);
+    }
+
+    /// v0.10.3 需求32：取走观察者落下的审计记录（巡检每轮调一次）。
+    pub(super) fn take_safe_delete_records(&self) -> Vec<crate::safe_delete::AuditRecord> {
+        std::mem::take(&mut *self
+            .safe_delete_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// v0.10.3 需求32：删除审计 → 任务时间线。任务内发起的删除（收场清树）每条一个事件——删成了 /
+    /// 超阈值没删 / 被拒三种，正文带路径与结果，字段（条目数 / 字节数 / 去向 / 发起方 / 耗时）在 data 里，
+    /// 与日志同一份。不是任务内的（用户点的、脚本）没有任务号，不进时间线。
+    pub async fn record_safe_delete(self: &Arc<Self>, record: crate::safe_delete::AuditRecord) {
+        use crate::safe_delete::AuditResult;
+        let Some(task_id) = record.task_id.clone() else {
+            return;
+        };
+        let kind = match record.result {
+            AuditResult::Deleted => "safe_delete",
+            AuditResult::NeedsReview => "safe_delete_review",
+            AuditResult::Rejected => "safe_delete_rejected",
+            AuditResult::NotFound => return,
+        };
+        let text = format!("删除 {}：{}", record.path.display(), record.detail);
+        let data = serde_json::to_value(&record).ok();
+        let _ = self
+            .push_event(NewEvent::new(
+                &task_id,
+                record.step_id.clone().as_deref(),
+                kind,
+                text,
+                data,
+                self.now(),
+            ))
+            .await;
     }
 
     /// 现在装着的引擎停法（没装过 → `None`，清树照旧直接删）。

@@ -43,6 +43,8 @@ const EXCLUDE_LINE: &str = "/.jishu-hub/worktrees/";
 
 /// 结构化错误前缀（前端按前缀判断、换成界面语言的说明）：工作树里有没提交的改动，没有删。
 pub(crate) const DIRTY_PREFIX: &str = "[worktree_dirty] ";
+/// v0.10.3 需求32：要删的树超过删除阈值（文件数 / 大小 / 深度）——没有自动删，等用户确认后再清。
+pub(crate) const REVIEW_PREFIX: &str = "[worktree_review] ";
 /// 结构化错误前缀：这个对话已经开始（有会话记录），不能再改用工作树。
 pub(crate) const STARTED_PREFIX: &str = "[worktree_started] ";
 /// 结构化错误前缀：这家智能体不支持会话级工作树（界面本不该画那一栏）。
@@ -456,14 +458,41 @@ pub(crate) async fn is_dirty(worktree_path: &Path) -> Result<bool, String> {
     Ok(!output.stdout.is_empty())
 }
 
-/// 删掉一个工作树（`git worktree remove`，**不加强制**）：只删检出目录，分支和它上面的提交都留着。
-/// 里面有没提交 / 没跟踪的文件时 git 自己会拒绝——这里先查一遍状态，挡下来的时候回
-/// `[worktree_dirty]`，工作树原样留着。目录已经不在了、或者已经不是（能用的）工作树了
-/// （有人在终端里动过）算删掉——判据一律按退出码 / 文件系统（评审 C10 / P2-10），
-/// **不认 git 的原话**：git 的输出语言随用户环境变，原话只进错误说明。
+/// 删掉一个工作树：只删检出目录，分支和它上面的提交都留着。
+/// 里面有没提交 / 没跟踪的文件时挡下来，回 `[worktree_dirty]`，工作树原样留着。目录已经不在了、或者
+/// 已经不是（能用的）工作树了（有人在终端里动过）算删掉——判据一律按退出码 / 文件系统（评审 C10 /
+/// P2-10），**不认 git 的原话**：git 的输出语言随用户环境变，原话只进错误说明。
+///
+/// 删目录只走 [`crate::safe_delete`]（范围 / 阈值 / 去向 / 审计的单一入口，v0.10.3 需求32）：允许根钉死在
+/// `<项目>/.jishu-hub/worktrees`，树里的链接（目录联接 / 符号链接）只删链接本身、绝不进入目标——
+/// `git worktree remove` 会穿过目录联接把链接外面的东西清空（2026-12-26 的事故就是这么来的），不再用它删；
+/// 去向默认回收站；超过阈值回 `[worktree_review]`。目录移走以后 `git worktree prune` 清掉 git 那边的登记。
+/// 用户点的路径走命令层的 `remove_worktree_targets_with`；任务收场走 [`remove_as`] 带任务号（审计进时间线）；
+/// 这一个是两条路径的缺省版（用户发起、不带确认），测试里用。
+#[cfg(test)]
 pub(crate) async fn remove(
     project_path: &Path,
     worktree_path: &Path,
+    limit: Duration,
+    timed_out: &str,
+) -> Result<(), String> {
+    remove_as(
+        project_path,
+        worktree_path,
+        crate::safe_delete::DeleteOrigin::user("工作树清理"),
+        false,
+        limit,
+        timed_out,
+    )
+    .await
+}
+
+/// [`remove`] 的全参版：发起方（审计里记谁删的）、用户是否已经确认过超阈值的那一次。
+pub(crate) async fn remove_as(
+    project_path: &Path,
+    worktree_path: &Path,
+    origin: crate::safe_delete::DeleteOrigin,
+    review_confirmed: bool,
     limit: Duration,
     timed_out: &str,
 ) -> Result<(), String> {
@@ -483,22 +512,31 @@ pub(crate) async fn remove(
     if is_dirty(worktree_path).await? {
         return Err(format!("{DIRTY_PREFIX}{}", worktree_path.display()));
     }
-    let output = run_git(
-        project_path,
-        &["worktree", "remove", &worktree_path.to_string_lossy()],
-        limit,
-        timed_out,
-    )
-    .await?;
-    if output.status.success() {
-        return Ok(());
+    let roots = [managed_root(project_path)];
+    let mut opts = crate::safe_delete::DeleteOptions::new(&roots, origin);
+    opts.review_confirmed = review_confirmed;
+    let path = worktree_path.to_path_buf();
+    // 删目录是同步 IO（数树、移进回收站）：放阻塞线程池，别卡异步运行时
+    let outcome = tauri::async_runtime::spawn_blocking(move || crate::safe_delete::delete(&path, &opts))
+        .await
+        .map_err(|e| format!("删工作树没跑完：{e}"))?;
+    match outcome {
+        crate::safe_delete::Outcome::NotFound => Ok(()),
+        crate::safe_delete::Outcome::Deleted(_) => {
+            // 目录已经移走：清 git 那边的登记（prune 只动登记、不碰文件；清不掉不影响结果——
+            // 目录不在了列表里就不会再有它，下次再 prune）
+            let out = run_git(project_path, &["worktree", "prune"], limit, timed_out).await?;
+            if !out.status.success() {
+                log::warn!(
+                    "[git-worktree] 工作树目录已删、git 的登记没清掉：{}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            Ok(())
+        }
+        crate::safe_delete::Outcome::NeedsReview(review) => Err(format!("{REVIEW_PREFIX}{}", review.describe())),
+        crate::safe_delete::Outcome::Rejected(rejection) => Err(format!("没删掉——{}", rejection.describe())),
     }
-    // 查状态和删之间有人改了文件：git 也会拒——再查一遍状态（同一套退出码口径），
-    // 真有改动按「有改动没删」报；已经干净了就把 git 的原话报上来
-    if is_dirty(worktree_path).await.unwrap_or(false) {
-        return Err(format!("{DIRTY_PREFIX}{}", worktree_path.display()));
-    }
-    Err(failed("停用并清理", &output))
 }
 
 /// 把工作树的目录写进仓库的 `.git/info/exclude`（不改用户的 `.gitignore`）：工作树建在项目的
@@ -1045,6 +1083,79 @@ mod tests {
             .expect("干净了就能删");
             assert!(!worktree.exists());
         }
+    }
+
+    /// 测试里造一个指向外面的目录链接：Windows 用目录联接（junction，`mklink /J`，不需要特权），
+    /// 其它平台用目录符号链接。删掉工作树时这种链接只能删链接本身。
+    fn make_dir_link(link: &Path, target: &Path) {
+        #[cfg(target_os = "windows")]
+        {
+            let out = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("mklink");
+            assert!(
+                out.status.success(),
+                "mklink /J 失败：{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        #[cfg(not(target_os = "windows"))]
+        std::os::unix::fs::symlink(target, link).expect("symlink");
+    }
+
+    /// 工作树里有一个被 git 忽略的目录联接指向外面（真事故就是这个形状：工作树里的 develop 联接
+    /// 指向用户的资料库），删工作树**不能穿过去**把外面的东西清空——删完之后外面的内容必须完好，
+    /// 链接本身随树一起没了。`git worktree remove` 自己会穿过 junction，所以这条在改之前是红的。
+    #[test]
+    fn removing_a_worktree_never_follows_a_junction_out_of_the_tree() {
+        let Some(repo) = temp_repo() else {
+            return;
+        };
+        let project = repo.path();
+        let outside = tempfile::tempdir().expect("outside");
+        std::fs::write(outside.path().join("keep.txt"), "keep\n").expect("write sentinel");
+        std::fs::create_dir_all(outside.path().join("notes")).expect("mkdir");
+        std::fs::write(outside.path().join("notes").join("keep2.txt"), "keep2\n")
+            .expect("write sentinel 2");
+        let added =
+            block_on(add(project, Duration::from_secs(60), ADD_TIMED_OUT)).expect("add");
+        let worktree = PathBuf::from(&added.path);
+        // 链接名写进 .git/info/exclude：git 不把它当未跟踪的文件，树是「干净」的
+        {
+            use std::io::Write;
+            let mut exclude = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(project.join(".git").join("info").join("exclude"))
+                .expect("open exclude");
+            writeln!(exclude, "/outside-link/").expect("write exclude");
+        }
+        make_dir_link(&worktree.join("outside-link"), outside.path());
+        assert!(
+            !block_on(is_dirty(&worktree)).expect("dirty check"),
+            "被忽略的链接不算改动"
+        );
+        block_on(remove(
+            project,
+            &worktree,
+            Duration::from_secs(60),
+            REMOVE_TIMED_OUT,
+        ))
+        .expect("删掉");
+        assert!(!worktree.exists(), "工作树目录没了");
+        assert!(
+            outside.path().join("keep.txt").is_file(),
+            "链接外面的文件必须完好"
+        );
+        assert!(
+            outside.path().join("notes").join("keep2.txt").is_file(),
+            "链接外面的子目录必须完好"
+        );
+        assert!(block_on(list_managed(project)).unwrap().is_empty());
     }
 
     /// 已经不在了的工作树目录：删它不算错，也不多做事。

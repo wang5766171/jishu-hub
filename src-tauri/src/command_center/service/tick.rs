@@ -39,6 +39,10 @@ impl CommandCenterService {
     }
 
     pub(super) async fn tick_inner(self: &Arc<Self>) -> Result<(), String> {
+        // 0. 删除审计落时间线（v0.10.3 需求32）：观察者只往队列里放，这里在运行时里写事件。
+        for record in self.take_safe_delete_records() {
+            self.record_safe_delete(record).await;
+        }
         // 1. 事件门留下的落盘工作（会话号解析）。
         self.flush_work().await?;
         // 2. 上次没能处理完的请求（分派者没答复 / 答复没送达）再试一次。放在

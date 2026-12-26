@@ -48,6 +48,22 @@ pub(crate) fn save_theme(theme: String) -> Result<(), String> {
     hub::update_state(|state| state.theme = Some(theme)).map_err(|e| e.to_string())
 }
 
+/// v0.10.3 需求32：删除安全基线的阈值与回收目录保留天数（每项 None = 默认值：5000 个文件 / 512 MiB /
+/// 深 64 / 14 天，代定 E(需求32)-1 / 2）。读的是 `state.json` 的 `safe_delete` 一项。
+#[tauri::command]
+pub(crate) fn safe_delete_settings_load() -> Result<crate::safe_delete::SafeDeleteSettings, String> {
+    crate::safe_delete::load_settings()
+}
+
+/// 写回同一项：有值的项要在可调范围内（0 和天文数字都不认），越界原样报错不夹取。
+#[tauri::command]
+pub(crate) fn safe_delete_settings_save(
+    settings: crate::safe_delete::SafeDeleteSettings,
+) -> Result<crate::safe_delete::SafeDeleteSettings, String> {
+    crate::safe_delete::save_settings(settings)?;
+    crate::safe_delete::load_settings()
+}
+
 #[tauri::command]
 pub(crate) fn load_last_project() -> Result<Option<String>, String> {
     hub::load_last_project().map_err(|e| e.to_string())

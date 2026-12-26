@@ -20,6 +20,20 @@ use super::CommandCenterService;
 /// 建 / 删一棵树的期限，同会话那一栏（`commands::git_worktree` 用的同一个数）。
 const TREE_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// v0.10.3 需求32：删除审计 → 任务时间线。`safe_delete` 的观察者只有一座，接入层建服务之后装上：
+/// 任务内发起的删除（收场清树）每条一个事件。观察者在阻塞线程池上跑、任务层不起异步任务，所以这里只往
+/// 服务的队列里放，巡检每轮取走写时间线（`tick_inner` 第 0 步）。不是任务内的删除（用户点的、脚本）没有
+/// 任务号，`record_safe_delete` 自己跳过。
+pub fn install_safe_delete_bridge(service: &Arc<CommandCenterService>) {
+    let queue = service.safe_delete_queue.clone();
+    crate::safe_delete::set_observer(Arc::new(move |record: &crate::safe_delete::AuditRecord| {
+        queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(record.clone());
+    }));
+}
+
 /// 给一步准备树（第一次派发前）。任务的 Worktree 模式没开、这一步不要树（方案里标了不用）、
 /// 或树已经备好（重派、恢复、重试都走到这里）→ 原样返回。返回带上了路径的步骤行；备不成报错，
 /// 调用方按「这一轮没发出去」处理。
@@ -278,9 +292,12 @@ pub(super) async fn sweep_task_worktrees(
                 }
             }
         }
-        match crate::git_worktree::remove(
+        // v0.10.3 需求32：删树只走 safe_delete（链接不进入、超阈值不自动删）；发起方带任务号，审计进时间线
+        match crate::git_worktree::remove_as(
             &project_path,
             Path::new(&path),
+            crate::safe_delete::DeleteOrigin::task(task_id, Some(owner_id.as_str()), "收场清树"),
+            false,
             TREE_TIMEOUT,
             crate::git_worktree::REMOVE_TIMED_OUT,
         )
