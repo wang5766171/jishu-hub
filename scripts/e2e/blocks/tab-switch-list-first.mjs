@@ -171,7 +171,9 @@ async function measureSwitch(ctx, tabName, { responsiveProbe = false } = {}) {
   };
 }
 
-/** 应用日志里窗口内的 [pi-session] 行（旧包没有这些行 → 空数组，如实带出）。 */
+/** 应用日志里窗口内的 [pi-session] 行（旧包没有这些行 → 空数组，如实带出）。
+ *  日志时间戳的真实格式是两个独立的括号 [YYYY-MM-DD][HH:MM:SS]——拼起来再解析；
+ *  解不出时间戳的行不算进窗口（历史尾巴不能混进来）。 */
 function backendLogLines(windowStart) {
   const dir = join(process.env.LOCALAPPDATA || "", "com.jishu-hub.app", "logs");
   let files = [];
@@ -196,13 +198,14 @@ function backendLogLines(windowStart) {
     const tail = text.length > 400_000 ? text.slice(-400_000) : text;
     for (const line of tail.split(/\r?\n/)) {
       if (!line.includes("[pi-session]")) continue;
-      const m = line.match(/\[([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(?:[+\-][0-9:]+|Z))/);
+      const m = line.match(/\[([0-9]{4}-[0-9]{2}-[0-9]{2})\]\[([0-9]{2}:[0-9]{2}:[0-9]{2})\]/);
       let ts = null;
       if (m) {
-        const parsed = Date.parse(m[1]);
+        const parsed = Date.parse(m[1] + "T" + m[2]);
         if (!Number.isNaN(parsed)) ts = parsed;
       }
-      if (ts === null || ts >= windowStart - 1500) hits.push(line.trim().slice(0, 200));
+      if (ts === null) continue;
+      if (ts >= windowStart - 1500) hits.push(line.trim().slice(0, 200));
     }
   }
   return { lines: hits, note: hits.length ? "" : "窗口内没有 [pi-session] 行（旧包没有这类日志；该项基线记不可得）" };
@@ -287,7 +290,8 @@ export const tabSwitchListFirstCases = [
         if (!encodedName) {
           const projects = await ctx.app.invoke("scan_projects").catch(() => []);
           const cur = await ctx.app.currentProjectName();
-          encodedName = (projects || []).find((p) => p.name === cur)?.encoded_name ?? null;
+          const rec = (projects || []).find((p) => p.name === cur || (p.is_default_workspace && /默认空间|Default/.test(cur)));
+          encodedName = rec?.encoded_name ?? null;
         }
         if (!agentId || !encodedName) throw new Error(`凑不出直调入参（agentId=${agentId}，encodedName=${encodedName}）`);
         const direct = await ctx.page.evaluate(
