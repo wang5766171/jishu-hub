@@ -309,8 +309,13 @@ export const longScrollCases = [
       const best = await pickLongestSession(ctx);
       await openByTitle(ctx, best.title);
       await viewport(ctx.page).waitFor({ state: "visible", timeout: 8000 });
-      // 取当前视口里一段可见正文的前 6 个字当搜索词（会话里必有）——只从消息行里取，避开界面自己的标签文案
+      // 取搜索词：用户气泡里一段正文的前 6 个字（会话里必有；末尾的 DOM 行可能是用量/收尾行，不是对话文本）
       const sample = await ctx.page.evaluate(() => {
+        const users = [...document.querySelectorAll('[data-turn-scope="main"] [data-user-message="true"]')];
+        for (let i = users.length - 1; i >= 0; i--) {
+          const text = (users[i].textContent || "").replace(/\s+/g, " ").trim();
+          if (text.length >= 6) return text.slice(0, 6);
+        }
         const rows = [...document.querySelectorAll('[data-turn-scope="main"] [data-message-index]')];
         for (let i = rows.length - 1; i >= 0; i--) {
           const text = (rows[i].textContent || "").replace(/\s+/g, " ").trim();
