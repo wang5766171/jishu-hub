@@ -41,7 +41,13 @@ const getTask = async (ctx, id) => ctx.app.invoke("command_center_get_task", { t
 /** 看板上选中一个任务（右栏落在这个任务的看板）。 */
 async function selectTaskGui(ctx, id) {
   await taskRow(ctx, id).click();
-  await ctx.page.locator(`[data-page="command-center"] [data-task-view="board"][data-task-id="${id}"]`).waitFor({ state: "visible", timeout: 15000 });
+  // 修复轮F：openCommand 在已处指挥台时会先出后进，页签被重置回「会话」——点行落的是会话视图。
+  // 用例要的是看板：不在就点任务条上的「看板」页签再等（判据不变：改名不被盖 / 不被冲回）。
+  const board = ctx.page.locator(`[data-page="command-center"] [data-task-view="board"][data-task-id="${id}"]`);
+  if (!(await board.isVisible({ timeout: 3000 }).catch(() => false))) {
+    await ctx.page.locator(`[data-task-bar-tools] [data-view-mode="board"]`).click();
+  }
+  await board.waitFor({ state: "visible", timeout: 15000 });
 }
 
 /** 轮询到任务进终态（已完成 / 已取消），返回最后的详情。 */
