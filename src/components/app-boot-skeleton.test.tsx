@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 // TitleBar 用 useTheme / useTranslation：与真实应用同层（ThemeProvider + 全局 i18n）
 import { ThemeProvider } from "@/hooks/use-theme";
 import "@/i18n";
-import { AppBootContentSkeleton, AppBootSkeleton, ChatMainSkeleton, StartComposerContentSkeleton, StartComposerSkeleton } from "./app-boot-skeleton";
+import { AppBootContentSkeleton, AppBootSkeleton, ChatMainSkeleton, CommandCenterContentSkeleton, ManageContentSkeleton, StartComposerContentSkeleton, StartComposerSkeleton } from "./app-boot-skeleton";
 
 afterEach(() => {
   cleanup();
@@ -112,8 +112,9 @@ describe("启动单一连续加载页（需求27 批次04）· app.tsx 接线契
     expect(appSource).toContain("const chatPageSettled = currentProject !== null && chatPageMounted;");
     expect(appSource).toContain("function ChatPageGate");
     expect(appSource).toContain('useInvoke<Project[]>("scan_projects")');
-    // 懒块 fallback 按区域给：会话页 = 主区骨架（ChatPage 代码块加载期间布局不消失，A1：外包 flex 容器防塌高），其余 = 内容区骨架
-    expect(appSource).toMatch(/fallback=\{currentPage === "chat"\s*\/\/[^\n]*\n\s*\? <div className="flex h-full min-h-0 w-full"><ChatMainSkeleton \/><\/div>\s*:\s*<AppBootContentSkeleton \/>\}\>/);
+    // 懒块 fallback 按区域给（需求31 B2）：会话页 = 主区骨架（ChatPage 代码块加载期间布局不消失，A1：外包 flex 容器防塌高），
+    // 指挥台 = 指挥台左栏骨架 + 会话骨架；设置页 = 设置页左栏 + 内容骨架
+    expect(appSource).toMatch(/fallback=\{currentPage === "chat"\s*\/\/[^\n]*\n\s*\? <div className="flex h-full min-h-0 w-full"><ChatMainSkeleton \/><\/div>\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*: currentPage === "command" \? <CommandCenterContentSkeleton \/> : <ManageContentSkeleton \/>\}\>/);
     // IPC 发出时机不变：AppContent 仍只在 onboarded 落定后挂（门在 AppContentWrapper 里早退）
     expect(appSource).toMatch(/if \(onboarded === null\) \{[\s\S]{0,220}?return <AppBootSkeleton \/>;[\s\S]{0,80}?\}\s*\n\s*if \(!onboarded\) \{/);
   });
@@ -162,5 +163,33 @@ describe("页面跳转规范化（需求31）· 启动链", () => {
     // 换智能体 effect 只剩 projects / metas（names 归会话页，两边都发就是同一份参数读两遍）
     const agentEffect = appSource.slice(appSource.indexOf("activeRefreshReadyRef.current = true;"));
     expect(agentEffect).not.toMatch(/refetchNames\(true\)/);
+  });
+
+  it("R31-5 · B1/R9：三个顶级页的懒块都在 AppContent 挂上时预热（Suspense 通用灰条段退役）", () => {
+    const appSource = readFileSync(join(__dirname, "..", "app.tsx"), "utf8");
+    const preheat = appSource.slice(appSource.indexOf("void import(\"@/pages/chat-page\")"));
+    expect(preheat).toContain('void import("@/pages/command-center-page")');
+    expect(preheat).toContain('void import("@/pages/manage-page")');
+    // 预热在启动 effect 里（AppContent 挂上即发，与 chat-page 同一条）
+    const effectStart = appSource.lastIndexOf("useEffect", appSource.indexOf('void import("@/pages/chat-page")'));
+    expect(appSource.slice(effectStart, effectStart + 400)).toContain("void import(\"@/pages/chat-page\")");
+  });
+
+  it("R31-6 · B2/R2：指挥台兑底骨架 = 指挥台左栏骨架（同宽令牌）+ 主区会话骨架；设置页兑底 = w-52 左栏 + 内容骨架", () => {
+    const cc = render(<CommandCenterContentSkeleton />);
+    const ccRoot = cc.container.querySelector("[data-command-center-skeleton]") as HTMLElement;
+    expect(ccRoot).toBeTruthy();
+    expect(ccRoot.querySelector("[data-session-header-skeleton]")).toBeTruthy();
+    expect(ccRoot.querySelector("[data-session-messages-skeleton]")).toBeTruthy();
+    const ccSidebar = ccRoot.firstElementChild as HTMLElement;
+    expect(ccSidebar.className).toContain("w-(--sidebar-width)");
+    cleanup();
+    const mg = render(<ManageContentSkeleton />);
+    const mgRoot = mg.container.querySelector("[data-manage-content-skeleton]") as HTMLElement;
+    expect(mgRoot).toBeTruthy();
+    const mgSidebar = mgRoot.firstElementChild as HTMLElement;
+    expect(mgSidebar.className).toContain("w-52");
+    // 内容列沿用通用内容骨架（同一件）
+    expect(mgRoot.querySelector("[data-app-content-skeleton]")).toBeTruthy();
   });
 });

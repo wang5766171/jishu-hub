@@ -70,6 +70,38 @@ describe("useCommandCenterState", () => {
     expect(result.current.detailLoading).toBe(false);
   });
 
+  it("需求31 B4（R31-8）：选中变化那一拍 get_task 与 lead_session 同帧并行各发一次；换任务各再发一次", async () => {
+    const { result } = renderHook(() => useCommandCenterState({}));
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+    // 默认落点会先选一个任务（那是另一条用例的事）：等它落完，数「这次换任务」的两条
+    await waitFor(() => expect(result.current.selectedTaskId).not.toBeNull());
+    const getTaskBefore = argsOf(invokeMock, "command_center_get_task").length;
+    const leadBefore = argsOf(invokeMock, "command_center_lead_session").length;
+    // 落点已经选了一个任务（默认落点，另条用例的事）：换到「不是它」的那个任务，选中值才真的变化
+    const other = result.current.selectedTaskId === "task-1" ? "task-2" : "task-1";
+    act(() => {
+      result.current.selectTask(other);
+    });
+    // 同一拍（不等详情回来）两条都已发出——串行四跳（清单→详情→会话信息→消息）就是这么来的
+    expect(argsOf(invokeMock, "command_center_get_task").length).toBe(getTaskBefore + 1);
+    expect(argsOf(invokeMock, "command_center_lead_session").length).toBe(leadBefore + 1);
+    await waitFor(() => expect(result.current.leadSession?.task_id).toBe(other));
+    expect(result.current.leadSessionLoading).toBe(false);
+    // 再换一次任务：各再一次（各一次，不是两遍）
+    const first = other === "task-1" ? "task-2" : "task-1";
+    act(() => {
+      result.current.selectTask(first);
+    });
+    expect(argsOf(invokeMock, "command_center_get_task").length).toBe(getTaskBefore + 2);
+    expect(argsOf(invokeMock, "command_center_lead_session").length).toBe(leadBefore + 2);
+    await waitFor(() => expect(result.current.leadSession?.task_id).toBe(first));
+    // 没选任务（新建）：会话信息那份不留在屏幕上
+    act(() => {
+      result.current.selectTask(null);
+    });
+    await waitFor(() => expect(result.current.leadSession).toBeNull());
+  });
+
   it("VW-G4 点过「新建任务」、之后又点了一个任务：那个任务从清单里没了时，照常改选到最近的任务", async () => {
     const { result } = renderHook(() => useCommandCenterState({}));
     await waitFor(() => expect(result.current.tasks).toHaveLength(2));

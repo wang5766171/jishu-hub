@@ -149,3 +149,56 @@ export function AppBootContentSkeleton({ className }: { className?: string }) {
     </div>
   );
 }
+
+/**
+ * 指挥台的兑底骨架（B2）：左栏照指挥台侧栏顶块（新建任务动作行 + 入口 + 组头 + 任务行，同宽令牌
+ * `w-(--sidebar-width)`），主区画会话骨架（与「会话」页签的真实内容同构）。R9 预热后本就不该出现，
+ * 留着当兜底——出现了也不换布局。
+ */
+export function CommandCenterContentSkeleton() {
+  return (
+    <div data-command-center-skeleton="" aria-hidden="true" className="flex h-full w-full min-h-0">
+      <div className="flex w-(--sidebar-width) shrink-0 flex-col">
+        <div className="flex flex-col gap-2 p-2.5" style={{ background: "var(--color-layer-1)" }}>
+          <Skeleton className="h-8 w-full rounded-md" />
+          <Skeleton className="h-7 w-full rounded-md" />
+        </div>
+        <div className="flex flex-col gap-1.5 px-2.5 pt-2">
+          <Skeleton className="h-3.5 w-24 rounded-md" />
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="flex items-center justify-between gap-2 py-1 pl-3">
+              <Skeleton className={cn("h-3.5 rounded-md", i % 2 === 0 ? "w-1/2" : "w-2/5")} />
+              <Skeleton className="h-3 w-9 shrink-0 rounded-md" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <SessionHeaderSkeleton />
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <SessionMessagesSkeleton className="pt-4" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 设置页的兑底骨架（B2）：左栏照设置页导航（w-52、右边框、分组标题 + 项行），内容列用通用内容骨架。
+ * R9 预热后本就不该出现，留着当兜底。
+ */
+export function ManageContentSkeleton() {
+  return (
+    <div data-manage-content-skeleton="" aria-hidden="true" className="flex h-full w-full min-h-0">
+      <div className="flex w-52 shrink-0 flex-col gap-1.5 border-r border-l1 px-3 py-4">
+        <Skeleton className="h-3 w-16 rounded-md" />
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <Skeleton key={i} className="h-7 w-full rounded-md" />
+        ))}
+      </div>
+      <div className="min-w-0 flex-1">
+        <AppBootContentSkeleton />
+      </div>
+    </div>
+  );
+}

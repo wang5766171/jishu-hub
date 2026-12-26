@@ -20,7 +20,7 @@
  * 这句话从磁盘带回来），投影就摘掉——之后只出现页面读出来的那一份。第一句没发出去（`talk_failed`）
  * 也摘掉，不画一条没发出去的话。
  */
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ContextType } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ContextType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChatPage } from "@/pages/chat-page";
 import { AgentContext } from "@/agents/AgentContext";
@@ -86,6 +86,23 @@ export function lastPlanRecordSeq(detail: { task: { id: string }; events: Array<
   let last = 0;
   for (const event of detail.events) if (event.kind === "plan_adopted" && event.seq > last) last = event.seq;
   return last;
+}
+
+/**
+ * 会话页签的读取期骨架（头部条 + 消息行）：主区按会话页形状占位——读取中（LeadConversation 挂上、
+ * 会话信息在读）与读取前（main 的 launchSkeleton 按 viewMode 给的那副）共用同一件，两段衔接是
+ * 同一副骨架、无换壳（需求31 B3/R2）。`children` 画在骨架上方（读取期那句话——待交接的第一句）。
+ */
+export function LeadConversationSkeleton({ children }: { children?: ReactNode }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" aria-busy="true" data-lead-session-skeleton="">
+      {children}
+      <SessionHeaderSkeleton />
+      <div className="min-h-0 flex-1">
+        <SessionMessagesSkeleton />
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -223,19 +240,30 @@ export function LeadConversation({
       clearPendingLeadFirstMessage(taskId);
     }
   }, [taskId, handInSeq, seenHandInSeq]);
-  const [info, setInfo] = useState<LeadSessionInfo | null>(null);
+  const [ownInfo, setOwnInfo] = useState<LeadSessionInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 需求31 B4（R3 同一份数据只等一次）：指挥台在选中任务那一拍已把会话信息与详情**同帧并行**读过
+  //（use-command-center 的选中 effect）。挂上时直接用那份；上下文没接（旧挂法 / 直接挂的测试）、
+  // 没给这份或读失败时才自己读；给到了但会话号还没解析出来（刚建的任务）按既有的 1.5s 节奏接着轮询
+  //——轮询是有意的等待（会话号要等引擎起来才解析），不算重复读。
+  const ctxLead = cc?.leadSession != null ? cc.leadSession : null;
+  const ctxLoading = cc?.leadSessionLoading === true;
+  const info = ctxLead ?? ownInfo;
 
   useEffect(() => {
+    // 上下文正读着（选中那一拍同帧发的那一次）：等它，不自己发。
+    if (ctxLoading) return;
+    // 上下文给到了这份任务且会话号已解析：不自己发。
+    if (ctxLead !== null && ctxLead.task_id === taskId && ctxLead.session_id) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    setInfo(null);
+    setOwnInfo(null);
     setError(null);
     const load = () => {
       getLeadSession(taskId)
         .then((next) => {
           if (cancelled) return;
-          setInfo(next);
+          setOwnInfo(next);
           // 刚建的任务：分派者的会话号可能还没解析出来，这一次读到的是空。过一会儿再读，读到为止——
           // 不然会话页签一直写着「找不到会话（可能是升级前建的任务）」，直到换任务或重进才变
           // （2026-12-01 实测抓到：建完任务立刻切到会话页签就是这句话）。
@@ -245,12 +273,17 @@ export function LeadConversation({
           if (!cancelled) setError(userFacingError(e));
         });
     };
-    load();
+    if (ctxLead !== null && ctxLead.task_id === taskId) {
+      // 上下文读过这一份但会话号还没出来：不再立即重复同一条读——按 1.5s 节奏接着问。
+      timer = setTimeout(load, 1500);
+    } else {
+      load();
+    }
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [taskId]);
+  }, [taskId, ctxLead, ctxLoading]);
 
   // 钩子都在前面、早退之前（条件渲染里 hook 数量变了 React 会报错）。
   const { project_path, project_encoded, agent_id, session_id } = info ?? { project_path: "", project_encoded: "", agent_id: "", session_id: null };
@@ -481,15 +514,12 @@ export function LeadConversation({
   if (!info && !launching) {
     // 会话信息还在读：那句话（待交接的第一句）照画——主区在详情到达那一刻就把发起中的那一份交过来了，
     // 这里不画会空一下。需求27：读取期画骨架（头部条 + 消息行，和挂上来的会话页形状衔接），
-    // 不再画居中「加载中」文字——「先有大概位置，再平滑渲染出内容」。
+    // 不再画居中「加载中」文字——「先有大概位置，再平滑渲染出内容」。需求31 B3 起骨架件与读取前
+    //（main 的 launchSkeleton）共用同一件 LeadConversationSkeleton，前后是同一副。
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <LeadConversationSkeleton>
         {echo !== null && <LeadFirstMessageEcho text={echo} />}
-        <SessionHeaderSkeleton />
-        <div className="min-h-0 flex-1">
-          <SessionMessagesSkeleton />
-        </div>
-      </div>
+      </LeadConversationSkeleton>
     );
   }
   if (launching) {

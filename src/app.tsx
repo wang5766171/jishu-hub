@@ -13,7 +13,7 @@ import { MigrationOverlay } from "@/components/migration-overlay";
 // 读盘期骨架落在内容区，不再有整窗骨架覆盖层（半透明主题下压不住真实壳，会叠出鬼影）。
 // 需求31 A2（R2/R7）：启动的终态是发起屏（启动没有「恢复上次会话」的接线），读盘期骨架换成发起屏形状
 //（StartComposerSkeleton），A / B / D 三段只允许内容填充、不允许布局变化。
-import { AppBootContentSkeleton, AppBootSkeleton, ChatMainSkeleton, StartComposerSkeleton } from "@/components/app-boot-skeleton";
+import { AppBootSkeleton, ChatMainSkeleton, CommandCenterContentSkeleton, ManageContentSkeleton, StartComposerSkeleton } from "@/components/app-boot-skeleton";
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
 import { NewTabButton } from "@/components/titlebar/new-tab-button";
 import { TitleBar } from "@/components/titlebar/title-bar";
@@ -167,9 +167,13 @@ function AppContent() {
   // 「挂载过」由会话页自己报上来（ChatPageGate：它整棵子树第一次提交完才报），不在这里提前算。
   const [chatPageMounted, setChatPageMounted] = useState(false);
   const markChatPageMounted = useCallback(() => setChatPageMounted(true), []);
-  // 会话页的代码块一启动就取（它是有当前项目才画，等落在项目上再取会多等一拍）。取不到就不管：照旧交给懒加载去报错
+  // 会话页的代码块一启动就取（它是有当前项目才画，等落在项目上再取会多等一拍）。取不到就不管：照旧交给懒加载去报错。
+  // 需求31 B1（R9）：三个顶级页的懒块都在启动预热——首次进指挥台 / 设置页不再过一次 Suspense
+  //（通用灰条段就是这里来的）；Suspense fallback 只当兑底、且按区域同构（B2）。
   useEffect(() => {
     void import("@/pages/chat-page").catch(() => undefined);
+    void import("@/pages/command-center-page").catch(() => undefined);
+    void import("@/pages/manage-page").catch(() => undefined);
   }, []);
   const { data: projects, loading: projectsLoading, refetch: refetchProjects } = useInvoke<Project[]>("scan_projects");
   const { data: sessionNames, loading: namesLoading, refetch: refetchNames } = useInvoke<Record<string, string>>("get_session_names");
@@ -715,7 +719,9 @@ function AppContent() {
         <Suspense fallback={currentPage === "chat"
           // 需求31 A1：外面包一层 flex 容器——ViewerPushRow 不是 flex，骨架件自己的 flex-1 不生效，塌高就是这里来的。
           ? <div className="flex h-full min-h-0 w-full"><ChatMainSkeleton /></div>
-          : <AppBootContentSkeleton />}>
+          // 需求31 B2（R2）：兑底 fallback 按区域同构——指挥台 = 指挥台左栏骨架（同宽令牌）+ 主区会话骨架；
+          // 设置页 = 设置页左栏（w-52）+ 内容骨架。B1 预热后这段本就不该出现，留着当兑底。
+          : currentPage === "command" ? <CommandCenterContentSkeleton /> : <ManageContentSkeleton />}>
           {currentPage === "chat"
             ? currentProject
               ? <ChatPageGate onMounted={markChatPageMounted}>
