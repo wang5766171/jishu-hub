@@ -27,6 +27,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::dispatch::MAX_REPLAN_RETRIES;
+use super::identity::lead_message_identity;
 use super::launcher::Role;
 use super::model::*;
 use super::service::CommandCenterService;
@@ -937,49 +938,11 @@ pub(crate) const PLAN_ADOPTED_EVENT: &str = "plan_adopted";
 /// 方案卡片在会话里占的代码块语言：读会话时把落了地的方案换成一条只有这种代码块的助手消息，
 /// 会话插件（`session.command-center-plan-card`）把它画成卡片。
 pub(crate) const PLAN_CARD_LANGUAGE: &str = "jishu-plan";
-/// 这是不是出方案的引擎轮次（标记 / 等回音记录里的 kind）：dispatch / replan / batch。
-pub(crate) fn is_plan_turn_kind(kind: &str) -> bool {
-    PLAN_TURN_KINDS.contains(&kind)
-}
-
-/// 出方案的引擎轮次（标记里的 kind）：这几轮的思考与工具给人看，落了地的方案换成方案卡片。
-const PLAN_TURN_KINDS: [&str; 3] = [
-    DispatcherTurn::DISPATCH,
-    DispatcherTurn::REPLAN,
-    DispatcherTurn::BATCH,
-];
-
 /// 出方案的轮次一开头发给界面的阶段分隔线（阶段名）。分派者不出思考、不调工具时，方案出来之前会话页
 /// 否则什么都没有（用户：「一开始分配阶段用户啥也看不到」）。它只在直播期间存在：前端把回合提交进
-/// 消息列表时去掉它（`chat-core/live-only-dividers.ts`，同一个字）。
+/// 消息列表时去掉它（`chat-core/live-only-dividers.ts`，同一个字）。标题与超时后的说法在身份
+/// （[`crate::command_center::identity::LeadIdentity::plan_title`] / [`crate::command_center::identity::LeadIdentity::plan_timeout_title`]）。
 pub(crate) const PLAN_TURN_PHASE: &str = "task_plan";
-
-/// 那条分隔线的标题：出方案的几种轮次各一句；别的轮次的事件一条都不发界面，没有标题。
-pub(crate) fn plan_turn_title(kind: &str) -> Option<&'static str> {
-    match kind {
-        DispatcherTurn::DISPATCH => Some("正在出方案…"),
-        DispatcherTurn::REPLAN => Some("正在调整方案…"),
-        DispatcherTurn::BATCH => Some("正在安排下一批…"),
-        _ => None,
-    }
-}
-
-/// 那条分隔线在**超时之后**的说法（v0.10.1 需求4 L3）：引擎不再等这一轮了，它还在跑——人可以点停止。
-/// 不是出方案的轮次 → `None`。
-pub(crate) fn plan_turn_timeout_title(kind: &str) -> Option<&'static str> {
-    match kind {
-        DispatcherTurn::DISPATCH => {
-            Some("出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）")
-        }
-        DispatcherTurn::REPLAN => {
-            Some("调整方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）")
-        }
-        DispatcherTurn::BATCH => {
-            Some("安排下一批超时，已不再等待（主智能体这一轮还在跑，可以点停止）")
-        }
-        _ => None,
-    }
-}
 
 /// 方案落地时随方案一起写进时间线的那一笔（`plan_adopted`，`data` = 记录本身；`record` 为空就不写）。
 pub(crate) fn plan_record_event(
@@ -1000,31 +963,14 @@ pub(crate) fn plan_record_event(
 }
 
 /// 引擎轮次标记里的 kind（`<JISHU-LEAD-TURN kind="…">`）；不是引擎轮次 → `None`。
-/// 是不是引擎轮次只认标记前缀（`internal_prompts::engine_turn_rest`，和直播时「不交用户消息」同一个判法）；
-/// 标记后面没写 kind 的（人手打内部标记才会这样）也算引擎轮次、kind 记空串——回放和直播才一致：两边都不给人看。
+/// 身份的兼容入口（v0.10.3 需求30 起口径在 [`crate::command_center::identity::lead_message_identity`]，
+/// 读会话的投影不再经这里；单测按字面断言 kind 时用）。标记后面没写 kind 的（人手打内部标记才会这样）
+/// 也算引擎轮次、kind 记空串——回放和直播才一致：两边都不给人看。
+#[cfg(test)]
 pub(crate) fn engine_turn_kind(message: &Message) -> Option<String> {
-    if message.role != "user" {
-        return None;
-    }
-    message.content.iter().find_map(|block| {
-        let ContentBlock::Text { text, .. } = block else {
-            return None;
-        };
-        let rest = crate::agent::internal_prompts::engine_turn_rest(text)?.trim_start();
-        Some(kind_after_marker(rest).unwrap_or_default())
-    })
-}
-
-/// 标记之后 `kind=` 的值。真实写法是 `kind="dispatch"`；不带引号的写法（单测里有）也认；没写 → `None`。
-fn kind_after_marker(rest: &str) -> Option<String> {
-    let after = rest.strip_prefix("kind=")?.trim_start();
-    let kind = match after.strip_prefix('"') {
-        Some(quoted) => quoted.split_once('"')?.0,
-        None => after
-            .split(|c: char| c.is_whitespace() || c == '<' || c == '>')
-            .next()?,
-    };
-    (!kind.is_empty()).then(|| kind.to_string())
+    lead_message_identity(message)
+        .filter(|identity| identity.is_engine_turn())
+        .map(|identity| identity.kind.as_str().to_string())
 }
 
 /// 这条用户消息里有没有给人看的文字（只有工具结果的那种没有）。
@@ -1656,8 +1602,8 @@ pub(crate) fn project_lead_engine_turns(
     let mut out: Vec<Message> = Vec::with_capacity(messages.len());
     // 引擎收下了的 jishu_action 调用号：它们的结果条不给人看，调用本身画成小条（没被收下的调用两张都照留）。
     let handed = accepted_lead_tool_calls(&messages);
-    // 正在引擎轮次里：Some(标记里的 kind)。
-    let mut turn: Option<String> = None;
+    // 正在引擎轮次里：Some(这一轮的身份里的 kind)。
+    let mut turn: Option<crate::command_center::identity::LeadKind> = None;
     for (position, message) in messages.into_iter().enumerate() {
         // 压缩点标记（需求26）：pi_session 的 compaction 条目投影（读盘回放）。
         // 压缩发生在引擎空闲时，压缩点常落在最后一个引擎轮次之后、中间没有人在
@@ -1665,14 +1611,16 @@ pub(crate) fn project_lead_engine_turns(
         // 放行消息本身，轮次作用域不动（它后面的引擎轮次照旧按各自的 kind 处理）。
         let compaction_marker = is_compaction_divider_message(&message);
         if message.role == "user" {
-            if let Some(kind) = engine_turn_kind(&message) {
-                turn = Some(kind);
+            // 这条消息是谁的（v0.10.3 需求30：身份单一来源，老文件按老标记回落）：引擎轮次开作用域；
+            // 机枢代送的与人的话有给人看的文字 → 关作用域。
+            if let Some(identity) = lead_message_identity(&message).filter(|id| id.is_engine_turn()) {
+                turn = Some(identity.kind);
                 continue;
             } else if has_visible_text(&message) {
                 turn = None;
             }
         }
-        let Some(kind) = turn.as_deref() else {
+        let Some(kind) = turn.as_ref() else {
             // 卡片锚点：文字交来的先把方案内容摘掉（方案 JSON / 带方案的 plan 动作块不给人看，
             // 写给用户看的话照留），再照常整理。
             let card_follows = card_anchor == Some(position);
@@ -1701,7 +1649,7 @@ pub(crate) fn project_lead_engine_turns(
             }
             continue;
         };
-        if !is_plan_turn_kind(kind) {
+        if !kind.is_plan() {
             // 压缩点标记放行（需求26）：在轮次作用域内只推消息本身，其它照旧吞。
             if compaction_marker {
                 out.push(message);

@@ -1,0 +1,201 @@
+[
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "给登录页加验证码"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "好的，我先拆方案。"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "thinking",
+        "thinking": "先看现有页面"
+      },
+      {
+        "type": "tool_use",
+        "id": "call-1",
+        "name": "read",
+        "input": {
+          "path": "src/login.tsx"
+        }
+      }
+    ],
+    "timestamp": 1767004802000,
+    "provider": "test",
+    "model": "m"
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "tool_result",
+        "tool_use_id": "call-1",
+        "content": [
+          {
+            "text": "文件内容",
+            "type": "text"
+          }
+        ]
+      }
+    ],
+    "timestamp": 1767004803000
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "<JISHU-LEAD-TURN kind=\"dispatch\"</JISHU-LEAD-TURN>\n{\"steps\":[{\"id\":\"s1\",\"title\":\"加验证码\",\"instruction\":\"做\"}]}"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "thinking",
+        "thinking": "拆成一步"
+      },
+      {
+        "type": "text",
+        "text": "{\"steps\":[{\"id\":\"s1\",\"title\":\"加验证码\",\"instruction\":\"做\"}]}"
+      }
+    ],
+    "timestamp": 1767004805000,
+    "provider": "test",
+    "model": "m"
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "<JISHU-LEAD-TURN kind=\"review\"</JISHU-LEAD-TURN>\n复核第 1 步：done"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"verdict\": \"done\", \"note\": \"做得不错\"}"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "phase_divider",
+        "phase": "compaction",
+        "title": "上下文已压缩"
+      },
+      {
+        "type": "notice",
+        "notice": {
+          "kind": "compaction_cost"
+        }
+      }
+    ],
+    "timestamp": 1767004810000
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "任务「登录页」已完成：\n\n- 第 1 步 加验证码：完成\n\n<JISHU-TASK-COMPLETION-REPORT>\n汇报要求\n</JISHU-TASK-COMPLETION-REPORT>"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "汇报完了。"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "步骤 1 受阻\n\n<JISHU-TASK-STOPPED-REPORT>\n转告要求\n</JISHU-TASK-STOPPED-REPORT>"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "<JISHU-LEAD-TURN</JISHU-LEAD-TURN>\n手打的内部标记"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "这句按老规矩整轮藏着"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "继续吧"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "好。"
+      }
+    ],
+    "timestamp": null
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "（结束）"
+      }
+    ],
+    "timestamp": null
+  }
+]
