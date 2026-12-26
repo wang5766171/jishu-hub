@@ -334,21 +334,22 @@ async fn adding_a_batch_to_a_done_task_briefs_the_dispatcher_with_everything_bef
         .contains("合并文件"));
     assert_eq!(
         h.task(&task.id).status,
-        TaskStatus::Active,
-        "确认门关着：直接进行中"
+        TaskStatus::Confirming,
+        "新批次一律停「方案待确认」（v0.10.3 集中测试 P-3 修复；auto_run 只管第一次出方案）"
     );
     assert_eq!(
         statuses(&h, &task.id),
-        vec![TaskStatus::Done, TaskStatus::Active]
+        vec![TaskStatus::Done, TaskStatus::Confirming]
     );
-    assert!(h.has_event("分派者已给出第 2 批的方案（共 2 步）"));
+    assert!(h.has_event("第 2 批方案已出，共 2 步，确认后才会开始执行"));
     let turns = h.svc.dispatcher_transcript(&task.id).unwrap();
     assert_eq!(
         turns.iter().map(|t| t.kind.as_str()).collect::<Vec<_>>(),
         vec!["dispatch", "review", "batch"]
     );
 
-    // BU-6 / BU-7：跑起来，执行者拿得到前情。
+    // BU-6 / BU-7：人确认后跑起来，执行者拿得到前情。
+    h.svc.start_task(&task.id).await.unwrap();
     h.tick().await;
     let _key = h.step_key(&merged).await;
     let message = h.executor_message("合并文件");
@@ -483,6 +484,12 @@ async fn failures_in_earlier_batches_do_not_hold_the_task_after_a_new_batch() {
     let new_step = h.steps(&task.id)[3].clone();
     assert_eq!((new_step.batch_no, new_step.position), (2, 4));
     assert_eq!(new_step.id, format!("{}-b2-s1", task.id));
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "新批次停待确认（P-3）：人确认后才接着跑"
+    );
+    h.svc.start_task(&task.id).await.unwrap();
     finish_running(&h, &task.id).await;
     let landed = h.task(&task.id);
     assert_eq!(
@@ -578,8 +585,10 @@ async fn a_cancelled_task_can_be_continued_with_a_new_batch() {
     adding.await.unwrap().unwrap();
     assert_eq!(
         statuses(&h, &task.id),
-        vec![TaskStatus::Cancelled, TaskStatus::Active]
+        vec![TaskStatus::Cancelled, TaskStatus::Confirming],
+        "新批次停待确认（P-3）"
     );
+    h.svc.start_task(&task.id).await.unwrap();
     finish_running(&h, &task.id).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
     assert_eq!(
@@ -629,7 +638,8 @@ async fn giving_up_on_a_new_batch_withdraws_it_and_restores_the_task() {
     again.await.unwrap().unwrap();
     assert_eq!(
         statuses(&h, &task.id),
-        vec![TaskStatus::Done, TaskStatus::Active]
+        vec![TaskStatus::Done, TaskStatus::Confirming],
+        "新批次停待确认（P-3）：批次号收回后重排仍是第 2 批"
     );
     assert_eq!(h.steps(&task.id)[1].batch_no, 2);
 }
@@ -758,6 +768,8 @@ async fn replanning_only_touches_the_latest_batch() {
     )
     .await;
     adding.await.unwrap().unwrap();
+    // 新批次停待确认（P-3）：人确认后继续——调整方案（replan）的口径不变（D1：落地就接着跑）。
+    h.svc.start_task(&task.id).await.unwrap();
     let before = h.steps(&task.id);
     let first = before[0].clone();
 
@@ -806,6 +818,12 @@ async fn retrying_a_step_of_an_earlier_batch_keeps_the_task_status_consistent() 
     h.dispatcher_reply(1, &plan(&[("s1", "重写登录", PROJECT_A, &[])]))
         .await;
     adding.await.unwrap().unwrap();
+    assert_eq!(
+        h.task(&task.id).status,
+        TaskStatus::Confirming,
+        "新批次停待确认（P-3）"
+    );
+    h.svc.start_task(&task.id).await.unwrap();
     finish_running(&h, &task.id).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
 
@@ -1262,9 +1280,12 @@ fn schema_v4_upgrades_in_place_and_old_tasks_have_no_frozen_executor_model() {
     let _again = Store::open(&path).unwrap();
 }
 
-/// CU-H2：勾了「自动执行」的任务，安排下一批出的方案不确认、直接开始。
+/// （v0.10.3 集中测试 P-3 修复）安排下一批出的新方案一律停「待确认」——勾了「自动执行」也
+/// 不例外：「自动执行」开关管的是第一次出方案（`dispatch.rs`），安排下一批是之后每一次
+/// 人对新一批的主动安排，口径是「安排下一批 → 出方案 → 停待确认 → 人确认再执行」
+/// （2026-12-26 集中测试 SR-1 抓到：勾着自动执行的任务安排第 2 批后任务直接 active）。
 #[tokio::test]
-async fn a_new_batch_of_an_auto_run_task_starts_without_confirmation() {
+async fn a_new_batch_of_an_auto_run_task_stops_at_the_confirmation_gate() {
     let h = Harness::new();
     let task = done_task(&h).await; // `request()` 默认勾着「自动执行」
     let adding = spawn_add_batch(&h, &task.id, "合并文件");
@@ -1272,12 +1293,21 @@ async fn a_new_batch_of_an_auto_run_task_starts_without_confirmation() {
     h.dispatcher_reply(3, &plan(&[("s1", "合并文件", PROJECT_A, &[])]))
         .await;
     adding.await.unwrap().unwrap();
-    assert_ne!(
+    assert_eq!(
         h.task(&task.id).status,
         TaskStatus::Confirming,
-        "勾了自动执行：方案不确认、直接开始"
+        "新批次一律停「方案待确认」（auto_run 也不例外，P-3）"
     );
-    assert!(!h.has_event("第 2 批方案已出，共 1 步，确认后才会开始执行"));
+    assert!(!h.task(&task.id).plan_confirmed, "等确认：清掉确认标记");
+    assert!(h.has_event("第 2 批方案已出，共 1 步，确认后才会开始执行"));
+    assert_eq!(
+        h.steps(&task.id)[1].status,
+        StepStatus::Queued,
+        "确认之前不跑"
+    );
+    let started = h.svc.start_task(&task.id).await.unwrap();
+    assert_eq!(started.status, TaskStatus::Active);
+    assert!(h.has_event("已确认第 2 批方案，开始执行（1 步待开始）"));
     finish_running(&h, &task.id).await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
     assert_eq!(
@@ -1287,8 +1317,8 @@ async fn a_new_batch_of_an_auto_run_task_starts_without_confirmation() {
 }
 
 /// v0.10.2 需求15（02 第 4 节的规则表，D1）：第一次出方案看「自动执行」开关；**之后**的调整看审批档。
-/// 全托管、智能审核的任务安排下一批，落地就接着跑（上面那条勾着自动执行的已经是它）；人工审核的
-/// 照旧回「方案待确认」——哪怕勾着「自动执行」。
+/// 安排下一批不在这条规则里（P-3）：新批次一律停待确认（上一条）。人工审核的任务同口径——
+/// 哪怕勾着「自动执行」。
 #[tokio::test]
 async fn a_new_batch_of_a_manual_review_task_goes_back_to_awaiting() {
     let h = Harness::new();

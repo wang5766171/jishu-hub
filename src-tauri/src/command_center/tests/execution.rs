@@ -1732,6 +1732,7 @@ async fn task_with_inheriting_step(h: &Harness) -> (Task, Step) {
         first.session_id.as_deref(),
         "会话号抄被沿用那步的"
     );
+    // 新批次停待确认（v0.10.3 集中测试 P-3）：要不要「开始执行」由调用方按自己的场景定。
     (task, step)
 }
 
@@ -1740,6 +1741,8 @@ async fn task_with_inheriting_step(h: &Harness) -> (Task, Step) {
 async fn an_inheriting_step_resumes_the_copied_session_with_the_inherit_note() {
     let h = Harness::new();
     let (task, step) = task_with_inheriting_step(&h).await;
+    // 新批次停待确认（P-3）：人确认后才接着跑。
+    h.svc.start_task(&task.id).await.unwrap();
     h.tick().await;
     until(|| h.executor_sends().len() >= 2).await;
     let sends = h.executor_sends();
@@ -1781,7 +1784,8 @@ async fn an_inheriting_step_resumes_the_copied_session_with_the_inherit_note() {
 async fn an_inheriting_step_waits_until_the_source_session_is_free() {
     let h = Harness::new();
     let (task, _) = task_with_inheriting_step(&h).await;
-    // 第 1 步「还在跑」（有人点了重试）：沿用那步不领租约。
+    // 第 1 步「还在跑」（有人点了重试）：沿用那步不领租约。先摆好再确认开跑——
+    // 新批次停待确认（P-3），人点「开始执行」巡检才推进。
     let mut running = h.step(&task.id, "干活");
     running.status = StepStatus::Running;
     running.lease_token = Some("lease-src".into());
@@ -1789,6 +1793,7 @@ async fn an_inheriting_step_waits_until_the_source_session_is_free() {
     running.started_at = Some(BASE_MS);
     running.last_progress_at = Some(BASE_MS);
     h.write_step(&running);
+    h.svc.start_task(&task.id).await.unwrap();
     h.tick().await;
     let waiting = h.step(&task.id, "接着改");
     assert_eq!(

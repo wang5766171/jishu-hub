@@ -760,6 +760,8 @@ async fn a_two_batch_task_sweeps_after_each_batch() {
     h.dispatcher_reply(n, &wt_plan(&repo, &[("s1", "第二批", "own", &[])]))
         .await;
     adding.await.unwrap().unwrap();
+    // 新批次停待确认（v0.10.3 集中测试 P-3）：人点「开始执行」后才接着跑。
+    h.svc.start_task(&task.id).await.unwrap();
 
     // 新一步备好了自己的树；跑完、收场——这一批收场也要清它的树。
     h.tick().await;
@@ -1132,6 +1134,9 @@ async fn a_tree_reused_by_an_inheriting_step_is_not_swept_and_the_session_contin
         step1.worktree_branch.as_deref(),
         "树名抩被沿用那步的（同名，目录还在就直接用）"
     );
+
+    // 新批次停待确认（v0.10.3 集中测试 P-3）：人点「开始执行」后才接着跑。
+    h.svc.start_task(&task.id).await.unwrap();
 
     // 开跑：安排下一批时批次 1 的树已被清掉（那一刻还没有人沿用），开跑前按同名重备出一棵
     // （从集成分支拉），会话照常接着跑、第一轮接回原会话。

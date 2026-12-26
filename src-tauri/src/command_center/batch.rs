@@ -177,10 +177,18 @@ impl CommandCenterService {
         }
         let mut next = task;
         next.plan_summary = Some(plan_summary(&steps));
-        // 新一批的方案要不要过确认门看审批档（v0.10.2 需求15，02 第 4 节的规则表，D1）：全托管、
-        // 智能审核的落地就接着跑；人工审核的、分步指定的（新一批的步骤也要逐步选执行者，决策清单
-        // E30）、还有第一次的确认欠着的照旧回「方案待确认」。
-        let confirm_plan = confirm::confirm_after_adjustment(&next);
+        // 新一批的方案一律过确认门（v0.10.0 任务批次定下的口径；v0.10.3 集中测试 P-3 修复）：
+        // 「安排下一批 → 出方案 → 停待确认 → 人确认再执行」——安排下一批请分派者出的是**新的活**
+        // （新的批次、新的步骤），不是对现有方案的调整，不落 v0.10.2 需求15 D1「之后的调整落地就
+        // 接着跑」那条规则（那条管的是重出方案与人在界面上的追加 / 改 / 挪 / 删；`confirm.rs` 的
+        // 「之后」清单里把安排下一批误列了进去，批次确认门的文案 [`awaiting_confirmation_text_for`]
+        // 与 [`confirm_in_store`] 的「已确认第 N 批」却一直是按「新批次必停」写的——两处打架，
+        // 2026-12-26 集中测试 SR-1 抓到：安排第 2 批后任务直接 active）。修后：落地即停
+        // 「方案待确认」（`write_plan_rows` 按落地状态把 `plan_confirmed` 置回 false，巡检按住
+        // 新批次的步骤），人点「开始执行」才接着跑；时间线写「第 N 批方案已出，共 X 步，确认后才会
+        // 开始执行」。人工审核档同口径（多一道确认不吃亏）；auto_run 的任务也不例外——自动执行
+        // 开关管的是第一次出方案，安排下一批是之后每一次人对新一批的主动安排。
+        let confirm_plan = true;
         let awaiting = confirm_plan;
         next.status = confirm::status_after_plan(confirm_plan, &steps, false);
         next.updated_at = now;

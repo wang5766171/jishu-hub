@@ -676,6 +676,9 @@ pub struct Harness {
     pub changed: Arc<Mutex<Vec<ChangeNotice>>>,
     /// 最近一次新建任务的拆步是分派者的第几次调用。
     dispatch_index: Mutex<usize>,
+    /// 处置考卷（handle 轮）发起那一刻的送话路名单长度（v0.10.3 集中测试 P-1 修复的顺序
+    /// 判据：修复前处置轮先抢发言权，这一刻转告还没送（0）；修复后处置编排先送转告，这一刻已有）。
+    handle_send_lead_counts: Arc<Mutex<Vec<usize>>>,
     /// 引子消息（批次11）被送进了主会话的记录（按发送顺序）。
     lead_messages: Arc<Mutex<Vec<String>>>,
     /// 每句送进主会话的话是哪条路送的（与 `lead_messages` 同序）。
@@ -818,6 +821,21 @@ impl Harness {
                 },
             )
         });
+        // v0.10.3 集中测试 P-1 修复的顺序判据：处置考卷每次发起时记下「那一刻送话路名单的长度」。
+        let handle_send_lead_counts: Arc<Mutex<Vec<usize>>> = Arc::default();
+        {
+            let counts = Arc::clone(&handle_send_lead_counts);
+            let kinds = Arc::clone(&lead_message_kinds);
+            launcher.on_send(Arc::new(move |req| {
+                if !is_handle(req) {
+                    return;
+                }
+                counts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(kinds.lock().unwrap_or_else(|e| e.into_inner()).len());
+            }));
+        }
         // 兜底判定（批次11）读主会话用的会话读取器：返回假主会话。
         svc.set_session_reader({
             let lead_session = Arc::clone(&lead_session);
@@ -859,6 +877,7 @@ impl Harness {
             dispatch_index: Mutex::new(0),
             lead_messages,
             lead_message_kinds,
+            handle_send_lead_counts,
             lead_replies,
             lead_session,
             gate: crate::commands::command_center_launcher::command_center_gate(
@@ -884,6 +903,14 @@ impl Harness {
     }
 
     /// 每句送进主会话的话是哪条路送的（与 `lead_messages` 同序；v0.10.3 需求2 批次07）。
+    /// 处置考卷每次发起那一刻的送话路名单长度（P-1 修复的顺序判据，见 assemble 的 hook）。
+    pub fn handle_send_lead_counts(&self) -> Vec<usize> {
+        self.handle_send_lead_counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     pub fn lead_message_kinds(&self) -> Vec<crate::command_center::LeadMessageKind> {
         self.lead_message_kinds
             .lock()

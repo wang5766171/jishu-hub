@@ -13,6 +13,7 @@ use crate::command_center::completion::{
     COMPLETION_BRIEF_MARK, COMPLETION_REPORTED_EVENT, STOP_REPORTED_EVENT,
 };
 use crate::command_center::model::*;
+use crate::command_center::LeadMessageKind;
 
 const DONE: &str = r#"{"verdict": "done", "note": "建好了"}"#;
 const LEAD_REPORT: &str = "任务做完啦：两个步骤都成功，产物在项目里；没有跳过或失败的步骤。";
@@ -710,6 +711,76 @@ fn stopped_report_message_carries_the_note_and_the_registered_prompt() {
     assert!(!message.contains("系统给的建议"), "{message}");
 }
 
+/// 场景（v0.10.3 集中测试 P-1 修复）：停住的转告先于处置轮送出。修复前：处置轮先抢到主会话
+/// 的发言权，分派者出提问卡等人（「等用户」一片一片延长到几十分钟），转告的送话排在它后面
+/// 抢不到发言权，主会话几分钟内看不到「为什么停」（2026-12-26 集中测试 LR-2：停下等人
+/// 2 分钟，主会话落盘里没有转告）。修后：处置编排先把转告送出再发处置考卷。
+#[tokio::test]
+async fn the_stop_report_is_sent_before_the_handle_round_asks() {
+    let h = Harness::new();
+    let (task, _step, key) = h.start_single(Tier::FullAuto).await;
+    // 处置编排按任务的主会话号拿发言权送转告：夹具先落主会话号。
+    h.store
+        .set_task_dispatcher_session(&task.id, "lead-p1")
+        .expect("落主会话号");
+    // 处置这次先不答（挂着）：修复前转告的送话就排在它后面等发言权。
+    h.launcher.script_handle(vec![None]);
+    // 执行者受阻 → 复核判 blocked → 处置编排（转告先送）+ 处置考卷发起（挂着）。
+    // 复核回音手动给（dispatcher_reply 的 digested 会等处置轮收场，而它这次故意挂着）。
+    let n = h.dispatcher_calls() + 1;
+    h.push(
+        &key,
+        vec![
+            text_event("卡住了\nSTEP_RESULT: blocked — 需要口令"),
+            complete_event(),
+        ],
+    );
+    h.tick_now().await;
+    let reply_key = h.dispatcher_key(n).await;
+    h.push(
+        &reply_key,
+        vec![
+            text_event(r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#),
+            complete_event(),
+        ],
+    );
+    // 处置编排先把转告送出（等它发生）。
+    until(|| !h.lead_message_kinds().is_empty()).await;
+    // 转告的说明回合（真实环境里主会话自己答、答完放发言权）在假发送下没有真实回合：
+    // 手动给它一个收场——发言权放回去，处置考卷的「上一轮没收场就不发」的等待靠它放行。
+    h.push(
+        "lead-p1",
+        vec![
+            text_event("停住了：执行者在等一个口令，我先说明情况"),
+            complete_event(),
+        ],
+    );
+    until(|| !h.handle_sends().is_empty()).await;
+    // 处置考卷已发起，而转告已经在它前面送出：
+    assert_eq!(
+        h.lead_message_kinds(),
+        vec![LeadMessageKind::StopReport],
+        "处置轮挂着，转告已经先送出（P-1）"
+    );
+    assert!(!h.handle_send_lead_counts().is_empty(), "处置考卷发起过了");
+    assert!(
+        h.handle_send_lead_counts().iter().all(|&seen| seen >= 1),
+        "处置考卷发起那一刻转告已在送话名单上（先转告、后处置）：{:?}",
+        h.handle_send_lead_counts()
+    );
+    // 转告去重事件恰好一条（处置编排与巡检先到先得，不双发）。
+    assert_eq!(
+        h.kinds()
+            .iter()
+            .filter(|k| **k == STOP_REPORTED_EVENT)
+            .count(),
+        1,
+        "同一个停住只认领一次"
+    );
+    let _ = task;
+    let _ = n;
+}
+
 /// 场景：任务停下等人（步骤挂着系统 / 主会话落的说明、没有在跑的步骤）→ 巡检请主会话说明；
 /// 同一个停住事件只问一次；人自己停的不问。
 #[tokio::test]
@@ -727,6 +798,7 @@ async fn a_stopped_task_is_reported_by_the_lead_once_and_never_again() {
         ],
     );
     h.tick_now().await;
+    eprintln!("[dbg-p1] before_reply kinds={:?}", h.lead_message_kinds());
     h.dispatcher_reply(n, r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#).await;
     // 处置轮（handle 轮不计入 dispatcher_calls）：按它的会话键回「交给人」。
     let handle_key = h.handle_key(1).await;
@@ -1074,9 +1146,12 @@ async fn a_reopened_task_reports_again_when_the_next_batch_finishes() {
     adding.await.unwrap().unwrap();
     assert_eq!(
         h.task(&task.id).status,
-        TaskStatus::Active,
-        "加批落地，任务重开"
+        TaskStatus::Confirming,
+        "加批落地，新批次停待确认（P-3）"
     );
+    // 人确认后新批次才开跑（「开始执行」）。
+    h.svc.start_task(&task.id).await.unwrap();
+    assert_eq!(h.task(&task.id).status, TaskStatus::Active);
     // 夹具时钟不自动走：把它拨过第一次汇报事件的时刻，第二次完成的 finished_at 才晚于旧事件
     // （真实链路里这两件事隔着整个加批流程；同毫秒的退化局面由 R24-1 的界断言另盖）。
     h.clock.advance_secs(60);

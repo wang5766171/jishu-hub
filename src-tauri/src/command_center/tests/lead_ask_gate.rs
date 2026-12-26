@@ -341,9 +341,14 @@ async fn hub_sent_turns_carry_their_path_on_every_route() {
         "排队话那条路带 QueuedMessage"
     );
 
-    // ③ 停下转告：步骤受阻 → 复核判 blocked → 处置轮「交给人」→ 任务停在「需要你处理」→ 巡检请主会话说明。
+    // ③ 停下转告：步骤受阻 → 复核判 blocked → 处置轮发起前，停住的转告先送（P-1 修复的编排，
+    // 路名同为 StopReport）→ 处置轮「交给人」→ 任务停在「需要你处理」。
     let h3 = Harness::new();
     let (task3, _step, key3) = h3.start_single(Tier::FullAuto).await;
+    // 处置编排（relay）按任务的主会话号拿发言权送转告：夹具先落主会话号。
+    h3.store
+        .set_task_dispatcher_session(&task3.id, "lead-r2g-3")
+        .expect("落主会话号");
     let n3 = h3.dispatcher_calls() + 1;
     h3.push(
         &key3,
@@ -355,21 +360,8 @@ async fn hub_sent_turns_carry_their_path_on_every_route() {
     h3.tick_now().await;
     h3.dispatcher_reply(n3, r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#)
         .await;
-    let handle_key = h3.handle_key(1).await;
-    h3.push(
-        &handle_key,
-        vec![
-            text_event(r#"{"action": "escalate", "reason": "要用户给口令"}"#),
-            complete_event(),
-        ],
-    );
     h3.settle().await;
     assert_eq!(h3.task(&task3.id).status, TaskStatus::Attention);
-    h3.store
-        .set_task_dispatcher_session(&task3.id, "lead-r2g-3")
-        .expect("落主会话号");
-    h3.tick_now().await;
-    h3.settle().await;
     assert_eq!(
         h3.lead_message_kinds(),
         vec![LeadMessageKind::StopReport],

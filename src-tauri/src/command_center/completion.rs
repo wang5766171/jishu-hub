@@ -362,55 +362,132 @@ impl CommandCenterService {
             }
         };
         // 同一任务只落一句（取停下最晚的那条说明）：几步同时挂着说明时，主会话一口气把情况说清。
-        let mut latest: std::collections::HashMap<
-            String,
-            (i64, String, String, Option<String>, String, u32, String),
-        > = std::collections::HashMap::new();
-        for (task_id, at, kind, text, suggestion, by, position, title) in candidates {
-            let entry = latest.entry(task_id);
-            match entry {
-                std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert((at, kind, text, suggestion, by, position, title));
-                }
-                std::collections::hash_map::Entry::Occupied(mut o) => {
-                    if o.get().0 < at {
-                        o.insert((at, kind, text, suggestion, by, position, title));
-                    }
-                }
-            }
+        // （只要任务名单：真正的「查 + 写去重事件」挪进了 [`Self::claim_stop_report`]，
+        // 与处置轮发起前的编排先到先得。）
+        let mut tasks: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (task_id, at, ..) in candidates {
+            tasks.insert(task_id);
+            let _ = at;
         }
-        for (task_id, row) in latest {
+        for task_id in tasks {
             // 先写去重事件再发：防巡检重复落话（发送失败只丢这一次转告，下次新的停下再问）。
-            let data = serde_json::json!({ "step_at": row.0 });
-            let event = super::model::NewEvent::new(
-                &task_id,
-                None,
-                STOP_REPORTED_EVENT,
-                "已请主会话说明停住情况".to_string(),
-                Some(data),
-                self.now(),
-            );
-            if self.push_event(event).await.is_err() {
-                continue;
+            // 事件写在认领内完成（P-1 修复）：处置轮发起前的编排也会认领同一个停住，两边先到
+            // 先得，不双发。
+            if let Some(row) = self.claim_stop_report(&task_id).await {
+                self.spawn_job(self.clone().run_stop_report(task_id, row));
             }
-            self.spawn_job(self.clone().run_stop_report(task_id, row));
         }
     }
 
-    /// 把停住的情况落进主会话的对话：组装转告消息（引子句 + 后缀话术块），按「用户在主会话里
-    /// 说话」的正常路径送出——主会话的回答是普通轮次，自然落在对话里。发送前再确认情况没变
-    /// （说明还挂着、任务还在「需要你处理」、没有在跑的步骤）；变了就不打扰。
-    pub(super) async fn run_stop_report(
-        self: Arc<Self>,
-        task_id: String,
+    /// 认领一个停住的转告（v0.10.3 集中测试 P-1 修复的编排件）：互斥内查这个任务此刻还没
+    /// 转告过的停住（判据与 [`CommandCenterService::check_stop_reports`] 同源：任务停在
+    /// 「需要你处理」、没有在跑的步骤、挂着系统 / 主会话落的说明、这次运行里新停下的、
+    /// 还没按「同一停住事件」写过 [`STOP_REPORTED_EVENT`]），有就写去重事件并返回要转告的
+    /// 那一行（同一任务取停下最晚的那条说明）；没有（没有待转告的停 / 已经被巡检或处置
+    /// 编排抢先认领过）返回 `None`。查 + 写在同一把互斥里：先到的写完事件，后到的查不到，
+    /// 同一个停住不会送两遍。
+    pub(super) async fn claim_stop_report(
+        &self,
+        task_id: &str,
+    ) -> Option<(i64, String, String, Option<String>, String, u32, String)> {
+        let _guard = self.stop_report_claim.lock().await;
+        let since = self.resumed_at();
+        let wanted = task_id.to_string();
+        let rows = self
+            .db(move |s| s.stop_report_candidates(STOP_REPORTED_EVENT, since))
+            .await
+            .ok()?;
+        let row = rows
+            .into_iter()
+            .filter(|(id, ..)| id == &wanted)
+            .max_by_key(|(_, at, ..)| *at)
+            .map(|(_, at, kind, text, suggestion, by, position, title)| {
+                (at, kind, text, suggestion, by, position, title)
+            })?;
+        let data = serde_json::json!({ "step_at": row.0 });
+        let event = super::model::NewEvent::new(
+            task_id,
+            None,
+            STOP_REPORTED_EVENT,
+            "已请主会话说明停住情况".to_string(),
+            Some(data),
+            self.now(),
+        );
+        self.push_event(event).await.ok()?;
+        eprintln!("[dbg-claim] written step_at={} task={}", row.0, task_id);
+        Some(row)
+    }
+
+    /// 处置轮发起前把停住的转告先排上（v0.10.3 集中测试 P-1 修复）：处置轮是「等用户」的
+    /// 轮次——分派者出提问卡一挂就是几十分钟（[`ASK_WAIT_SLICES`] 片 × 分派者超时）——
+    /// 转告的送话若排在它后面（抢不到发言权），主会话几分钟内看不到「为什么停」
+    /// （2026-12-26 集中测试 LR-2 抓到：停下等人 2 分钟，主会话没有转告，会话文件只剩
+    /// 处置轮的考卷与一张没人答的提问卡）。这里认领（写去重事件）→ 先把任务的发言权拿到手
+    /// （[`Self::begin_lead_turn_gated`]：锁 + 「请主会话」的全局名额一起攢；这一步先于处置
+    /// 考卷的 lock()，锁队列的先后就定了）→ 记预拿、送话（接入层的送话调
+    /// begin_lead_turn_gated 时复用攢着的锁，见 `service/lead_session.rs`）。返回是否排上
+    /// （没有待转告的停 / 被巡检抢先认领 / 没有分派者会话号 / 拿不到发言权都算没排上），
+    /// 调用方照旧直接发处置考卷，不拦处置。
+    pub(super) async fn relay_stop_report_before_handle(self: &Arc<Self>, task_id: &str) -> bool {
+        let Some(row) = self.claim_stop_report(task_id).await else {
+            return false;
+        };
+        log::info!("[command-center] {task_id} 转告先送（P-1 编排）");
+        let wanted = task_id.to_string();
+        let session = {
+            let id = wanted.clone();
+            self.db(move |s| s.get_task(&id))
+                .await
+                .ok()
+                .and_then(|task| task.dispatcher_session_id)
+        };
+        let Some(session_id) = session else {
+            return false;
+        };
+        if self.begin_lead_turn_gated(&session_id).await.is_none() {
+            return false;
+        }
+        // 记预拿：接入层的送话（deliver_queued_lead_message）调 begin_lead_turn_gated 时
+        // 复用这份攢着的锁（lead_session.rs 的预拿分支）。
+        self.lock_rt().lead_turns_preclaimed.insert(wanted.clone());
+        let message = self.assemble_stop_report(task_id, row).await;
+        let relayed = message.is_some();
+        if let Some(message) = message {
+            // 送话（接入层的发送办法自己起任务做 IO，立刻返回）：后台的送话任务复用上面攢着的
+            // 锁，把转告发出去、主会话说明情况的回合收场后锁才放——处置考卷排在后面。
+            self.send_lead_messages(task_id, LeadMessageKind::StopReport, vec![message]);
+            self.task_changed(task_id);
+        }
+        // 看门狗：送话任务几毫秒内就会来复用这份锁（取走预拿标记）；万一它没来（测试的假发送
+        // 不起后台任务 / 接入层没交发送办法），锁会一直攢着把处置考卷堵死——超时自己放手。
+        // 真计时不用 [`Timer`]：测试的假时钟不推，那边的睡会永挂死。放手后处置考卷照发，
+        // 转告退化成「丢了这一次」（同巡检路发送失败的口径）。
+        let svc = Arc::clone(self);
+        let watchdog = wanted.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            if svc.lock_rt().lead_turns_preclaimed.remove(&watchdog) {
+                log::info!("[command-center] {watchdog} 转告没接预拿锁，放手");
+                svc.release_lead_turn(&watchdog);
+            }
+        });
+        relayed
+    }
+
+    /// 前置检查 + 组装转告消息（v0.10.3 P-1 修复抽出，巡检与处置编排共用）：发送前确认情况
+    /// 没变（说明还挂着、任务还在「需要你处理」、没有在跑的步骤）就组装引子句 + 后缀话术块；
+    /// 变了就不打扰（`None`）。
+    async fn assemble_stop_report(
+        &self,
+        task_id: &str,
         row: (i64, String, String, Option<String>, String, u32, String),
-    ) {
+    ) -> Option<String> {
         let (stop_at, stop_kind, stop_text, stop_suggestion, stop_by, position, title) = row;
-        let detail = match self.get_task(&task_id) {
+        let detail = match self.get_task(task_id) {
             Ok(detail) => detail,
             Err(e) => {
                 self.record_error(format!("停住说明读不到任务 {task_id}：{e}"));
-                return;
+                return None;
             }
         };
         if detail.task.status != super::model::TaskStatus::Attention
@@ -420,7 +497,7 @@ impl CommandCenterService {
                 .iter()
                 .any(|s| s.position == position && s.title == title && s.stop_note.is_some())
         {
-            return;
+            return None;
         }
         let note = StopNote {
             kind: StopKind::parse(&stop_kind).unwrap_or(StopKind::TurnError),
@@ -429,8 +506,24 @@ impl CommandCenterService {
             by: StopBy::parse(&stop_by).unwrap_or(StopBy::System),
             at: stop_at,
         };
-        let message = stopped_report_message(position, &title, &note);
-        self.send_lead_messages(&task_id, LeadMessageKind::StopReport, vec![message]);
-        self.task_changed(&task_id);
+        Some(stopped_report_message(position, &title, &note))
+    }
+
+    /// 把停住的情况落进主会话的对话（巡检路，批次08 第 4 件）：组装转告消息（引子句 +
+    /// 后缀话术块），按「用户在主会话里说话」的正常路径送出——主会话的回答是普通轮次，
+    /// 自然落在对话里。组装里的前置检查没过（情况变了）就不打扰。
+    pub(super) async fn run_stop_report(
+        self: Arc<Self>,
+        task_id: String,
+        row: (i64, String, String, Option<String>, String, u32, String),
+    ) {
+        eprintln!("[dbg-run] run_stop_report task={}", task_id);
+        if let Some(message) = self.assemble_stop_report(&task_id, row).await {
+            eprintln!("[dbg-run] sending msg len={}", message.len());
+            self.send_lead_messages(&task_id, LeadMessageKind::StopReport, vec![message]);
+            self.task_changed(&task_id);
+        } else {
+            eprintln!("[dbg-run] assemble=None");
+        }
     }
 }

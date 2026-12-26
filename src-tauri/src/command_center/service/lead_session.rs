@@ -185,6 +185,13 @@ impl CommandCenterService {
         gated: bool,
     ) -> Option<LeadTurnStarted> {
         let (task_id, block) = self.lead_talk_block(session_id).await?;
+        // 处置编排预拿的复用（v0.10.3 集中测试 P-1 修复）：relay_stop_report_before_handle 已替
+        // 这次送话把发言权拿到手（排在锁队列最前面，见 completion.rs）——这里直接复用那份攢着的
+        // 锁与名额，只把任务号与现状块交出去。重新拿锁会把 rt.lead_turns 里的 LeadTurn 覆盖丢掉，
+        // 锁随它的 Drop 释放，编排的先后就乱了。
+        if gated && self.lock_rt().lead_turns_preclaimed.remove(&task_id) {
+            return Some(LeadTurnStarted { task_id, block });
+        }
         // 顺序与引擎的问一致：先拿这个任务的锁、再拿全局名额（两边都是 lock → slot，
         // 没有人持名额等锁，不会成环）。任务是这一刻才从会话号认出来的，所以名额只能在这里拿、
         // 不能提到调用方。
@@ -391,7 +398,9 @@ impl CommandCenterService {
                 // 关键数据：主会话的记忆集合有几个项目（哪一笔带哪几个由注入判定定，记在注入记录上）。
                 if set.is_empty() {
                     // 分支决策：任务没有可取记忆的项目——照旧按分派者目录（什么都不带）。
-                    log::info!("[command-center] 主会话 {session_key} 无记忆项目（任务 {task_id}）");
+                    log::info!(
+                        "[command-center] 主会话 {session_key} 无记忆项目（任务 {task_id}）"
+                    );
                 } else {
                     log::info!(
                         "[command-center] 主会话 {session_key} 记忆集 {} 项（任务 {task_id}）",
@@ -423,7 +432,10 @@ impl CommandCenterService {
         }
         self.db({
             let key = key.to_string();
-            move |s| s.task_by_lead_session(&key).map(|task| task.map(|task| task.id))
+            move |s| {
+                s.task_by_lead_session(&key)
+                    .map(|task| task.map(|task| task.id))
+            }
         })
         .await
         .ok()
