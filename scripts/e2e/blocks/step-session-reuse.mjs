@@ -18,7 +18,7 @@
  * 纪律同 worktree-mode.mjs：只走用户能走的路；CDP 只调读命令做观测；一次性项目默认留着
  *（要删写 --cleanup），没结束的任务收尾经界面取消。
  */
-import { expect } from "../lib-pw.mjs";
+import { expect, readSessionUsers } from "../lib-pw.mjs";
 import {
   addBatchGui,
   ccRestore,
@@ -38,8 +38,10 @@ const getDetail = (ctx, id) =>
   });
 
 /** 会话落盘记录里这个会话的用户消息（首条 = 第 1 步收到的指令）。 */
-const sessionUserTexts = (ctx, sessionId) =>
-  ctx.app.invoke("get_session_messages", { sessionId, encoded: "" }).catch(() => null);
+// 修复轮F：旧调法（只传 sessionId+encoded）对不上 get_session_messages 的 IPC 契约——v0.7.0 起 agentId
+// 必填、编码名参数是 encodedName，这个调法一直落空；SR-1 在集中测试没走到这一段所以没暴露。
+// 改走落盘直读（readSessionUsers，按会话短号在实例会话根里找文件），读不到照样如实跳过。
+const sessionUserTexts = (ctx, sessionId) => readSessionUsers(String(sessionId).slice(0, 8), 0, [])?.rawUsers ?? null;
 
 const ENDED = ["done", "attention", "cancelled"];
 const assertDone = (detail, which) => {
