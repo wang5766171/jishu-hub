@@ -16,7 +16,7 @@ use crate::command_center::{HubTurn, HubTurnEndedEvent, LeadMessageKind};
 /// 机枢代送的回合开始（v0.10.3 需求2 批次07）：接入层拿到发言权、话就要送出去的那一刻发。
 /// 载荷见 [`HubTurnStartedEvent`]。为什么不靠 `agent-event`：那一串是按「页面正好开着这条会话、
 /// 正好是这家智能体」才有人收——2026-12-26 08:37 完成汇报那一轮，页面在别的会话上，整串事件落地即丢，
-/// 回来看到的是 07:38 的旧缓存（需求2 批次07 的 02 §一）。这条事件不认页面、不认智能体，应用级监听。
+/// 回来看到的是 07:38 的旧缓存（应用日志：07:38:23 之后到 08:47 没有一次整读）。这条事件不认页面、不认智能体，应用级监听。
 pub(crate) const HUB_TURN_STARTED_EVENT: &str = "hub-turn-started";
 
 /// 机枢代送的回合结束（同一批的 `agent-event` 里带了这一轮的收场，或话没发出去）。载荷见 [`HubTurnEndedEvent`]。
@@ -114,7 +114,7 @@ pub(crate) fn queue_lead_steer(
 /// v0.10.3 需求2 批次07：这是机枢代送回合（完成汇报 / 停下转告 / 排队话 / 交回重试）的唯一出口——
 /// 拿到发言权那一刻登记这一轮、发 `hub-turn-started`（界面据此接流、给简报气泡画「机枢」角标）；
 /// 这一轮的收场过门时由事件门外层发 `hub-turn-ended`（页面没接着流的补读一次）；话没发出去就
-/// 自己发一条 `send_failed` 的结束（界面把开始事件起的流撤掉）。日志按 §11：开始 / 结束各一行，带会话号、
+/// 自己发一条 `send_failed` 的结束（界面把开始事件起的流撤掉）。日志按仓库的日志规矩：开始 / 结束各一行，带会话号、
 /// 回合号、路名。
 pub(crate) async fn deliver_queued_lead_message(
     app: &AppHandle,
@@ -142,11 +142,14 @@ pub(crate) async fn deliver_queued_lead_message(
     };
     let turn = service.begin_hub_turn(&session_id, &started.task_id, kind);
     log::info!(
-        "[command-center] 代送回合开始：会话 {session_id} 回合 #{} 路 {}（发 hub-turn-started）",
+        "[command-center] 代送回合开始：会话 {session_id} #{} 路 {}（hub-turn-started）",
         turn.turn_no,
         kind.as_str()
     );
-    let _ = app.emit(HUB_TURN_STARTED_EVENT, HubTurnStartedEvent { turn: turn.clone() });
+    let _ = app.emit(
+        HUB_TURN_STARTED_EVENT,
+        HubTurnStartedEvent { turn: turn.clone() },
+    );
     let project_path = service.lead_workspace().project_path;
     let state = app.state::<Mutex<crate::AppState>>();
     let sent = crate::chat::send_message_as(

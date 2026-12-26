@@ -308,7 +308,7 @@ pub(crate) fn setup(app: &AppHandle) {
                                 deliver_queued_lead_message(&app, &task_id, kind, &message).await
                             {
                                 log::warn!(
-                                    "[command-center] 任务 {task_id} 在主会话里{}的话没送出去：{error}",
+                                    "[command-center] 任务 {task_id} 代送的话没送出去（{}）：{error}",
                                     kind.as_str()
                                 );
                             }
@@ -355,7 +355,7 @@ pub(crate) fn setup(app: &AppHandle) {
                     let out = gate(events, session_key);
                     for ended in hub_turn_end_announcements(&svc, events, session_key) {
                         log::info!(
-                            "[command-center] 代送回合结束：会话 {} 回合 #{} 路 {} → {}（发 hub-turn-ended）",
+                            "[command-center] 代送回合结束：会话 {} #{} 路 {} → {}（hub-turn-ended）",
                             ended.turn.session_id,
                             ended.turn.turn_no,
                             ended.turn.kind.as_str(),

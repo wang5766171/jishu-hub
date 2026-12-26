@@ -1313,7 +1313,10 @@ export function ChatPage({
     [],
   );
   const reconcileBeforeSendRef = useRef<((sessionId: string) => Promise<void>) | null>(null);
-  reconcileBeforeSendRef.current = reconcileBeforeSend;
+  // 在 effect 里写 ref（不在渲染期写）：事件管线只在 Route 2 真要送话时才读它，晚一拍无妨。
+  useEffect(() => {
+    reconcileBeforeSendRef.current = reconcileBeforeSend;
+  }, [reconcileBeforeSend]);
 
   const handleNewSession = async () => {
     if (!projectId) return;

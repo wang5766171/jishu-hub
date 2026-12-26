@@ -24,12 +24,14 @@ fn recorder() -> (
     (
         seen,
         kinds,
-        Box::new(move |task_id: &str, kind: crate::command_center::LeadMessageKind, message: &str| {
-            sink.lock()
-                .unwrap()
-                .push((task_id.to_string(), message.to_string()));
-            kind_sink.lock().unwrap().push(kind);
-        }),
+        Box::new(
+            move |task_id: &str, kind: crate::command_center::LeadMessageKind, message: &str| {
+                sink.lock()
+                    .unwrap()
+                    .push((task_id.to_string(), message.to_string()));
+                kind_sink.lock().unwrap().push(kind);
+            },
+        ),
     )
 }
 

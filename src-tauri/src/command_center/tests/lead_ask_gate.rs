@@ -304,11 +304,17 @@ async fn hub_sent_turns_carry_their_path_on_every_route() {
     h.set_dispatch_timeout(60);
     let (task, _, key) = h.start_single(Tier::FullAuto).await;
     let n = h.dispatcher_calls() + 1;
-    h.push(&key, vec![text_event("建好了\nSTEP_RESULT: done"), complete_event()]);
+    h.push(
+        &key,
+        vec![text_event("建好了\nSTEP_RESULT: done"), complete_event()],
+    );
     h.tick_now().await;
-    h.dispatcher_reply(n, r#"{"verdict": "done", "note": "建好了"}"#).await;
+    h.dispatcher_reply(n, r#"{"verdict": "done", "note": "建好了"}"#)
+        .await;
     assert_eq!(h.task(&task.id).status, TaskStatus::Done);
-    h.store.set_task_dispatcher_session(&task.id, "lead-r2g").expect("落主会话号");
+    h.store
+        .set_task_dispatcher_session(&task.id, "lead-r2g")
+        .expect("落主会话号");
     h.script_lead_replies(vec![Some("任务做完啦")]);
     h.tick_now().await;
     h.settle().await;
@@ -356,7 +362,9 @@ async fn hub_sent_turns_carry_their_path_on_every_route() {
     );
     h3.settle().await;
     assert_eq!(h3.task(&task3.id).status, TaskStatus::Attention);
-    h3.store.set_task_dispatcher_session(&task3.id, "lead-r2g-3").expect("落主会话号");
+    h3.store
+        .set_task_dispatcher_session(&task3.id, "lead-r2g-3")
+        .expect("落主会话号");
     h3.tick_now().await;
     h3.settle().await;
     assert_eq!(
@@ -382,7 +390,10 @@ async fn a_registered_hub_turn_is_handed_out_when_its_turn_end_passes_the_gate()
     // 登记前：这个会话上没有代送回合，收场过门什么都不交。
     let reached = h.push_through_gate(
         lead,
-        vec![text_delta("人的一句话"), turn_complete(TurnEndReason::Complete)],
+        vec![
+            text_delta("人的一句话"),
+            turn_complete(TurnEndReason::Complete),
+        ],
     );
     assert_eq!(event_kinds(&reached), ["text_delta", "turn_complete"]);
     assert!(announce(&[turn_complete(TurnEndReason::Complete)]).is_empty());
@@ -394,8 +405,15 @@ async fn a_registered_hub_turn_is_handed_out_when_its_turn_end_passes_the_gate()
     assert_eq!(h.svc.active_hub_turn(lead).as_ref(), Some(&turn));
     // 中间事件过门（没有收场）：不交，登记还在。
     let _ = h.push_through_gate(lead, vec![text_delta("简报的回答")]);
-    assert!(announce(&[text_delta("简报的回答")]).is_empty(), "没有收场不交");
-    assert_eq!(h.svc.active_hub_turn(lead).as_ref(), Some(&turn), "登记还在");
+    assert!(
+        announce(&[text_delta("简报的回答")]).is_empty(),
+        "没有收场不交"
+    );
+    assert_eq!(
+        h.svc.active_hub_turn(lead).as_ref(),
+        Some(&turn),
+        "登记还在"
+    );
     // 收场过门（门外层判这一批里有收场）：取走、交出结束事件（同一个回合号）；再交一次就没有了。
     let batch = vec![
         text_delta("简报的回答"),
@@ -415,10 +433,7 @@ async fn a_registered_hub_turn_is_handed_out_when_its_turn_end_passes_the_gate()
         .svc
         .begin_hub_turn(lead, &task_id, LeadMessageKind::QueuedMessage);
     assert_eq!(turn2.turn_no, 2, "回合号只增不减");
-    let cancelled = h
-        .svc
-        .cancel_hub_turn(lead)
-        .expect("取消交出结束事件");
+    let cancelled = h.svc.cancel_hub_turn(lead).expect("取消交出结束事件");
     assert_eq!(cancelled.turn, turn2);
     assert_eq!(cancelled.reason, HubTurnEnd::SendFailed);
     assert!(h.svc.active_hub_turn(lead).is_none());
@@ -438,17 +453,34 @@ fn the_hub_turn_start_and_end_events_are_emitted_on_the_real_paths() {
     }
 
     // ① 接入层：登记 → 开始事件 → 送话；没发出去 → 取消 → 结束事件
-    let lead_talk = include_str!("../../commands/command_center/lead_talk.rs").replace("\r\n", "\n");
-    let deliver = body_of(&lead_talk, "pub(crate) async fn deliver_queued_lead_message(");
-    let begin_at = deliver.find("begin_hub_turn(").expect("拿到发言权后登记代送回合");
+    let lead_talk =
+        include_str!("../../commands/command_center/lead_talk.rs").replace("\r\n", "\n");
+    let deliver = body_of(
+        &lead_talk,
+        "pub(crate) async fn deliver_queued_lead_message(",
+    );
+    let begin_at = deliver
+        .find("begin_hub_turn(")
+        .expect("拿到发言权后登记代送回合");
     let started_at = deliver
         .find("emit(HUB_TURN_STARTED_EVENT")
         .expect("发开始事件");
     let send_at = deliver.find("chat::send_message_as(").expect("送话");
-    assert!(begin_at < started_at && started_at < send_at, "登记 → 开始事件 → 送话");
-    let err_branch = deliver.find("if let Err(error) = sent").expect("送话失败分支");
-    let cancel_at = deliver[err_branch..].find("cancel_hub_turn(").expect("没发出去取消登记") + err_branch;
-    let ended_at = deliver[err_branch..].find("HUB_TURN_ENDED_EVENT").expect("没发出去发结束事件") + err_branch;
+    assert!(
+        begin_at < started_at && started_at < send_at,
+        "登记 → 开始事件 → 送话"
+    );
+    let err_branch = deliver
+        .find("if let Err(error) = sent")
+        .expect("送话失败分支");
+    let cancel_at = deliver[err_branch..]
+        .find("cancel_hub_turn(")
+        .expect("没发出去取消登记")
+        + err_branch;
+    let ended_at = deliver[err_branch..]
+        .find("HUB_TURN_ENDED_EVENT")
+        .expect("没发出去发结束事件")
+        + err_branch;
     assert!(cancel_at < ended_at, "取消 → 结束事件");
     assert!(
         deliver.contains("代送回合开始") && deliver.contains("代送回合结束"),
@@ -458,33 +490,71 @@ fn the_hub_turn_start_and_end_events_are_emitted_on_the_real_paths() {
     // ② 事件门外层：先过门、再判收场发结束事件
     let commands = include_str!("../../commands/command_center.rs").replace("\r\n", "\n");
     let setup = body_of(&commands, "pub(crate) fn setup(app: &AppHandle)");
-    let gate_call = setup.find("let out = gate(events, session_key);").expect("先过门");
-    let announce = setup.find("hub_turn_end_announcements(&svc, events, session_key)").expect("再判收场");
-    let emit = setup.find("app_for_hub.emit(HUB_TURN_ENDED_EVENT").expect("发结束事件");
-    assert!(gate_call < announce && announce < emit, "过门 → 判收场 → 发结束事件");
+    let gate_call = setup
+        .find("let out = gate(events, session_key);")
+        .expect("先过门");
+    let announce = setup
+        .find("hub_turn_end_announcements(&svc, events, session_key)")
+        .expect("再判收场");
+    let emit = setup
+        .find("app_for_hub.emit(HUB_TURN_ENDED_EVENT")
+        .expect("发结束事件");
+    assert!(
+        gate_call < announce && announce < emit,
+        "过门 → 判收场 → 发结束事件"
+    );
     let announcements = body_of(&lead_talk, "pub(crate) fn hub_turn_end_announcements(");
     assert!(
         announcements.contains("svc.hub_turn_ended_by_turn_complete(session_key)"),
         "结束事件只认登记着的代送回合"
     );
-    let check = announcements.find("NormalizedEvent::TurnComplete { .. })").expect("这一批里找收场");
-    let hand_out = announcements.find("svc.hub_turn_ended_by_turn_complete(session_key)").expect("交出");
-    assert!(check < hand_out, "没有收场就不交（判在门外的纯函数里，门本身不改）");
+    let check = announcements
+        .find("NormalizedEvent::TurnComplete { .. })")
+        .expect("这一批里找收场");
+    let hand_out = announcements
+        .find("svc.hub_turn_ended_by_turn_complete(session_key)")
+        .expect("交出");
+    assert!(
+        check < hand_out,
+        "没有收场就不交（判在门外的纯函数里，门本身不改）"
+    );
 
     // ③ 四条路都带路名
     let completion = include_str!("../completion.rs").replace("\r\n", "\n");
-    assert!(completion.contains("LeadMessageKind::CompletionReport, vec![message])"), "完成汇报");
-    assert!(completion.contains("LeadMessageKind::StopReport, vec![message])"), "停下转告");
+    assert!(
+        completion.contains("LeadMessageKind::CompletionReport, vec![message])"),
+        "完成汇报"
+    );
+    assert!(
+        completion.contains("LeadMessageKind::StopReport, vec![message])"),
+        "停下转告"
+    );
     let lead_queue = include_str!("../service/lead_queue.rs").replace("\r\n", "\n");
-    let flush = body_of(&lead_queue, "pub(in crate::command_center) fn flush_lead_pending(");
-    assert!(flush.contains("LeadMessageKind::QueuedMessage"), "排队话冲队列");
+    let flush = body_of(
+        &lead_queue,
+        "pub(in crate::command_center) fn flush_lead_pending(",
+    );
+    assert!(
+        flush.contains("LeadMessageKind::QueuedMessage"),
+        "排队话冲队列"
+    );
     let talk = include_str!("../talk.rs").replace("\r\n", "\n");
-    assert!(talk.contains("LeadMessageKind::ReplanRetry, vec![message])"), "交回重试");
+    assert!(
+        talk.contains("LeadMessageKind::ReplanRetry, vec![message])"),
+        "交回重试"
+    );
 
     // ④ 前端应用级监听（事件名跨端逐字）
-    let hub_turns_ts = include_str!("../../../../src/features/session-kernel/kernel/hub-turns.ts").replace("\r\n", "\n");
-    assert!(hub_turns_ts.contains("\"hub-turn-started\""), "前端监听开始事件");
-    assert!(hub_turns_ts.contains("\"hub-turn-ended\""), "前端监听结束事件");
+    let hub_turns_ts = include_str!("../../../../src/features/session-kernel/kernel/hub-turns.ts")
+        .replace("\r\n", "\n");
+    assert!(
+        hub_turns_ts.contains("\"hub-turn-started\""),
+        "前端监听开始事件"
+    );
+    assert!(
+        hub_turns_ts.contains("\"hub-turn-ended\""),
+        "前端监听结束事件"
+    );
     assert_eq!(
         crate::commands::command_center::HUB_TURN_STARTED_EVENT,
         "hub-turn-started",

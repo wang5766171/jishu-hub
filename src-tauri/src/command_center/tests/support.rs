@@ -784,7 +784,8 @@ impl Harness {
         // （`lead_session`），排了回话就跟着落一条助手消息（`script_lead_replies` 另排；不排就不回）。
         let lead_messages: Arc<Mutex<Vec<String>>> = Arc::default();
         // v0.10.3 需求2 批次07：假接入层顺手记下每句话是哪条路送来的（完成汇报 / 停下转告 / 排队话 / 交回重试）。
-        let lead_message_kinds: Arc<Mutex<Vec<crate::command_center::LeadMessageKind>>> = Arc::default();
+        let lead_message_kinds: Arc<Mutex<Vec<crate::command_center::LeadMessageKind>>> =
+            Arc::default();
         let lead_session: Arc<Mutex<Vec<crate::session::Message>>> = Arc::default();
         let lead_replies: Arc<Mutex<std::collections::VecDeque<Option<String>>>> = Arc::default();
         svc.set_lead_message_sender({
@@ -792,26 +793,30 @@ impl Harness {
             let lead_message_kinds = Arc::clone(&lead_message_kinds);
             let lead_session = Arc::clone(&lead_session);
             let lead_replies = Arc::clone(&lead_replies);
-            Arc::new(move |_task_id: &str, kind: crate::command_center::LeadMessageKind, message: &str| {
-                lead_messages
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(message.to_string());
-                lead_message_kinds
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(kind);
-                let mut session = lead_session.lock().unwrap_or_else(|e| e.into_inner());
-                session.push(lead_message("user", message));
-                let reply = lead_replies
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .pop_front()
-                    .flatten();
-                if let Some(text) = reply {
-                    session.push(lead_message("assistant", &text));
-                }
-            })
+            Arc::new(
+                move |_task_id: &str,
+                      kind: crate::command_center::LeadMessageKind,
+                      message: &str| {
+                    lead_messages
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(message.to_string());
+                    lead_message_kinds
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(kind);
+                    let mut session = lead_session.lock().unwrap_or_else(|e| e.into_inner());
+                    session.push(lead_message("user", message));
+                    let reply = lead_replies
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .pop_front()
+                        .flatten();
+                    if let Some(text) = reply {
+                        session.push(lead_message("assistant", &text));
+                    }
+                },
+            )
         });
         // 兜底判定（批次11）读主会话用的会话读取器：返回假主会话。
         svc.set_session_reader({

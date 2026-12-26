@@ -37,8 +37,8 @@
 use serde::Serialize;
 
 use super::model::{Step, StepStatus, StopBy, StopKind, StopNote, Task};
-use super::LeadMessageKind;
 use super::prompt_render;
+use super::LeadMessageKind;
 use crate::agent::internal_prompts;
 
 /// 「任务已完成并汇报过」的时间线事件种类：触发一次的判定依据（发送前先写——与停住转告
