@@ -36,7 +36,7 @@ const E = `e2e-tab-e-${nonce()}`; // 置顶用（TD-1）
 const dirOf = (name) => path.join(os.homedir(), ".jishu-hub-e2e-projects", name);
 // 与产品同规则的路径编码（盘符:\\ → --，\\ 和空格 → -）
 const encodeProjectPath = (dir) =>
-  dir.replaceAll("/", "\\").replace(":\\\\", "--").replaceAll("\\", "-").replaceAll(" ", "-");
+  dir.replaceAll("/", "\\").replace(/:\\/, "--").replaceAll("\\", "-").replaceAll(" ", "-");
 const ENC_A = encodeProjectPath(dirOf(A));
 const ENC_B = encodeProjectPath(dirOf(B));
 
