@@ -45,10 +45,26 @@ const timelineOf = (detail) =>
   (detail?.events || []).map((e) => `${e.kind}: ${e.text}`).join(" | ").slice(0, 2000);
 
 /** 没有输出的长命令（Windows / 其它各一条）：在跑期间一个字都不吐 = 「还在跑但静默」的替身。 */
-const SILENT_LONG_COMMAND =
+// v0.10.3 集中测试 P-10 造数收紧：长命令自带起止标记文件——「跑没跑、跑完没有」看标记说话，
+// 不再靠「约 3 分钟、不要放后台」的文字恳求（E222：flash 两遍都没照做，「在跑窗口」没收住）。
+// 各用例给不同的前缀，标记文件落在各自的一次性项目根目录里。
+const SILENT_LONG_COMMAND_PREFIX = "run";
+const silentLongCommand = (prefix = SILENT_LONG_COMMAND_PREFIX) =>
   process.platform === "win32"
-    ? 'powershell -NoProfile -Command "Start-Sleep -Seconds 150"'
-    : "sleep 150";
+    ? `powershell -NoProfile -Command "Set-Content -Path ${prefix}-start.txt -Value start; Start-Sleep -Seconds 150; Set-Content -Path ${prefix}-end.txt -Value end"`
+    : `echo start > ${prefix}-start.txt; sleep 150; echo end > ${prefix}-end.txt`;
+// 目标里对这条命令的说法（逐字执行 + 标记文件说明，两处都要带上）。
+const longCommandGoalLine = (prefix = SILENT_LONG_COMMAND_PREFIX) =>
+  `在项目根目录【前台】逐字执行这条命令（一个字符都不要改、不要放后台、不要拆开、不要缩短；它自己会在项目根目录落 ${prefix}-start.txt 和 ${prefix}-end.txt 两个标记文件，先落 start、跑完才落 end）：${silentLongCommand(prefix)}`;
+// 「长命令真的在跑」的标记核查：start 在、end 不在才算在跑窗口收住了；没照做就如实跳过
+// （点名造数未兑现，不冒充产品结论）。
+const longCommandRunning = async (ctx, dir, prefix = SILENT_LONG_COMMAND_PREFIX) => {
+  const start = readText(path.join(dir, `${prefix}-start.txt`));
+  const end = readText(path.join(dir, `${prefix}-end.txt`));
+  if (!start || end) {
+    ctx.skip(`长命令没有照逐字执行（start 标记 ${start ? "在" : "缺"}、end 标记 ${end ? "在" : "缺"}）——「在跑窗口」没收住，造数未兑现，如实跳过`);
+  }
+};
 
 /** 一次性项目（一个就够）。 */
 const prepareProject = async (ctx, prefix) => (await prepareProjects(ctx, prefix))[0];
@@ -88,7 +104,7 @@ export const planCaretakeCases = [
       await requireModels(ctx);
       const p = await prepareProject(ctx, "e2e-pc1-");
       const marker = `E2E附加${nonce()}`;
-      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2→3 的顺序做（后一步等前一步完成，depends_on）：\n1）创建 pc-1.txt，内容一行 one。\n2）在项目根目录【前台】执行这条命令并等它跑完（约 3 分钟；不要放后台、不要缩短）：${SILENT_LONG_COMMAND}。\n3）创建 pc-3.txt，内容一行 three。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2→3 的顺序做（后一步等前一步完成，depends_on）：\n1）创建 pc-1.txt，内容一行 one。\n2）${longCommandGoalLine("pc1-run")}。\n3）创建 pc-3.txt，内容一行 three。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
       const task = await createTask(ctx, { goal, scope: [p.name], start: true });
       const mid = await waitTask(
         ctx,
@@ -105,6 +121,8 @@ export const planCaretakeCases = [
       ).catch(() => null);
       const step2Before = step2Ready?.detail.steps.find((s) => s.status === "running" && s.session_id);
       if (!step2Before) ctx.skip(`没赶上「第 2 步在跑且会话已建」的窗口（步骤：${JSON.stringify(mid.detail.steps.map((s) => [s.title, s.status]))}）——重新分派没有测到`);
+      // P-10 造数收紧：第 2 步真的在跑用标记文件说话（start 在、end 不在），不靠文字恳求。
+      await longCommandRunning(ctx, p.dir, "pc1-run");
 
       await selectTask(ctx, task.id);
       const box = taskDetail(ctx, task.id);
@@ -209,8 +227,10 @@ export const planCaretakeCases = [
       await requireModels(ctx);
       await setCommandCenterSettings(ctx, { stuck: 1 });
       const p = await prepareProject(ctx, "e2e-pc3-");
-      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。一步做完两件事：先在项目根目录【前台】执行这条命令并等它跑完（约 2.5 分钟；不要放后台、不要缩短、期间它没有任何输出，属正常）：${SILENT_LONG_COMMAND}；命令结束后再创建 pc3.txt，内容一行 ok。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。一步做完两件事：先${longCommandGoalLine("pc3-run")}；命令结束后再创建 pc3.txt，内容一行 ok（这一步期间没有任何输出，属正常）。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
       const task = await createTask(ctx, { goal, scope: [p.name], start: true });
+      // P-10 造数收紧：命令真的在跑用标记文件说话，不靠文字恳求。
+      await longCommandRunning(ctx, p.dir, "pc3-run");
       // 命令在跑的窗口（阈值 1 分钟早就过了）：盯档案与时间线。
       const deadline = Date.now() + 300000;
       let flagged = null;
@@ -243,11 +263,13 @@ export const planCaretakeCases = [
     run: async (ctx) => {
       await requireModels(ctx);
       const p = await prepareProject(ctx, "e2e-pc4-");
-      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2 的顺序做（第 2 步等第 1 步完成）：\n1）在项目根目录【前台】执行这条命令并等它跑完（约 2.5 分钟；不要放后台、不要缩短），结束后创建 pc4-1.txt，内容一行 one。\n2）创建 pc4-2.txt，内容一行 two。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2 的顺序做（第 2 步等第 1 步完成）：\n1）${longCommandGoalLine("pc4-run")}；命令跑完之后创建 pc4-1.txt，内容一行 one。\n2）创建 pc4-2.txt，内容一行 two。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
       const task = await createTask(ctx, { goal, scope: [p.name], start: true });
       const running = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.status === "running"), { budgetMs: 600000, stepMs: 3000 });
       const step1 = running.detail.steps.find((s) => s.status === "running");
       if (!step1) ctx.skip("没赶上「第 1 步在跑」的窗口——打断没有测到");
+      // P-10 造数收紧：命令真的在跑用标记文件说话，不靠文字恳求。
+      await longCommandRunning(ctx, p.dir, "pc4-run");
       // 人点「打断」（两段式确认）。
       await selectTask(ctx, task.id);
       const card = ctx.page.locator(`li[data-step-id="${step1.id}"]`);
