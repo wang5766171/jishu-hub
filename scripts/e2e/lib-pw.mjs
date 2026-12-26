@@ -31,7 +31,6 @@
  *   await app.close();      // 只断开连接，不关应用
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { chromium } from "playwright";
@@ -1218,7 +1217,9 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
         dt.items.add(new File([bytes], filename, { type }));
         const evt = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
         Object.defineProperty(evt, "clipboardData", { value: dt });
-        document.querySelector("textarea").dispatchEvent(evt);
+        // 发给看得见的那一枚输入框（页面里可能还有隐藏的 textarea，querySelector 拿第一个会拿错）
+        const ta = [...document.querySelectorAll("textarea")].find((t) => t.getBoundingClientRect().height > 0);
+        (ta ?? document.querySelector("textarea"))?.dispatchEvent(evt);
       },
       [b64, fname, mime || "image/png"],
     );
