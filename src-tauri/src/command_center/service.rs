@@ -227,6 +227,12 @@ pub(super) struct Runtime {
     /// 答完，整段拿着那个任务的发言权——引擎要请分派者出方案 / 复核 / 处置得排在后面，不然
     /// 引擎会把人的回答当成自己要的结论，人的回答也在界面中途停掉。
     pub lead_turns: HashMap<String, LeadTurn>,
+    /// 处置编排预拿的送话发言权（v0.10.3 集中测试 P-1 修复）：relay_stop_report_before_handle
+    /// 已替这次停住转告把任务的发言权拿到手（排在锁队列最前面，说明回合收场才放），按任务号
+    /// 记一笔——接入层的送话（deliver_queued_lead_message）调 begin_lead_turn_gated 时看到
+    /// 这一笔就直接复用攢着的锁，不重新排队（重新拿会把 LeadTurn 覆盖丢掉，锁随 Drop 释放，
+    /// 编排的先后就乱了）。看门狗见 completion.rs。
+    pub lead_turns_preclaimed: std::collections::HashSet<String>,
     /// 分派者「打断并继续」进行到一半的步骤：打断已经送出去、还没等到那一轮收场，按步骤记
     /// （见 [`Continuation`]）。收场时由 `handle_turn_end` 取走。
     pub continuations: HashMap<String, Continuation>,
@@ -408,6 +414,7 @@ impl Default for Runtime {
             request_meta: HashMap::new(),
             dispatcher_locks: HashMap::new(),
             lead_turns: HashMap::new(),
+            lead_turns_preclaimed: std::collections::HashSet::new(),
             continuations: HashMap::new(),
             last_tick_error: None,
             settings_problem: None,
@@ -517,6 +524,11 @@ pub struct CommandCenterService {
     /// （[`Self::set_lead_message_sender`]）。引擎问着的那一轮收场时用它把待发队列冲出去
     /// （02 的 17.4 / E48）。
     lead_message_sender: Mutex<Option<LeadMessageSender>>,
+    /// 停住转告的「查候选 + 写去重事件」串行闸（v0.10.3 集中测试 P-1 修复）：巡检与处置轮
+    /// 发起前的编排（`handle.rs` 的 `auto_handle`）可能几乎同时为同一个停住查候选——两边都在
+    /// 「事件还没写」的窗口里查到同一条，各写各的事件、各送一遍话（时间线双事件 + 主会话双
+    /// 转告）。这一把互斥把「查 + 写」串起来：先到的写完事件，后到的查不到就空手而回。
+    pub(super) stop_report_claim: tokio::sync::Mutex<()>,
     /// 「怎么把会话的引擎停掉并等退出」——接入层建服务之后告诉引擎
     /// （[`Self::set_engine_stopper`]）。收场清树删一棵树之前用它收掉住在树里的进程。
     engine_stopper: Mutex<Option<EngineStopper>>,
@@ -596,6 +608,7 @@ impl CommandCenterService {
             model_options: Mutex::new(None),
             session_reader: Mutex::new(None),
             lead_message_sender: Mutex::new(None),
+            stop_report_claim: tokio::sync::Mutex::new(()),
             engine_stopper: Mutex::new(None),
             wake: Notify::new(),
             turn_settled: Notify::new(),

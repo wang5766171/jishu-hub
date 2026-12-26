@@ -515,6 +515,13 @@ impl CommandCenterService {
         if !trigger.still_applies(&step) || !auto_allowed(&task) {
             return;
         }
+        // 停住的转告先于处置考卷（v0.10.3 集中测试 P-1 修复，见 `completion.rs` 的
+        // `relay_stop_report_before_handle`）：处置轮是「等用户」的轮次，分派者出提问卡一挂
+        // 就是几十分钟；转告的送话若排在它后面抢不到发言权，主会话几分钟内看不到「为什么停」。
+        // 先把这一停住的转告排上并等它拿到发言权，再发处置考卷——转告的说明回合收场才放锁，
+        // 处置考卷经同一把发言权锁自然排在后面。没排上（没有待转告的停 / 被巡检抢先 / 等不到
+        // 发言权）就照旧直接发处置考卷，不拦处置。
+        let _ = self.relay_stop_report_before_handle(&task.id).await;
         let settings = self.settings();
         let max_handles = settings.max_auto_handles as usize;
         let threshold_secs = settings.stuck_threshold_secs;
