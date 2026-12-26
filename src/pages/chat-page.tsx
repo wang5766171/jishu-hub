@@ -2103,7 +2103,10 @@ export function ChatPage({
         searchResults={searchResults}
         displaySessions={displaySessions}
         // 清单第一次读到之前（刚挂上、切了项目）是「还没读到」：侧栏不画任何分区，不下「一个会话都没有」的结论
-        sessionsLoaded={sessions !== null}
+        // 清单「读到过、且是现在这个项目读回来的」才算到了（需求31 C1/R6）：换项目重读期间
+        // （keepStale 手里挂的还是上一个项目的清单）侧栏回到行骨架，不留旧清单——组头与行永远同一项目，
+        // 「beta 的组头配 alpha 的行」那种错数据帧不再出现。需求5 的「消息缓存不清」不动：只改侧栏这一处判定。
+        sessionsLoaded={sessionListIsCurrent}
         sessionNames={sessionNames}
         selectedSession={selectedSession}
         streamingSessionIds={streamingSessionIds}
