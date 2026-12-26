@@ -29,9 +29,11 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`);
 };
 
-/** 假页面：只实现 waitTurn / waitIdle / clickApproval / forCase 会碰到的那几个方法。 */
-function makeFake({ url, card = null, streaming = false }) {
-  const state = { cardVisible: Boolean(card), card, clicked: [], keys: [], streaming };
+/** 假页面：只实现 waitTurn / waitIdle / clickApproval / forCase 会碰到的那几个方法。
+ *  menuNeededClicks 给出时：locator(...).click() 按「吃点击」造——第 N 次点击才把菜单点亮
+ *  （前 N-1 次点击落上但效果不出，S-R3-1 / SH-7 的形态），供 clickUntil 的离线自测用。 */
+function makeFake({ url, card = null, streaming = false, menuNeededClicks = null }) {
+  const state = { cardVisible: Boolean(card), card, clicked: [], keys: [], streaming, menuNeededClicks, menuClicks: 0, menuVisible: false };
   const locator = (kind, extra = {}) => {
     const api = {
       kind,
@@ -39,13 +41,18 @@ function makeFake({ url, card = null, streaming = false }) {
       first: () => locator(kind, extra),
       nth: () => locator(kind, extra),
       locator: (sel) => locator(`${kind}:${sel}`, extra),
-      or: (other) => locator(kind, extra),
+      or: (_other) => locator(kind, extra),
       count: async () => 0,
       isVisible: async () => (kind === "approvalDialogs" ? state.cardVisible : kind === "stop" ? state.streaming : false),
       textContent: async () => (kind === "approvalDialogs:pre" && state.card ? JSON.stringify(state.card.payload, null, 2) : ""),
       allTextContents: async () => (kind === "approvalButtons" && state.card ? state.card.buttons : []),
       all: async () => [],
       click: async () => {
+        if (state.menuNeededClicks != null) {
+          state.menuClicks += 1;
+          if (state.menuClicks >= state.menuNeededClicks) state.menuVisible = true;
+          return;
+        }
         state.clicked.push(extra.name);
         state.cardVisible = false;
       },
@@ -57,6 +64,7 @@ function makeFake({ url, card = null, streaming = false }) {
   };
   const page = {
     url: () => url,
+    bringToFront: async () => {},
     setDefaultTimeout() {},
     on() {},
     locator: (sel) => locator(sel.includes("停止") ? "stop" : sel),
@@ -232,6 +240,43 @@ app = (await settle(open({ log: () => {} }))).v;
   const plain = await settle(app.waitSessionResolved(300));
   const ms1 = Date.now() - t1;
   check("T13b 超时时长照常生效（300 毫秒后报会话 id 未解析）", !plain.ok && /300ms 内未解析/.test(plain.message) && ms1 >= 300, `${ms1}ms ${brief(plain)}`);
+}
+// T15 clickUntil（S-R3-1 的通道修复）：吃点击场景下点一次菜单不出，点了核效果、不达成就重点
+{
+  current = makeFake({ url: "http://tauri.localhost/", menuNeededClicks: 3 });
+  app = (await settle(open({ log: () => {} }))).v;
+  const page15 = current.page;
+  const r = await settle(
+    app.clickUntil(
+      () => page15.locator("[data-session-overflow] > button"),
+      () => Promise.resolve(current.state.menuVisible),
+      { label: "点开「…」菜单" },
+    ),
+  );
+  check("T15 吃点击对照：前两轮点击落上但菜单不出，clickUntil 第三轮点出效果并报轮数", r.ok && r.v.rounds === 3 && current.state.menuClicks === 3, brief(r));
+  // 永远点不出效果：耗尽轮数抛错，报错带轮数与每轮现场
+  current = makeFake({ url: "http://tauri.localhost/", menuNeededClicks: 99 });
+  app = (await settle(open({ log: () => {} }))).v;
+  const page15b = current.page;
+  const r2 = await settle(
+    app.clickUntil(
+      () => page15b.locator("[data-session-overflow] > button"),
+      () => Promise.resolve(current.state.menuVisible),
+      { rounds: 2, probeMs: 200, gapMs: 10, label: "点开「…」菜单" },
+    ),
+  );
+  check("T15b 点了两轮没点出效果 → 报错带轮数与两轮现场（落上没效果）", !r2.ok && /点了 2 轮没点出效果/.test(r2.message) && /第1轮点击落上但效果没出现/.test(r2.message) && /第2轮点击落上但效果没出现/.test(r2.message), brief(r2));
+  // 点击本身没落上（定位不到）：报错带「没落上」现场
+  current = makeFake({ url: "http://tauri.localhost/" });
+  app = (await settle(open({ log: () => {} }))).v;
+  const r3 = await settle(
+    app.clickUntil(
+      () => { throw new Error("element not found"); },
+      () => Promise.resolve(false),
+      { rounds: 2, probeMs: 100, gapMs: 10, label: "点开菜单" },
+    ),
+  );
+  check("T15c 定位器本身拋错 → 报错带「点击没落上」现场，不吞定位错误", !r3.ok && /点了 2 轮没点出效果/.test(r3.message) && /第1轮点击没落上/.test(r3.message), brief(r3));
 }
 // T14 start.mjs --dead-bridge-shim 造的假快捷方式：要是产品认得出的那一种「快捷方式在、要运行的脚本不在」
 //（产品读法：最后一个 `"%dp0%\…"` 引用 = 要运行的脚本，核对它在不在；找桥接程序 = where 的输出里第一个 .cmd）

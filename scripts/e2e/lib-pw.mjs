@@ -369,6 +369,39 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   /** 图标按钮按 title 点击（button[title="…"] 精确）。 */
   const clickTitle = (title, { scope, timeout } = {}) =>
     (scope || page).locator(`button[title=${JSON.stringify(title)}]`).click({ timeout });
+  /**
+   * 带效果核验的可靠点击（集中测试 S-R3-1 的通道修复）：点了以后用 probe 核「点出效果没有」，
+   * 没达成就重新定位再点。吃点击的两种已证实场景：
+   * ① 流式回合里界面每个增量都在重渲染，命中测试与事件派发之间节点被换掉，事件落在
+   *    已脱节的节点上无声丢失（SH-7 三遍全红的就是它；手动同点位复刻正常——产品没毛病）；
+   * ② 窗口不在前台（跑了几个小时的无人值守运行里常态），WebView2 可能吃掉第一下点击——
+   *    每轮先把页面带到前台（attach 时已经带过一次，跑久了会被别的窗口盖掉）。
+   * makeLocator 传「制造新定位器的函数」：每轮重取，不用旧实例（旧实例可能指着脱节点）。
+   * probe 返回真才算点到；耗尽 rounds 抛错，报错里带上每轮的现场（点没落上 / 落上没效果）。
+   */
+  const clickUntil = async (makeLocator, probe, { rounds = 6, probeMs = 1500, gapMs = 400, label = "点击" } = {}) => {
+    const t0 = Date.now();
+    const misses = [];
+    for (let round = 0; round < rounds; round++) {
+      await page.bringToFront().catch(() => {});
+      try {
+        const locator = typeof makeLocator === "function" ? makeLocator() : makeLocator;
+        await locator.click({ timeout: 3000 });
+      } catch (e) {
+        misses.push(`第${round + 1}轮点击没落上：${String(e?.message || e).split("\n")[0]}`);
+        await sleep(gapMs);
+        continue;
+      }
+      const probeDeadline = Date.now() + probeMs;
+      while (Date.now() < probeDeadline) {
+        if (await probe()) return { rounds: round + 1, ms: Date.now() - t0 };
+        await sleep(120);
+      }
+      misses.push(`第${round + 1}轮点击落上但效果没出现`);
+      await sleep(gapMs);
+    }
+    throw new Error(`${label}点了 ${rounds} 轮没点出效果——${misses.join("；")}`);
+  };
 
   // ── 侧栏与导航 ──
   const sidebar = () => page.locator(".chat-sidebar");
@@ -1279,6 +1312,7 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     click,
     clickText,
     clickTitle,
+    clickUntil,
     sidebar,
     sidebarProjectName,
     currentProjectName,
