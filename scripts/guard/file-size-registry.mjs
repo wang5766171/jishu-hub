@@ -18,6 +18,7 @@
  * 理由写判断的依据，不写日期和出处。
  */
 export const FILE_SIZE_REGISTRY = [
+  {"file": "src-tauri/src/safe_delete.rs", "lines": 1724, "kind": "产品+测试", "duty": "删除安全基线的单一入口：范围检查、干算、阈值、去向（回收站 IFileOperation / hub 回收目录 / 永久）、审计与观察者，附单测", "verdict": "不拆", "reason": "行数含大段 mod tests（约 650 行：链接不进入 / 越界 / 阈值 / trash 退化 / 过期清理 / 审计）；产品部分约 1050 行刚过线，且四条规矩是一条链（范围→干算→阈值→去向→审计），其中约 170 行是手写的 COM 进度接收器（只服务回收站一件事）；拆开只会把「删一棵树」的契约切成几段，边界问不过", "plan": ""},
   {"file": "src-tauri/src/agent/registry_list.rs", "lines": 1193, "kind": "产品", "duty": "自有清单源（jishu-registry）：三级回落取清单、磁盘/快照缓存、两级检索、npm 镜像直查判定、单测（替身 fetcher）", "verdict": "不拆", "reason": "行数含大段 mod tests（替身 fetcher 与回落/判定/缓存用例，约 430 行），产品部分约 760 行未超线；取清单是一条链（回落决策→写盘→检索/直查消费同一份缓存），拆开反而把契约与流程切碎", "plan": ""},
   {"file": "src-tauri/src/pi_rpc_runtime/tests.rs", "lines": 5903, "kind": "测试", "duty": "pi_rpc_runtime 模块单测总集：rpiv-ask 哨兵判定、hub_invoke 分发、事件归一化与用量归因等", "verdict": "不拆", "reason": "测试文件默认不拆；同模块测试集中一处便于对照主线。若继续增长可按 tests/ 子目录分子域", "plan": ""},
   {"file": "src-tauri/src/command_center/tests/talk.rs", "lines": 5068, "kind": "测试", "duty": "分派者对话场景测试：引擎轮次带标记并隐藏、说明块注入、动作块执行、事件门过滤", "verdict": "不拆", "reason": "测试文件默认不拆；场景化长流程测试按场景整体保留", "plan": ""},

@@ -834,6 +834,12 @@
         "src/features/command-center/components/step-session-panel.tsx::<div className=\"flex items-start justify-between gap-2\">",
         "src/features/memory/memory-transfer.tsx::<div className=\"flex items-start justify-between gap-3\">"
       ]
+    },
+    "unsafe-delete": {
+      "sigs": []
+    },
+    "worktree-junction-advice": {
+      "sigs": []
     }
   },
   "migrations": {
