@@ -189,14 +189,20 @@ describe("待办面板 · 子代理面（悬浮卡片）", () => {
     expect(body).toBe(1);
   });
 
-  it("都不在跑了：拉完一轮就停，不再每 1.5s 扫清单", async () => {
+  it("都不在跑了：安静窗口（E227，40 轮）内还轮着、到顶才停表（异步派单的子会话晚落也在窗口里）", async () => {
     invokeRoutes({ runs: [RUN_A], messages: CHILD_MESSAGES });
     const { ctx } = ctxWith([subagentCallMsg("s1", false)]);
     render(<Panel ctx={ctx} />);
     await flushTimers(10);
+    // 安静窗口内（这里抽前三轮）：清单照常扫（文件晚落也在覆盖范围里）。
     await flushTimers(3200);
-    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_runs").length).toBe(1);
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_runs").length).toBeGreaterThanOrEqual(3);
     expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_messages").length).toBe(1);
+    // 连续 40 轮没拉到变化：停表，不再扫。
+    await flushTimers(62000);
+    const runsAfter = invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_runs").length;
+    await flushTimers(4500);
+    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "subagent_child_runs").length).toBe(runsAfter);
   });
 
   it("卡片上没有子代理调用时，行为与批次01 一致（空态照旧、不画子代理节）", () => {
@@ -207,6 +213,37 @@ describe("待办面板 · 子代理面（悬浮卡片）", () => {
     );
     expect(screen.getByText(/暂无待办/)).toBeTruthy();
     expect(container.querySelector("[data-subagent-section]")).toBeNull();
+  });
+
+  it("异步派单（派完即回）子会话晚一点才有内容：行照样出现（2026-12-26 集中测试 P-5 真机时序）", async () => {
+    // 真机时序（R13C-TP1，346 秒两次抽样无行）：async:true 的派单在主会话里当拍就配对完成
+    //（running=false）、主回合结束后面板才挂上来，这时子会话文件还没落（清单空）；子代理随后
+    // 动手建了待办——清单与正文都是后来才有。轮询不能只认主会话的 tool_use 配对，要看子会话
+    // 文件的动静，不然行永远不出现。
+    let round = 0;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "subagent_child_runs") {
+        round += 1;
+        // 第一轮清单空（文件还没落），之后 run 出现、带待办快照。
+        return Promise.resolve(round >= 2 ? [RUN_A] : []);
+      }
+      if (command === "subagent_child_messages") return Promise.resolve(CHILD_MESSAGES);
+      return Promise.reject(new Error(`unexpected command ${command}`));
+    });
+    const { ctx } = ctxWith([subagentCallMsg("s1", false)]);
+    const { container } = render(<Panel ctx={ctx} />);
+    await flushTimers(10);
+    // 清单还空着：行确实还没出现（不猜不画兜底行）。
+    expect(container.querySelector('[data-subagent-row="s1"]')).toBeNull();
+    // 子会话文件出现了：继续轮询的面板要把它画出来。
+    await flushTimers(6000);
+    const row = container.querySelector('[data-subagent-row="s1"]');
+    expect(row).toBeTruthy();
+    expect(row!.textContent).toContain("worker");
+    expect(row!.textContent).toContain("已完成");
+    const section = container.querySelector('[data-subagent-section="s1"]');
+    expect(section).toBeTruthy();
+    expect(section!.textContent).toContain("子任务A");
   });
 });
 

@@ -30,7 +30,7 @@
  * 搜得到分组里的任务；多选态不加「加入分组」（确认86）。
  */
 import { useTranslation } from "react-i18next";
-import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -80,6 +80,9 @@ import {
 import type { TaskGroup } from "../labels";
 import type { TaskGroupInfo } from "../types";
 import { GroupNameInput, TaskGroupCreateDialog } from "./task-groups";
+// 行内改名输入框（v0.10.3 需求20；2026-12-26 修复轮 P-8 起与分组改名共用一件，见 inline-rename-input.tsx
+// 文件头——「点别处」不靠 blur 判的根因与修法都在那里）。名字上限与截断也搬去了同一份。
+import { InlineRenameInput, TASK_TITLE_MAX_CHARS, truncateTaskTitle } from "./inline-rename-input";
 import { getLeadSession } from "../api";
 import { PartialDeleteError, useCommandCenter } from "../use-command-center";
 import type { TaskListItem } from "../types";
@@ -94,89 +97,6 @@ export function taskMatchesQuery(
   if (task.title.toLowerCase().includes(needle)) return true;
   if (task.goal.toLowerCase().includes(needle)) return true;
   return task.project_paths.some((path) => (labelOf(path) ?? path).toLowerCase().includes(needle));
-}
-
-/** 名字的上限：与建任务时一致——取目标第一行截 40 个字（确认88；v0.10.3 需求20）。 */
-export const TASK_TITLE_MAX_CHARS = 40;
-
-/**
- * 重命名的名字截断：超过 40 个字时截到 39 个字 + 省略号，与建任务时的初始标题同一条口径
- * （后端 `truncate_chars`；两边一致，方案落地的「改过没有」判断也按同一条口径重算）。
- * 按字（码点）截，不切坏多字节字符。
- */
-export function truncateTaskTitle(text: string, maxChars = TASK_TITLE_MAX_CHARS): string {
-  let total = 0;
-  for (const _ of text) {
-    total += 1;
-    if (total > maxChars) break;
-  }
-  if (total <= maxChars) return text;
-  const chars: string[] = [];
-  let index = 0;
-  for (const ch of text) {
-    if (index >= maxChars - 1) break;
-    chars.push(ch);
-    index += 1;
-  }
-  return chars.join("") + "…";
-}
-
-/**
- * 重命名的行内输入框（v0.10.3 需求20）：回车保存、Esc 取消、点别处（失焦）也算保存；空名字、
- * 只有空格的名字存不了——回车时留着让人接着写，失焦时放弃恢复原名。挂上就聚焦并全选，一次。
- */
-function TaskRenameInput({
-  initial,
-  onCommit,
-  onCancel,
-}: {
-  initial: string;
-  /** 提交改名；返回 false = 空白存不了，编辑框留着（失焦时由调用方收起恢复原名）。 */
-  onCommit: (draft: string) => boolean;
-  onCancel: () => void;
-}) {
-  const { t } = useTranslation();
-  const [draft, setDraft] = useState(initial);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    const node = inputRef.current;
-    if (!node) return;
-    // Radix 关菜单时会把焦点还原给触发行（同步动作，跑在本组件的被动效果前后不定）；
-    // 等它还原完再聚焦输入框——同步聚焦会被还原动作抢走，抢走那一刻的 blur 会被当成
-    // 「点别处」把还没改过的名字提交上去（2026-12-23 单测抓到的真 bug）。
-    const timer = window.setTimeout(() => {
-      node.focus();
-      node.select();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-  return (
-    <input
-      data-task-rename-input
-      ref={inputRef}
-      value={draft}
-      maxLength={TASK_TITLE_MAX_CHARS}
-      title={t("commandCenter.list.renameHint")}
-      aria-label={t("commandCenter.list.renameInputAria")}
-      onChange={(event) => setDraft(event.target.value)}
-      onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          onCommit(draft);
-        } else if (event.key === "Escape") {
-          // 取消：不存，恢复显示原来的名字。
-          event.preventDefault();
-          onCancel();
-        }
-      }}
-      onBlur={() => {
-        // 点别处也算保存；空白（存不了的那类）就放弃，恢复显示原来的名字。
-        if (!onCommit(draft)) onCancel();
-      }}
-      className="w-full min-w-0 bg-transparent text-left text-xs text-foreground outline-none"
-    />
-  );
 }
 
 /** 行首灯：需要你处理 > 正在执行 > 不亮。 */
@@ -394,7 +314,16 @@ function TaskRow({
             // 重命名中：标题原地变成输入框（回车保存 / Esc 取消 / 点别处保存；空名存不了）。
             titleNode={
               renaming ? (
-                <TaskRenameInput initial={task.title} onCommit={commitRename} onCancel={() => setRenaming(false)} />
+                <InlineRenameInput
+                  initial={task.title}
+                  onCommit={commitRename}
+                  onCancel={() => setRenaming(false)}
+                  maxLength={TASK_TITLE_MAX_CHARS}
+                  title={t("commandCenter.list.renameHint")}
+                  ariaLabel={t("commandCenter.list.renameInputAria")}
+                  className="w-full min-w-0 text-xs text-foreground"
+                  dataAttr={{ "data-task-rename-input": "" }}
+                />
               ) : undefined
             }
             // 标题被截断时悬浮要能看到完整的标题；要做成什么行上不显示，也放在这里（第二行）。

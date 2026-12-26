@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { InlineRenameInput } from "./inline-rename-input";
 import {
   Dialog,
   DialogContent,
@@ -85,9 +86,13 @@ export function TaskGroupCreateDialog({
 }
 
 /**
- * 分组标题条的行内改名输入框：回车保存、Esc 取消、点别处（失焦）也算保存；空白的名字存不了——
- * 回车时留着让人接着写，失焦时放弃恢复原名。挂上就聚焦并全选，一次。名字没变（点开又点别处）
+ * 分组标题条的行内改名输入框：回车保存、Esc 取消、点别处（真指针按下在框外）也算保存；空白的名字存不了——
+ * 回车时留着让人接着写，点别处时放弃恢复原名。挂上就聚焦并全选，一次。名字没变（点开又点别处）
  * 不调命令，只收起（与任务改名同一省调用，E(需求20)-3 的规矩）。
+ *
+ * 收尾规则与任务改名是同一份（2026-12-26 修复轮 P-8 起直接用共用件 InlineRenameInput——「点别处」
+ * 不靠 blur 判的根因与修法见 inline-rename-input.tsx 文件头；此前这里各自抄了一份，任务那份真机复现了
+ * 焦点还原把 blur 当提交、编辑框闪现即收，这份同构、同病）。名字长度不在这里截（与原实现一致，归后端口径）。
  */
 export function GroupNameInput({
   initial,
@@ -95,49 +100,20 @@ export function GroupNameInput({
   onCancel,
 }: {
   initial: string;
-  /** 提交改名；返回 false = 空白存不了，编辑框留着（失焦时由调用方收起恢复原名）。 */
+  /** 提交改名；返回 false = 空白存不了，编辑框留着（点别处时由调用方收起恢复原名）。 */
   onCommit: (draft: string) => boolean;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState(initial);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    const node = inputRef.current;
-    if (!node) return;
-    // Radix 关菜单时会把焦点还原给触发行（同步动作，跑在本组件的被动效果前后不定）；等它还原完
-    // 再聚焦输入框——同步聚焦会被还原动作抢走，抢走那一刻的 blur 会被当成「点别处」把还没改过
-    // 的名字提交上去（2026-12-23 单测抓到的真 bug，任务改名同款修法）。
-    const timer = window.setTimeout(() => {
-      node.focus();
-      node.select();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
   return (
-    <input
-      data-task-group-rename-input
-      ref={inputRef}
-      value={draft}
+    <InlineRenameInput
+      initial={initial}
+      onCommit={onCommit}
+      onCancel={onCancel}
       title={t("commandCenter.list.groupNameHint")}
-      aria-label={t("commandCenter.list.groupNameInputAria")}
-      onChange={(event) => setDraft(event.target.value)}
-      onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          onCommit(draft);
-        } else if (event.key === "Escape") {
-          // 取消：不存，恢复显示原来的名字。
-          event.preventDefault();
-          onCancel();
-        }
-      }}
-      onBlur={() => {
-        // 点别处也算保存；空白（存不了的那类）就放弃，恢复显示原来的名字。
-        if (!onCommit(draft)) onCancel();
-      }}
-      className="min-w-0 max-w-48 flex-1 bg-transparent text-left text-2xs font-medium text-foreground outline-none"
+      ariaLabel={t("commandCenter.list.groupNameInputAria")}
+      className="min-w-0 max-w-48 flex-1 text-2xs font-medium text-foreground"
+      dataAttr={{ "data-task-group-rename-input": "" }}
     />
   );
 }

@@ -95,7 +95,14 @@ export const leadReportCases = [
       await selectTask(ctx, task.id);
       await showChat(ctx);
       await expect(leadConversation(ctx)).toBeVisible({ timeout: 20000 });
-      const again = await messageTexts(ctx);
+      // 切回后先等消息真的上屏再数：指挥台会话页签重挂要走清单落定→打开链→上屏的几帧，
+      // 读取期整块是骨架（无消息行），不等就读恒 0；与第一遍同一口径：轮询等引子，稳后再数条数。
+      let again = [];
+      for (let i = 0; i < 20 && countBrief(again) === 0; i += 1) {
+        await ctx.app.sleep(1000);
+        const current = await messageTexts(ctx);
+        if (current.length > 0) again = current;
+      }
       const briefs2 = countBrief(again);
       if (briefs2 !== 1) throw new Error(`切走再切回后【任务简报】变成 ${briefs2} 条（重复汇报）`);
       return { 任务: task.id.slice(0, 8), 汇报事件: reported.length, 引子: briefs2 };

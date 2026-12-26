@@ -71,7 +71,12 @@ export const todoPanelCases = [
         ctx.state.sessionsCreated = (ctx.state.sessionsCreated ?? 0) + 1;
         ctx.since = Date.now();
         // 新对话先落在发起页（能力中心按钮在会话页才有）：先发话，等会话页出现，再查面板没自开。
-        await app.send("请先用 todo 工具创建 2 条待办（比如「整理目录」「写总结」），然后逐条把它们做完。");
+        // 造数：待办快照经会话消息流进面板，**按回合提交**——
+        // 一轮把两条全做完的回合，收场那一刻面板里只剩「已完成」组，「正在进行」组永远观测不到。
+        // 让回合停在还有活没干完的点上（第 2 条不许标完成），收场快照里就有「正在进行」组可断言。
+        await app.send(
+          "请先用 todo 工具创建 2 条待办：「整理目录」（列出这个仓库根目录的顶层结构，一两句就行）和「写总结」。把「整理目录」做完并标为完成；「写总结」这条保持未完成状态（进行中或待办都行），这轮先不要做它。做完第一条就停下来，告诉我当前进度，不要继续做第二条。",
+        );
         await expect(page.locator('[data-session-hub-button]').first(), "会话页的能力中心按钮").toBeVisible({ timeout: 20000 });
         const openedBefore = await page.locator(PANEL).count();
         if (openedBefore) {
@@ -109,7 +114,6 @@ export const todoPanelCases = [
         if (slot !== "float") {
           throw new Error(`面板弹开时的槽位是「${slot}」，应为 float（纯悬浮右上角；停靠已退役）`);
         }
-        await expect(panel.getByText("正在进行"), "面板里的「正在进行」分组").toBeVisible({ timeout: 10000 });
         // 打开不改会话区布局：停靠让位变量保持 0px（悬浮覆盖式，不挤消息列与输入框）
         const dockVar = await page.evaluate(() => {
           const host = document.querySelector("[data-session-dock-scope]");
@@ -120,12 +124,15 @@ export const todoPanelCases = [
         }
         await ctx.shot("R13-TP1-面板自己弹开-悬浮右上角");
 
-        // 等回合收场（待办执行可能要一阵；等不了太久的部分按 busy 判据收）
+        // 等回合收场（造数让回合停在「写总结」没做完的点上）。快照按回合提交（见上面的造数说明），
+        // 判据落在收场后：面板里要有「正在进行」分组（里面是那条没做完的待办）；15 秒窗口内
+        // 不出现才红（收场提交本身有一两拍延迟）。
         const turnDeadline = Date.now() + 180000;
         while (Date.now() < turnDeadline) {
           if (!(await stopButton(page).isVisible().catch(() => false))) break;
           await sleep(1000);
         }
+        await expect(panel.getByText("正在进行"), "面板里的「正在进行」分组（收场快照里）").toBeVisible({ timeout: 15000 });
 
         // 点会话区空白（避开面板与能力中心）——悬浮面板缩成胶囊（与工具统计 /
         // 会话大纲同款：胶囊在能力中心旁，点它展开回去）
@@ -137,7 +144,7 @@ export const todoPanelCases = [
         await ctx.shot("R13-TP1-点会话区后缩成胶囊");
 
         return {
-          弹开: "是（回合进行中，未碰能力中心）",
+          弹开: "是（未碰能力中心）",
           槽位: slot,
           分组: "正在进行可见",
           会话区: "不被挤（让位变量 0px）",

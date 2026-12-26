@@ -32,6 +32,8 @@ const OWN_ESCAPE: Record<string, string> = {
     "划词右键菜单：window 上的 keydown 里按 Esc（或滚动键）关菜单；点外面用的是捕获阶段的 pointerdown，和 Esc 在同一个效果里注册",
   "features/session-kernel/plugins/mounts/widget-context-menu.tsx":
     "挂件右键菜单：同一个效果里，window 上的 pointerdown 和 keydown（Esc）调的是同一个 close()，不跨文件；它没有 ref，靠阻断菜单自身的冒泡防自关",
+  "features/command-center/components/inline-rename-input.tsx":
+    "任务 / 分组改名的行内输入框：同一个组件里 keydown 认 Esc（取消）、document 捕获阶段的 pointerdown 认「点别处」（提交或放弃恢复原名）——两条收尾路分开是 2026-12-26 修复轮 P-8 的修法：点别处不认 blur（Radix 菜单收起的焦点还原会抢焦点，blur 被误当点别处，编辑框闪现即收），这不是浮层、没有「Esc 关不掉」问题（Esc 本来就是它的取消键）",
 };
 
 /** 委托方：路径 → Esc 由哪个文件处理 + 理由。 */

@@ -12,9 +12,10 @@
  * 批次06（用户裁决「任务模式是我们任务指挥台特有功能，和待办无关」）：批次05 把任务步骤交给待办
  * 插件的那段改回；待办只列真用了待办的子智能体（筛选在 todo-board.tsx），侧栏看子智能体会话照旧。
  *
- * 轮询纪律（代定 E(需求13)-5）：面板 / 侧栏开着才拉；有在跑的子代理时每
- * 1.5s 一轮，都不在跑了拉完一轮就停；文件没变大就不重拉（解析有缓存，但传
- * Message[] 走 IPC，省一次是一次）。
+ * 轮询纪律（代定 E(需求13)-5；E227 修订）：面板 / 侧栏开着才拉；每 1.5s 一轮；有在跑的
+ * 子代理（主会话 tool_use 未配对）照旧不停；都没有了也要连续 40 轮（60 秒）没拉到任何变化
+ * 才停表——异步派单当拍就配对完成、子会话还在跑，旧口径「都不在跑了拉完一轮就停」把它
+ * 漏了（P-5）。文件没变大就不重拉照旧（解析有缓存，但传 Message[] 走 IPC，省一次是一次）。
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -96,6 +97,14 @@ export function openSubagentTranscript(
 /** 轮询节奏（毫秒）：与上游 update 节流同量级（代定 E(需求13)-5 定的）。 */
 const POLL_INTERVAL_MS = 1500;
 
+/** 停表的安静轮数（轮询纪律 E(需求13)-5 的修订，代定 E227）：主会话没有未配对的调用、且连续这么
+ * 多轮没拉到任何变化（对上号 / 文件长大 / 报错）才停。原口径「都不在跑了拉完一轮就停」防的是永远
+ * 扫目录；但「在跑」按主会话的 tool_use 配对算——异步派单当拍就配对完成，子会话还在跑，一轮就停，
+ * 子代理后来建的待办面板永远看不见（2026-12-26 集中测试 P-5：R13C-TP1 346 秒两次抽样无行）。子会话
+ * 文件在派单之后才落、待办更要等子代理动手——按文件动静拉，连续 40 轮（60 秒）没动静才认为真的
+ * 没活了；有在跑的调用（前台子代理那种）照旧不停。 */
+const QUIET_ROUNDS_BEFORE_IDLE_STOP = 40;
+
 /** 一个子代理调用的装配数据（对上号的 run + 已拉到的子会话正文）。 */
 export interface ChildEntry {
   runId: string | null;
@@ -138,9 +147,22 @@ export function useSubagentChildren(
   // 测试替身的 ctx 可能不带 sessionMeta（既有面板用例就是最小 stub）：按缺省处理。
   const encodedName = ctx.sessionMeta?.projectEncodedName ?? "";
 
+  /** 每轮拉取后的安静轮数（停表判据，见 QUIET_ROUNDS_BEFORE_IDLE_STOP）。 */
+  const quietRoundsRef = useRef(0);
+  /** 轮询表句柄（tick 里按动静停表用）。 */
+  const timerRef = useRef<number | null>(null);
+  const stopTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     if (callsKey.length === 0) return;
     let alive = true;
+    // 新一轮装配（callsKey 变了：新调用 / 运行态变了）：安静轮重新计，窗口重新给满。
+    quietRoundsRef.current = 0;
     /** 对一个调用做一轮对号 +（文件变大才）拉正文；有状态变化返回 true。 */
     const refreshCall = async (
       call: SubagentCallView,
@@ -217,14 +239,23 @@ export function useSubagentChildren(
         entriesRef.current = next;
         setEntries(next);
       }
+      // 停表看这一轮之后的动静：有在跑的调用照旧不停；没有的话，拉到了变化重新计安静轮，
+      // 连续安静轮数到顶才停（E227：按文件动静拉，异步派单的子会话晚落也在覆盖窗口里）。
+      if (callsRef.current.some((call) => call.running)) {
+        quietRoundsRef.current = 0;
+        return;
+      }
+      quietRoundsRef.current = changed ? 0 : quietRoundsRef.current + 1;
+      if (quietRoundsRef.current >= QUIET_ROUNDS_BEFORE_IDLE_STOP) stopTimer();
     };
-    // 只在还有子代理在跑时持续轮询；都不在跑了拉完这一轮就停（清单与正文都
-    // 不会再变，没必要每 1.5s 扫一次目录、记一行日志）。
-    const timer = calls.some((c) => c.running) ? window.setInterval(tick, POLL_INTERVAL_MS) : null;
+    // 有没有在跑的调用都先挂着表：停不停由 tick 按动静决定（见 QUIET_ROUNDS_BEFORE_IDLE_STOP）。
+    // 之前的写法「有在跑才挂表、挂了就不再停」：异步派单当拍配对完成（不在跑了），表不挂，
+    // 只剩挂上来那一轮——子会话晚落 / 晚建待办永远看不见（P-5 根因）。
+    timerRef.current = window.setInterval(tick, POLL_INTERVAL_MS);
     void tick();
     return () => {
       alive = false;
-      if (timer !== null) window.clearInterval(timer);
+      stopTimer();
     };
     // entries 不进依赖：tick 读 ref 镜像里的上一帧，只在 changed 时落新 Map（轮询语义不变）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
