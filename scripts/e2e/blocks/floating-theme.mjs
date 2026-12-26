@@ -168,10 +168,15 @@ export const floatingThemeCases = [
         await ctx.app.ensureWorkspace();
         const win = await floatSessionViaSidebar(ctx, sessions[0].id);
         const idleText = await win.evaluate(() => document.body.textContent ?? "");
-        const closeHint = await win.evaluate(() => {
-          const btn = [...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || b.getAttribute("title") || "").length > 0);
-          return btn ? (btn.getAttribute("aria-label") || btn.getAttribute("title")) : null;
-        });
+        // 修复轮F：P-6 给悬浮窗加了「恢复」钮（title「Restore session」），它排在关闭钮前面，
+        // 「第一个带提示的按钮=关闭」的老假设过期了；改成收集全部按钮提示、要求其中有 Close——
+        // i18n 词表没进悬浮窗 bundle 时仍是中文「关闭」，这条照样红（判别线不变）。
+        const btnLabels = await win.evaluate(() =>
+          [...document.querySelectorAll("button")]
+            .map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || "")
+            .filter((s) => s.length > 0),
+        );
+        const closeHint = btnLabels.includes("Close") ? "Close" : btnLabels[0] ?? null;
         await ctx.shot("FT3-英文悬浮窗");
         await closeFloatWindows(ctx);
         if (!idleText.includes("Waiting for task")) throw new Error(`英文界面下悬浮窗空闲文案不对：${idleText.slice(0, 60)}`);
