@@ -146,7 +146,8 @@ export const taskFloatCases = [
       if ((await item.getAttribute("aria-disabled")) !== "true") throw new Error("还没有主会话的任务上「悬浮窗口」没有灰掉");
       if (!(await item.getByText("会话还没开始").count())) throw new Error("这一项旁边没写「会话还没开始」");
       await ctx.shot("TF3-灰态与会话还没开始");
-      await item.click();
+      // aria-disabled 的项常规点击会一直等可点态直到超时——这里是要把点击事件真发出去（预期不开窗），用 force。
+      await item.click({ force: true, timeout: 5000 });
       await new Promise((r) => setTimeout(r, 1200));
       const opened = floatingPages(ctx).length;
       await menu(ctx).waitFor({ state: "attached", timeout: 3000 }).catch(() => {});

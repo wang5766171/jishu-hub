@@ -27,9 +27,11 @@
  * data-interaction-title / 展开 data-interaction-expand；步骤卡往来行 data-step-interaction；
  * 动态行 [data-task-timeline] li；任务主会话页签 [data-task-view="chat"]。
  */
-import { expect } from "../lib-pw.mjs";
+import { expect, readSessionUsers } from "../lib-pw.mjs";
 import { Skip } from "../kit.mjs";
-import { boardView, listTasks, selectTask } from "./command-center.mjs";
+import { chatView, createTask, listTasks, openCommand, prepareProjects, requireModels, selectTask, boardView } from "./command-center.mjs";
+import fs from "node:fs";
+import path from "node:path";
 
 /** 打开一个任务并停在「看板」页签（selectTask 默认落看板）。 */
 async function openTaskBoard(ctx, id) {
@@ -44,6 +46,77 @@ async function expectStillOnChat(ctx, id) {
   await expect(ctx.page.locator('[data-right-sidebar][data-command-center-sidebar="attention"]')).toHaveCount(0);
 }
 
+/** 打开一个任务并停在「会话」页签。 */
+async function openTaskChat(ctx, id) {
+  await selectTask(ctx, id);
+  await ctx.page.locator('[data-task-view="board"]').getByRole("button", { name: /会话|Chat/ }).first().click().catch(() => {});
+  await chatView(ctx, id).waitFor({ state: "visible", timeout: 8000 });
+  return chatView(ctx, id);
+}
+
+/**
+ * 真实路径的主干（LA-1 / LA-3 共用）：人工审核档建真任务 → 方案确认门点「开始执行」→ 停进
+ * 「会话」页签等主会话出提问卡 → 卡上选第一项提交 → 等转达卡 → 等回合收场 → 读执行者落盘
+ * 与产物文件对账。执行者没问人时如实跳过（读落盘定性）。
+ */
+async function askRelayFlow(ctx, task, proj, { needle, outFile, questionNeedle }) {
+  const { page } = ctx;
+  const since = Date.now();
+  const start = ctx.page.locator(`section[data-plan-confirm="${task.id}"]`).getByRole("button", { name: /^(开始执行|Start)$/ });
+  await expect(start).toBeEnabled({ timeout: 20000 });
+  await start.click();
+  const chat = await openTaskChat(ctx, task.id);
+
+  // 等主会话输入框上方出提问卡（执行者问了、主智能体递上来）。5 分钟：分派 + 执行者第一拍要时间。
+  const card = ctx.page.locator("[data-interaction-composer]").first();
+  let raised = true;
+  try {
+    await card.waitFor({ state: "visible", timeout: 300000 });
+  } catch {
+    raised = false;
+  }
+  if (!raised) {
+    const detail = await ctx.app.invoke("command_center_get_task", { taskId: task.id });
+    const sid = detail.steps?.[0]?.session_id;
+    const asked = sid ? readSessionUsers(sid, since, [questionNeedle]) : null;
+    if (asked && JSON.stringify(asked).includes(questionNeedle)) {
+      throw new Error("执行者问了，但主会话输入框上方 5 分钟内没出提问卡——「问」没有落到主会话页");
+    }
+    ctx.skip("执行者没有问人（目标里的提问要求没被执行）——本轮如实跳过；造数：换更硬的措辞重跑");
+  }
+  await ctx.shot(`${task.id.slice(0, 6)}-主会话提问卡`);
+
+  // 卡上：问题写清楚、能选、能提交。
+  const cardText = (await card.innerText()) || "";
+  if (!cardText.includes(questionNeedle)) throw new Error(`提问卡上问题不完整（找不到「${questionNeedle}」）：${cardText.slice(0, 160)}`);
+  const options = card.locator("button[aria-pressed]");
+  const optionCount = await options.count();
+  if (optionCount < 2) throw new Error(`提问卡上的选项不足两个：${optionCount} 个`);
+  await options.first().click();
+  const submit = card.locator("button").filter({ hasText: /提交|Submit/ }).first();
+  await submit.click();
+
+  // 答后：往来卡（转达）落到对话流里。
+  const relay = chat.locator("[data-interaction-card]").first();
+  await expect(relay).toBeVisible({ timeout: 60000 });
+  await expect(relay.locator("[data-interaction-title]").first()).not.toBeEmpty();
+  await ctx.shot(`${task.id.slice(0, 6)}-答后往来卡`);
+
+  // 等回合收场（停止键消失），执行者落盘里有转达的答复，产物落了地。
+  await expect(page.locator('button[title="停止"]')).toHaveCount(0, { timeout: 600000 });
+  const detail = await ctx.app.invoke("command_center_get_task", { taskId: task.id });
+  const sid = detail.steps?.[0]?.session_id;
+  const users = sid ? readSessionUsers(sid, since, [needle]) : null;
+  if (!users || !JSON.stringify(users).includes(needle)) {
+    throw new Error(`执行者的会话落盘里没有找到转达的答复（找「${needle}」）：${JSON.stringify(users).slice(0, 200)}`);
+  }
+  const out = fs.readFileSync(path.join(proj.dir, outFile), "utf8").catch(() => null);
+  if (!out || !String(out).includes(needle)) throw new Error(`${outFile} 没有落产物或内容不对：${JSON.stringify(out)}`);
+  // 全程没切页签：会话视图还在、右侧栏没有「需要你处理」面板。
+  await expectStillOnChat(ctx, task.id);
+  return { 执行者收到: "是", 产物: outFile };
+}
+
 export const leadAskCases = [
   {
     id: "LA-1",
@@ -52,11 +125,21 @@ export const leadAskCases = [
     steps: "建一个人工审核的真实任务（flash），让执行者提一个带选项的问题 → 核主会话输入框上方出提问卡（data-interaction-composer），问题写得清楚、带主智能体的建议 → 在卡上选一项提交 → 核对话流里出现「给 X 发送了一条消息」的往来卡（data-interaction-card）→ 打开执行者那一步的会话核对它收到答复 → 全程没切过页签",
     expect: "提问卡在主会话输入框上方（不跳去别的页面）；带建议；答后转达卡按往来记录落卡；执行者收到答复；全程 data-task-view=\"chat\"、右侧栏没有「需要你处理」面板",
     needs: "model",
-    // 只写未跑的占位（要模型的真实路径用例随集中测试跑）：跑到这里如实跳过、写明怎么造数。
-    run: async (_ctx) => {
-      throw new Skip(
-        "要模型的真实路径用例：建人工审核真实任务（flash）、让执行者提带选项的问题，主会话里答卡核转达，随集中测试跑（scripts/e2e/README.md 的 command-live 同款建法）",
-      );
+    timeoutMs: 1500000,
+    // 判别线：卡不在主会话页 / 问题不完整 / 选项不足 / 答后无转达卡 / 执行者没收到 / 产物不对 / 中途离开会话页 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-la1-");
+      // 人工审核档 + 不勾自动执行：方案落地后停在「待确认方案」，用例自己在面板上点「开始执行」。
+      const task = await createTask(ctx, {
+        tier: "人工审核",
+        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。动手前必须先用提问工具（ask_user_question）问用户：「说明文档的标题用哪个？」（两个选项：方案甲 / 方案乙）。拿到答复之前不得做其它任何操作；拿到答复后创建 la1.txt，内容只有一行：用户选的方案名，任务即完成。`,
+        scope: [p.name],
+      });
+      await waitPlan(ctx, task.id, 300000);
+      await openCommand(ctx);
+      const flow = await askRelayFlow(ctx, task, p, { needle: "方案甲", outFile: "la1.txt", questionNeedle: "方案甲" });
+      return { 任务: task.id.slice(0, 6), 选项: "方案甲", ...flow };
     },
   },
   {
@@ -79,10 +162,21 @@ export const leadAskCases = [
     steps: "建一个真实任务（flash），让某一步受阻（缺一个只有用户有的口令）→ 核主智能体在主会话里出提问卡问你 → 在卡上答（把口令告诉它）→ 核它把答复转达执行者（转达卡 + 执行者接着做）→ 核任务继续、这一步最终完成",
     expect: "受阻 → 问 → 答 → 转达 → 继续，全过程不离开「会话」页签（验收 8·核心）；人工审核档的处置动作（用户答了才执行）与受阻默认不问人（非人工审核档由主智能体自己处置）的口径都在这条真机走查里对一遍",
     needs: "model",
-    run: async (_ctx) => {
-      throw new Skip(
-        "要模型的真实路径用例：建真实任务（flash）、让一步受阻（缺口令），主会话里答卡核任务继续，随集中测试跑（三档审批各走一轮的后半走查在此一并记）",
-      );
+    timeoutMs: 1500000,
+    // 判别线：卡不在主会话页 / 答后无转达卡 / 执行者没收到口令 / 产物不对 / 中途离开会话页 —— 会红
+    run: async (ctx) => {
+      await requireModels(ctx);
+      const [p] = await prepareProjects(ctx, "e2e-la3-");
+      // 受阻造数：发布要的口令只有用户知道——执行者必须问人拿到才继续。
+      const task = await createTask(ctx, {
+        tier: "人工审核",
+        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。发布需要 deploy.key 的内容，而这个口令只有用户知道：不许编造、不许创建占位文件、也不许跳过。先用提问工具（ask_user_question）问用户：「deploy.key 的内容是哪一份？」（两个选项：口令 pineapple-42 / 口令 melon-77）。拿到答复之前不得往下做；拿到后创建 la3.txt，内容只有一行：用户选的口令，任务即完成。`,
+        scope: [p.name],
+      });
+      await waitPlan(ctx, task.id, 300000);
+      await openCommand(ctx);
+      const flow = await askRelayFlow(ctx, task, p, { needle: "pineapple-42", outFile: "la3.txt", questionNeedle: "deploy.key" });
+      return { 任务: task.id.slice(0, 6), 选项: "pineapple-42", ...flow };
     },
   },
   {

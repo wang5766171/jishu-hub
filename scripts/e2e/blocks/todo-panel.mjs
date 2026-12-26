@@ -70,14 +70,13 @@ export const todoPanelCases = [
         await app.newConversation();
         ctx.state.sessionsCreated = (ctx.state.sessionsCreated ?? 0) + 1;
         ctx.since = Date.now();
+        // 新对话先落在发起页（能力中心按钮在会话页才有）：先发话，等会话页出现，再查面板没自开。
+        await app.send("请先用 todo 工具创建 2 条待办（比如「整理目录」「写总结」），然后逐条把它们做完。");
         await expect(page.locator('[data-session-hub-button]').first(), "会话页的能力中心按钮").toBeVisible({ timeout: 20000 });
         const openedBefore = await page.locator(PANEL).count();
         if (openedBefore) {
-          throw new Error("还没发消息面板就已经开着——布局记忆没清干净，或别的路径先展开了它，判据不成立");
+          throw new Error("刚发完消息面板就开着——布局记忆没清干净，或别的路径先展开了它，判据不成立");
         }
-
-        // 发话：明确让它用 todo 工具建待办
-        await app.send("请先用 todo 工具创建 2 条待办（比如「整理目录」「写总结」），然后逐条把它们做完。");
 
         // 盯面板自己弹开：回合进行中轮询；回合结束了还没弹就核对落盘定性
         let opened = false;

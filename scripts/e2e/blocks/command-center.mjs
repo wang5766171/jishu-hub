@@ -54,7 +54,10 @@ async function must(ctx, cmd, args = {}) {
     throw new Error(`读命令 ${cmd} 不可用（指挥台后端还没接好？）：${String(e?.message ?? e).slice(0, 200)}`);
   }
 }
-export const listTasks = (ctx) => must(ctx, "command_center_list_tasks");
+/** 清单里挑任务一律用这份：已归档的行默认收在「已归档」节里、不在列表 DOM 上（每次进指挥台都收起），
+ * 挑到归档任务时右键 / 选中都会等超时——先滤掉（要归档态的用例自己经档案标注去挑）。 */
+export const listTasks = async (ctx) =>
+  ((await must(ctx, "command_center_list_tasks")) ?? []).filter((task) => task.archived !== true);
 const getTask = (ctx, id) => must(ctx, "command_center_get_task", { taskId: id });
 // ── 指挥台的设置（配置项都放在插件中心「任务指挥台」卡里）──
 // 在插件中心「任务指挥台」卡里：存的是插件配置（只存和默认不一样的键）；引擎每次用都现读。
@@ -75,7 +78,6 @@ export const timeline = (detail) => (detail?.events || []).map((e) => `${e.kind}
 const firstLine = (e) => String(e?.message ?? e).split("\n")[0].slice(0, 220);
 /** 档位中文名 ↔ 取值。 */
 const TIER_LABEL = { full_auto: "全托管", smart_review: "智能审核", manual_review: "人工审核" };
-const TIER_VALUE = { 全托管: "full_auto", 智能审核: "smart_review", 人工审核: "manual_review" };
 
 // ── 界面定位（CC-3 要在英文态走查：名字一律中英都认） ──
 export const ccPage = (ctx) => ctx.page.locator('[data-page="command-center"]');
@@ -928,7 +930,6 @@ export const commandCenterCases = [
     needs: "none",
     // 判别线：没有项目时进不去 / 页面签名或左栏缺失 / 列表顶上的标题不对 / 分组顺序不对或出现空组 / 行数与清单不符 / 不需要人处理时右栏出现了、需要时右栏没出现 / 回不到工作区 —— 会红
     run: async (ctx) => {
-      const { page } = ctx;
       await settleWorkspace(ctx);
       const project = await ctx.app.currentProjectName();
       await entryButton(ctx).click();
@@ -1418,7 +1419,6 @@ export const commandCenterCases = [
     needs: "none",
     // 判别线：收起后行还在 / 搜索后行数不对 / 没有匹配时不提示 / 清空后没有全回来 —— 会红（档案里没有任务时如实跳过）
     run: async (ctx) => {
-      const { page } = ctx;
       await openCommand(ctx);
       const tasks = await listTasks(ctx);
       if (!tasks.length) ctx.skip("档案里没有任务：折叠与搜索的前提不成立");
@@ -2153,7 +2153,6 @@ export const commandCenterReviewCases = [
     needs: "none",
     // 判别线：不可用的智能体在下拉里可以选 / 选项里没有原因 / 表单里又出现单独的说明行 —— 会红（候选清单里没有不可用的智能体时如实跳过）
     run: async (ctx) => {
-      const { page } = ctx;
       const agents = await must(ctx, "command_center_agents");
       const unusable = agents.filter((a) => a.usable === false);
       if (!unusable.length) ctx.skip(`候选清单里没有不可用的智能体（共 ${agents.length} 个，全部可用）——「置灰 + 原因」的前提不成立`);
@@ -2340,6 +2339,7 @@ const TASK_STATUS_ZH = { pending: "待分派", dispatching: "分派中", confirm
  */
 async function findTask(ctx, predicate) {
   for (const task of await listTasks(ctx)) {
+    if (task.archived === true) continue;
     const detail = await getTask(ctx, task.id).catch(() => null);
     if (detail && predicate(task, detail)) return { task, detail };
   }
@@ -3253,7 +3253,7 @@ export const commandCenterReviewModelCases = [
       const [p] = await prepareProjects(ctx, "e2e-cr1-");
       const t0 = Date.now();
       const task = await createTask(ctx, { goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 cc-cr1.txt，内容一行 ok。`, scope: [p.name] });
-      const { detail } = await waitPlan(ctx, task.id, 300000);
+      await waitPlan(ctx, task.id, 300000);
       await ctx.app.sleep(8000); // 再等 8 秒：确认门开着时不会自己开始
       const later = await getTask(ctx, task.id);
       await selectTask(ctx, task.id);
@@ -3350,7 +3350,7 @@ export const commandCenterReviewModelCases = [
     restore: ccRestore,
     // 判别线：重新分派后任务没有回到 confirming / 回到待确认时在跑的步骤停了 / 「分派方案」面板不出现 / 点「开始执行」后不离开 confirming —— 会红
     run: async (ctx) => {
-      const { p, task, step } = await longRunningTask(ctx, "e2e-cr4-");
+      const { task: _t, step: _s } = await longRunningTask(ctx, "e2e-cr4-");
       await selectTask(ctx, task.id);
       const box = taskDetail(ctx, task.id);
       await box.getByRole("button", { name: "重新分派", exact: true }).click();

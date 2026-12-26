@@ -45,9 +45,9 @@ async function openAgentManage(ctx) {
 export const leadDispatchCases = [
   {
     id: "LD-1",
-    title: "「执行者方式」设置退休：表单与发起页都没有这一组（验收 4）",
-    tags: [],
-    fn: async (ctx) => {
+    name: "「执行者方式」设置退休：表单与发起页都没有这一组（验收 4）",
+    needs: "none",
+    run: async (ctx) => {
       await openCommand(ctx);
       // 建任务表单：没有「执行者方式」标题、没有两档单选。
       await ctx.app.invoke("command_center_list_tasks", {});
@@ -58,14 +58,13 @@ export const leadDispatchCases = [
       expect(await ctx.page.locator("[data-executor-mode]").count()).toBe(0);
       // 「直接开始执行」的勾选框还在（默认值不动，确认29）。
       expect(await ctx.page.getByRole("checkbox", { name: "方案出来后直接开始执行" }).count()).toBe(1);
-      ctx.note("建任务表单没有「执行者方式」，「直接开始执行」还在");
     },
   },
   {
     id: "LD-2",
-    title: "管理页标签区：能加、能改、能删（验收 6 的界面一半）",
-    tags: [],
-    fn: async (ctx) => {
+    name: "管理页标签区：能加、能改、能删（验收 6 的界面一半）",
+    needs: "none",
+    run: async (ctx) => {
       await openAgentManage(ctx);
       const strip = ctx.page.locator("[data-agent-tags]").first();
       const addInput = strip.locator("[data-agent-tag-add-input]");
@@ -88,14 +87,13 @@ export const leadDispatchCases = [
       await expect(strip.locator(`[data-agent-tag="${tag}-改"]`)).toBeHidden({ timeout: 10000 });
       const after = await readTags(ctx);
       expect(after.some((row) => row.tag === `${tag}-改`)).toBe(false);
-      ctx.note(`标签 ${tag} 加 / 改 / 删一圈，后端与界面一致`);
     },
   },
   {
     id: "LD-3",
-    title: "点名分派：目标写「A 负责审核、B 负责实施」→ 方案配对、面板可改（验收 1）",
-    tags: ["model"],
-    fn: async (ctx) => {
+    name: "点名分派：目标写「A 负责审核、B 负责实施」→ 方案配对、面板可改（验收 1）",
+    needs: "model",
+    run: async (ctx) => {
       await requireModels(ctx);
       await openCommand(ctx);
       // 机上能被分派的执行智能体（分派者之外的候选里能用的前两家）；不足两家如实跳过——
@@ -121,7 +119,6 @@ export const leadDispatchCases = [
       for (const line of lines) {
         expect(line.includes(reviewer.label) || line.includes(implementer.label)).toBe(true);
       }
-      ctx.note(`方案 ${lines.length} 步，执行者都在点名的两家（${reviewer.label} / ${implementer.label}）`);
       // 面板可改：把第一步换成另一家（点开下拉选另一项，发出 set_step_agent）。
       const firstStepId = await panel.locator("[data-step-executor-picker]").first().getAttribute("data-step-executor-picker");
       const picker = stepPicker(ctx, firstStepId);
@@ -132,7 +129,6 @@ export const leadDispatchCases = [
       await ctx.page
         .locator(`[data-step-executor-picker="${firstStepId}"] [data-picker][data-value="${other}"]`)
         .waitFor({ state: "visible", timeout: 10000 });
-      ctx.note(`面板换第 1 步执行者 ${before || "默认"} → ${other} 成功`);
     },
     restore: async (ctx) => {
       const taskId = ctx.state.taskId;
@@ -141,9 +137,9 @@ export const leadDispatchCases = [
   },
   {
     id: "LD-4",
-    title: "贴标签：主会话说「以后审核都找 X」→ 标签上墙、管理页看得到（验收 6）",
-    tags: ["model"],
-    fn: async (ctx) => {
+    name: "贴标签：主会话说「以后审核都找 X」→ 标签上墙、管理页看得到（验收 6）",
+    needs: "model",
+    run: async (ctx) => {
       await requireModels(ctx);
       const agents = (await ctx.app.invoke("command_center_agents", {})).filter(
         (a) => a.usable && a.id !== "jishu-self",
@@ -173,7 +169,6 @@ export const leadDispatchCases = [
         seen = tags.some((row) => row.agent_id === target.id && row.tag === tagName);
       }
       expect(seen).toBe(true);
-      ctx.note(`主智能体贴了标签「${tagName}」到 ${target.label}`);
       // 管理页看得到（界面一半）。
       await openAgentManage(ctx);
       // 切到目标智能体（切换器）后它的标签区里有这一条；直接核对全量清单里它身上有即可，界面按当前智能体画。
@@ -196,21 +191,20 @@ export const leadDispatchCases = [
   },
   {
     id: "LD-5",
-    title: "停确认与直接执行（验收 2、3 的真机面）",
-    tags: ["model"],
-    fn: async (ctx) => {
+    name: "停确认与直接执行（验收 2、3 的真机面）",
+    needs: "model",
+    run: async (ctx) => {
       await requireModels(ctx);
       await openCommand(ctx);
       // 没勾「直接开始执行」：方案落地停在「待确认方案」。
-      const gated = await createTask(ctx, { goal: "写一段 ten 个字的占位说明。", acceptance: "有一段" });
+      const gated = await createTask(ctx, { goal: "写一段十个字的占位说明。", acceptance: "有一段" });
       ctx.state.gated = gated.id;
       await waitPlan(ctx, gated.id);
       const detail = await ctx.app.invoke("command_center_get_task", { taskId: gated.id });
       expect(detail.task.status).toBe("confirming");
-      ctx.note("没勾直接执行：停在「方案待确认」");
       // 勾了的：落地后直接开始（不是 confirming）。
       const auto = await createTask(ctx, {
-        goal: "写一段 ten 个字的占位说明（自动执行）。",
+        goal: "写一段十个字的占位说明（自动执行）。",
         acceptance: "有一段",
         autoRun: true,
       });
@@ -218,7 +212,6 @@ export const leadDispatchCases = [
       await waitPlan(ctx, auto.id);
       const autoDetail = await ctx.app.invoke("command_center_get_task", { taskId: auto.id });
       expect(autoDetail.task.status).not.toBe("confirming");
-      ctx.note(`勾了直接执行：落地后状态 ${autoDetail.task.status}（直接开始）`);
     },
     restore: async (ctx) => {
       for (const key of ["gated", "auto"]) {

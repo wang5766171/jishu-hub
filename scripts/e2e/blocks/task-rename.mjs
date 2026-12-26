@@ -77,7 +77,8 @@ export const taskRenameCases = [
     needs: "none",
     // 判别线：菜单没有这一项 / 输入框不出现 / 回车后行上还是旧名 / 重进后名字回了旧名 —— 会红
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务（跑 command-live 建真实任务，再来）");
       const renamed = `改名-${Date.now().toString(36).slice(-4)}`;
@@ -116,7 +117,8 @@ export const taskRenameCases = [
     expect: "编辑框收起、没调改名命令：清单行还是原名，后端档案的 title 也没变",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       await openCommand(ctx);
@@ -140,7 +142,8 @@ export const taskRenameCases = [
     expect: "空白回车编辑框不收、后端没改；空白时点别处：编辑框收起、名字恢复原名",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       await openCommand(ctx);
@@ -169,7 +172,8 @@ export const taskRenameCases = [
     expect: "失焦后名字保存：行上是新名字，档案里也是；收尾还原",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       const renamed = `点别处-${Date.now().toString(36).slice(-4)}`;
@@ -202,7 +206,8 @@ export const taskRenameCases = [
     expect: "菜单项是 Rename；点了行内出现输入框（预填原名）；行为与中文一致",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       await switchToEnglish(ctx);

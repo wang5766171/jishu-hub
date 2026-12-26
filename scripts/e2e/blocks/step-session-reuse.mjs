@@ -214,6 +214,7 @@ export const stepSessionReuseCases = [
       const list = await ctx.app.invoke("command_center_tasks", {});
       let picked = null;
       for (const row of list) {
+        if (row.archived === true) continue; // 归档的行不在列表 DOM 上，后面看板对账点不着
         const detail = await getDetail(ctx, row.id).catch(() => null);
         const step = detail?.steps?.find(
           (s) => s.status === "completed" && s.session_id && !String(s.session_id).startsWith("pending-"),

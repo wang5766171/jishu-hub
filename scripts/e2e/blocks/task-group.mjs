@@ -56,7 +56,8 @@ export const taskGroupCases = [
     needs: "none",
     // 判别线：菜单没有「加入分组」/ 起名框不出现 / 分组节没出现 / 重进后不在 —— 会红
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务（跑 command-live 建真实任务，再来）");
       const name = `测试分组-${Date.now().toString(36).slice(-4)}`;
@@ -96,7 +97,8 @@ export const taskGroupCases = [
     expect: "分组节按建的先后从上到下、空分组也显示（名字 + (0)）；子菜单里「新建分组…」灰掉（aria-disabled）带「最多 5 个分组」；后端第 6 个报 GROUP_LIMIT 前缀的错",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       const stamp = Date.now().toString(36).slice(-4);
@@ -146,7 +148,8 @@ export const taskGroupCases = [
     expect: "每步后 command_center_get_task 读回的 group_id 与操作一致：加入 → 分组一；挪 → 只在分组二；移出 → null",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       const stamp = Date.now().toString(36).slice(-4);
@@ -182,7 +185,8 @@ export const taskGroupCases = [
     expect: "改名的名字在标题条与后端清单里；删除后分组消失、任务的 group_id 清空、任务行还在（没被删）；确认框写着「任务不会删」",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       const stamp = Date.now().toString(36).slice(-4);
@@ -230,7 +234,8 @@ export const taskGroupCases = [
     expect: "归档后任务只出现在「已归档」里（分组节里没有、计数 (0)）；取消归档后任务回分组节；需要你处理的数字前后一致（分组里的任务该算的照算）",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       const stamp = Date.now().toString(36).slice(-4);
@@ -267,7 +272,8 @@ export const taskGroupCases = [
     expect: "搜索时分组里的任务照常列出来（落在它的分组节里）；清空搜索回到原样",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       const stamp = Date.now().toString(36).slice(-4);
@@ -295,7 +301,8 @@ export const taskGroupCases = [
     expect: "英文下菜单项与标题条动作都是英文，行为同中文（子菜单展开、灰态同样）",
     needs: "none",
     run: async (ctx) => {
-      const tasks = await ctx.app.invoke("command_center_list_tasks");
+      const all = await ctx.app.invoke("command_center_list_tasks");
+      const tasks = (all ?? []).filter((t) => t.archived !== true);
       const task = tasks[0];
       if (!task) throw new Skip("档案里没有任何任务");
       const stamp = Date.now().toString(36).slice(-4);
