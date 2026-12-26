@@ -7,7 +7,7 @@
  * 删除侧的根治在 `unsafe-delete` 那条守卫（删树不进入链接）；这一条守另一半——别再在工作树里建那种链接。
  *
  * 怎么判：
- * - 规矩文档（DEVELOP_READ.MD、scripts/e2e/README.md、AGENTS.md、agent-instruction-guide.md、PACKAGING.md）与 docs/ 下：
+ * - 仓库根与 docs/ 下的规矩文档（开发总纲、e2e 说明、agent 指引、agent 提交指引、打包指南）：
  *   同一行里同时出现 node_modules（或 develop）与「目录接合 / 目录联接 / junction / mklink / symlink / 符号链接」的说法即违规
  *   ——写成「缺就在工作树里 npm ci」才算对；
  * - scripts 下的脚本（.mjs / .js / .ps1 / .sh / .cmd，注释不算，results/ 不扫）里建链接的调用（`symlinkSync(` / `symlink(` /

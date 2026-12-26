@@ -836,7 +836,11 @@
       ]
     },
     "unsafe-delete": {
-      "sigs": []
+      "sigs": [
+        "scripts/recover-v081/snapshot/scripts/pack-pi.mjs::rmSync(fullPath, { recursive: true, force: true });",
+        "scripts/recover-v081/snapshot/scripts/pack-pi.mjs::rmSync(piBundle, { recursive: true, force: true });",
+        "scripts/recover-v081/snapshot/scripts/publish-pi.mjs::fs.rmSync(stageDir, { recursive: true, force: true });"
+      ]
     },
     "worktree-junction-advice": {
       "sigs": []
