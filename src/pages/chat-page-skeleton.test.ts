@@ -95,3 +95,34 @@ describe("页面分步渲染骨架占位（需求27 批次02）· 恢复期接�
     expect(importLine).toBeTruthy();
   });
 });
+
+// 需求31 页面跳转规范化（A2 / A3）：清单未到不算新空会话（发起屏骨架顶住、发起屏等清单到了再出）；
+// 启动期会话名清单由 app 层读一次，会话页不再补发同一条。
+describe("页面跳转规范化（需求31）· 清单等待期与启动去重", () => {
+  it("R31-3 · 清单未到不算新空会话：showStartComposer 排除 startListWaiting（发起屏骨架顶住，清单到了同位置换真发起屏）", () => {
+    const composerBlock = source.slice(source.indexOf("const showStartComposer ="), source.indexOf("const startListSkeleton ="));
+    expect(composerBlock).toContain("&& !startListWaiting");
+    // 判定来源：清单未落定且手里没有上一份（启动链 ChatPage 刚挂上那段；切项目 keepStale 手里有旧清单不算）
+    const waitingLine = lines.find((l) => l.includes("const startListWaiting ="));
+    expect(waitingLine).toContain("!sessionListSettled && sessions === null");
+    // 等待期画发起屏内容骨架（与 app 层读盘期同一副，StartComposerContentSkeleton）
+    expect(source).toContain("<StartComposerContentSkeleton />");
+  });
+
+  it("R31-3 · 清单等待期与发起屏同一副居中容器：composerCentered = showStartComposer || startListSkeleton（两段交接只有内容填充）", () => {
+    const centeredLine = lines.find((l) => l.includes("const composerCentered ="));
+    expect(centeredLine).toContain("showStartComposer || startListSkeleton");
+    // 容器类名吃的是 composerCentered，不再是裸 showStartComposer
+    const containerLine = lines.find((l) => l.includes("className={composerCentered"));
+    expect(containerLine).toBeTruthy();
+  });
+
+  it("R31-4 · 启动期会话名只读一次：挂载后的第一次 [activeId, projectId] 效果在 namesDelegated（app 层在途或已读成）时不再补发", () => {
+    const effectBody = source.slice(source.indexOf("const skipBootNames = skipBootNamesRef.current;"));
+    expect(effectBody).toContain("if (!(skipBootNames && namesDelegated)) {");
+    // 跳过只认挂载后的第一次（之后换项目 / 换智能体照旧由会话页发）；namesDelegated 不进依赖（翻转不重跑）
+    expect(source).toContain("const skipBootNamesRef = useRef(true);");
+    expect(source).toContain("skipBootNamesRef.current = false;");
+    expect(effectBody).toContain("eslint-disable-next-line react-hooks/exhaustive-deps");
+  });
+});

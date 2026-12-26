@@ -117,13 +117,18 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   // 读到的会话号按「等的是哪个任务的」记（key）：换了任务、或不再等方案时旧值自己对不上 key，不用在
   // effect 里同步清——对不上就当没读到。effect 只在请求回来之后写。
   const leadKey = waitingOnPlan ? (taskNow?.id ?? null) : null;
-  const [leadSession, setLeadSession] = useState<{ key: string; sessionId: string | null }>({ key: "", sessionId: null });
+  // 需求31 B4（R3 同一份数据只等一次）：会话信息指挥台已在选中任务那一拍与详情**同帧并行**读过
+  //（use-command-center），看板这句要的会话号直接用它；上下文没接（旧提供方 / 直接挂的测试）才自己读。
+  const boardCtxLead = leadKey !== null && cc.leadSession != null && cc.leadSession.task_id === leadKey ? cc.leadSession : null;
+  const [leadOwn, setLeadOwn] = useState<{ key: string; sessionId: string | null }>({ key: "", sessionId: null });
   useEffect(() => {
     if (leadKey === null) return;
+    if (boardCtxLead !== null) return; // 上下文已给到这份（会话号在或还没解析出来都不重复读）
+    if (cc.leadSession != null && cc.leadSessionLoading) return; // 正在读（同帧并行发的那一次）
     let cancelled = false;
     getLeadSession(leadKey)
       .then((info) => {
-        if (!cancelled) setLeadSession({ key: leadKey, sessionId: info.session_id });
+        if (!cancelled) setLeadOwn({ key: leadKey, sessionId: info.session_id });
       })
       .catch(() => {
         // 读不到会话号：按「不在输出」处理，那句照写。
@@ -131,12 +136,37 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
     return () => {
       cancelled = true;
     };
-  }, [leadKey]);
-  const leadStreaming = useIsSessionStreaming(leadSession.key === leadKey ? leadSession.sessionId : null);
+  }, [leadKey, boardCtxLead, cc.leadSession, cc.leadSessionLoading]);
+  const boardLeadSessionId = boardCtxLead !== null ? boardCtxLead.session_id : leadOwn.key === leadKey ? leadOwn.sessionId : null;
+  const leadStreaming = useIsSessionStreaming(boardLeadSessionId);
   // 看板上写的那一个（null = 这一拍没有）：waiting_user + 正在输出 → null，其余照 planStatus。
   const boardPlanStatus =
     planStatus !== null && planStatus.kind === "waiting_user" && leadStreaming ? null : planStatus;
   const detail = cc.detail;
+  // 需求31 B4：会话页签不等详情——任务壳（标题 / 状态 / 步骤数）清单里就有，够把会话页挂出来
+  //（消息读取与会话信息、详情并行，不再串行等三跳）。详情到了同字段接管（值相同，不换行不重挂）。
+  // Hook 都在上面那道提前返回之前：同一个挂载实例里「详情从没有到有」Hook 数目不变（本文件既有规矩）。
+  const taskFromList = cc.tasks.find((candidate) => candidate.id === cc.selectedTaskId) ?? null;
+  const chatShell = detail
+    ? { id: detail.task.id, title: detail.task.title, status: detail.task.status, hasPlan: detail.steps.length > 0 }
+    : taskFromList
+      ? { id: taskFromList.id, title: taskFromList.title, status: taskFromList.status, hasPlan: taskFromList.total_steps > 0 }
+      : null;
+  // 需求31 B4：会话页签不等详情（见上）；看板仍要详情（表头 / 步骤 / 时间线都是详情里的）。
+  if (viewMode === "chat") {
+    if (!chatShell) return null; // 清单没到 / 选中刚被清：骨架由 main 管（R5：不出现空主区）
+    const showErrorInChat = chatShell.status !== "confirming" && action.error !== null;
+    return (
+      <div className="relative flex h-full min-h-0 flex-col" data-task-id={chatShell.id} data-task-status={chatShell.status} data-task-view="chat">
+        <LeadConversation taskId={chatShell.id} taskTitle={chatShell.title} hasPlan={chatShell.hasPlan} focusNonce={chatFocusNonce} />
+        {showErrorInChat && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-center gap-2 p-2">
+            <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
+          </div>
+        )}
+      </div>
+    );
+  }
   if (!detail) return null;
   const { task, steps, events } = detail;
 
@@ -256,24 +286,13 @@ export function TaskDetail({ onOpenSession }: TaskDetailProps) {
   ) : null;
   const header = headerActions ? <header className="flex items-start justify-end">{headerActions}</header> : null;
 
-  // 会话模式：这一栏就是常规会话页，原样铺满——不套看板那层「限宽居中 + 边距」的壳，表头也不另起
-  // 一行（2026-12-01 公司实测：2560 宽的屏上会话页只占中间一窄条、两边各空出一大块，用户：「应该和
-  // 常规会话页面一模一样，感觉被……挤到了中间，导致变形了」）。任务名与状态在标题栏的任务条里，
+  // 会话模式已提前返回（上面）：这一栏就是常规会话页，原样铺满——不套看板那层「限宽居中 + 边距」的壳，
+  // 表头也不另起一行（2026-12-01 公司实测：2560 宽的屏上会话页只占中间一窄条、两边各空出一大块，用户：
+  // 「应该和常规会话页面一模一样，感觉被……挤到了中间，导致变形了」）。任务名与状态在标题栏的任务条里，
   // 任务级动作（重新分派 / 取消 / 删除）在看板。动作出错时的提示浮在会话页顶上，不挤占它；
   // 出方案的状态（重试中 / 放弃了 / 没交方案）不在这里显示——写在看板上、收在处理面板里。
-  const showErrorInChat = !confirming && action.error !== null;
-  if (viewMode === "chat") {
-    return (
-      <div className="relative flex h-full min-h-0 flex-col" data-task-id={task.id} data-task-status={task.status} data-task-view="chat">
-        <LeadConversation taskId={task.id} taskTitle={task.title} hasPlan={steps.length > 0} focusNonce={chatFocusNonce} />
-        {showErrorInChat && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-center gap-2 p-2">
-            <InlineNotice tone="error" className="pointer-events-auto">{action.error}</InlineNotice>
-          </div>
-        )}
-      </div>
-    );
-  }
+  // 需求31 B4 起会话页签不等详情，提前到 Hook 区之后、`if (!detail) return null` 之前（同一副 JSX、
+  // 详情没到时任务壳从清单顶上）。
 
   return (
     // 滚动条的位置常留着（scrollbar-gutter: stable），和会话页的滚动区同一条规则（v0.10.1 需求1 B2-3）：会话页的消息列

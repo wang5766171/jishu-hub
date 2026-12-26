@@ -732,7 +732,8 @@ describe("发起页的思考档位（用户：「发起任务的时候，没法�
     // 需求27：跳转指令在途（pendingSessionOpen）与恢复期（recoveryWaiting，批次02：指令撤掉后、
     // 清单落定打开前）都不算空会话——骨架顶上，发起屏只留给真·新空会话
     const page = readFileSync(join(__dirname, "chat-page.tsx"), "utf8");
-    expect(page).toMatch(/const showStartComposer = !!projectId && \(!selectedSession \|\| selectedSession === "new"\) && !launchPending && !pendingSessionOpen && !recoveryWaiting;/);
+    // 需求31 A2：追加排除 startListWaiting（清单未到不算新空会话，发起屏骨架顶住）——判定链同源不变
+    expect(page).toMatch(/const showStartComposer = !!projectId && \(!selectedSession \|\| selectedSession === "new"\) && !launchPending && !pendingSessionOpen && !recoveryWaiting[\s\S]{0,220}?&& !startListWaiting;/);
     // 标题栏：发起态排在「完整会话头」前面（发起那一次当前会话是直播编号，先走完整会话头会把标题变成
     // 直播编号、还冒出一排对还不存在的会话没有定义的按钮——v0.10.2 需求2 第 3 件），给了 launchPending 写任务名
     expect(page).toMatch(/\{launchPending \? \(/);

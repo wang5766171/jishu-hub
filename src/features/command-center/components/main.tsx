@@ -22,6 +22,7 @@ import { useCommandCenter } from "../use-command-center";
 import { useViewMode } from "../command-center-view";
 import { TaskArtifactsProvider } from "../use-task-artifacts";
 import { TaskDetailSkeleton } from "./task-detail-skeleton";
+import { LeadConversationSkeleton } from "./lead-conversation";
 import type { OpenSessionFn } from "./step-actions";
 import { CreateTaskForm } from "./create-task-form";
 import { InlineNotice } from "./inline-notice";
@@ -59,7 +60,9 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   const holdingLaunch = launching !== null && !launchPending && viewingLaunchTask && detail !== null;
   // 需求27 批次03：详情区骨架按任务详情真实布局对位（表头 / 目标卡 / 步骤行 / 时间线），不再是通用灰条；
   // 详情读取与发起收尾两处共用。读屏语义由 aria-busy 承担（不再画「加载中」文案）。
-  const launchSkeleton = <TaskDetailSkeleton />;
+  // 需求31 B3（R2/R5）：读取期骨架按页签给——「会话」页签画会话骨架（LeadConversationSkeleton，与
+  // LeadConversation 读取期同一件），不再画看板骨架（两副骨架的交接就是一次「跳」）；看板页签保留看板骨架。
+  const launchSkeleton = viewMode === "board" ? <TaskDetailSkeleton /> : <LeadConversationSkeleton />;
 
   // 发起中：那句话发出去了、任务的详情还没到——主区一直是发起页。它从按下回车起就按会话页的样子画
   // （start-from-conversation 的 `launchPending`），清单重读、任务刚建出来详情还在读，都不换成骨架
@@ -77,10 +80,11 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
   if (launchingView) {
     body = <StartFromConversation />;
   } else if (selectedTaskId === null) {
-    // 正在新建：列表还没到之前不出（免得先闪一下又跳走——清单到了、默认落点会选一个任务）。
-    // 表单上的「取消」= 回「会话」页签的新会话页（还是新建）。
+    // 正在新建：列表还没到之前不出发起页/表单（免得先闪一下又跳走——清单到了、默认落点会选一个任务）。
+    // 需求31 B3（R5/R6）：不再画 <div /> 空主区（闪一块白）——按当前页签画目标页骨架：会话页签画
+    // 会话骨架（与详情读取期同一副），看板页签画看板骨架。
     body = cc.listLoading ? (
-      <div />
+      launchSkeleton
     ) : viewMode === "chat" ? (
       <StartFromConversation />
     ) : (
@@ -98,6 +102,11 @@ export function CommandCenterMain({ onOpenSession }: { onOpenSession: OpenSessio
           {t("commandCenter.step.retry")}
         </Button>
       </div>
+    ) : viewMode === "chat" && cc.tasks.some((task) => task.id === selectedTaskId) ? (
+      // 需求31 B4：会话页签不等详情——任务壳（标题 / 状态 / 步骤数）清单里就有，到了就把会话页挂出来
+      //（消息读取与详情并行，不再串行等三跳）；会话信息还在读时 LeadConversation 自己画同一副会话骨架。
+      // 清单里找不到这个任务（选中刚被清 / 换任务的空档）时照旧画骨架——不出现空主区（R5）。
+      <TaskDetail onOpenSession={onOpenSession} />
     ) : (
       launchSkeleton
     );

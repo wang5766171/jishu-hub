@@ -213,9 +213,22 @@ describe("会话侧栏 · 会话清单还没读到的那一下（8 镜头的加�
     expect(document.querySelector("[data-sessions-loaded]")).toHaveAttribute("data-sessions-loaded", "true");
   });
 
-  it("会话页把「清单读到了没有」告诉侧栏：清单第一次读到之前是「还没读到」（源码守卫）", () => {
+  it("会话页把「清单读到了没有」告诉侧栏：读到过且是现在这个项目读回来的才算到了（源码守卫，需求31 C1）", () => {
     const source = fs.readFileSync(path.resolve(__dirname, "chat-page.tsx"), "utf8");
-    expect(source).toContain("sessionsLoaded={sessions !== null}");
+    // 需求31 C1/R6：不再用 sessions !== null——keepStale 手里的旧清单不算「到了」，
+    // 换项目重读期间侧栏回行骨架，不留旧清单（错数据帧退役）
+    expect(source).toContain("sessionsLoaded={sessionListIsCurrent}");
+    expect(source).not.toContain("sessionsLoaded={sessions !== null}");
+  });
+
+  it("需求31 C1/R31-9 · 换项目重读期间：侧栏画行骨架、不留旧项目的行（手里挂着旧清单也不当「到了」）", () => {
+    // keepStale：换项目那一刻 displaySessions 还是上一个项目的行——loaded=false 时侧栏必须回骨架，
+    // 不把旧行画在新组头底下（T5 的错数据帧）
+    mount({ displaySessions: sessions, sessionsLoaded: false });
+    expect(document.querySelector("[data-sessions-loaded]")).toHaveAttribute("data-sessions-loaded", "false");
+    expect(document.querySelector("[data-sessions-skeleton]")).not.toBeNull();
+    // 旧行不在：行按钮一个都没有（旧清单没被画出来）
+    expect(document.querySelectorAll("[data-sidebar-list] [data-session-id]")).toHaveLength(0);
   });
 
   it("读到了之后每个分区的计数是这一组里真实的条数", () => {

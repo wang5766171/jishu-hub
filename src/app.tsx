@@ -12,7 +12,9 @@ import { useInvoke, invokeCommand } from "@/hooks/use-invoke";
 import { MigrationOverlay } from "@/components/migration-overlay";
 // 需求27 批次04：启动单一连续加载页——第一帧就是最终布局（真实 TitleBar + 真实侧栏宽 + 会话页同款内容骨架），
 // 读盘期骨架落在内容区，不再有整窗骨架覆盖层（半透明主题下压不住真实壳，会叠出鬼影）。
-import { AppBootContentSkeleton, AppBootSkeleton, ChatMainSkeleton } from "@/components/app-boot-skeleton";
+// 需求31 A2（R2/R7）：启动的终态是发起屏（启动没有「恢复上次会话」的接线），读盘期骨架换成发起屏形状
+//（StartComposerSkeleton），A / B / D 三段只允许内容填充、不允许布局变化。
+import { AppBootSkeleton, ChatMainSkeleton, CommandCenterContentSkeleton, ManageContentSkeleton, StartComposerSkeleton } from "@/components/app-boot-skeleton";
 import { ProjectTabs } from "@/components/titlebar/project-tabs";
 import { NewTabButton } from "@/components/titlebar/new-tab-button";
 import { TitleBar } from "@/components/titlebar/title-bar";
@@ -80,6 +82,13 @@ import type { Page, Project, ProjectMeta } from "@/types";
 const ChatPage = lazy(() => import("@/pages/chat-page").then(m => ({ default: m.ChatPage })));
 const ManagePage = lazy(() => import("@/pages/manage-page").then(m => ({ default: m.ManagePage })));
 const CommandCenterPage = lazy(() => import("@/pages/command-center-page").then(m => ({ default: m.CommandCenterPage })));
+
+// 需求31 B1（R9）：三个顶级页的懒块启动即预热——模块顶层发（比 AppContent 挂载还早一拍，
+// onboarded 门那几百毫秒也用上）。dev 下模块图按需转换，预热越早，首次进指挥台 / 设置页
+// 的 Suspense 兑底段越不可能出现；Suspense fallback 只当兑底、且按区域同构（B2）。
+void import("@/pages/chat-page").catch(() => undefined);
+void import("@/pages/command-center-page").catch(() => undefined);
+void import("@/pages/manage-page").catch(() => undefined);
 
 
 /**
@@ -166,13 +175,20 @@ function AppContent() {
   // 「挂载过」由会话页自己报上来（ChatPageGate：它整棵子树第一次提交完才报），不在这里提前算。
   const [chatPageMounted, setChatPageMounted] = useState(false);
   const markChatPageMounted = useCallback(() => setChatPageMounted(true), []);
-  // 会话页的代码块一启动就取（它是有当前项目才画，等落在项目上再取会多等一拍）。取不到就不管：照旧交给懒加载去报错
+  // 会话页的代码块一启动就取（它是有当前项目才画，等落在项目上再取会多等一拍）。取不到就不管：照旧交给懒加载去报错。
+  // 需求31 B1（R9）：三个顶级页的懒块都在启动预热——首次进指挥台 / 设置页不再过一次 Suspense
+  //（通用灰条段就是这里来的）；Suspense fallback 只当兑底、且按区域同构（B2）。
   useEffect(() => {
     void import("@/pages/chat-page").catch(() => undefined);
+    void import("@/pages/command-center-page").catch(() => undefined);
+    void import("@/pages/manage-page").catch(() => undefined);
   }, []);
   const { data: projects, loading: projectsLoading, refetch: refetchProjects } = useInvoke<Project[]>("scan_projects");
   const { data: sessionNames, loading: namesLoading, refetch: refetchNames } = useInvoke<Record<string, string>>("get_session_names");
   const { data: projectMetas, refetch: refetchProjectMetas } = useInvoke<Record<string, ProjectMeta>>("load_project_metas");
+  // 需求31 A3（R3 同一份数据只等一次）：会话名清单的读取由 app 层这一处发起；ChatPage 挂上时不再补发
+  // 同一读（namesDelegated = 在途或已读成都算「这份有人管」），启动期 invoke 表里 get_session_names 只出现一次。
+  const namesDelegated = namesLoading || sessionNames !== null;
   const activeRefreshReadyRef = useRef(false);
   // 落在哪个项目上（上次打开的 → 默认空间）、没有当前项目时怎么办，都在这个钩子里
   const markProjectLanded = useCallback(() => setProjectSessionsLoading(true), []);
@@ -323,7 +339,8 @@ function AppContent() {
         });
       })
       .catch((e) => devLog("ipc", "Failed to refetch projects:", e));
-    refetchNames(true).catch((e) => devLog("ipc", "Failed to refetch session names:", e));
+    // 需求31 A3：这里不再 refetchNames——会话页自己的 [activeId, projectId] 效果会同拍发同一条读，
+    // 两边都发就是同一份参数读两遍；names 归会话页管，projects / metas 归这里。
     refetchProjectMetas(true).catch((e) => devLog("ipc", "Failed to refetch project metas:", e));
   }, [chatAgentId, refetchProjects, refetchNames, refetchProjectMetas]);
 
@@ -714,17 +731,24 @@ function AppContent() {
         {/* 懒块加载的 fallback 按当前区域给：会话页用主区骨架（需求27 批次04——ChatPage 的代码块
             加载期间侧栏列与标题栏左区宽度不消失，布局与读盘期/挂载后同一副），其余区域内容区骨架
             （批次03）。 */}
-        <Suspense fallback={currentPage === "chat" ? <ChatMainSkeleton /> : <AppBootContentSkeleton />}>
+        <Suspense fallback={currentPage === "chat"
+          // 需求31 A1：外面包一层 flex 容器——ViewerPushRow 不是 flex，骨架件自己的 flex-1 不生效，塌高就是这里来的。
+          // 需求31 A2/R7：兑底形状按「启动终态」给——没有在途跳转（启动链 / 新对话落点）时终态是发起屏，
+          // 兑底也是发起屏形状（骨架期只允许内容填充）；有在途跳转（通知点击那种早到指令）终态是会话，给会话骨架。
+          ? <div className="flex h-full min-h-0 w-full">{navigateToSession ? <ChatMainSkeleton /> : <StartComposerSkeleton />}</div>
+          // 需求31 B2（R2）：兑底 fallback 按区域同构——指挥台 = 指挥台左栏骨架（同宽令牌）+ 主区会话骨架；
+          // 设置页 = 设置页左栏（w-52）+ 内容骨架。B1 预热后这段本就不该出现，留着当兑底。
+          : currentPage === "command" ? <CommandCenterContentSkeleton /> : <ManageContentSkeleton />}>
           {currentPage === "chat"
             ? currentProject
               ? <ChatPageGate onMounted={markChatPageMounted}>
-                  <ChatPage currentProject={currentProject} currentProjectMeta={currentProjectMeta} onRefresh={handleRefresh} sessionNames={sessionNames} refetchNames={refetchNames} onSwitchProject={handleSwitchProject} onProjectSessionsLoadingChange={handleProjectSessionsLoadingChange} navigateToSession={navigateToSession} onNavigateAgentModels={handleNavigateAgentModels} pluginCreateLaunch={pluginCreateLaunch} onPluginCreateLaunchConsumed={handlePluginCreateLaunchConsumed} onProjectLeaveSession={handleProjectLeaveSession} navigateToSessionRemembered={navigateToSessionRemembered} onRememberedSessionGone={projectTabs.forgetLastSession} onOpenCommandCenter={() => void openCommandCenterAtAttention()} />
+                  <ChatPage currentProject={currentProject} currentProjectMeta={currentProjectMeta} onRefresh={handleRefresh} sessionNames={sessionNames} refetchNames={refetchNames} namesDelegated={namesDelegated} onSwitchProject={handleSwitchProject} onProjectSessionsLoadingChange={handleProjectSessionsLoadingChange} navigateToSession={navigateToSession} onNavigateAgentModels={handleNavigateAgentModels} pluginCreateLaunch={pluginCreateLaunch} onPluginCreateLaunchConsumed={handlePluginCreateLaunchConsumed} onProjectLeaveSession={handleProjectLeaveSession} navigateToSessionRemembered={navigateToSessionRemembered} onRememberedSessionGone={projectTabs.forgetLastSession} onOpenCommandCenter={() => void openCommandCenterAtAttention()} />
                 </ChatPageGate>
               : landingError !== null
                 ? <DefaultWorkspaceError reason={landingError} onRetry={retryLanding} onOpenManage={handleSwitchProject} />
-                : // 需求27 批次04：还没落在哪个项目上——内容区画主区骨架（与启动壳骨架同一副），
-                  // 项目落定后 ChatPage 挂上同宽同位置原位替换；不再整窗盖骨架（批次03 的做法在半透明主题下叠鬼影）
-                  <ChatMainSkeleton />
+                : // 需求27 批次04：还没落在哪个项目上——内容区画骨架（与启动壳骨架同一副），项目落定后 ChatPage 挂上同宽同位置原位替换。
+                  // 需求31 A2：骨架换发起屏形状（启动终态就是发起屏，R2/R7）；A1：外面同样包 flex 容器防塌高。
+                  <div className="flex h-full min-h-0 w-full"><StartComposerSkeleton /></div>
             : currentPage === "command"
             // v0.10.0 需求2：任务指挥台（与项目、常规会话并列的顶级区域；不要求先选项目）。
             ? <CommandCenterPage

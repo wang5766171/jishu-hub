@@ -34,6 +34,7 @@ import {
   getCommandCenterLeadTaskForSession,
   getCommandCenterTask,
   getCommandCenterStepForSession,
+  getLeadSession,
   holdCommandCenterStep,
   insertCommandCenterStep,
   listCommandCenterGroups,
@@ -68,6 +69,7 @@ import type {
   TaskDetail,
   TaskGroupInfo,
   TaskListItem,
+  LeadSessionInfo,
   Tier,
 } from "./types";
 import { cloneCommandCenterStep } from "./api";
@@ -121,6 +123,13 @@ export interface CommandCenterState {
   detail: TaskDetail | null;
   detailLoading: boolean;
   detailError: string | null;
+  /** 需求31 B4（R3）：会话信息（`command_center_lead_session`）——选中变化那一拍与详情**同帧并行**读的那份
+   *  （taskId 已对齐选中任务）；null = 还没读到 / 不在读 / 读失败。会话页签挂上时直接用它，为 null 才自己发。 */
+  leadSession?: LeadSessionInfo | null;
+  /** 会话信息在不在读（与 `leadSession` 配套；旧提供方可以不给，消费方按「没有」回落自己读）。 */
+  leadSessionLoading?: boolean;
+  /** 重读会话信息（换任务、会话号还没解析出来时由会话页签按 1.5s 节奏续问）。旧提供方可不给。 */
+  refreshLeadSession?: (taskId: string) => Promise<LeadSessionInfo>;
 
   // ── 动作（失败时抛出）──
   /**
@@ -281,6 +290,11 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
   const [detailBox, setDetailBox] = useState<DetailBox | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  // 需求31 B4（R3 / R31-8）：会话信息与详情并行——入参在清单/选中那一刻就都已知，不必等详情回来再串行发。
+  // 串行四跳（清单 → 详情 → 会话信息 → 消息）是「会话区进指挥台两次中间态」的第一根因。
+  const [leadSessionBox, setLeadSessionBox] = useState<{ taskId: string; data: LeadSessionInfo } | null>(null);
+  const [leadSessionLoading, setLeadSessionLoading] = useState(false);
+  const leadSessionRunRef = useRef(0);
 
   const listRunRef = useRef(0);
   const detailRunRef = useRef(0);
@@ -338,6 +352,25 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     }
   }, [logFailure]);
 
+  // 需求31 B4（R3 / R31-8）：会话信息重读——选中变化那一拍与 refreshDetail 同帧发（见下面的选中 effect）；
+  // 会话号还没解析出来（刚建的任务）时由 LeadConversation 按既有的 1.5s 节奏经这里续问。失败不置全局错
+  //（LeadConversation 自己的回落读会在它的那一块里给人看），晚到结果不覆盖新任务。
+  const refreshLeadSession = useCallback(async (taskId: string): Promise<LeadSessionInfo> => {
+    const run = ++leadSessionRunRef.current;
+    setLeadSessionLoading(true);
+    try {
+      const data = await getLeadSession(taskId);
+      if (run !== leadSessionRunRef.current) return data;
+      setLeadSessionBox({ taskId, data });
+      return data;
+    } catch (e) {
+      if (run === leadSessionRunRef.current) logFailure("lead_session", e);
+      throw e;
+    } finally {
+      if (run === leadSessionRunRef.current) setLeadSessionLoading(false);
+    }
+  }, [logFailure]);
+
   const reloadCandidates = useCallback(async () => {
     const [projectList, agentList] = await Promise.all([
       fetchCommandCenterProjects().catch((e: unknown) => {
@@ -376,11 +409,16 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     void refresh(taskId);
   });
 
-  // ── 选中变化：读详情（显示加载态）；上一个任务的详情不留在屏幕上 ──
+  // ── 选中变化：读详情 + 会话信息（需求31 B4：两者同帧并行，入参同一拍都已已知）；上一个任务的详情 / 会话信息不留在屏幕上 ──
   useEffect(() => {
     setDetailError(null);
     void refreshDetail(false);
-  }, [selectedTaskId, refreshDetail]);
+    if (selectedTaskId !== null) {
+      void refreshLeadSession(selectedTaskId).catch(() => undefined);
+    } else {
+      setLeadSessionBox(null);
+    }
+  }, [selectedTaskId, refreshDetail, refreshLeadSession]);
 
   // ── 动作 ──
   /** 「正在看某个任务」：选中就是唯一的那份状态（没选任务 = 正在新建），这里一次写，不靠「值变了」的副作用。 */
@@ -727,6 +765,10 @@ export function useCommandCenterState(options: UseCommandCenterStateOptions = {}
     detail: detailBox && detailBox.taskId === selectedTaskId ? detailBox.data : null,
     detailLoading,
     detailError,
+    // 需求31 B4：会话信息（选中那一拍与详情并行读的那份；taskId 已对齐选中任务）
+    leadSession: leadSessionBox && leadSessionBox.taskId === selectedTaskId ? leadSessionBox.data : null,
+    leadSessionLoading,
+    refreshLeadSession,
     createTask,
     startTaskFromConversation,
     startTask,

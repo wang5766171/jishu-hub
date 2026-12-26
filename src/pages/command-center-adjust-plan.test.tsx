@@ -22,6 +22,8 @@ vi.mock("@/agents", () => ({
 // 会话页签那一页是常规会话页（很重，这里只关心「切没切过去、带没带聚焦」）：换成记下 focusNonce 的替身。
 vi.mock("@/features/command-center/components/lead-conversation", () => ({
   LeadConversation: ({ focusNonce }: { focusNonce?: number }) => <div data-lead-stub="" data-focus-nonce={focusNonce ?? 0} />,
+  // 需求31 B3：main 的 launchSkeleton（会话页签）用的读取期骨架件也要在 mock 里
+  LeadConversationSkeleton: () => <div data-lead-session-skeleton="" />,
 }));
 
 const QUEUED = makeStep({ id: "task-1-s1", status: "queued", session_id: null, title: "写接口" });

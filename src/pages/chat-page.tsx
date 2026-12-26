@@ -33,6 +33,8 @@ import { MessageView } from "@/components/sessions/message-view";
 import { ScrollToBottomButton, MESSAGE_AREA_BOTTOM_RESERVE_PX } from "@/components/sessions/scroll-to-bottom-button";
 import { SessionArtifactContext } from "@/components/sessions/artifact-link";
 import { StartComposerBrand } from "@/components/sessions/start-composer-brand";
+// 需求31 A2（R2/R7）：清单未到的等待期画发起屏骨架（与 app 层读盘期同一副、同容器类名，输入框轮廓不换位置）。
+import { StartComposerContentSkeleton } from "@/components/app-boot-skeleton";
 // 需求27（页面分步渲染骨架占位）：加载期骨架件——头部条 / 淡出覆盖层（消息行骨架由覆盖层内置；
 // lead-conversation 读取期单独用 SessionMessagesSkeleton）。
 import { SessionHeaderSkeleton, SessionSkeletonOverlay } from "@/components/sessions/session-skeleton";
@@ -210,6 +212,7 @@ export function ChatPage({
   composerAbove,
   queueBehindPlanTurn,
   launchPending,
+  namesDelegated = true,
 }: {
   /** 一定有当前项目才画这一页（应用层保证：落在某个项目上之前画的是加载层，拿不到默认空间时画的是错误态）。
    *  以前没有项目时这里画「请选择项目 / 切换」，那一页已经没有了。 */
@@ -218,6 +221,10 @@ export function ChatPage({
   onRefresh: () => Promise<number>;
   sessionNames: Record<string, string> | null;
   refetchNames: (silent?: boolean) => Promise<Record<string, string>>;
+  /** 需求31 A3（R3）：app 层的会话名清单读取在途或已读成（这份有人管）。挂上后的第一次清单效果
+   *  就不再补发同一条 get_session_names——启动期同命令同入参只读一次。指挥台里挂的那份会话页给
+   *  的是 NO_NAMES，用默认 true（不发）。 */
+  namesDelegated?: boolean;
   onSwitchProject: () => void;
   onProjectSessionsLoadingChange?: (loading: boolean) => void;
   navigateToSession?: string | null;
@@ -824,7 +831,22 @@ export function ChatPage({
   // 别的（会话 / 新对话）以人选的为准（recoveryWaiting 随选中态落空）。
   const sessionRecoveryPending = useSyncExternalStore(subscribeToSessionRecovery, getSessionRecovery);
   const recoveryWaiting = sessionRecoveryPending && !selectedSession && !launchPending;
-  const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new") && !launchPending && !pendingSessionOpen && !recoveryWaiting;
+  // 需求31 A3：启动期跳过补读的那一拍只认挂载后的第一次（见 [activeId, projectId] 效果）。
+  const skipBootNamesRef = useRef(true);
+  // 需求31 A2/R6：清单还没落定且手里也没有上一份（启动链 ChatPage 刚挂上那段）不算「新空会话」。
+  // 发起适配（指挥台的发起页）不在内：那一屏的契约就是「当场按会话页的样子画」（需求2 第 3 件），
+  // 清单在读不换骨架。
+  const startListWaiting = !sessionListSettled && sessions === null && !startAdapter;
+  const showStartComposer = !!projectId && (!selectedSession || selectedSession === "new") && !launchPending && !pendingSessionOpen && !recoveryWaiting
+    // 需求31 A2/R6（R31-3）：清单未到不算新空会话——发起屏等清单到了再出，这段画发起屏骨架
+    //（与 app 层读盘期同一副，输入框轮廓不换位置）。
+    && !startListWaiting;
+  // 需求31 A2：清单等待期（发起屏还没到的那段）——发起容器的居中布局照旧、里面画发起屏骨架
+  //（StartComposerContentSkeleton：品牌轮廓 + 输入框轮廓），清单到了同位置原位换真发起屏。
+  const startListSkeleton = startListWaiting && !launchPending && !pendingSessionOpen && !recoveryWaiting
+    && (!selectedSession || selectedSession === "new");
+  // 居中布局 = 发起屏或它的骨架（同一副容器类名，两段交接只有内容填充）。
+  const composerCentered = showStartComposer || startListSkeleton;
   const hasSelectedSession = Boolean(selectedSession && selectedSession !== NEW_SESSION_PLACEHOLDER);
   // 骨架可见 = 跳转在途（还没选中）或选中了但首屏消息在读。真正的新空会话两者都不满足，
   // 照旧显示发起屏（不动的：发起屏本身、需求5 deferred open 的时序）。messagesLoading 是
@@ -882,7 +904,15 @@ export function ChatPage({
     // 切智能体时清单的入参（encodedName / agentId）已经变了，useInvoke 自己会读一次；
     // 此前这里的 refreshKey 重拉是同一份参数的第二遍（界面用的是后一遍，前一遍白读）。
     // 手动刷新按钮走 handleRefresh 里的 refetchSessions + refreshKey，不在这里。
-    refetchNames(true).catch((e) => devLog("session", "refetch session names failed:", e));
+    // 需求31 A3（R31-4）：挂上后的第一次进这里，app 层的会话名读取在途或已读成（namesDelegated）
+    // 就不再补发同一条 get_session_names——启动链上它只读一次；之后换项目 / 换智能体照旧由这里发。
+    // namesDelegated 不进依赖（闭包里的值在效果重建——正是参数变化——时才是新的，翻转不重跑这条效果）。
+    const skipBootNames = skipBootNamesRef.current;
+    skipBootNamesRef.current = false;
+    if (!(skipBootNames && namesDelegated)) {
+      refetchNames(true).catch((e) => devLog("session", "refetch session names failed:", e));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, projectId, refetchNames]);
 
   // Navigate to a specific session (triggered by floating window restore)
@@ -2106,7 +2136,10 @@ export function ChatPage({
         searchResults={searchResults}
         displaySessions={displaySessions}
         // 清单第一次读到之前（刚挂上、切了项目）是「还没读到」：侧栏不画任何分区，不下「一个会话都没有」的结论
-        sessionsLoaded={sessions !== null}
+        // 清单「读到过、且是现在这个项目读回来的」才算到了（需求31 C1/R6）：换项目重读期间
+        // （keepStale 手里挂的还是上一个项目的清单）侧栏回到行骨架，不留旧清单——组头与行永远同一项目，
+        // 「beta 的组头配 alpha 的行」那种错数据帧不再出现。需求5 的「消息缓存不清」不动：只改侧栏这一处判定。
+        sessionsLoaded={sessionListIsCurrent}
         sessionNames={sessionNames}
         selectedSession={selectedSession}
         streamingSessionIds={streamingSessionIds}
@@ -2153,16 +2186,15 @@ export function ChatPage({
             （无条件渲染，无选中会话也能开页——修前挂消息区导致空态点击
             无效）；absolute inset-0 覆盖整个会话区（页面自带页头）。 */}
         <MenuPageHost ctx={sessionKernelCtx} />
-        {showStartComposer ? (
+        {showStartComposer || startListSkeleton ? (
           // Start-composer view: the heading + centered ChatInput are rendered
           // in the unified ChatInput block below (kept in ONE React element
           // position across start-composer and active-session views so the
           // ChatInput instance — and its stagedMessagesBySession state — is
           // preserved across session switches). This branch collapses the
           // message area so the unified block can take flex-1 and center.
-          // v0.10.3 需求6 验收 8：空态屏顶上补一条与会话头同款的地——文件夹入口
-          // 在这屏上要能用；刷新 / 悬浮 / 插件动作都要有会话才有定义，「…」没有能
-          // 用的项，不出现（v0.10.1 需求1 B2-7 定的空态结构不动：品牌区 + 推荐条 + 输入框）。
+          // 需求31 A2：startListSkeleton（清单未到的等待期）同这一支的容器（新对话条），
+          // 内容区里画的是发起屏骨架——清单到了同位置原位换真发起屏，只有内容填充。
           <>
             <div
               className="flex items-center justify-end px-5 h-[44px] border-b border-l1"
@@ -2425,7 +2457,7 @@ export function ChatPage({
             sibling elements + className — ChatInput itself never moves. */}
         {projectId && (
           <div
-            className={showStartComposer
+            className={composerCentered
             ? "relative flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"
             : // 右边让出：消息区滚动条占的那条（--classic-scrollbar-w，悬浮滚动条的机器上是 0）+ 停靠面板占的宽度
               //（--jishu-panel-dock-*，面板层写在 data-session-dock-scope 上、消息列的 padding 消费的是同一份）——
@@ -2457,13 +2489,19 @@ export function ChatPage({
                 <Skeleton className="h-[34px] w-64 rounded-full" />
               </div>
             )}
-            {showStartComposer ? (
+            {startListSkeleton ? null : showStartComposer ? (
               // 新会话那一屏顶上的标题。指挥台发起后「那句话画在顶上」的老做法没有了：发起页当场换成会话页的
-              // 样子（launchPending），那句话在消息列第一行。
+              // 样子（launchPending），那句话在消息列第一行。startListSkeleton（清单等待期）时品牌轮廓在下面的
+              // StartComposerContentSkeleton 里，这里不重复画。
               <StartComposerBrand heading={startAdapter ? startAdapter.heading : t("sessions.startPrompt", { project: projectDisplayName })} />
             ) : composerAbove == null && isAwayFromBottom ? (
               <ScrollToBottomButton variant="free" onClick={handleScrollToBottom} title={t("sessions.scrollToBottom", "滚动到底部")} />
             ) : null}
+            {startListSkeleton ? (
+              // 需求31 A2（R2/R7）：清单未到的等待期——与真发起屏同一容器（上面的居中类名）里画发起屏骨架
+              //（品牌轮廓 + 输入框轮廓，同宽度令牌同圆角）；清单到了同位置原位换成真发起屏，只有内容填充。
+              <StartComposerContentSkeleton />
+            ) : (
             <ChatInput
               ref={chatInputRef}
               sessionId={selectedSession === "new" ? null : selectedSession}
@@ -2837,6 +2875,7 @@ export function ChatPage({
                 }, sentToEngine);
               }}
             />
+            )}
             {/* 发起适配要给人看的一句话（比如「还没有能用的智能体」）：紧跟在输入框下面、和输入框同宽。 */}
             {startAdapter?.notice && (
               <div className="mt-3 w-full max-w-[var(--message-content-max-width)]" data-start-composer-notice="">
