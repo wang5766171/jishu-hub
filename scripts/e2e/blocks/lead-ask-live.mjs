@@ -121,7 +121,8 @@ async function askRelayFlow(ctx, task, proj, { needle, outFile, questionNeedle }
   if (!users || !JSON.stringify(users).includes(needle)) {
     throw new Error(`执行者的会话落盘里没有找到转达的答复（找「${needle}」）：${JSON.stringify(users).slice(0, 200)}`);
   }
-  const out = fs.readFileSync(path.join(proj.dir, outFile), "utf8").catch(() => null);
+  let out = null;
+  try { out = fs.readFileSync(path.join(proj.dir, outFile), "utf8"); } catch { out = null; }
   if (!out || !String(out).includes(needle)) throw new Error(`${outFile} 没有落产物或内容不对：${JSON.stringify(out)}`);
   // 全程没切页签：会话视图还在、右侧栏没有「需要你处理」面板。
   await expectStillOnChat(ctx, task.id);
