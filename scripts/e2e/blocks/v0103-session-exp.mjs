@@ -15,7 +15,7 @@
  */
 import { expect } from "../lib-pw.mjs";
 import { Skip } from "../kit.mjs";
-import { listTasks, selectTask, chatView } from "./command-center.mjs";
+import { listTasks, selectTask, boardView, chatView } from "./command-center.mjs";
 import { currentTheme, selectTheme, settingsEntry } from "../steps/switch-theme.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -42,17 +42,16 @@ const SPEC_LINES = 700;
 const sendBtn = (page) => page.locator('button[title="发送"]').first();
 const divider = (page) => page.locator('[data-phase="compaction"]').last();
 const TERMINAL = /上下文已压缩|上下文压缩已取消|上下文压缩失败/;
-const attachmentImg = (page) => page.locator('img[alt="demo-chart.png"]').first();
+/** 输入区下方附件预览里的那张图（只在输入区面板里找；图片附件的 alt 是序号标签（图片N / Image N），不是文件名，
+ *  不限定在面板里的话，消息里已发出去的图会跟「不串」这类断言打架）。 */
+const attachmentImg = (page) => page.locator('[data-composer-panel] img[alt^="图片"], [data-composer-panel] img[alt^="Image"]').first();
 const composerArea = (app) => app.page.locator("textarea").filter({ visible: true }).first();
 
-/** 侧栏按会话号点行（打开已知 id 的会话）。 */
+/** 侧栏按会话短号点行（短号 8 位，行上的 data-session-id 是完整会话号——前缀匹配）。 */
 async function openById(ctx, id) {
-  await ctx.page.locator(`.chat-sidebar [data-session-id="${id}"]`).first().click();
-  await ctx.page
-    .locator(`.chat-sidebar [data-session-id="${id}"]`)
-    .first()
-    .waitFor({ state: "visible", timeout: 5000 });
-  await sleep(600);
+  const row = ctx.page.locator(`.chat-sidebar [data-session-id^="${id}"]`).first();
+  await row.click({ timeout: 10000 });
+  await sleep(800);
 }
 
 export const sessionExpCases = [
@@ -210,7 +209,7 @@ export const sessionExpCases = [
       if (!r.done) throw new Error("回合 5 分钟没结束（清空断言没意义）");
       await ctx.shot("R28-A2-发送后");
       await expect(composerArea(app)).toHaveValue("");
-      const left = await page.locator('img[alt="demo-chart.png"]').count();
+      const left = await page.locator('[data-composer-panel] img[alt^="图片"], [data-composer-panel] img[alt^="Image"]').count();
       if (left > 0) throw new Error(`发送成功后附件预览还留着 ${left} 张`);
       return { 发送: "成功", 输入框: "已清空", 附件: "已清空" };
     },
@@ -233,13 +232,24 @@ export const sessionExpCases = [
       const tasks = await listTasks(ctx);
       let chat = null;
       let used = null;
+      // 挑带往来卡片的任务：先在看板上核（步骤卡的「最近一条往来」与动态里的卡片——看板不虚拟化、
+      // 数据到了就画；主会话里的历史卡片在长会话里会被虚拟化裁掉，只有最近落在末尾的在 DOM 里）。
+      // 看板有卡的那个任务再切「会话」页签量（会话路径的卡片带着复制钮，重叠检查只有这条路径有意义）。
       for (const t of tasks.slice(0, 40)) {
         if (!t.dispatcher_session_id) continue;
         try {
           await selectTask(ctx, t.id);
+          const board = boardView(ctx, t.id);
+          await board.waitFor({ state: "visible", timeout: 8000 });
+          await sleep(800); // 等详情数据（步骤卡 / 动态）读完再数
+          const stepIc = await board.locator("[data-step-interaction]").count();
+          const tlIc = await board.locator('[data-task-timeline] [data-interaction-card]').count();
+          if (stepIc + tlIc === 0) continue;
           await page.locator('[data-task-bar-modes] button[data-view-mode="chat"]').click();
           const view = chatView(ctx, t.id);
           await view.waitFor({ state: "visible", timeout: 8000 });
+          await view.locator('[data-turn-scope="main"] [data-message-index]').first().waitFor({ state: "visible", timeout: 8000 }).catch(() => null);
+          await sleep(500);
           if ((await view.locator("[data-interaction-card]").count()) > 0) {
             chat = view;
             used = t;
@@ -248,7 +258,6 @@ export const sessionExpCases = [
         } catch {
           continue;
         }
-        if (used) break;
       }
       if (!chat) {
         throw new Skip(`前 ${Math.min(40, tasks.length)} 个带主会话的任务里都没有往来卡片——造数：跑一个真实任务让它派活 / 复核过，再来`);
