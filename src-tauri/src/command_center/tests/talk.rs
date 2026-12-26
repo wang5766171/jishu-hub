@@ -87,10 +87,16 @@ async fn engine_turns_carry_a_marker_and_are_hidden_when_the_lead_session_is_rea
     let sent = h.dispatcher_send(1).message;
     assert!(
         sent.starts_with(&format!(
-            "{LEAD_TURN_OPEN} kind=\"dispatch\"{LEAD_TURN_CLOSE}\n"
+            "{LEAD_TURN_OPEN} kind=\"dispatch\" request=\""
         )),
         "{sent}"
     );
+    // v0.10.3 需求30：开头是这一轮的结构化头（kind / request / task），读得回来就是它的身份。
+    let identity = crate::command_center::identity::parse_lead_turn_header(&sent)
+        .expect("引擎轮次");
+    assert_eq!(identity.kind, crate::command_center::identity::LeadKind::Dispatch);
+    assert_eq!(identity.request_id, Some(1), "请求号 = 这次提问的号");
+    assert!(identity.task_id.is_some(), "任务号在头上");
     assert!(strip_lead_marker(&sent).starts_with("你是任务分派者"));
     // 读会话时：带标记的那一轮（问 + 答）不给人看，人和分派者的对话留着。
     let messages = vec![
@@ -633,25 +639,19 @@ async fn the_plan_turn_opens_with_a_working_divider_once_per_turn() {
 }
 
 /// 标题跟着轮次种类走；别的种类（复核 / 处置 / 不认识的）没有标题——它们本来就不发界面。
+/// 标题的口径在身份（`identity::LeadIdentity::plan_title`，v0.10.3 需求30 起运行态按身份问）。
 #[test]
 fn the_working_divider_title_follows_the_turn_kind() {
-    use crate::command_center::talk::{plan_turn_title, PLAN_TURN_PHASE};
+    use crate::command_center::identity::LeadIdentity;
+    use crate::command_center::talk::PLAN_TURN_PHASE;
+    let title = |kind: &str| LeadIdentity::engine(kind).plan_title();
     assert_eq!(PLAN_TURN_PHASE, "task_plan");
-    assert_eq!(
-        plan_turn_title(DispatcherTurn::DISPATCH),
-        Some("正在出方案…")
-    );
-    assert_eq!(
-        plan_turn_title(DispatcherTurn::REPLAN),
-        Some("正在调整方案…")
-    );
-    assert_eq!(
-        plan_turn_title(DispatcherTurn::BATCH),
-        Some("正在安排下一批…")
-    );
-    assert_eq!(plan_turn_title(DispatcherTurn::REVIEW), None);
-    assert_eq!(plan_turn_title(DispatcherTurn::HANDLE), None);
-    assert_eq!(plan_turn_title("something-else"), None);
+    assert_eq!(title(DispatcherTurn::DISPATCH), Some("正在出方案…"));
+    assert_eq!(title(DispatcherTurn::REPLAN), Some("正在调整方案…"));
+    assert_eq!(title(DispatcherTurn::BATCH), Some("正在安排下一批…"));
+    assert_eq!(title(DispatcherTurn::REVIEW), None);
+    assert_eq!(title(DispatcherTurn::HANDLE), None);
+    assert_eq!(title("something-else"), None);
 }
 
 // ── 装包后第二轮补修：发言权（真实模型补测抓到的回归——引擎第二次请分派者复核卡满一次超时） ──

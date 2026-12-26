@@ -27,15 +27,16 @@ impl CommandCenterService {
     /// 挂上来（真实会话号解析出来、前端轮询读到）就错过了——所以它得是一个接得上就问得到的状态，不是只发
     /// 一次的事件。只读内存。
     pub fn plan_turn_title(&self, session_key: &str) -> Option<&'static str> {
-        if self.engine_turn_view(session_key) != EngineTurnView::PlanVisible {
+        // 身份（v0.10.3 需求30）：视图是出方案轮次才有标题；引擎已经超时、不再等的这一轮分隔线照实说
+        // （v0.10.1 需求4 L3）。
+        let identity = self.lead_turn_identity(session_key)?;
+        if identity.view() != EngineTurnView::PlanVisible {
             return None;
         }
-        let kind = self.asking_kind(session_key)?;
-        // 引擎已经超时、不再等的这一轮：分隔线照实说（v0.10.1 需求4 L3）。
         if self.plan_turn_timed_out(session_key) {
-            return crate::command_center::talk::plan_turn_timeout_title(&kind);
+            return identity.plan_timeout_title();
         }
-        crate::command_center::talk::plan_turn_title(&kind)
+        identity.plan_title()
     }
 
     /// 这个分派者会话上引擎问着的那一轮，是不是已经超时、引擎不再等了（那一轮还在跑）。只读内存。
@@ -63,10 +64,12 @@ impl CommandCenterService {
             .filter(|t| t.role == Role::Dispatcher)
             .map(|t| t.task_id.clone())?;
         let pending = rt.pending_dispatch.get_mut(&task_id)?;
-        if !crate::command_center::talk::is_plan_turn_kind(&pending.kind) || pending.announced {
+        // 是不是出方案的轮次、标题是什么：按身份认（等回音记录里的 kind → LeadIdentity）。
+        let identity = crate::command_center::identity::LeadIdentity::engine(&pending.kind);
+        if !identity.is_plan_turn() || pending.announced {
             return None;
         }
-        let title = crate::command_center::talk::plan_turn_title(&pending.kind)?;
+        let title = identity.plan_title()?;
         pending.announced = true;
         Some(crate::agent::normalized::NormalizedEvent::PhaseDivider {
             phase: crate::command_center::talk::PLAN_TURN_PHASE.to_string(),
@@ -351,37 +354,18 @@ impl CommandCenterService {
     /// 这条会话是任务的主会话时，它注入记忆该看哪些项目——记忆集合（v0.10.3 需求12 批次02 反馈开了头，
     /// 批次03 扩成集合）：主会话跑在分派者目录里，按那个目录取记忆三层全空、从未被注入过——改取任务
     /// 涉及的项目：范围所选 ∪ 步骤所在（口径在 [`crate::command_center::talk::lead_memory_projects`]，
-    /// 每次现算：方案落地 / 调整方案后步骤变了，下一句就对得上）。按会话号认任务：先问运行态
-    /// 追踪（引擎预分配的临时键、解析出的真实号都认；分派者且无步骤），重启后运行态是空的再退到
-    /// 档案 `dispatcher_session_id`。不是主会话 / 指挥台没起来 → 空，调用方照旧按会话自己的目录。
-    /// 发送本体在分派者目录的会话上问一次（`chat::send_turn`），普通会话不进来。
+    /// 每次现算：方案落地 / 调整方案后步骤变了，下一句就对得上）。
+    ///
+    /// 任务号从**身份**来（v0.10.3 需求30）：[`Self::lead_session_identity`] 先问运行态追踪（引擎预分配的临时键、
+    /// 解析出的真实号都认；分派者），重启后运行态是空的再退到档案 `dispatcher_session_id`。不是主会话 /
+    /// 指挥台没起来 → 空，调用方照旧按会话自己的目录。发送本体在分派者目录的会话上问一次
+    /// （`chat::send_turn`），普通会话不进来。
     pub async fn lead_memory_projects_for(&self, session_key: &str) -> Vec<String> {
-        let key = session_key.trim();
-        if key.is_empty() {
-            return Vec::new();
-        }
-        let tracked = {
-            let rt = self.lock_rt();
-            rt.canonical_key(key)
-                .and_then(|k| rt.sessions.get(&k))
-                .filter(|t| t.role == Role::Dispatcher && t.step_id.is_none())
-                .map(|t| t.task_id.clone())
-        };
-        let task_id = match tracked {
-            Some(task_id) => Some(task_id),
-            None => self
-                .db({
-                    let key = key.to_string();
-                    move |s| {
-                        s.task_by_lead_session(&key)
-                            .map(|task| task.map(|task| task.id))
-                    }
-                })
-                .await
-                .ok()
-                .flatten(),
-        };
-        let Some(task_id) = task_id else {
+        let Some(task_id) = self
+            .lead_session_identity(session_key)
+            .await
+            .and_then(|identity| identity.task_id)
+        else {
             // 分支决策：不是任何任务的主会话——照旧按会话目录（分派者目录里也可能有
             // 不带任务的会话）。这条是每句话都走的常态路径，不打日志（走查 B5：逐条
             // 刷屏）；判定本身对非任务会话只有一次运行态内存查找加一次按列查询，无写入、
@@ -407,10 +391,10 @@ impl CommandCenterService {
                 // 关键数据：主会话的记忆集合有几个项目（哪一笔带哪几个由注入判定定，记在注入记录上）。
                 if set.is_empty() {
                     // 分支决策：任务没有可取记忆的项目——照旧按分派者目录（什么都不带）。
-                    log::info!("[command-center] 主会话 {key} 无记忆项目（任务 {task_id}）");
+                    log::info!("[command-center] 主会话 {session_key} 无记忆项目（任务 {task_id}）");
                 } else {
                     log::info!(
-                        "[command-center] 主会话 {key} 记忆集 {} 项（任务 {task_id}）",
+                        "[command-center] 主会话 {session_key} 记忆集 {} 项（任务 {task_id}）",
                         set.len()
                     );
                 }
@@ -421,6 +405,30 @@ impl CommandCenterService {
                 Vec::new()
             }
         }
+    }
+
+    /// 这条会话的**会话级身份**（v0.10.3 需求30）：是哪个任务的主会话。运行态里有就用轮次级身份
+    /// （[`Self::lead_turn_identity`]：引擎正问着的那一轮带着 kind / 请求号；没有就是「人在说话」）；
+    /// 重启后运行态是空的，退到档案 `dispatcher_session_id`——那时只有任务号。不是主会话 → `None`。
+    pub async fn lead_session_identity(
+        &self,
+        session_key: &str,
+    ) -> Option<crate::command_center::identity::LeadIdentity> {
+        let key = session_key.trim();
+        if key.is_empty() {
+            return None;
+        }
+        if let Some(identity) = self.lead_turn_identity(key) {
+            return Some(identity);
+        }
+        self.db({
+            let key = key.to_string();
+            move |s| s.task_by_lead_session(&key).map(|task| task.map(|task| task.id))
+        })
+        .await
+        .ok()
+        .flatten()
+        .map(|task_id| crate::command_center::identity::LeadIdentity::talk(&task_id, None))
     }
 
     /// 人在某个步骤的会话里发了话（会话页的输入框），而这一步已经停下——已打断 / 失败 /

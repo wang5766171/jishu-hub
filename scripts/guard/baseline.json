@@ -834,7 +834,10 @@
         "src-tauri/src/window_lifecycle.rs::log::error!(\"[window] 退出确认请求发不出去，这次退出取消: {e}\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 没有应用图标，托盘图标换不了\");",
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[tray] 读不到「需要你处理」的任务，托盘提示没改：{e}\");",
-        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");"
+        "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");",
+        "src-tauri/src/command_center/identity.rs::Some(\"出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）\")",
+        "src-tauri/src/command_center/identity.rs::Some(\"调整方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）\")",
+        "src-tauri/src/command_center/identity.rs::Some(\"安排下一批超时，已不再等待（主智能体这一轮还在跑，可以点停止）\")"
       ]
     },
     "e2e-palette-selector": {

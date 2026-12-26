@@ -583,16 +583,41 @@ impl CommandCenterService {
         rt.aliases.retain(|_, target| target != key);
     }
 
+    /// 这个会话上此刻的**身份**（v0.10.3 需求30，方案 B）——事件门、出方案轮次的分隔线、记忆取项目、
+    /// 等待回音四个壳只读它，不再各自认 kind 字面（[`LeadIdentity`] 的字段说明见 identity.rs）：
+    /// - 在册的分派者会话上引擎正问着的那一轮 → 引擎身份：kind / 请求号来自等回音的记录，任务号与轮次序号
+    ///   来自追踪；
+    /// - 在册的分派者会话、此刻没有引擎的轮次 → 人在说话的身份（任务号在，记忆取项目按它拿任务）；
+    /// - 不是分派者会话 / 没在册 → `None`。只读内存。
+    pub fn lead_turn_identity(&self, session_key: &str) -> Option<crate::command_center::identity::LeadIdentity> {
+        use crate::command_center::identity::{LeadIdentity, LeadKind, LeadOrigin};
+        let rt = self.lock_rt();
+        let tracked = rt
+            .canonical_key(session_key)
+            .and_then(|key| rt.sessions.get(&key))?;
+        if tracked.role != Role::Dispatcher {
+            return None;
+        }
+        Some(match rt.pending_dispatch.get(&tracked.task_id) {
+            Some(pending) => LeadIdentity {
+                origin: LeadOrigin::Engine,
+                kind: LeadKind::parse(&pending.kind),
+                request_id: Some(pending.seq),
+                task_id: Some(tracked.task_id.clone()),
+                turn_seq: Some(tracked.turn.seq),
+            },
+            None => LeadIdentity::talk(&tracked.task_id, Some(tracked.turn.seq)),
+        })
+    }
+
     /// 这个会话上引擎是不是正在问分派者、这一轮界面上怎么对待（见 [`EngineTurnView`]）。事件门和
     /// 界面接流（`chat::chat_turn_active`）同源：一条流发界面，界面就接得上；不发，就答「没有」。
+    /// 视图从身份来（[`Self::lead_turn_identity`] → [`crate::command_center::identity::LeadIdentity::view`]）：
+    /// 不是引擎的轮次一切照常；出方案的轮次思考与工具给人看；其余引擎轮次藏。
     pub fn engine_turn_view(&self, session_key: &str) -> EngineTurnView {
-        match self.asking_kind(session_key).as_deref() {
-            None => EngineTurnView::NotEngine,
-            Some(kind) if crate::command_center::talk::is_plan_turn_kind(kind) => {
-                EngineTurnView::PlanVisible
-            }
-            Some(_) => EngineTurnView::Hidden,
-        }
+        self.lead_turn_identity(session_key)
+            .map(|identity| identity.view())
+            .unwrap_or(EngineTurnView::NotEngine)
     }
 
     /// 界面对账「这一轮还在跑吗」用的判据（`chat::chat_turn_active`）：进程表说在跑
@@ -612,17 +637,6 @@ impl CommandCenterService {
         rt.canonical_key(session_key)
             .and_then(|key| rt.sessions.get(&key))
             .is_some_and(|tracked| tracked.role == Role::Dispatcher && tracked.turn.asked())
-    }
-
-    /// 这个会话上引擎正在问分派者的那一轮是哪一种（`DispatcherTurn` 的 kind）；不是分派者会话、
-    /// 或引擎没在问 → `None`。只读内存。
-    pub(super) fn asking_kind(&self, session_key: &str) -> Option<String> {
-        let rt = self.lock_rt();
-        rt.canonical_key(session_key)
-            .and_then(|key| rt.sessions.get(&key))
-            .filter(|t| t.role == Role::Dispatcher)
-            .and_then(|t| rt.pending_dispatch.get(&t.task_id))
-            .map(|pending| pending.kind.clone())
     }
 }
 

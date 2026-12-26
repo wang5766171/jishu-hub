@@ -297,14 +297,14 @@ pub(crate) async fn get_session_messages(
             crate::command_center::interaction_cards::merge_interaction_cards(projected, cards);
         // hub 替人落在主会话里的（任务简报、停下转告）：在剥注入块之前打上 `origin = hub`——剥完
         // 标记气泡还在，前端据此画「机枢」角标，不让机枢落的话看起来像人自己打的（01 核查 3）。
+        // 谁落进来的按身份认（v0.10.3 需求30：`identity::lead_message_identity`，机枢的两样按话术块标记）。
         for message in projected.iter_mut() {
-            if message.role == "user"
-                && message.origin.is_none()
-                && message.content.iter().any(|block| {
-                    matches!(block, session::ContentBlock::Text { text, .. }
-                        if text.contains(crate::agent::internal_prompts::TASK_COMPLETION_OPEN)
-                            || text.contains(crate::agent::internal_prompts::TASK_STOPPED_REPORT_OPEN))
-                })
+            if message.origin.is_none()
+                && matches!(
+                    crate::command_center::identity::lead_message_identity(message),
+                    Some(identity) if identity.origin
+                        == crate::command_center::identity::LeadOrigin::Hub
+                )
             {
                 message.origin = Some("hub".to_string());
             }

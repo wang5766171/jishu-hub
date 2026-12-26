@@ -50,7 +50,9 @@ impl CommandCenterService {
         if !pending.timed_out || pending.retitled {
             return None;
         }
-        let title = talk::plan_turn_timeout_title(&pending.kind)?;
+        // 改口的说法按身份认（等回音记录里的 kind → LeadIdentity；不是出方案的轮次没有说法）。
+        let title = crate::command_center::identity::LeadIdentity::engine(&pending.kind)
+            .plan_timeout_title()?;
         pending.retitled = true;
         Some(crate::agent::normalized::NormalizedEvent::PhaseDivider {
             phase: talk::PLAN_TURN_PHASE.to_string(),

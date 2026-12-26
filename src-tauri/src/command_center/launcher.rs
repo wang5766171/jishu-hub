@@ -897,6 +897,16 @@ impl CommandCenterService {
             );
             seq
         };
+        // 这一轮的身份（v0.10.3 需求30，方案 B）：引擎私下问分派者的 `{kind}` 轮，请求号 = 这次提问的号，
+        // 任务号 = 它为哪个任务。同一份身份既写进消息开头的结构化头（读盘读得回来）、又决定等回音的策略
+        // （哪几种轮次等用户）——四个壳里它管「写」与「等」两头。
+        let identity = super::identity::LeadIdentity {
+            origin: super::identity::LeadOrigin::Engine,
+            kind: super::identity::LeadKind::parse(kind),
+            request_id: Some(seq),
+            task_id: Some(task.id.clone()),
+            turn_seq: None,
+        };
         let known = self
             .dispatcher_session(&task.id)
             .or_else(|| task.dispatcher_session_id.clone());
@@ -909,16 +919,23 @@ impl CommandCenterService {
         if let Some(key) = &fresh {
             self.track_ask(key, &task.id, None, Role::Dispatcher, false, Some(seq));
         }
+        // 关键数据：这一轮的身份随消息头落进主会话——会话键 / kind / 请求号 / 任务号，两边对得上号。
+        log::info!(
+            "[command-center] 发问 {}#{seq}：任务 {} → 会话 {}（头带身份）",
+            identity.kind.as_str(),
+            task.id,
+            known.as_deref().or(fresh.as_deref()).unwrap_or("（待解析）")
+        );
         let mut send = self.launcher.send(SendRequest {
             agent_id: task.dispatcher_agent_id.clone(),
             project_path: self.lead_workspace().project_path,
             session_id: known.clone(),
             pending_key: fresh.clone(),
-            // 开头带引擎轮次的标记：读会话时整轮不给人看（只留人和分派者的对话）。
+            // 开头带这一轮的身份（结构化头：kind / request / task）：读会话时整轮不给人看（只留人和分派者的对话），
+            // 事件门 / 等回音 / 记忆取项目按同一份身份判。
             message: format!(
-                "{LEAD} kind=\"{kind}\"{CLOSE}\n{prompt}",
-                LEAD = crate::agent::internal_prompts::LEAD_TURN_OPEN,
-                CLOSE = crate::agent::internal_prompts::LEAD_TURN_CLOSE
+                "{}\n{prompt}",
+                super::identity::engine_turn_header(kind, seq, &task.id)
             ),
             provider: task.dispatcher_provider.clone(),
             model: task.dispatcher_model.clone(),
@@ -991,14 +1008,7 @@ impl CommandCenterService {
                     }
                 }
                 let outcome = self
-                    .wait_dispatcher_reply(
-                        &task.id,
-                        &sent.session_key,
-                        kind,
-                        rx,
-                        timeout_ms,
-                        remaining(),
-                    )
+                    .wait_dispatcher_reply(&task.id, &sent.session_key, &identity, rx, timeout_ms, remaining())
                     .await;
                 // v0.10.3 需求2 后半（走查修复 B1）：这一轮里主会话「问过且答了」——出过提问卡、用户
                 // 答了（至少一张，按请求号配对，事件门在收场那一刻随回音交来）——人工审核档的处置
@@ -1072,19 +1082,16 @@ impl CommandCenterService {
         &self,
         task_id: &str,
         session_key: &str,
-        kind: &str,
+        identity: &super::identity::LeadIdentity,
         rx: oneshot::Receiver<DispatcherReply>,
         timeout_ms: i64,
         first_slice: Duration,
     ) -> Result<DispatcherReply, String> {
         // 回音连着这一轮「问过且答了」的判定一起回（[`DispatcherReply`]，走查修复 B1）：判定是事件门
         // 在收场那一刻从追踪上取的，这里不拿「超时那一刻卡还挂着」当「问过」。
-        const ASKED_KINDS: [&str; 3] = [
-            DispatcherTurn::RELAY,
-            DispatcherTurn::ASK,
-            DispatcherTurn::HANDLE,
-        ];
-        let waits_for_user = ASKED_KINDS.contains(&kind);
+        // 哪几种轮次等用户，按身份判（v0.10.3 需求30；以前是本函数里的一张 kind 字面表）。
+        let kind = identity.kind.as_str();
+        let waits_for_user = identity.kind.asks_user();
         let mut rx = std::pin::pin!(rx);
         let mut announced = false;
         let mut slices_left = ASK_WAIT_SLICES;
