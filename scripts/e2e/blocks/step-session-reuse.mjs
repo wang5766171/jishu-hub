@@ -41,7 +41,7 @@ const getDetail = (ctx, id) =>
 // 修复轮F：旧调法（只传 sessionId+encoded）对不上 get_session_messages 的 IPC 契约——v0.7.0 起 agentId
 // 必填、编码名参数是 encodedName，这个调法一直落空；SR-1 在集中测试没走到这一段所以没暴露。
 // 改走落盘直读（readSessionUsers，按会话短号在实例会话根里找文件），读不到照样如实跳过。
-const sessionUserTexts = (ctx, sessionId) => readSessionUsers(String(sessionId).slice(0, 8), 0, [])?.rawUsers ?? null;
+const sessionUserTexts = (sessionId) => readSessionUsers(String(sessionId).slice(0, 8), 0, [])?.rawUsers ?? null;
 
 const ENDED = ["done", "attention", "cancelled"];
 const assertDone = (detail, which) => {
@@ -119,7 +119,7 @@ export const stepSessionReuseCases = [
 
       // 会话页：前面是第 1 步的对话（同一条会话的落盘里先有第 1 步的指令、后有第 2 步的）。
       await enterStepSession(ctx, s2);
-      const users = await sessionUserTexts(ctx, s2.session_id);
+      const users = sessionUserTexts(s2.session_id);
       if (!users) ctx.skip("读不到会话落盘（get_session_messages 不可用）——落盘对账跳过");
       const joined = JSON.stringify(users);
       if (!joined.includes("a.txt")) throw new Error("会话落盘里没有第 1 步的指令");
