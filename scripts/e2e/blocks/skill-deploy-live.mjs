@@ -377,6 +377,18 @@ export const skillDeployLiveCases = [
       await page.getByRole("button", { name: "知道了", exact: true }).first().click({ timeout: 15000 }).catch(() => {});
       await expect(dialog).toBeHidden({ timeout: 15000 });
 
+      // 保存是源文件先写、分发副本异步同步：等分发副本带上改动（技能指纹才算真变了），再发下一句。
+      const skillName = path.basename(skillDir);
+      const deployedSkill = path.join(jishuSelfSkillsDir(), skillName, "SKILL.md");
+      let deployedOk = false;
+      for (let i = 0; i < 30; i++) {
+        try {
+          if (fs.readFileSync(deployedSkill, "utf8").includes("（SD-3）")) { deployedOk = true; break; }
+        } catch { /* 副本还没写 */ }
+        await sleep(400);
+      }
+      if (!deployedOk) throw new Error(`分发副本 12 秒内没同步改动（${deployedSkill}）——技能指纹没变，回收重拉不会触发`);
+
       // 原会话下一句：发送前按漂移回收换新进程（编辑表单在管理页，先回会话工作区才有侧栏）。
       await app.ensureWorkspace();
       await app.openSession({ keyword: head.title || undefined });

@@ -23,6 +23,7 @@ import {
 } from "./common-v0100.mjs";
 import path from "node:path";
 import os from "node:os";
+import fs from "node:fs";
 
 const nonce = () => String(Date.now()).slice(-6);
 // 一次性测试项目（运行时生成，不依赖历史轮次留下的登记）

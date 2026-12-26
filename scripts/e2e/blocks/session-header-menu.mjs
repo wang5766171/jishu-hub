@@ -315,24 +315,24 @@ export const sessionHeaderCases = [
       if (!project) ctx.skip("读不到当前项目");
       const sessions = await listSessions(ctx);
       if (!sessions.length) ctx.skip("当前项目还没有会话（前提不成立）");
-      const head = await openSessionById(ctx, sessions[0].id);
+      let head = await openSessionById(ctx, sessions[0].id);
       if (!head) ctx.skip("点了几行侧栏都没把会话打开——前提不成立");
       const n = nonce();
       const targetDir = path.join(os.tmpdir(), `jishu-e2e-sh-${n}`, "E2E 导出目标");
       fs.mkdirSync(targetDir, { recursive: true });
       (ctx.state.shTmpDirs ??= []).push(path.join(os.tmpdir(), `jishu-e2e-sh-${n}`));
-      // 先核这条会话有落盘的原始文件（发起中/空的会话导不出）：没有就换下一条（最多看 5 条）
-      let located = null;
-      for (const s of [sessions[0], ...sessions.slice(1, 5)]) {
-        if (s.id !== head.id) {
-          const opened = await openSessionById(ctx, s.id);
-          if (!opened) continue;
-        }
-        located = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: (await fullIdOf(ctx, s.id)) ?? s.id, encodedName: project.encodedName }).catch(() => null);
-        if (located?.path) break;
-        located = null;
+      // 先在数据层挑一条有落盘原始文件的会话（发起中/空的导不出；直接查命令，不依赖侧栏行序），再打开它
+      let target = null;
+      for (const s of sessions.slice(0, 8)) {
+        const loc = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: s.id, encodedName: project.encodedName }).catch(() => null);
+        if (loc?.path) { target = s; break; }
       }
-      if (!located) ctx.skip("前 5 条会话都没有落盘的原始文件（前提不成立）");
+      if (!target) ctx.skip("前 8 条会话都没有落盘的原始文件（前提不成立）");
+      if (target.id !== sessions[0].id) {
+        const opened = await openSessionById(ctx, target.id);
+        if (!opened) ctx.skip("侧栏打不开有原始文件的那条会话——前提不成立");
+        head = opened;
+      }
       // 导出会话（菜单第二组）
       await overflowTrigger(ctx).click();
       await expect(overflowMenu(ctx)).toBeVisible({ timeout: 5000 });
