@@ -4,7 +4,7 @@
  * 二次确认，确认后走现有的删除逻辑（`command_center_delete_task`）；进行中的
  * 任务不能直接删除（先取消、结束之后才能删）——菜单项禁用并写明原因。
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { CommandCenterContext, type CommandCenterState } from "../use-command-center";
@@ -656,23 +656,57 @@ describe("任务列表右键「重命名」——需求20", () => {
     expect(row("要改名的任务")).toBeInTheDocument();
   });
 
-  it("点别处（失焦）：也算保存", async () => {
+  it("点别处（输入框外真按下）：也算保存——2026-12-26 修复轮 P-8 起「点别处」认指针不认失焦", async () => {
     const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
     const box = await openEditor("要改名的任务");
     fireEvent.change(box, { target: { value: "点了别处" } });
-    fireEvent.blur(box);
+    fireEvent.pointerDown(document.body);
     await waitFor(() => expect(renameTask).toHaveBeenCalledWith("t1", "点了别处"));
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("空名字、只有空格的名字存不了：回车不关编辑框，失焦恢复原名，都不调命令", async () => {
+  it("键盘 Tab 走人：也算保存（失焦唯一认键盘的场合；指针外的失焦一律领回焦点）", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    fireEvent.change(box, { target: { value: "Tab 走人" } });
+    fireEvent.keyDown(box, { key: "Tab" });
+    fireEvent.blur(box);
+    await waitFor(() => expect(renameTask).toHaveBeenCalledWith("t1", "Tab 走人"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("菜单收起的焦点还原晚一拍来（2026-12-26 集中测试 P-8 真机时序）：不当成「点别处」，焦点领回编辑框接着编辑", async () => {
+    const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
+    const box = await openEditor("要改名的任务");
+    // Radix 菜单出场动画结束后 FocusScope 的卸载清理才把焦点还原给菜单打开前的那个元素
+    //（真机上就是这一行）——晚到的还原抢走刚聚焦的编辑框的焦点：那一刻的 blur 不得当成
+    //「点别处」提交（名字没变 → 编辑框原地收起 = 真机 6 条 × 2 遍的红），焦点要领回来。
+    fireEvent.change(box, { target: { value: "改了一半" } });
+    // 改名中行的标题就是输入框本身，按角色名找不回行钮——直接按 data-task-id 拿。
+    const rowButton = document.querySelector<HTMLButtonElement>("button[data-task-id='t1']");
+    expect(rowButton).not.toBeNull();
+    act(() => {
+      rowButton!.focus();
+    });
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(screen.getByRole("textbox")).toBe(box);
+    expect(box).toHaveValue("改了一半");
+    expect(renameTask).not.toHaveBeenCalled();
+    // 焦点稳住以后接着编辑照样提交（草稿与光标没被领回动作打断）。
+    fireEvent.change(box, { target: { value: "改了一半补全" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(renameTask).toHaveBeenCalledWith("t1", "改了一半补全"));
+  });
+
+  it("空名字、只有空格的名字存不了：回车不关编辑框，点别处恢复原名，都不调命令", async () => {
     const { renameTask } = renderRenameList([rowOf({ id: "t1", title: "要改名的任务", status: "active" })]);
     const box = await openEditor("要改名的任务");
     fireEvent.change(box, { target: { value: "   " } });
     fireEvent.keyDown(box, { key: "Enter" });
     expect(renameTask).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toBeInTheDocument();
-    fireEvent.blur(box);
+    // 点别处：空白存不了的那类放弃，恢复显示原来的名字。
+    fireEvent.pointerDown(document.body);
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
     expect(renameTask).not.toHaveBeenCalled();
     expect(row("要改名的任务")).toBeInTheDocument();

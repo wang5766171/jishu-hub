@@ -156,7 +156,9 @@ export const taskRenameCases = [
       if (stored.task.title !== task.title) throw new Error("空名字竟然改了名");
       // 只有空格 + 点别处（失焦）：放弃，恢复显示原名。
       await box.fill("   ");
-      await ctx.page.locator('[data-page="command-center"] header, [data-page="command-center"] h1').first().click();
+      // 点别处：指挥台主区顶上任务条右段的空白（指挥台没有 header/h1 元素可点）。坐标点在
+      // 任务条上、不在任何钮与输入框上。
+      await ctx.page.mouse.click(700, 95);
       await expect(ctx.page.locator(`button[data-task-id="${task.id}"] input[data-task-rename-input]`)).toHaveCount(0, { timeout: 6000 });
       await expect(taskRow(ctx, task.id)).toContainText(task.title, { timeout: 6000 });
       await ctx.shot("TR3-空名存不了");
@@ -180,7 +182,9 @@ export const taskRenameCases = [
       await openCommand(ctx);
       const box = await openEditor(ctx, task.id, task.title);
       await box.fill(renamed);
-      await ctx.page.locator('[data-page="command-center"] header, [data-page="command-center"] h1').first().click();
+      // 点别处：指挥台主区顶上任务条右段的空白（指挥台没有 header/h1 元素可点）。坐标点在
+      // 任务条上、不在任何钮与输入框上。
+      await ctx.page.mouse.click(700, 95);
       await expect(ctx.page.locator(`button[data-task-id="${task.id}"] input[data-task-rename-input]`)).toHaveCount(0, { timeout: 6000 });
       await expect(taskRow(ctx, task.id)).toContainText(renamed, { timeout: 6000 });
       const stored = await getTask(ctx, task.id);
