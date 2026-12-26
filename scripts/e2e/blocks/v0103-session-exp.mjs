@@ -45,7 +45,9 @@ const TERMINAL = /上下文已压缩|上下文压缩已取消|上下文压缩失
 /** 输入区下方附件预览里的那张图（只在输入区面板里找；图片附件的 alt 是序号标签（图片N / Image N），不是文件名，
  *  不限定在面板里的话，消息里已发出去的图会跟「不串」这类断言打架）。 */
 const attachmentImg = (page) => page.locator('[data-composer-panel] img[alt^="图片"], [data-composer-panel] img[alt^="Image"]').first();
-const composerArea = (app) => app.page.locator("textarea").filter({ visible: true }).first();
+/** 聊天输入框：限定在输入区面板里（有的会话开着文件预览面板，那里还有一枚「对文件下指令」的输入框，
+ *  按全局第一个 textarea 找会拿到它）。 */
+const composerArea = (app) => app.page.locator('[data-composer-panel] textarea').first();
 
 /** 侧栏按会话短号点行（短号 8 位，行上的 data-session-id 是完整会话号——前缀匹配）。 */
 async function openById(ctx, id) {
