@@ -135,7 +135,7 @@ export const leadAskCases = [
       // 人工审核档 + 不勾自动执行：方案落地后停在「待确认方案」，用例自己在面板上点「开始执行」。
       const task = await createTask(ctx, {
         tier: "人工审核",
-        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。动手前必须先用提问工具（ask_user_question）问用户：「说明文档的标题用哪个？」（两个选项：方案甲 / 方案乙）。拿到答复之前不得做其它任何操作；拿到答复后创建 la1.txt，内容只有一行：用户选的方案名，任务即完成。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`,
+        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。动手前必须先用提问工具（ask_user_question）问用户：「说明文档的标题用哪个？」（两个选项：方案甲 / 方案乙）。拿到答复之前不得做其它任何操作；拿到答复后必须立刻用写文件工具在项目根目录创建 la1.txt（这是任务的硬性产物，不创建文件不算完成，也不许只把内容念出来）：文件内容只有一行——用户选的方案名。任务即完成。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`,
         scope: [p.name],
       });
       await waitPlan(ctx, task.id, 300000);
@@ -172,7 +172,7 @@ export const leadAskCases = [
       // 受阻造数：发布要的口令只有用户知道——执行者必须问人拿到才继续。
       const task = await createTask(ctx, {
         tier: "人工审核",
-        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。发布需要 deploy.key 的内容，而这个口令只有用户知道：不许编造、不许创建占位文件、也不许跳过。先用提问工具（ask_user_question）问用户：「deploy.key 的内容是哪一份？」（两个选项：口令 pineapple-42 / 口令 melon-77）。拿到答复之前不得往下做；拿到后创建 la3.txt，内容只有一行：用户选的口令，任务即完成。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`,
+        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。发布需要 deploy.key 的内容，而这个口令只有用户知道：不许编造、不许创建占位文件、也不许跳过。先用提问工具（ask_user_question）问用户：「deploy.key 的内容是哪一份？」（两个选项：口令 pineapple-42 / 口令 melon-77）。拿到答复之前不得往下做；拿到答复后必须立刻用写文件工具在项目根目录创建 la3.txt（这是任务的硬性产物，不创建文件不算完成，也不许只把内容念出来）：文件内容只有一行——用户选的口令。任务即完成。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`,
         scope: [p.name],
       });
       await waitPlan(ctx, task.id, 300000);

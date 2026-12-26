@@ -54,14 +54,21 @@ export const leadInteractionCases = [
     // 判别线：对话流里没有往来卡片 / 折叠着就露出全文 / 展开钮不在右上角 / 展开后没有限高滚动 —— 会红
     run: async (ctx) => {
       const tasks = await listTasks(ctx);
-      const task = tasks.find((t) => t.dispatcher_session_id && ["active", "done", "attention"].includes(t.status));
-      if (!task) {
+      // 多试几个带主会话的任务，第一个主会话里真有往来卡片的才算数（刚建的模板任务没有往来）。
+      const candidates = tasks.filter((t) => t.dispatcher_session_id && ["active", "done", "attention"].includes(t.status));
+      if (!candidates.length) {
         throw new Skip("档案里没有带主会话的任务——造数：跑一个真实任务让它派活，再来");
       }
-      const view = await openTaskChat(ctx, task.id);
-      const card = view.locator("[data-interaction-card]").first();
-      if (!(await card.count())) {
-        throw new Skip("这个任务的主会话里还没有往来卡片（跑一个真实任务让它派活 / 复核过，再来）");
+      let task = null;
+      let view = null;
+      let card = null;
+      for (const cand of candidates.slice(0, 5)) {
+        view = await openTaskChat(ctx, cand.id);
+        card = view.locator("[data-interaction-card]").first();
+        if (await card.count()) { task = cand; break; }
+      }
+      if (!task) {
+        throw new Skip("带主会话的任务里没有一张往来卡片——造数：跑一个真实任务让它派活 / 复核过，再来");
       }
       // 默认折叠：折叠行有字、条目区不出现。
       await expect(card.locator("[data-interaction-title]")).not.toBeEmpty();
