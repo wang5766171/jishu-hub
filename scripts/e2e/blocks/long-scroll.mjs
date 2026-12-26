@@ -309,32 +309,48 @@ export const longScrollCases = [
       const best = await pickLongestSession(ctx);
       await openByTitle(ctx, best.title);
       await viewport(ctx.page).waitFor({ state: "visible", timeout: 8000 });
-      // 取搜索词：用户气泡里一段正文的前 6 个字（会话里必有；末尾的 DOM 行可能是用量/收尾行，不是对话文本）
-      const sample = await ctx.page.evaluate(() => {
+      // 取搜索词：用户气泡的正文前几个字。气泡行的 textContent 带着发话方标签（「用户」），
+      // 直接从头切会把标签切进词里（面板里查不到）——从标签后面起切，切出来的词在面板里
+      // 查不到命中时再换下一段（长句的中间一段），都查不到才跳过
+      const wordCandidates = await ctx.page.evaluate(() => {
         const users = [...document.querySelectorAll('[data-turn-scope="main"] [data-user-message="true"]')];
-        for (let i = users.length - 1; i >= 0; i--) {
+        const texts = [];
+        for (let i = users.length - 1; i >= 0 && texts.length < 4; i--) {
           const text = (users[i].textContent || "").replace(/\s+/g, " ").trim();
-          if (text.length >= 6) return text.slice(0, 6);
+          if (text.length >= 12) texts.push(text);
         }
-        const rows = [...document.querySelectorAll('[data-turn-scope="main"] [data-message-index]')];
-        for (let i = rows.length - 1; i >= 0; i--) {
-          const text = (rows[i].textContent || "").replace(/\s+/g, " ").trim();
-          if (text.length >= 6) return text.slice(0, 6);
-        }
-        return "";
+        return texts.flatMap((t) => [t.slice(2, 8).trim(), t.slice(Math.floor(t.length / 2), Math.floor(t.length / 2) + 6).trim()]).filter((w) => w.length >= 4);
       });
-      if (!sample) throw new Skip("消息区没有可见正文可取词（会话是空的）");
+      if (!wordCandidates.length) throw new Skip("消息区没有可取词的用户气泡（会话是空的）");
       // 消息搜索是能力中心里的悬浮面板（不是侧栏搜索）：从能力中心点开它的卡片，输入框才在页面上
       await openFromSessionHub(ctx, "session.search");
       const input = ctx.page.locator('input[placeholder="搜索消息…"]').first();
       await input.waitFor({ state: "visible", timeout: 8000 });
-      await input.fill(sample);
-      await sleep(900); // 等搜索计划（延迟生效）落地
-      // 消息搜索面板是命中条目列表（每条一个可点的按钮，不是「N / M」计数器）；挑文本最短的那一条当跳转目标
+      // 消息搜索面板是命中条目列表（每条一个可点的按钮，不是「N / M」计数器）；
+      // 逐个候选词试到面板里出现命中条目为止
       const panel = ctx.page.locator('[data-panel-id="session.search"]');
       const entryBtns = panel.getByRole("button", { name: /^消息 \d+/ });
-      const entryCount = await entryBtns.count();
-      if (!entryCount) throw new Skip(`搜索「${sample}」在面板里没有列出命中条目（这个会话里没有这个词？）`);
+      let sample = null;
+      let entryCount = 0;
+      for (const w of wordCandidates) {
+        await input.fill(w);
+        await sleep(900); // 等搜索计划（延迟生效）落地
+        entryCount = await entryBtns.count();
+        if (entryCount > 0) {
+          sample = w;
+          break;
+        }
+      }
+      if (!sample) {
+        // 还原：面板收起为胶囊再跳
+        await ctx.page
+          .locator('[data-panel-id="session.search"]')
+          .getByRole("button", { name: /收起为胶囊/ })
+          .first()
+          .click()
+          .catch(() => {});
+        throw new Skip(`候选词都在面板里查不到命中（试了 ${wordCandidates.length} 个：${wordCandidates.slice(0, 3).join("、")}）`);
+      }
       let pick = 0;
       const names = await entryBtns.allTextContents();
       const num = (s) => Number((/消息 (\d+)/.exec(s) || [0, 0])[1]);
