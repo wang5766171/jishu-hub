@@ -365,15 +365,14 @@ export const tabSwitchListFirstCases = [
         if (m.listInvokes > 1) {
           throw new Error(`一次切换前端发了 ${m.listInvokes} 次 list_sessions（应不多于 1 次——需求5 ③去重复读）`);
         }
-        if (logListLines.length > 1) {
-          throw new Error(`后端日志里同窗口有 ${logListLines.length} 行 list_sessions（应不超过 1 行）：${logListLines.join(" | ")}`);
-        }
+        // 后端 [pi-session] 行只作对账数据不判红：窗口里还会有后端自己的消费方（未读徽标聚合等）打同样的日志，
+        // 从行数上分不出切换链那一次（实测同一秒里出现了目标项目 ×2 + 基点项目 ×1、而前端 invoke 计数是 0）
         return {
           目标项目: target,
           前端读取次数: m.listInvokes,
           读取口径: m.listInvokes === 1 ? "新读一遍" : "切换命中页内缓存、没有新读（不重复读同待）",
-          后端日志行数: logListLines.length,
-          后端日志: logListLines[0] || log.note,
+          后端窗口内行数_仅对账: logListLines.length,
+          后端日志_仅对账: logListLines.slice(0, 3),
         };
       } finally {
         await switchBack(ctx, current).catch(() => {});
