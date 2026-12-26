@@ -10,6 +10,10 @@
 
 ## 台账
 
+- 2026-12-26 v0.10.3 需求3 批次07 反馈（复核结论里的 release 写数字被整份拒掉、暂缓步骤没放出来）：
+  task-review v4（release 的例子改成字符串数组 `"release": ["17"]`、写明「序号或 id，字符串或数字都认」，
+  只教一种写法——与解析口径对齐：`VerdictDoc.release` 改用 depends_on 同一个 `string_or_vec`，数字 /
+  字符串 / 单值都认；结论解析失败时追问带字段原因（serde 原话）并打一行带任务号的日志）。
 - 2026-12-26 v0.10.3 收口并版（需求3 批次05 + 批次06 两支各把 task-replan 升到 v7，合入时并成 v8）：
   task-replan v8（两边的 v7 规则全部保留：规则 7 session 四种写法与「没开跑的不能沿用 → depends_on +
   开新会话」来自批次05；规则 2「保留的步骤 id 写方案 id」、规则 3「在跑默认不打断 / restart」、规则 5
@@ -329,7 +333,7 @@
 | task-replan | 8 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{current_plan}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#no_steps}}`、`{{#worktree_format}}`/`{{#plain_format}}`（输出格式样例二选一）、`{{#corrective}}` | 同上（分派者·调整方案）。v5（2026-12-23，需求3 第 2 件）：depends_on 也认任务里已有步骤的序号 / 方案 id / 完整 id（调整规则 5、当前方案行带「第 N 步」）；调整规则 3 同步新口径——在跑且内容变了的停下重来、停着的归位重派。v6（2026-12-24，需求3 批次02 反馈）：调整规则加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段。v7（2026-12-25，需求3 批次05 反馈）：规则 7 写全 session 四种写法（序号 / 方案 id / 批内方案 id / 完整 id），写明没开跑的不能沿用 → depends_on + 开新会话。v7（2026-12-26，需求3 批次06 反馈）：【当前方案】每步列方案 id（短 id，代码填）；规则 2 写「保留的步骤 id 写它的方案 id」、规则 3 写「在跑的内容变了默认不打断、要停下重来写 `restart`」、规则 5 删掉「或完整 id」（引擎两头都认，不再教）；样例带 restart。v8（2026-12-26，收口并版）：批次05 与批次06 两支各升的 v7 合入同一条分支时并版，两边规则全保留、正文逐字不变 |
 | task-replan-confirm | 1 | `{{json_only}}`、`{{instruction}}`、`{{impact}}`、`{{stop_running}}`；裁剪片段 `{{#stop_running}}`（有要停掉的在跑步骤时带名单） | 同上（分派者·调整方案落地前的影响面确认，v0.10.3 需求3 批次06 反馈：会停掉在跑步骤的调整先交分派者答 land / drop，确认了才落地） |
 | task-batch | 5 | `{{json_only}}`、`{{goal}}`、`{{instruction}}`、`{{history}}`、`{{since_seen}}`、`{{projects}}`、`{{agents}}`、`{{worktree}}`；裁剪片段 `{{#worktree_format}}`/`{{#plain_format}}`、`{{#corrective}}` | 同上（分派者·安排下一批）。v5（2026-12-24，需求3 批次02 反馈）：安排要求加第 8 条（provider / model 成对写、没点名不写、写错退回），输出格式样例带这两个字段 |
-| task-review | 3 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步）。v3（2026-12-23，需求3 第 3 件）：「受阻」口径改「这一步停下来、由分派者处置」；结论可带可选的 release 数组（复核轮的放行出口） |
+| task-review | 4 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、`{{executor_output}}`；裁剪片段 `{{#empty_output}}` | command_center::prompts::review_prompt（分派者·复核一步）。v3（2026-12-23，需求3 第 3 件）：「受阻」口径改「这一步停下来、由分派者处置」；结论可带可选的 release 数组（复核轮的放行出口）。v4（2026-12-26，需求3 批次07）：release 的例子改成字符串数组 `"release": ["17"]`、写明「序号或 id，字符串或数字都认」，只教一种写法（与解析口径 `string_or_vec` 对齐；旧例子 `[17]` 曾被只认字符串的解析整份拒掉） |
 | task-handle | 4 | `{{json_only}}`、`{{goal}}`、`{{step_title}}`、`{{step_instruction}}`、四种状况的动态内容（`{{idle_secs}}`、`{{threshold_secs}}`、`{{progress_lines}}`、`{{since_secs}}`、`{{question}}`、`{{reason}}`、`{{dep_title}}`、`{{happened}}`）、`{{dependents}}`、`{{corrective_tail}}`；公共段填入 `{{executor_reply_block}}`、`{{rule_interrupt}}`、`{{rule_instruct}}`、`{{rule_escalate}}`、`{{rule_ask}}`（v4）；裁剪片段 `{{#stuck}}`/`{{#blocked}}`/`{{#failed}}`/`{{#deps_blocked}}`、`{{#no_progress}}`/`{{#has_progress}}`、`{{#has_dependents}}`、`{{#can_wait}}` 等菜单行、`{{#rules_stuck_last}}`/`{{#rules_stuck}}`/`{{#rules_other}}`、`{{#manual_review}}`（v4） | command_center::handle::handle_prompt（分派者·处置出状况的步骤） |
 | task-decide | 2 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{risk}}`、`{{choice_values}}` | command_center::prompts::approval_prompt（分派者·智能裁决） |
 | task-escalate | 3 | `{{json_only}}`、`{{goal}}`、`{{step}}`、`{{request}}`、`{{choice_values}}`；裁剪片段 `{{#high_risk}}`（v3，含 `{{category}}`） | 同上（分派者·把请求带给用户：主智能体自己出提问卡，用户答复后回决定；全托管高风险同卷） |
