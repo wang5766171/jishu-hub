@@ -104,9 +104,18 @@ async function askRelayFlow(ctx, task, proj, { needle, outFile, questionNeedle }
   await expect(relay.locator("[data-interaction-title]").first()).not.toBeEmpty();
   await ctx.shot(`${task.id.slice(0, 6)}-答后往来卡`);
 
-  // 等回合收场（停止键消失），执行者落盘里有转达的答复，产物落了地。
+  // 等回合收场（停止键消失——这只代表分派者这一回合说完话）。
   await expect(page.locator('button[title="停止"]')).toHaveCount(0, { timeout: 600000 });
-  const detail = await ctx.app.invoke("command_center_get_task", { taskId: task.id });
+  // 执行者收到转达后还要干活：轮询任务到终态，再对账落盘与产物（立刻读会读到半路）。
+  let detail = null;
+  for (let i = 0; i < 120; i++) {
+    detail = await ctx.app.invoke("command_center_get_task", { taskId: task.id });
+    if (["done", "cancelled", "attention"].includes(detail.task.status)) break;
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  if (detail.task.status !== "done") {
+    throw new Error(`等了 10 分钟任务没做完（现在 ${detail.task.status}）——转达后执行者没有把活干完`);
+  }
   const sid = detail.steps?.[0]?.session_id;
   const users = sid ? readSessionUsers(sid, since, [needle]) : null;
   if (!users || !JSON.stringify(users).includes(needle)) {
