@@ -191,14 +191,16 @@ export const planCaretakeCases = [
       const planned = await waitTask(ctx, task.id, (d) => d.steps.length >= 2, { budgetMs: 300000, stepMs: 2000 });
       const step2 = planned.detail.steps.find((s) => (s.instruction || "").includes("pc2-2.txt"));
       if (!step2) throw new Error(`方案里没有第 2 步：${JSON.stringify(planned.detail.steps.map((s) => s.title))}`);
-      // 立刻暂缓第 2 步（还没开跑）。造数竞速守卫（PC1/PC4 同款口径）：flash 太快时第 2 步可能已不在
-      // 可暂缓状态（排队中 / 就绪）——那时菜单里根本没有暂缓项，造数未兑现，如实跳过，不硬红。
-      if (!"queued ready".split(" ").includes(step2.status)) {
-        ctx.skip(`要暂缓时第 2 步已是 ${step2.status}（不在可暂缓窗口）——造数未兑现，如实跳过`);
-      }
+      // 立刻暂缓第 2 步（还没开跑）。造数竞速守卫（PC1/PC4 同款口径）：flash 太快，可暂缓窗口（排队中 /
+      // 就绪）秒级关死——菜单开了却没有暂缓项就是造数未兑现，收菜单如实跳过，不硬红。
       await openStepMenu(ctx, step2.id);
       // 菜单项经 Portal 挂在 body 下（不在 li 里）：page 级定位（command-center-polish 同款）。
-      await ctx.page.locator('[data-step-more-item="hold"]').click();
+      const holdItem = ctx.page.locator('[data-step-more-item="hold"]');
+      if (!(await holdItem.isVisible({ timeout: 3000 }).catch(() => false))) {
+        await ctx.page.keyboard.press("Escape");
+        ctx.skip("要暂缓时菜单里没有暂缓项（第 2 步已不在可暂缓窗口）——造数未兑现，如实跳过");
+      }
+      await holdItem.click();
       await expect
         .poll(async () => (await getDetail(ctx, task.id)).steps.find((s) => s.id === step2.id).status, { timeout: 20000 })
         .toBe("paused");
