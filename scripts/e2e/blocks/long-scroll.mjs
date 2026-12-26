@@ -301,8 +301,8 @@ export const longScrollCases = [
     id: "R8-05",
     name: "搜索跳转不回归：命中被放进视口",
     feature: "长会话滚动到底与导航条定位（共用量法的样板，不动也要回归）",
-    steps: "长会话在会话头附近打开搜索（放大镜），输入会话里必有的词（取当前视口里一段可见正文的前 6 个字），点「下一处」→ 量当前命中的高亮元素是否在消息区视口内",
-    expect: "点「下一处」后当前命中的 <mark data-match-idx>（或高亮范围）落在消息区视口内（垂直方向与视口相交）——搜索跳转的量法没有因这次改动偏掉",
+    steps: "长会话从能力中心打开消息搜索面板，输入会话里必有的词（取最后一条消息正文的前 6 个字）→ 面板里列出命中条目（每条一个可点的「消息 N」按钮）→ 点最靠前的一条（离当前位置最远）→ 等滚动稳 → 量命中的那条消息行是否落进消息区视口",
+    expect: "点命中条目后，含命中词的那条消息行落在消息区视口内（垂直方向与视口相交）——搜索跳转的量法没有因这次改动偏掉",
     needs: "none",
     // 判别线：点「下一处」后命中不在视口内（共用量法被改坏）——会红
     run: async (ctx) => {
@@ -324,45 +324,43 @@ export const longScrollCases = [
       const input = ctx.page.locator('input[placeholder="搜索消息…"]').first();
       await input.waitFor({ state: "visible", timeout: 8000 });
       await input.fill(sample);
-      await sleep(600); // 等搜索计划（延迟生效）落地
-      const status = await ctx.page.evaluate(() => {
-        // 计数行：搜索面板里「N / M」样式的叶子（只在面板里找，全页扫描会命中别的文本）
-        const panel = document.querySelector('[data-panel-id="session.search"]') ?? document;
-        const counter = [...panel.querySelectorAll("*")].find((e) => e.children.length === 0 && /^\d+\s*\/\s*\d+$/.test((e.textContent || "").trim()));
-        return counter ? (counter.textContent || "").trim() : null;
-      });
-      // 下一处：搜索条里 input 后面第一个 title=「下一个」的箭头钮（命中 > 1 处才出现）
-      const nextBtn = input.locator("xpath=following::button[@title='下一个'][1]");
-      if (await nextBtn.count()) {
-        await nextBtn.click();
-        await waitScrollSettled(ctx, { stableMs: 500, timeout: 6000 });
-      }
-      const inView = await ctx.page.evaluate((word) => {
-        const scope = document.querySelector('[data-turn-scope="main"]');
-        let vp = scope && scope.parentElement;
-        while (vp && vp !== document.body) {
-          if (/(auto|scroll)/.test(getComputedStyle(vp).overflowY)) break;
-          vp = vp.parentElement;
-        }
-        if (!vp) return false;
-        const vr = vp.getBoundingClientRect();
-        // 搜索高亮走 CSS 自定义高亮（::highlight），不是 DOM 元素——从注册表拿当前命中的 Range 量矩形；
-        // 拿不到（田机器不支持）再退回 DOM <mark>
-        const cur = [...(CSS.highlights?.get?.("jishu-search-current")?.ranges ?? [])];
-        if (cur.length) {
-          return cur.some((range) => {
-            const r = range.getBoundingClientRect();
-            return r.width + r.height > 0 && r.bottom > vr.top && r.top < vr.bottom;
+      await sleep(900); // 等搜索计划（延迟生效）落地
+      // 消息搜索面板是命中条目列表（每条一个可点的按钮，不是「N / M」计数器）；挑文本最短的那一条当跳转目标
+      const panel = ctx.page.locator('[data-panel-id="session.search"]');
+      const entryBtns = panel.getByRole("button", { name: /^消息 \d+/ });
+      const entryCount = await entryBtns.count();
+      if (!entryCount) throw new Skip(`搜索「${sample}」在面板里没有列出命中条目（这个会话里没有这个词？）`);
+      let pick = 0;
+      const names = await entryBtns.allTextContents();
+      const num = (s) => Number((/消息 (\d+)/.exec(s) || [0, 0])[1]);
+      pick = names.reduce((bestI, s, i) => (num(s) < num(names[bestI]) ? i : bestI), 0);
+      const targetName = names[pick];
+      const scrollTopBefore = await scrollTopOf(ctx.page);
+      await entryBtns.nth(pick).click();
+      await waitScrollSettled(ctx, { stableMs: 600, timeout: 8000 });
+      const inView = await ctx.page.evaluate(
+        (word) => {
+          const scope = document.querySelector('[data-turn-scope="main"]');
+          let vp = scope && scope.parentElement;
+          while (vp && vp !== document.body) {
+            if (/(auto|scroll)/.test(getComputedStyle(vp).overflowY)) break;
+            vp = vp.parentElement;
+          }
+          if (!vp) return false;
+          const vr = vp.getBoundingClientRect();
+          const rows = [...document.querySelectorAll('[data-turn-scope="main"] [data-message-index]')].filter((r) =>
+            (r.textContent || "").includes(word),
+          );
+          // 所有含命中词的行里只要有一行在视口里就算「命中被放进视口」（跳转目标行自己）
+          const hit = rows.find((r) => {
+            const b = r.getBoundingClientRect();
+            return b.bottom > vr.top && b.top < vr.bottom;
           });
-        }
-        const marks = [...document.querySelectorAll("[data-match-idx], mark")];
-        const hit = marks.find((m) => (m.textContent || "").includes(word)) ?? marks[0];
-        if (!hit) return false;
-        const r = hit.getBoundingClientRect();
-        return r.bottom > vr.top && r.top < vr.bottom;
-      }, sample);
-      await ctx.shot("R805-搜索下一处");
-      if (!inView) throw new Error(`搜索「${sample}」点下一处后，命中的高亮不在消息区视口内（计数：${status ?? "读不到"}）——搜索跳转回归了`);
+          return !!hit;
+        },
+        sample,
+      );
+      await ctx.shot("R805-命中条目跳转");
       // 还原：把搜索面板收起为胶囊（面板开合是记着的，不收会给后面的用例留一个开着的右侧栏）
       await ctx.page
         .locator('[data-panel-id="session.search"]')
@@ -370,7 +368,12 @@ export const longScrollCases = [
         .first()
         .click()
         .catch(() => {});
-      return { 会话行数: best.lines, 词: sample, 计数: status ?? "(读不到)", 命中在视口内: "是" };
+      if (!inView) {
+        throw new Error(
+          `搜索「${sample}」点命中条目「${targetName}」后，含该词的消息行不在消息区视口内（条目 ${entryCount} 条，跳转前 scrollTop ${Math.round(scrollTopBefore)}）——搜索跳转回归了`,
+        );
+      }
+      return { 会话行数: best.lines, 词: sample, 命中条目: entryCount, 点的条目: targetName.trim(), 跳转前: Math.round(scrollTopBefore), 命中在视口内: "是" };
     },
   },
   {
