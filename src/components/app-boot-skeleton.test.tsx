@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 // TitleBar 用 useTheme / useTranslation：与真实应用同层（ThemeProvider + 全局 i18n）
 import { ThemeProvider } from "@/hooks/use-theme";
 import "@/i18n";
-import { AppBootContentSkeleton, AppBootSkeleton, ChatMainSkeleton } from "./app-boot-skeleton";
+import { AppBootContentSkeleton, AppBootSkeleton, ChatMainSkeleton, StartComposerContentSkeleton, StartComposerSkeleton } from "./app-boot-skeleton";
 
 afterEach(() => {
   cleanup();
@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe("启动单一连续加载页（需求27 批次04）· 组件", () => {
-  it("AppBootSkeleton 首帧 = 最终布局：渲染真实 TitleBar（[data-titlebar] 在壳内）+ 主区骨架 + 底条", () => {
+  it("AppBootSkeleton 首帧 = 最终布局：渲染真实 TitleBar（[data-titlebar] 在壳内）+ 发起屏骨架 + 底条（需求31 A2：启动终态是发起屏，骨架同构）", () => {
     const { container } = render(<ThemeProvider><AppBootSkeleton /></ThemeProvider>);
     const root = container.querySelector("[data-app-boot-skeleton]");
     expect(root).toBeTruthy();
@@ -29,8 +29,8 @@ describe("启动单一连续加载页（需求27 批次04）· 组件", () => {
     const header = root!.querySelector("[data-titlebar]");
     expect(header).toBeTruthy();
     expect(header!.className).toContain("h-(--titlebar-h)");
-    // 主区骨架与底条在
-    expect(root!.querySelector("[data-chat-main-skeleton]")).toBeTruthy();
+    // 主区骨架与底条在；需求31 A2 起主区骨架是发起屏形状（启动没有「恢复上次会话」的接线，终态就是发起屏）
+    expect(root!.querySelector("[data-start-composer-skeleton]")).toBeTruthy();
     expect(root!.querySelector('[data-slot="skeleton"]')).toBeTruthy();
   });
 
@@ -84,7 +84,9 @@ describe("启动单一连续加载页（需求27 批次04）· app.tsx 接线契
     expect(appSource).toMatch(/onboarded === null[\s\S]{0,220}?return <AppBootSkeleton \/>;/);
   });
 
-  it("B 段（首启读盘期）：聊天分支「还没落在项目上」画主区骨架（与壳骨架同一副），不再画 null、不再整窗盖骨架", () => {
+  it("B 段（首启读盘期）：聊天分支「还没落在项目上」画发起屏骨架（与壳骨架同一副、同终态形状），不再画 null、不再整窗盖骨架", () => {
+    // 需求31 A2：app 层读盘期骨架换发起屏形状（ChatMainSkeleton 留给 Suspense 兑底与打开链）
+    expect(appSource).toContain("<StartComposerSkeleton />");
     expect(appSource).toContain("<ChatMainSkeleton />");
     // 整窗骨架覆盖层退役：组件删除、app.tsx 无引用
     expect(appSource).not.toContain("AppBootSkeletonOverlay");
@@ -110,9 +112,55 @@ describe("启动单一连续加载页（需求27 批次04）· app.tsx 接线契
     expect(appSource).toContain("const chatPageSettled = currentProject !== null && chatPageMounted;");
     expect(appSource).toContain("function ChatPageGate");
     expect(appSource).toContain('useInvoke<Project[]>("scan_projects")');
-    // 懒块 fallback 按区域给：会话页 = 主区骨架（ChatPage 代码块加载期间布局不消失），其余 = 内容区骨架
-    expect(appSource).toMatch(/<Suspense fallback=\{currentPage === "chat" \? <ChatMainSkeleton \/> : <AppBootContentSkeleton \/>\}>/);
+    // 懒块 fallback 按区域给：会话页 = 主区骨架（ChatPage 代码块加载期间布局不消失，A1：外包 flex 容器防塌高），其余 = 内容区骨架
+    expect(appSource).toMatch(/fallback=\{currentPage === "chat"\s*\/\/[^\n]*\n\s*\? <div className="flex h-full min-h-0 w-full"><ChatMainSkeleton \/><\/div>\s*:\s*<AppBootContentSkeleton \/>\}\>/);
     // IPC 发出时机不变：AppContent 仍只在 onboarded 落定后挂（门在 AppContentWrapper 里早退）
     expect(appSource).toMatch(/if \(onboarded === null\) \{[\s\S]{0,220}?return <AppBootSkeleton \/>;[\s\S]{0,80}?\}\s*\n\s*if \(!onboarded\) \{/);
+  });
+});
+
+// 需求31 页面跳转规范化 · 启动链（A1 / A2 / A3）：骨架与终态同构、塌高修掉、会话名只读一次。
+describe("页面跳转规范化（需求31）· 启动链", () => {
+  it("R31-2 · StartComposerSkeleton：侧栏列用真实宽度令牌、内容列是新对话条 + 居中品牌/输入轮廓（与发起屏同构）", () => {
+    const { container } = render(<StartComposerSkeleton />);
+    const root = container.querySelector("[data-start-composer-skeleton]") as HTMLElement;
+    expect(root).toBeTruthy();
+    const sidebar = root.querySelector("[data-chat-sidebar-skeleton]") as HTMLElement;
+    expect(sidebar.className).toContain("w-(--sidebar-width)");
+    // 内容列：44px 新对话条轮廓（与真实 data-session-new-bar 同高）+ 发起屏内容骨架（品牌 + 输入轮廓）
+    expect(root.querySelector('[data-slot="skeleton"]')).toBeTruthy();
+    const content = root.querySelector("[data-chat-content-skeleton]") as HTMLElement;
+    expect(content.querySelector("[data-start-composer-skeleton]")).toBeTruthy();
+  });
+
+  it("R31-2 · StartComposerContentSkeleton：品牌轮廓与输入框轮廓同宽度令牌，输入轮廓圆角与真发起屏面板一致", () => {
+    const { container } = render(<StartComposerContentSkeleton />);
+    const root = container.querySelector("[data-start-composer-skeleton]") as HTMLElement;
+    expect(root).toBeTruthy();
+    const outlines = Array.from(root.querySelectorAll('[data-slot="skeleton"]')) as HTMLElement[];
+    expect(outlines.length).toBeGreaterThanOrEqual(3);
+    // 宽度令牌：品牌区与输入框轮廓的容器都用 --message-content-max-width（与 StartComposerBrand / ChatInput 同源）
+    const source = readFileSync(join(__dirname, "app-boot-skeleton.tsx"), "utf8");
+    expect(source).toContain("max-w-[var(--message-content-max-width)]");
+    // 输入框轮廓圆角对齐真面板（chat-page 发起态 panelClassName rounded-[22px]）
+    const chatSource = readFileSync(join(__dirname, "..", "pages", "chat-page.tsx"), "utf8");
+    expect(chatSource).toContain('panelClassName={showStartComposer ? "rounded-[22px]');
+    expect(source).toContain("rounded-[22px]");
+    void outlines;
+  });
+
+  it("R31-1 · A1：app.tsx 里两处聊天区骨架（Suspense fallback / 读盘期）都包 flex 容器——ViewerPushRow 不是 flex，不包就塌高", () => {
+    const appSource = readFileSync(join(__dirname, "..", "app.tsx"), "utf8");
+    expect(appSource).toContain('<div className="flex h-full min-h-0 w-full"><ChatMainSkeleton /></div>');
+    expect(appSource).toContain('<div className="flex h-full min-h-0 w-full"><StartComposerSkeleton /></div>');
+  });
+
+  it("R31-4 · A3：会话名清单启动只读一次——app 层是发起方并把 namesDelegated 交给会话页；app 层换智能体那条效果不再 refetchNames", () => {
+    const appSource = readFileSync(join(__dirname, "..", "app.tsx"), "utf8");
+    expect(appSource).toContain("const namesDelegated = namesLoading || sessionNames !== null;");
+    expect(appSource).toContain("namesDelegated={namesDelegated}");
+    // 换智能体 effect 只剩 projects / metas（names 归会话页，两边都发就是同一份参数读两遍）
+    const agentEffect = appSource.slice(appSource.indexOf("activeRefreshReadyRef.current = true;"));
+    expect(agentEffect).not.toMatch(/refetchNames\(true\)/);
   });
 });
