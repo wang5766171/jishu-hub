@@ -385,7 +385,10 @@ pub const PROMPT_TASK_REVIEW: VersionedPrompt = VersionedPrompt {
     // v3（v0.10.3 需求3 第 3 件）：「受阻」的口径改为「这一步停下来、由分派者处置」
     // （不再写成「必须由用户决定」；非人工审核档不指向问人）；结论可带可选的 release
     // 数组（复核轮的放行出口，乙方向）。
-    version: 3,
+    // v4（v0.10.3 需求3 批次07）：release 的例子改成字符串数组 `"release": ["17"]`、写明「序号或 id，
+    // 字符串或数字都认」，只教一种写法——与解析口径对齐（`VerdictDoc.release` 改用 `string_or_vec`）。
+    // 2026-12-26 收口LM 复核时旧例子 `[17]` 被只认字符串的解析整份拒掉，暂缓的收口步骤没放出来。
+    version: 4,
     body: include_str!("../../resources/prompts/task-review.md"),
 };
 
@@ -1350,6 +1353,9 @@ mod tests {
                     "{{executor_output}}",
                     "{{#empty_output}}",
                     "\"verdict\"",
+                    // v0.10.3 需求3 批次07：release 例子只教字符串数组这一种写法，且写明数字也认。
+                    "\"release\": [\"17\"]",
+                    "字符串或数字都认",
                 ],
             ),
             (

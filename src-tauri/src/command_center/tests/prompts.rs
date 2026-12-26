@@ -262,6 +262,118 @@ fn parse_verdict() {
         .is_empty());
 }
 
+/// 2026-12-26 收口LM 复核（需求3 批次07）：分派者照考卷例子写 `"release": [93]`（数组里放数字序号），
+/// 旧口径 release 是普通 `Vec<String>`、serde 整份拒掉 → 暂缓中的收口步骤没被放出来。release 与
+/// depends_on 同一个宽松口径（`string_or_vec`）：数组里的数字 / 字符串、单个值都认。
+#[test]
+fn verdict_release_accepts_numbers_strings_and_a_bare_value() {
+    for text in [
+        r#"{"verdict": "done", "note": "好了", "release": [93]}"#,
+        r#"{"verdict": "done", "note": "好了", "release": ["93"]}"#,
+        r#"{"verdict": "done", "note": "好了", "release": "93"}"#,
+    ] {
+        let verdict = prompts::parse_verdict(text).unwrap_or_else(|| panic!("认不出：{text}"));
+        assert_eq!(verdict.kind, prompts::VerdictKind::Done, "{text}");
+        assert_eq!(verdict.release, vec!["93".to_string()], "{text}");
+    }
+    // 混写也认：数字转字符串、空白去掉、空串不算。
+    let mixed =
+        prompts::parse_verdict(r#"{"verdict": "done", "release": [17, " s3 ", ""]}"#).unwrap();
+    assert_eq!(mixed.release, vec!["17".to_string(), "s3".to_string()]);
+    // 字符串字段不跟着放宽：note 给了数字照样不认（原因带字段名，见 verdict_parse_failures_name_the_field_and_reason）。
+    assert!(prompts::parse_verdict(r#"{"verdict": "done", "note": 123}"#).is_none());
+}
+
+/// 需求3 批次07：结论解析不了时把「哪个字段、什么原因」带回去——serde 的原话、前面点字段；`release` 给了
+/// 不认的形状报本文件的口径句；verdict 认不出点名四个值；没有 JSON 对象时直说。追问只有一次机会，
+/// 错的字段一次说全。
+#[test]
+fn verdict_parse_failures_name_the_field_and_reason() {
+    use prompts::parse_verdict_detailed as parse;
+    // 字符串字段给了数字：serde 的原话。
+    let err = parse(r#"{"verdict": "done", "note": 123}"#).unwrap_err();
+    assert!(
+        err.contains("note: invalid type: integer `123`, expected a string"),
+        "{err}"
+    );
+    // release 给了不认的形状（布尔）：口径句。
+    let err = parse(r#"{"verdict": "done", "release": true}"#).unwrap_err();
+    assert!(err.contains("release: 应为字符串或数组"), "{err}");
+    // 两个都错一次说全。
+    let err = parse(r#"{"verdict": "done", "note": [], "release": {"a": 1}}"#).unwrap_err();
+    assert!(err.contains("note: ") && err.contains("release: "), "{err}");
+    // verdict 认不出：点名它写了什么、能写什么。
+    let err = parse(r#"{"verdict": "maybe"}"#).unwrap_err();
+    assert!(err.contains("verdict「maybe」"), "{err}");
+    for allowed in ["skip", "done", "rework", "blocked"] {
+        assert!(err.contains(allowed), "{err}");
+    }
+    // 没有 JSON 对象。
+    let err = parse("我觉得挺好的").unwrap_err();
+    assert!(err.contains("没有 JSON 对象"), "{err}");
+    // 代码块、前后解释文字、前面一个坏对象：照旧认得出（与 parse_verdict 同一语义）。
+    assert!(parse("```json\n{\"verdict\": \"done\", \"release\": [93]}\n```").is_ok());
+    let ok = parse("说明 {不是 json} 之后 {\"verdict\": \"done\"}").unwrap();
+    assert_eq!(ok.kind, prompts::VerdictKind::Done);
+    // 与 parse_verdict 对得上：Err 的地方它回 None，Ok 的地方它回 Some。
+    for text in [
+        r#"{"verdict": "done", "note": 123}"#,
+        r#"{"verdict": "maybe"}"#,
+        "我觉得挺好的",
+    ] {
+        assert!(prompts::parse_verdict(text).is_none(), "{text}");
+    }
+}
+
+/// 读源码守卫（需求3 批次07）：考卷里教的每一个 `{"verdict": …}` 例子都必须能被 `parse_verdict` 原样
+/// 接受——2026-12-26 收口LM 复核时考卷教 `"release": [17]`（数字）、解析却只认字符串，分派者照抄就
+/// 整份被拒。以后改例子或改解析口径，两边对不上这里就红。
+#[test]
+fn review_prompt_examples_are_accepted_by_the_parser() {
+    let body = crate::agent::internal_prompts::PROMPT_TASK_REVIEW.body();
+    let mut examples = 0usize;
+    for (no, line) in body.lines().enumerate() {
+        let Some(start) = line.find("{\"verdict\"") else {
+            continue;
+        };
+        // 例子都是平对象（没有嵌套花括号）：到第一个 `}` 为止。
+        let end = line[start..]
+            .find('}')
+            .map(|i| start + i + 1)
+            .unwrap_or(line.len());
+        let example = &line[start..end];
+        examples += 1;
+        let verdict = prompts::parse_verdict(example)
+            .unwrap_or_else(|| panic!("考卷第 {} 行的例子解析不了：{example}", no + 1));
+        let written = example
+            .split("\"verdict\": \"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_else(|| panic!("例子没写 verdict：{example}"));
+        let expected = match written {
+            "skip" => prompts::VerdictKind::Skip,
+            "done" => prompts::VerdictKind::Done,
+            "rework" => prompts::VerdictKind::Rework,
+            "blocked" => prompts::VerdictKind::Blocked,
+            other => panic!("例子里的 verdict「{other}」不在四种之列：{example}"),
+        };
+        assert_eq!(verdict.kind, expected, "{example}");
+        if example.contains("\"release\"") {
+            assert_eq!(
+                verdict.release,
+                vec!["17".to_string()],
+                "带 release 的例子应解析出 [\"17\"]：{example}"
+            );
+        } else {
+            assert!(verdict.release.is_empty(), "{example}");
+        }
+    }
+    assert!(
+        examples >= 5,
+        "考卷应至少教四种结论 + 一个带 release 的例子，实际 {examples} 个"
+    );
+}
+
 /// 一页纸批注第 4 条（用户：「改成分派者智能体自行决定是否需要复核，给他足够的自由度，不用过多
 /// 约束，不要强制让其复核或不复核」）：复核提示词把「复不复核」交给分派者、写明不复核怎么答，
 /// 不再要求它一定复核。
@@ -1033,7 +1145,7 @@ fn session_refs_accept_full_ids_and_plan_ids_of_task_steps() {
     let kept = format!(
         "[{},{}]",
         format!(
-          r#"{{"id": "t-s3", "title": "装依赖", "instruction": "装", "project": "{PROJECT_A}"}}"#
+            r#"{{"id": "t-s3", "title": "装依赖", "instruction": "装", "project": "{PROJECT_A}"}}"#
         ),
         session_doc("s1", PROJECT_A, "\"t-s3\"", &[])
     );
