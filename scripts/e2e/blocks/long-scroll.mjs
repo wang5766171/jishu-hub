@@ -21,7 +21,7 @@
  * 切走的会话在收尾切回；R8-06 的落点在用例内自我还原。
  *
  * 观察方式（判据以 DOM 为准，不按调色板类名）：
- * - 滚动容器：[data-message-stream] [data-slot="scroll-area-viewport"]；
+ * - 滚动容器：主列表 [data-turn-scope="main"] 的最近可滚祖先（会话页 flat 模式下是消息区那一层 overflow-y-auto，viewport 助手按它找）；
  * - 轮次行：[data-turn-scope="main"] [data-turn-index="N"]；消息行 [data-message-index]；
  * - 导航条横杠：[data-turn-rail-item="N"]；亮条：横杠里的 span[data-active="true"]；
  * - 滚到底按钮：button[title="滚动到底部"]；
@@ -29,6 +29,7 @@
  *   复核补滚之间的间隔；最长等 12s）。
  */
 import { Skip } from "../kit.mjs";
+import { openFromSessionHub } from "./common-v0100.mjs";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sessionsRootOfInstance } from "../instance-paths.mjs";
@@ -41,10 +42,15 @@ const TOP_ALIGN_TOLERANCE_PX = 2;
 /** 贴底判据（验收 #2：最后一行底边贴消息区底边；列表自身 py-3 = 12px + 余量）。 */
 const BOTTOM_GAP_TOLERANCE_PX = 24;
 
-const viewport = (page) => page.locator('[data-message-stream] [data-slot="scroll-area-viewport"]').first();
+/** 消息区主列表（内容画出来了的标志）；flat 模式下滚动容器是它的最近可滚祖先，不是它自己。 */
+const viewport = (page) => page.locator('[data-turn-scope="main"]').first();
 
-/** 当前 scrollTop。 */
-const scrollTopOf = (page) => viewport(page).evaluate((el) => el.scrollTop);
+/** 页面里找到消息区的滚动容器（主列表的最近 overflow 祖先；flat 模式下是消息区那一层 overflow-y-auto）。 */
+const VP_FINDER =
+  "(() => { const scope = document.querySelector('[data-turn-scope=\"main\"]'); let el = scope && scope.parentElement; while (el && el !== document.body) { if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) return el; el = el.parentElement; } return null; })()";
+
+/** 当前 scrollTop（量在滚动容器上）。 */
+const scrollTopOf = async (page) => page.evaluate(`(() => { const el = ${VP_FINDER}; return el ? el.scrollTop : 0; })()`);
 
 /** 等滚动稳定：连续 stableMs 变化 ≤ 1px 视为稳；超时返回最后位置（如实，不抛）。 */
 async function waitScrollSettled(ctx, { stableMs = 700, timeout = 12000 } = {}) {
@@ -67,17 +73,30 @@ async function waitScrollSettled(ctx, { stableMs = 700, timeout = 12000 } = {}) 
 
 /** 第 turnIndex 轮行顶到消息区顶的偏差（正 = 行在视口顶下方；null = 行不在页面上）。 */
 const topAlignDelta = (page, turnIndex) =>
-  page.evaluate((idx) => {
-    const vp = document.querySelector('[data-message-stream] [data-slot="scroll-area-viewport"]');
-    const row = document.querySelector(`[data-turn-scope="main"] [data-turn-index="${idx}"]`);
-    if (!vp || !row) return null;
-    return Math.round(row.getBoundingClientRect().top - vp.getBoundingClientRect().top);
-  }, turnIndex);
+  page.evaluate(
+    (idx) => {
+      const scope = document.querySelector('[data-turn-scope="main"]');
+      let vp = scope && scope.parentElement;
+      while (vp && vp !== document.body) {
+        if (/(auto|scroll)/.test(getComputedStyle(vp).overflowY)) break;
+        vp = vp.parentElement;
+      }
+      const row = document.querySelector(`[data-turn-scope="main"] [data-turn-index="${idx}"]`);
+      if (!vp || !row) return null;
+      return Math.round(row.getBoundingClientRect().top - vp.getBoundingClientRect().top);
+    },
+    turnIndex,
+  );
 
 /** 最后一行底边到消息区底边的缝隙（非负 = 行底在容器底之上；null = 没有行）。 */
 const bottomGap = (page) =>
   page.evaluate(() => {
-    const vp = document.querySelector('[data-message-stream] [data-slot="scroll-area-viewport"]');
+    const scope = document.querySelector('[data-turn-scope="main"]');
+    let vp = scope && scope.parentElement;
+    while (vp && vp !== document.body) {
+      if (/(auto|scroll)/.test(getComputedStyle(vp).overflowY)) break;
+      vp = vp.parentElement;
+    }
     const rows = document.querySelectorAll('[data-turn-scope="main"] [data-message-index]');
     if (!vp || rows.length === 0) return null;
     return Math.round(vp.getBoundingClientRect().bottom - rows[rows.length - 1].getBoundingClientRect().bottom);
@@ -292,13 +311,15 @@ export const longScrollCases = [
       await viewport(ctx.page).waitFor({ state: "visible", timeout: 8000 });
       // 取当前视口里一段可见正文的前 6 个字当搜索词（会话里必有）
       const sample = await ctx.page.evaluate(() => {
-        const vp = document.querySelector('[data-message-stream] [data-slot="scroll-area-viewport"]');
-        const text = (vp?.textContent || "").replace(/\s+/g, " ").trim();
+        const scope = document.querySelector('[data-turn-scope="main"]');
+        const text = (scope?.textContent || "").replace(/\s+/g, " ").trim();
         return text.slice(0, 6);
       });
       if (!sample) throw new Skip("消息区没有可见正文可取词（会话是空的）");
+      // 消息搜索是能力中心里的悬浮面板（不是侧栏搜索）：从能力中心点开它的卡片，输入框才在页面上
+      await openFromSessionHub(ctx, "session.search");
       const input = ctx.page.locator('input[placeholder="搜索消息…"]').first();
-      await input.waitFor({ state: "visible", timeout: 6000 });
+      await input.waitFor({ state: "visible", timeout: 8000 });
       await input.fill(sample);
       await sleep(600); // 等搜索计划（延迟生效）落地
       const status = await ctx.page.evaluate(() => {
@@ -312,7 +333,12 @@ export const longScrollCases = [
         await waitScrollSettled(ctx, { stableMs: 500, timeout: 6000 });
       }
       const inView = await ctx.page.evaluate((word) => {
-        const vp = document.querySelector('[data-message-stream] [data-slot="scroll-area-viewport"]');
+        const scope = document.querySelector('[data-turn-scope="main"]');
+        let vp = scope && scope.parentElement;
+        while (vp && vp !== document.body) {
+          if (/(auto|scroll)/.test(getComputedStyle(vp).overflowY)) break;
+          vp = vp.parentElement;
+        }
         if (!vp) return false;
         const vr = vp.getBoundingClientRect();
         const marks = [...document.querySelectorAll("[data-match-idx], mark")];
@@ -323,6 +349,13 @@ export const longScrollCases = [
       }, sample);
       await ctx.shot("R805-搜索下一处");
       if (!inView) throw new Error(`搜索「${sample}」点下一处后，命中的高亮不在消息区视口内（计数：${status ?? "读不到"}）——搜索跳转回归了`);
+      // 还原：把搜索面板收起为胶囊（面板开合是记着的，不收会给后面的用例留一个开着的右侧栏）
+      await ctx.page
+        .locator('[data-panel-id="session.search"]')
+        .getByRole("button", { name: /收起为胶囊/ })
+        .first()
+        .click()
+        .catch(() => {});
       return { 会话行数: best.lines, 词: sample, 计数: status ?? "(读不到)", 命中在视口内: "是" };
     },
   },
@@ -380,7 +413,12 @@ export const longScrollCases = [
       const sample = await ctx.page.evaluate(
         () =>
           new Promise((resolve) => {
-            const vp = document.querySelector('[data-message-stream] [data-slot="scroll-area-viewport"]');
+            const scope0 = document.querySelector('[data-turn-scope="main"]');
+            let vp = scope0 && scope0.parentElement;
+            while (vp && vp !== document.body) {
+              if (/(auto|scroll)/.test(getComputedStyle(vp).overflowY)) break;
+              vp = vp.parentElement;
+            }
             if (!vp) return resolve(null);
             const gaps = [];
             let last = performance.now();

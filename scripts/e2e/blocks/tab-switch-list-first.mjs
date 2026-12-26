@@ -224,8 +224,8 @@ async function switchBack(ctx, original) {
 
 async function pinnedTargets(ctx) {
   await ctx.app.ensureWorkspace();
-  const current = await app.currentProjectName();
-  const pinned = (await app.pinnedProjectLabels()).filter((l) => l !== current);
+  const current = await ctx.app.currentProjectName();
+  const pinned = (await ctx.app.pinnedProjectLabels()).filter((l) => l !== current);
   if (!pinned.length) {
     throw new Skip("标题栏没有其它已固定的项目标签——把要量 / 要验的项目固定成标签再来（量数对账用会话最多的那个）");
   }
