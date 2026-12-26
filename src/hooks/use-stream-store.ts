@@ -148,6 +148,10 @@ export interface SessionStreamState {
    *  拿「没有待发的用户消息」当判据，会把这种流误认成纯压缩流：回合开头的自动压缩
    *  一结束就把流丢掉、再发下一条。 */
   committedUserMessage: boolean;
+  /** v0.10.3 需求2 批次07：这条流是「机枢代送的回合」（完成汇报 / 停下转告 / 排队话）——`hub-turn-started`
+   *  事件到达时 `markHubTurn` 记下回合号。直播里的用户气泡据此写「机枢」角标、不给自己编辑入口；回合提交时
+   *  用户消息带上 `origin: "hub"`（和读盘投影同口径）。普通回合没有。 */
+  hubTurnNo?: number;
 }
 
 export interface StartStreamOptions {
@@ -427,6 +431,31 @@ class StreamStore {
     }
     this.push(sid, chunk);
     return true;
+  }
+
+  /**
+   * v0.10.3 需求2 批次07：机枢代送的回合开始了（`hub-turn-started`，带回合号）。应用级监听收到就调它——
+   * 页面开不开着都记：
+   * - 这个会话还没有流：起一条「已连上、等下一个事件」的流（同 `attachRunning`，但用户消息还没到——
+   *   接下来 `user_message` 事件到了记成这一轮的用户气泡，气泡角标写「机枢」）；
+   * - 已经有流（页面刚打开时 `attachRunningTurn` 接上过、或 `user_message` 先到一步起了流）：只打回合号；
+   *   要是那条流是「用户消息已另行提交」的空流（接流时接的那种），翻回「还没用户消息」，好让简报落进来。
+   */
+  markHubTurn(sid: string, turnNo: number): void {
+    const key = this.canonical(sid);
+    const prev = this.sessions.get(key);
+    if (!prev) {
+      this.attachRunning(sid);
+    }
+    const state = this.sessions.get(key);
+    if (!state) return;
+    this.sessions.set(key, {
+      ...state,
+      hubTurnNo: turnNo,
+      committedUserMessage: state.chunks.length === 0 ? false : state.committedUserMessage,
+    });
+    devLog("store", "机枢代送回合开始：记回合号，流已就位等用户消息", { id: key, turnNo, hadStream: prev !== undefined });
+    this.scheduleFlush();
   }
 
   /** Push a chunk into the appropriate per-session buffer. */
@@ -766,6 +795,7 @@ class StreamStore {
       turnToken,
       extensionCommand: prev.extensionCommand,
       committedUserMessage: prev.committedUserMessage,
+      hubTurnNo: prev.hubTurnNo,
     });
     this.scheduleFlush();
   }

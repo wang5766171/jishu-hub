@@ -48,6 +48,7 @@ import { emitSessionSignal } from "../signals";
 import { steerCoordinator, type SteerQueueItem } from "./steer-coordinator";
 import { sanitizeSteerSplits } from "./steer-projection";
 import { isSupersededAbort } from "./turn-ownership";
+import { isStaleAfterHubTurn, noteHubTurnCommitted } from "./hub-turns";
 import { devLog } from "@/lib/dev-log";
 
 /** v0.9.4 需求6 v2：AI 标题生成前端触发一次守卫（会话 id 维度，进程内）。 */
@@ -93,6 +94,11 @@ export interface AgentEventPipelineDeps {
   /** 取走「这个会话当前这次压缩是用户发起的」标记（见 use-compaction）。压缩结束时据此决定
    *  要不要领取待发送区：引擎在自己起的回合开头做的自动压缩不是队列里的一员。 */
   takeCompactionRequest: (sessionId: string) => boolean;
+  /**
+   * v0.10.3 需求2 批次07（c）：自动送暂存消息（Route 2）前，这条会话的缓存要是旧了（上次读盘之后有过机枢代送的
+   * 回合、页面没接着流）先补读再发。壳层给：页面按自己的项目读盘。给不了 / 不旧 → 照旧立刻发。
+   */
+  reconcileBeforeSendRef?: MutableRefObject<((sessionId: string) => Promise<void>) | null>;
   visitedSessions: MutableRefObject<Set<string>>;
   // —— 稳定 setter ——
   // v0.10.0 需求6-A：思考档位按会话记后由 use-session-thinking-level 提供（不再是页面上的 useState）。
@@ -212,6 +218,10 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
       fileBlock = "\n" + "\n" + "<!--JISHU_HUB_IMAGES_BEGIN-->" + "\n" + "[用户在本次对话中上传了以下文件，请使用 Read 工具查看对应的文件路径：]" + "\n" + first.fileLines.join("\n") + "\n" + "<!--JISHU_HUB_IMAGES_END-->";
     }
     const merged = first.content + fileBlock;
+    // v0.10.3 需求2 批次07（c）：发话前对账——上次读盘之后这条会话上有过机枢代送的回合、页面没接着流，
+    // 缓存里的那一份是旧的：先补读再发，别把这句排到旧消息后面（补读由壳层给：页面按自己的项目读盘）。
+    // 不旧 / 给不了补读办法 → 照旧立刻发（同一条微任务链上，时序不变）。
+    const proceed = (): void => {
     // Start WITHOUT pendingUserMessage: send_message delivers the
     // message to the backend (JSONL), so the reply's turn_complete
     // must NOT re-commit it (would duplicate). Commit it into the
@@ -251,6 +261,14 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
         deps.stagedApiRef.current?.restore(finalKey, [first]);
       }
     })();
+    };
+    const reconcile = deps.reconcileBeforeSendRef?.current;
+    if (reconcile && isStaleAfterHubTurn(finalKey)) {
+      devLog("pipeline", "自动送暂存消息前先补读：这条会话上有过机枢代送的回合、缓存旧了", { session: finalKey });
+      void reconcile(finalKey).then(proceed, proceed);
+    } else {
+      proceed();
+    }
   };
   if (deps.deliverStagedRef) {
     deps.deliverStagedRef.current = (sessionKey) => deliverNextStagedGuide(sessionKey, sessionKey, "observed_idle");
@@ -811,6 +829,9 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
                 tool_ids: state.pendingToolIds?.length ? state.pendingToolIds : undefined,
               }],
               timestamp: Date.now(),
+              // v0.10.3 需求2 批次07：机枢代送的回合（完成汇报 / 停下转告 / 排队话）——这条用户消息是 hub 替人落的，
+              // 提交时带上 origin = hub，和读盘投影同口径（气泡角标「机枢」）。
+              ...(state.hubTurnNo !== undefined ? { origin: "hub" as const } : {}),
             });
           }
           // Build the assistant content blocks for this turn. When Pi
@@ -1081,6 +1102,8 @@ export function startAgentEventPipeline(deps: AgentEventPipelineDeps): () => voi
           const updated = [...baseMessages, ...newMessages];
           setCachedSessionMessages(finalKey, updated);
           if (cid !== finalKey) setCachedSessionMessages(cid, updated);
+          // v0.10.3 需求2 批次07：机枢代送的回合由直播提交进缓存了——结束事件据此判「页面接着流了」，不补读。
+          if (state?.hubTurnNo !== undefined) noteHubTurnCommitted(finalKey, state.hubTurnNo);
           // v0.9.8 需求23：会话列表里这个会话的消息换成这一份（与正文、缓存是同一个数组）。
           // 侧栏搜索与摘要读的是列表，而列表只在读取时从磁盘读一次（此后只有新会话第一轮
           // 结束才重读）：同一个会话第二轮起再聊的内容侧栏搜不到，徽标数停在旧的一份上，
