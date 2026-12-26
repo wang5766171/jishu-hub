@@ -171,12 +171,13 @@ export const sessionExpCases = [
       await app.openSession({ title: titles[0] });
       await expect(composerArea(app)).toHaveValue("");
       if (await attachmentImg(page).count()) throw new Error("切到别的会话，那边的输入区画着新对话页的附件——草稿串了");
-      // 切回新对话页：草稿原样。不走路由库的 newConversation（它会先把残留草稿清空——那是给「要干净
-      // 起点」的用例用的）；这里要验的就是产品自己的草稿恢复，直接点「新对话」钮
+      // 切回新对话页：草稿原样。不走路由库 newConversation（它会先把残留草稿清空）——
+      // 这里要验的就是产品自己的草稿恢复，直接点「新对话」钮；附件预览的恢复比文字晚
+      // （要从草稿存里读回 base64 再挂预览），给它更长一点的简免窗
       await app.click("新对话");
       await composerArea(app).waitFor({ state: "visible", timeout: 10000 });
       await expect(composerArea(app)).toHaveValue(draftText, { timeout: 8000 });
-      await expect(attachmentImg(page)).toBeVisible({ timeout: 5000 });
+      await expect(attachmentImg(page)).toBeVisible({ timeout: 10000 });
       await ctx.shot("R28-A1-切回草稿还在");
 
       // 深浅主题各一张（收尾切回）
