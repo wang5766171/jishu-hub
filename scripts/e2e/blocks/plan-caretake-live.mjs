@@ -191,7 +191,11 @@ export const planCaretakeCases = [
       const planned = await waitTask(ctx, task.id, (d) => d.steps.length >= 2, { budgetMs: 300000, stepMs: 2000 });
       const step2 = planned.detail.steps.find((s) => (s.instruction || "").includes("pc2-2.txt"));
       if (!step2) throw new Error(`方案里没有第 2 步：${JSON.stringify(planned.detail.steps.map((s) => s.title))}`);
-      // 立刻暂缓第 2 步（还没开跑）。
+      // 立刻暂缓第 2 步（还没开跑）。造数竞速守卫（PC1/PC4 同款口径）：flash 太快时第 2 步可能已不在
+      // 可暂缓状态（排队中 / 就绪）——那时菜单里根本没有暂缓项，造数未兑现，如实跳过，不硬红。
+      if (!"queued ready".split(" ").includes(step2.status)) {
+        ctx.skip(`要暂缓时第 2 步已是 ${step2.status}（不在可暂缓窗口）——造数未兑现，如实跳过`);
+      }
       await openStepMenu(ctx, step2.id);
       // 菜单项经 Portal 挂在 body 下（不在 li 里）：page 级定位（command-center-polish 同款）。
       await ctx.page.locator('[data-step-more-item="hold"]').click();
