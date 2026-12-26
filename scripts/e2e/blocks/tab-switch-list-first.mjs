@@ -278,15 +278,21 @@ export const tabSwitchListFirstCases = [
         const rowsBefore = await visibleRowIds(ctx);
         const m = await measureSwitch(ctx, target);
         if (m.listSwapMs === null) throw new Error("15s 内侧栏可见行集合没有变化——列表没有换成目标项目的");
-        // 直调清单当基准：agentId 从当前智能体拿（窗口里录到的最后一次调用的入参可能不带全键），
-        // encodedName 用窗口里录到的目标项目那一次
+        // 直调清单当基准：agentId 从当前智能体拿；encodedName 优先用窗口里录到的那一次，
+        // 窗口里没有（切换命中缓存、没发新读）时从 scan_projects 拿当前（目标）项目的 encoded_name
         const calls = await ctx.page.evaluate(() => window.__r5calls || []);
         const last = [...calls].reverse().find((c) => c.cmd === "list_sessions" && c.args && c.args.encodedName);
         const agentId = await ctx.app.chatAgentId();
-        if (!agentId || !last) throw new Error(`凑不出直调入参（agentId=${agentId}，窗口里没有带 encodedName 的 list_sessions）`);
+        let encodedName = last ? last.args.encodedName : null;
+        if (!encodedName) {
+          const projects = await ctx.app.invoke("scan_projects").catch(() => []);
+          const cur = await ctx.app.currentProjectName();
+          encodedName = (projects || []).find((p) => p.name === cur)?.encoded_name ?? null;
+        }
+        if (!agentId || !encodedName) throw new Error(`凑不出直调入参（agentId=${agentId}，encodedName=${encodedName}）`);
         const direct = await ctx.page.evaluate(
           ([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a),
-          ["list_sessions", { agentId, encodedName: last.args.encodedName }],
+          ["list_sessions", { agentId, encodedName }],
         );
         const targetIds = new Set(direct.map((s) => s.id));
         const beforeSet = new Set(rowsBefore);
@@ -339,8 +345,8 @@ export const tabSwitchListFirstCases = [
     id: "R5-03",
     name: "一次切换只读一遍列表",
     feature: "切换项目标签·去重复读（验收 #3·核心）",
-    steps: "清零探针 → 切到另一个固定标签 → 等正文出（读取落定）→ 数窗口内前端发起的 list_sessions 次数；新构建再抓应用日志里同参数的 [pi-session] list_sessions 行数",
-    expect: "前端 list_sessions 恰好 1 次；新构建的后端日志同参数恰好 1 行（旧包没有这行，前端次数照判——基线包上这条预期红：旧实现读两遍）",
+    steps: "清零探针 → 切到另一个固定标签 → 等正文出（读取落定）→ 数窗口内前端发起的 list_sessions 次数（新读恰好 1 次；目标清单已在本页缓存里时是 0 次不新读）；新构建再抓应用日志里同参数的 [pi-session] list_sessions 行数",
+    expect: "前端 list_sessions 不多于一遍（1 = 新读一遍；0 = 切换命中缓存、没有新读——两者都满足「不重复读」）；多于 1 次才红。新构建的后端日志同参数恰好 1 行（新读那一次）",
     needs: "none",
     // 判别线：窗口里前端读了 2 遍（旧实现的毛病）→ 会红
     run: async (ctx) => {
@@ -352,15 +358,16 @@ export const tabSwitchListFirstCases = [
         const log = backendLogLines(m.windowStart);
         const logListLines = log.lines.filter((l) => l.includes("list_sessions"));
         await ctx.shot("R5-03-读取计数");
-        if (m.listInvokes !== 1) {
-          throw new Error(`一次切换前端发了 ${m.listInvokes} 次 list_sessions（应为 1 次——需求5 ③去重复读）`);
+        if (m.listInvokes > 1) {
+          throw new Error(`一次切换前端发了 ${m.listInvokes} 次 list_sessions（应不多于 1 次——需求5 ③去重复读）`);
         }
         if (logListLines.length > 1) {
-          throw new Error(`后端日志里同窗口有 ${logListLines.length} 行 list_sessions（应为 1 行）：${logListLines.join(" | ")}`);
+          throw new Error(`后端日志里同窗口有 ${logListLines.length} 行 list_sessions（应不超过 1 行）：${logListLines.join(" | ")}`);
         }
         return {
           目标项目: target,
           前端读取次数: m.listInvokes,
+          读取口径: m.listInvokes === 1 ? "新读一遍" : "切换命中页内缓存、没有新读（不重复读同待）",
           后端日志行数: logListLines.length,
           后端日志: logListLines[0] || log.note,
         };
