@@ -304,7 +304,7 @@ describe("ChatInput 装备建议条（v0.10.1 需求5：只认项目标签 + 输
     });
     renderInput();
     const pill = await screen.findByRole("button", { name: /电子印章互认/ });
-    expect(pill.textContent).toContain("下载 257.1万");
+    expect(pill.textContent).toContain("下载 257.06万");
     expect(pill.textContent).not.toContain("技能市场评分");
     // 星形符号整个建议条都不出现。
     expect(strip()?.textContent).not.toContain("★");
@@ -320,7 +320,7 @@ describe("ChatInput 装备建议条（v0.10.1 需求5：只认项目标签 + 输
       return found;
     });
     expect(popover.textContent).not.toContain("★");
-    expect(popover.textContent).toContain("下载 257.1万");
+    expect(popover.textContent).toContain("下载 257.06万");
   });
 
   it("U2: 已关闭 / 配置关（总开关·input_bar 链路）不出现", async () => {
