@@ -234,6 +234,8 @@ pub struct Verdict {
     pub question: String,
     /// 复核结论里顺带要放出来的步骤（v0.10.3 需求3 第 3 件，乙方向）：写序号 / id；
     /// 引擎把暂缓中的它们放回排队中。不改方案的小动作，复核轮唯一的调度口。
+    /// 写法与 `depends_on` 同一个宽松口径（`string_or_vec`，2026-12-26 批次07）：数组里的数字 /
+    /// 字符串、写成单个值都认，收成去空白的字符串。
     pub release: Vec<String>,
 }
 
@@ -247,20 +249,69 @@ struct VerdictDoc {
     rework_instruction: String,
     #[serde(default)]
     question: String,
-    #[serde(default)]
+    /// 2026-12-26 批次07：以前是普通 `Vec<String>`——分派者照考卷例子写 `"release": [93]`（数字序号），
+    /// serde 报 `invalid type: integer` 把整份结论拒掉、暂缓的步骤没放出来。改成 `depends_on` 早就在用
+    /// 的 `string_or_vec`：同是「模型写序号或 id」的字段，口径一致。
+    #[serde(default, deserialize_with = "string_or_vec")]
     release: Vec<String>,
 }
 
+/// `release` 字段的口径探针：与 [`VerdictDoc::release`] 同一个反序列化，只给 [`verdict_field_errors`]
+/// 单独试这一个字段用。
+#[derive(Deserialize)]
+struct ReleaseField(#[serde(deserialize_with = "string_or_vec")] Vec<String>);
+
 pub fn parse_verdict(text: &str) -> Option<Verdict> {
-    let doc: VerdictDoc = parse_json(text)?;
-    let kind = match doc.verdict.trim().to_lowercase().as_str() {
+    parse_verdict_detailed(text).ok()
+}
+
+/// 复核结论，带解析原因（2026-12-26 批次07）。[`parse_verdict`] 是它的 `.ok()`；追问分派者时用这里的
+/// `Err`——以前只回「不是要求的 JSON 对象」，分派者不知道错在哪个字段、第二遍把 release 整个去掉，
+/// 暂缓的步骤就没放出来。现在原因带字段：serde 的原话、前面点字段名
+/// （「note: invalid type: integer `123`, expected a string」）；verdict 认不出时点名四个值；
+/// 文本里没有 JSON 对象时直说。
+///
+/// 扫描语义与 [`parse_json`] 同源，多一条：是个 JSON 对象、但不是合格的结论对象（字段类型错）时，
+/// 记下它的原因后**整个跳过**、不往它的嵌套对象里钻——那些是它的字段值，不是另一份结论（钻进去会
+/// 把 `{"a": 1}` 这种全缺省的对象当成一份「verdict 为空」的结论，原因就报错了）；前后解释文字里
+/// 带花括号但不是 JSON 的片段照旧跳过。一个都解析不出来时回第一个记下的原因。
+pub fn parse_verdict_detailed(text: &str) -> Result<Verdict, String> {
+    let mut rest = text;
+    let mut first_reason: Option<String> = None;
+    while let Some(candidate) = extract_json_object(rest) {
+        let start = rest.find('{').unwrap_or(0);
+        match serde_json::from_str::<VerdictDoc>(candidate) {
+            Ok(doc) => return verdict_of(doc),
+            Err(e) if e.classify() == serde_json::error::Category::Data => {
+                if first_reason.is_none() {
+                    first_reason =
+                        Some(verdict_field_errors(candidate).unwrap_or_else(|| e.to_string()));
+                }
+                rest = &rest[start + candidate.len()..];
+                continue;
+            }
+            Err(_) => {}
+        }
+        rest = &rest[start + 1..];
+    }
+    Err(first_reason.unwrap_or_else(|| "回复里没有 JSON 对象".to_string()))
+}
+
+/// 解析成功的结论对象 → 结论（verdict 认不出时点名它写了什么、能写什么）。
+fn verdict_of(doc: VerdictDoc) -> Result<Verdict, String> {
+    let written = doc.verdict.trim();
+    let kind = match written.to_lowercase().as_str() {
         "done" | "complete" | "completed" => VerdictKind::Done,
         "rework" | "needs_rework" | "retry" => VerdictKind::Rework,
         "blocked" | "needs_user" | "need_user_decision" => VerdictKind::Blocked,
         "skip" | "no_review" | "trust" => VerdictKind::Skip,
-        _ => return None,
+        _ => {
+            return Err(format!(
+                "verdict「{written}」不在 skip、done、rework、blocked 之列"
+            ))
+        }
     };
-    Some(Verdict {
+    Ok(Verdict {
         kind,
         note: doc.note.trim().to_string(),
         rework_instruction: doc.rework_instruction.trim().to_string(),
@@ -272,6 +323,35 @@ pub fn parse_verdict(text: &str) -> Option<Verdict> {
             .filter(|ref_| !ref_.is_empty())
             .collect(),
     })
+}
+
+/// 结论对象整份解析失败时「是哪个字段、什么原因」：serde_json 的报错不带字段路径（没引
+/// serde_path_to_error），这里按字段逐个探——四个字符串字段试 `String`、`release` 试它的口径——
+/// 对不上的每个都点名（原因用 serde / 口径句的原话，一次说全：追问只有一次机会）；探不出是哪个
+/// 字段（别的字段 / 结构问题）时回 `None`，调用方用 serde 对整份的原话。
+fn verdict_field_errors(candidate: &str) -> Option<String> {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(candidate)
+    else {
+        return None;
+    };
+    let mut reasons = Vec::new();
+    for (key, value) in &map {
+        let reason = match key.as_str() {
+            "verdict" | "note" | "rework_instruction" | "question" => {
+                serde_json::from_value::<String>(value.clone())
+                    .err()
+                    .map(|e| e.to_string())
+            }
+            "release" => serde_json::from_value::<ReleaseField>(value.clone())
+                .err()
+                .map(|e| e.to_string()),
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            reasons.push(format!("{key}: {reason}"));
+        }
+    }
+    (!reasons.is_empty()).then(|| reasons.join("；"))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

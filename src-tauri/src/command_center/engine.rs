@@ -1539,8 +1539,8 @@ impl CommandCenterService {
                 )
                 .await
             {
-                Ok(text) => match prompts::parse_verdict(&text) {
-                    Some(Verdict {
+                Ok(text) => match prompts::parse_verdict_detailed(&text) {
+                    Ok(Verdict {
                         kind: VerdictKind::Skip,
                         ..
                     }) if declined => {
@@ -1548,7 +1548,7 @@ impl CommandCenterService {
                         verdict = Err("分派者选择不复核，但执行者没有说明是否完成".to_string());
                         break;
                     }
-                    Some(Verdict {
+                    Ok(Verdict {
                         kind: VerdictKind::Skip,
                         ..
                     }) => {
@@ -1570,20 +1570,34 @@ impl CommandCenterService {
                                 .to_string(),
                         );
                     }
-                    Some(v) => {
+                    Ok(v) => {
                         // 结论里顺带的「放出来」（需求3 第 3 件，乙方向）先做，再落结论本身。
                         self.release_paused_steps(task, step, &v).await;
                         verdict = Ok(v);
                         break;
                     }
-                    None => {
+                    Err(reason) => {
+                        // 2026-12-26 批次07：原因带字段（「note: invalid type: integer `123`, expected a string」）——
+                        // 以前只说「不是要求的 JSON 对象」，分派者不知道错在 release、第二遍把它整个去掉，暂缓的
+                        // 步骤就没放出来。这条失败路以前没有任何记录（时间线只在两次都认不出时才有），
+                        // 打一行带任务号的日志：失败路比成功路更要留痕，排障时从应用日志能对上任务号、步骤和原因。
                         verdict = Err("分派者的复核结论无法识别".to_string());
+                        log::warn!(
+                            "[command-center] 任务 {} 复核{}：分派者的结论解析不了（{reason}），{}",
+                            task.id,
+                            step.label(),
+                            if retrying_format {
+                                "已经追问过一次，改按执行者自己的结论处理"
+                            } else {
+                                "带着字段原因追问一次"
+                            }
+                        );
                         if retrying_format {
                             break; // 格式不对已经追问过一次：不再问第三次。
                         }
-                        corrective = Some(
-                            "上一次回复不是要求的 JSON 对象，请只输出一个 JSON 对象。".to_string(),
-                        );
+                        corrective = Some(format!(
+                            "上一次回复不是要求的 JSON 对象（{reason}），请只输出一个 JSON 对象。"
+                        ));
                     }
                 },
                 Err(e) => {

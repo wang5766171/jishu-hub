@@ -1894,6 +1894,82 @@ async fn a_review_verdict_can_release_paused_steps() {
     assert!(h.has_event("放了出来"), "{}", h.texts().join(" | "));
 }
 
+/// 需求3 批次07（2026-12-26 收口LM 复核）：分派者照考卷例子写**数字** `"release": [2]`，引擎也要把
+/// 暂缓中的步骤放回排队中——旧口径 release 是普通 `Vec<String>`，遇到整数整份解析失败、追问一遍，
+/// 暂缓的步骤就一直挂着，要用户提醒才手动放出。数字与字符串同一结果，且不追问。
+#[tokio::test]
+async fn a_numeric_release_in_the_verdict_releases_paused_steps() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let s2 = h
+        .svc
+        .append_step(
+            &task.id,
+            &crate::command_center::step_edits::NewStepContent {
+                title: "打包".into(),
+                instruction: "执行：打包".into(),
+                project: PROJECT_A.into(),
+                agent_id: None,
+                provider: None,
+                model: None,
+                session_from: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let paused = h.svc.hold_step(&s2.id).await.unwrap();
+    assert_eq!(paused.status, StepStatus::Paused);
+
+    let n = finish_turn(&h, &key, "干完了\nSTEP_RESULT: done").await;
+    h.dispatcher_reply(
+        n,
+        r#"{"verdict": "done", "note": "做得不错", "release": [2]}"#,
+    )
+    .await;
+    let done = h.step(&task.id, "干活");
+    assert_eq!(done.status, StepStatus::Completed);
+    // 放行兑现了：第 2 步回到排队中；一次就认、没有追问（对话里只有 dispatch / review 两轮）。
+    let released = h.step(&task.id, "打包");
+    assert_eq!(
+        released.status,
+        StepStatus::Queued,
+        "数字 release 没放出来：{}",
+        h.texts().join(" | ")
+    );
+    assert!(h.has_event("放了出来"), "{}", h.texts().join(" | "));
+    let transcript = h.svc.dispatcher_transcript(&task.id).unwrap();
+    assert_eq!(
+        kinds(&transcript),
+        vec!["dispatch", "review"],
+        "数字 release 照抄考卷就该一次过，不该追问"
+    );
+}
+
+/// 需求3 批次07：结论 JSON 解析不了时，追问的那张考卷带「哪个字段、什么原因」（serde 的原话、前面点
+/// 字段）——不再只说「不是要求的 JSON 对象」让分派者猜。
+#[tokio::test]
+async fn an_unparseable_review_is_reasked_with_the_field_reason() {
+    let h = Harness::new();
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = finish_turn(&h, &key, "STEP_RESULT: done").await;
+    h.dispatcher_reply(n, r#"{"verdict": "done", "note": 123}"#)
+        .await;
+    h.dispatcher_reply(n + 1, DONE).await;
+    assert_eq!(h.step(&task.id, "干活").status, StepStatus::Completed);
+    let transcript = h.svc.dispatcher_transcript(&task.id).unwrap();
+    assert_eq!(kinds(&transcript), vec!["dispatch", "review", "review"]);
+    let corrective = &transcript[2].prompt;
+    assert!(
+        corrective.contains("上一次回复不是要求的 JSON 对象"),
+        "{corrective}"
+    );
+    assert!(
+        corrective.contains("note: invalid type: integer `123`, expected a string"),
+        "追问要点名是哪个字段、什么原因：{corrective}"
+    );
+}
+
 /// 需求3 第 4 件-⑦（验收 8）：引擎自己要求的中止（人打断）以出错收场到达时——
 /// 这一步是「停住」不是「失败」，不再记「执行中途出错：未知原因」。
 /// 12-20 夜：打断之后步骤被标成「失败：未知原因」，下游被「上游失败」挡住。
