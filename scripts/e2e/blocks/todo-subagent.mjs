@@ -28,16 +28,12 @@
  * 加 --cleanup），集中测试报告里记任务号与会话短号，版本收尾统一归档。本块不做删除动作；
  * TP3 建的任务经 createTask 记进 ccTasks，带 --cleanup 跑时随 ccRestore 收走。
  */
+import os from "node:os";
 import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { findSessionFilesById, listSessions } from "./common-v0100.mjs";
 import { createTask, enterStepSession, selectTask } from "./command-center.mjs";
-import { agentHomeOfInstance } from "../instance-paths.mjs";
 import fs from "node:fs";
-
-/** 本实例智能体目录里 rpiv-todo 扩展的入口（后台 / 前台子代理显式带扩展时用它；前台子代理不继承环境扩展）。 */
-const todoExtensionPath = () =>
-  path.join(agentHomeOfInstance(), "agent", "npm", "node_modules", "@juicesharp", "rpiv-todo", "index.ts").replaceAll("\\", "/");
 
 const PANEL = '[data-panel-id="session.todo-board"]';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -87,13 +83,19 @@ export const todoSubagentCases = [
       ctx.state.sessionsCreated = (ctx.state.sessionsCreated ?? 0) + 1;
       ctx.since = Date.now();
 
+      // 派单口径：用环境里预配好的 worker-todo（agent 定义自带 rpiv-todo 扩展与 todo/read 工具，
+      // ~/.agents/worker-todo.md）——pi-subagents 0.72.0 的工具 schema 里
+      // 没有 extensions / tools 这两个入参（扩展示 `extensionBindings`（要「包名/版本」形）、工具限
+      // 制是 `toolBudget`（预算不是白名单）），旧口径让模型现场翻译这两个参数，两遍都在翻译上翻车
+      //（把白名单写成 block 预算把工具拉黑，子会话没建待办，面板无行是对的）。fixture 没有就如实跳过。
+      if (!fs.existsSync(path.join(os.homedir(), ".agents", "worker-todo.md"))) {
+        ctx.skip("环境里没有预配的 worker-todo（~/.agents/worker-todo.md）——派单口径的 fixture 不在，本轮如实跳过");
+      }
       await app.send(
         [
           "请用 subagent 工具派一个后台子代理帮我做一件小事，严格按下面的参数派，派完不要等它，直接告诉我「派出去了」：",
-          "- agent 填 worker",
+          "- agent 填 worker-todo（现成智能体，自带 todo/read 工具与 rpiv-todo 扩展，不要再额外配 extensions 或 tools）",
           "- async 填 true（后台）",
-          `- extensions 填 ["${todoExtensionPath()}"]`,
-          '- tools 填 ["todo", "read"]',
           "- task 填：先用 todo 工具创建两条待办：「读 README」「写总结」；逐条标为进行中并完成；最后用一句话汇报两条待办都完成了。",
           "不要做别的事，不要自己替它建待办。",
         ].join("\n"),
@@ -147,13 +149,15 @@ export const todoSubagentCases = [
       await sleep(3000);
       await expect(page.locator("[data-subagent-row]").first()).toContainText("已完成", { timeout: 20000 });
 
-      // 历史重开：切走（新对话）再切回本会话，过程照常可看。
-      const sessionId = await app.currentSessionId?.();
+      // 历史重开：切走（新对话）再切回本会话，过程照常可看。本会话号在切走前从项目清单里拿
+      //（刚用过的那个在最前）；侧栏的会话行认 data-session-id（界面上没有 data-session-list /
+      // data-session-row 这两个属性，原选择器指向的元素不存在）。
+      const sessionId = (await listSessions(ctx))[0]?.id ?? null;
       await app.newConversation();
-      if (sessionId) await app.openSession?.(sessionId);
-      else {
-        // openSession 助手不可用时走侧栏第一行（刚用过的会话在最前）。
-        await page.locator("[data-session-list] [data-session-row]").first().click();
+      if (sessionId) {
+        await page.locator(`[data-session-id="${sessionId}"]`).first().click({ timeout: 15000 });
+      } else {
+        await page.locator("[data-session-id]").first().click({ timeout: 15000 });
       }
       const panelAgain = await openTodoPanel(page);
       await expect(panelAgain.locator("[data-subagent-row]").first()).toBeVisible({ timeout: 15000 });
@@ -220,13 +224,19 @@ export const todoSubagentTodoOnlyCases = [
       await app.ensureWorkspace();
       if (app.closeGuideCards) await app.closeGuideCards();
       await app.newConversation();
+      // 派单口径：两个都用环境里预配的智能体——worker-todo（自带 rpiv-todo
+      // 扩展与 todo/read）对「要用待办」、worker-read（只有 read）对「不要用待办」；理由同 R13C-TP1
+      // 的注释（0.72.0 的工具 schema 没有 extensions / tools 入参，现场翻译不可靠）。fixture 没有就如实跳过。
+      if (!fs.existsSync(path.join(os.homedir(), ".agents", "worker-todo.md"))
+        || !fs.existsSync(path.join(os.homedir(), ".agents", "worker-read.md"))) {
+        ctx.skip("环境里没有预配的 worker-todo / worker-read（~/.agents/）——派单口径的 fixture 不在，本轮如实跳过");
+      }
       await app.send(
         [
           "请用 subagent 工具先后派两个后台子代理，参数严格照下面的填，派完不要等它们，直接告诉我「都派出去了」：",
-          "第一个（要用待办）：agent 填 worker；async 填 true；",
-          `- extensions 填 ["${todoExtensionPath()}"]；tools 填 ["todo", "read"]；`,
+          "第一个（要用待办）：agent 填 worker-todo（现成智能体，自带 todo/read 工具与 rpiv-todo 扩展，不要再额外配 extensions 或 tools）；async 填 true；",
           "- task 填：先用 todo 工具创建两条待办：「读 README」「写总结」；逐条标为进行中并完成；最后用一句话汇报两条待办都完成了。",
-          "第二个（不要用待办）：agent 填 worker；async 填 true；tools 填 [\"read\"]；",
+          "第二个（不要用待办）：agent 填 worker-read（现成智能体，只有 read 工具）；async 填 true；",
           "- task 填：用 read 工具读一下当前目录里的任意一个文件，然后用一句话汇报读到了什么。不要用 todo 工具。",
           "不要做别的事，不要自己替它们建待办。",
         ].join("\n"),

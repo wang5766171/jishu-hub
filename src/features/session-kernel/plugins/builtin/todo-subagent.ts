@@ -90,9 +90,15 @@ export function childRunMatchesTask(taskPreview: string, task: string): boolean 
 }
 
 /**
- * 把一个 subagent 调用对到子会话落盘文件：完成的按 runId 精确；还在跑的按
- * 任务文本同源匹配（清单按新→旧排，并列取最新——devLog 记分支决策）。
- * `runs` 传空或对不上返回 null，调用方如实显示「过程不可用」，不猜。
+ * 把一个 subagent 调用对到子会话落盘文件：带 runId 的先按号精确；对不上（或没带）落任务文本
+ * 同源匹配（清单按新→旧排，并列取最新——devLog 记分支决策）。`runs` 传空或对不上返回 null，
+ * 调用方如实显示「过程不可用」，不猜。
+ *
+ * 文本对号不再区分在跑 / 已配对（2026-12-27 修复轮 P-5 第二处）：pi-subagents 0.72.0 的异步派单
+ * 回执 `details.runId` 是「异步运行」的号，与子会话目录里的 run 号不是一个东西（后者由 runner
+ * 自己生成），精确对号永远落空；已配对的异步调用 running=false，旧口径「只有在跑的才文本对号」
+ * 把它挡在外面——派完即回的异步派单从此无论如何对不上号，面板永远无行。同源匹配的误配风险
+ * （同会话两笔同任务派单并列取最新）由 ambiguous 分支留痕。
  */
 export function matchChildRun(
   call: SubagentCallView,
@@ -100,9 +106,9 @@ export function matchChildRun(
 ): { run: SubagentChildRun | null; ambiguous: boolean } {
   if (call.runId) {
     const exact = runs.find((r) => r.run_id === call.runId);
-    return { run: exact ?? null, ambiguous: false };
+    if (exact) return { run: exact, ambiguous: false };
+    // 号对不上（异步派单的回执号与子会话 run 号不同源，见函数头）：落文本匹配。
   }
-  if (!call.running) return { run: null, ambiguous: false };
   const hits = runs.filter((r) => childRunMatchesTask(r.task_preview, call.task));
   if (hits.length === 0) return { run: null, ambiguous: false };
   if (hits.length > 1) {

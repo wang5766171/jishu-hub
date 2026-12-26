@@ -135,6 +135,19 @@ describe("进行中调用 ↔ 子会话文件的同源匹配", () => {
     expect(matchChildRun(call, []).run).toBeNull();
   });
 
+  it("异步派单（已配对）回执的 runId 对不上子会话号：落任务文本对上（2026-12-27 集中测试 P-5 第二处）", () => {
+    // pi-subagents 0.72.0：异步回执 details.runId 是「异步运行」的号，子会话目录里的 run 号由
+    // runner 自己生成，两者不同源——精确对号永远落空；已配对的调用 running=false，旧口径的
+    // 文本匹配又只认在跑的，结果派完即回的异步派单无论如何对不上号（面板无行）。
+    const call = deriveSubagentCalls([
+      msg([{ type: "tool_use", id: "c", text: "subagent", input: { agent: "worker-todo", task: "创建两条待办并逐条完成" } }]),
+      msg([{ type: "tool_result", id: "c", isError: false, details: { runId: "async-run-aaa", results: [] } }]),
+    ])[0];
+    expect(call.running).toBe(false);
+    const runs = [makeRun("child-run-bbb", "Task: 创建两条待办并逐条完成")];
+    expect(matchChildRun(call, runs).run?.run_id).toBe("child-run-bbb");
+  });
+
   it("在跑的调用按任务文本对上；并列取最新并标 ambiguous", () => {
     const call = deriveSubagentCalls([
       msg([{ type: "tool_use", id: "c", text: "subagent", input: { agent: "w", task: "同样的活" } }]),
