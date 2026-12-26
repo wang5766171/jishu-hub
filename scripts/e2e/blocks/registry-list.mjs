@@ -53,9 +53,9 @@ export const registryListCases = [
       const { page } = ctx;
       await openExtensionsTab(ctx);
       // 第一张卡的周下载量 ≥ 第二张卡（清单排序口径；同数按名字升序）。卡名一并带回留证。
-      // P-R3-1 修复：不再拿卡片整段 textContent 套正则——描述结尾的句点会被并进数字
-      // （「49万/周」读成「.49万」，490245 被当成 0.49万，排序断言必红）；改读卡片里的
-      // [data-market-weekly] 节点（需求15 那一笔给周下载量小字加的测试锚点）。
+      // 不再拿卡片整段 textContent 套正则——描述结尾的句点会被并进数字（「49万/周」读成
+      // 「.49万」，490245 被当成 0.49万，排序断言必红）；改读卡片里给周下载量小字加的
+      // [data-market-weekly] 测试锚点。
       const pairs = await page
         .locator("[data-market-card^='pi:']")
         .evaluateAll((cards) =>
