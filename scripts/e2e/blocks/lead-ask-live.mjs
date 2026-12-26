@@ -29,7 +29,7 @@
  */
 import { expect, readSessionUsers } from "../lib-pw.mjs";
 import { Skip } from "../kit.mjs";
-import { chatView, createTask, listTasks, openCommand, prepareProjects, requireModels, selectTask, waitPlan } from "./command-center.mjs";
+import { boardView, chatView, createTask, listTasks, openCommand, prepareProjects, requireModels, selectTask, waitPlan } from "./command-center.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -49,7 +49,8 @@ async function expectStillOnChat(ctx, id) {
 /** 打开一个任务并停在「会话」页签。 */
 async function openTaskChat(ctx, id) {
   await selectTask(ctx, id);
-  await ctx.page.locator('[data-task-view="board"]').getByRole("button", { name: /会话|Chat/ }).first().click().catch(() => {});
+  // 看板/会话页签在标题栏的任务条上（role=tab 的全局视图开关），不在看板容器里。
+  await ctx.page.locator('[data-task-bar-modes] button[data-view-mode="chat"]').click();
   await chatView(ctx, id).waitFor({ state: "visible", timeout: 8000 });
   return chatView(ctx, id);
 }

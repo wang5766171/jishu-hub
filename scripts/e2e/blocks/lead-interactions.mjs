@@ -30,7 +30,8 @@ import { boardView, chatView, listTasks, selectTask } from "./command-center.mjs
 /** 打开一个任务并切到「会话」页签（selectTask 落在看板，再点「会话」）。 */
 async function openTaskChat(ctx, id) {
   await selectTask(ctx, id);
-  await ctx.page.locator('[data-task-view="board"]').getByRole("button", { name: /会话|Chat/ }).first().click().catch(() => {});
+  // 看板/会话页签在标题栏的任务条上（role=tab 的全局视图开关），不在看板容器里。
+  await ctx.page.locator('[data-task-bar-modes] button[data-view-mode="chat"]').click();
   await chatView(ctx, id).waitFor({ state: "visible", timeout: 8000 });
   return chatView(ctx, id);
 }
