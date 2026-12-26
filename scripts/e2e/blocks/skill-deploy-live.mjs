@@ -350,12 +350,13 @@ export const skillDeployLiveCases = [
         : null;
       ctx.state.sd3 = { file, raw, referencesFile, referencesRaw };
 
-      // 前提：测试会话里发一句话（回合收场即可，不判工具）。
+      // 前提：测试会话里发一句话（回合收场即可，不判工具）。会话号发完话再取（新对话页还没有会话头）。
       await app.ensureWorkspace();
       await app.newConversation();
-      const head = await app.sessionHeader();
       await app.send("请用一句话介绍这个项目。");
       await app.waitTurn({ budgetMs: 180000, settleMs: 3000 });
+      const head = await app.sessionHeader();
+      if (!head?.id) throw new Error("发完话后读不到会话头（新会话没有建立？）");
       const since = Date.now();
 
       // 改 SKILL.md（用户能走的路：经界面编辑表单改描述保存）。

@@ -52,15 +52,16 @@ export const registryListCases = [
     run: async (ctx) => {
       const { page } = ctx;
       await openExtensionsTab(ctx);
-      // 第一张卡的周下载量 ≥ 第二张卡（清单排序口径；同数按名字升序）。
-      const downloads = await page
+      // 第一张卡的周下载量 ≥ 第二张卡（清单排序口径；同数按名字升序）。卡名一并带回留证。
+      const pairs = await page
         .locator("[data-market-card^='pi:']")
         .evaluateAll((cards) =>
           cards.slice(0, 12).map((c) => {
             const m = (c.textContent || "").match(/([\d,.]+[万亿KkMm]?)\s*\/周/);
-            return m ? m[1] : null;
+            return { name: (c.getAttribute("data-market-card") || "").replace("pi:", ""), dl: m ? m[1] : null };
           }),
         );
+      const downloads = pairs.map((p) => p.dl);
       const numeric = downloads.map((s) => {
         if (!s) return -1;
         const n = parseFloat(s.replace(/,/g, ""));
@@ -72,7 +73,9 @@ export const registryListCases = [
       });
       const withData = numeric.filter((n) => n >= 0);
       for (let i = 1; i < withData.length; i++) {
-        expect(withData[i - 1]).toBeGreaterThanOrEqual(withData[i]);
+        if (withData[i - 1] < withData[i]) {
+          throw new Error(`周下载量从多到少在第 ${i} 张破坏：${JSON.stringify(pairs)}`);
+        }
       }
       expect(withData.length, "至少要有几张卡带周下载量").toBeGreaterThan(0);
       // 联网正常：顶上不该有「可能不是最新」的兜底提示（就算清单刚好几天没变，

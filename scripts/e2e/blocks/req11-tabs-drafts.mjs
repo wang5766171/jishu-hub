@@ -59,6 +59,7 @@ async function ensureTabProject(ctx, name) {
     await app.invoke("add_project", { agentId, path: proj.dir });
     await refreshProjects(ctx);
     await waitSessionTitles(ctx, 30);
+    await settleWorkspace(ctx); // 刷新留在管理页；标签条只在会话工作区画，不回工作区点不到「+」
   }
   await openProjectViaPlus(ctx, name);
   return { name, dir: dirOf(name) };

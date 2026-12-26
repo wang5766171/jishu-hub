@@ -320,6 +320,18 @@ export const sessionHeaderCases = [
       const targetDir = path.join(os.tmpdir(), `jishu-e2e-sh-${n}`, "E2E 导出目标");
       fs.mkdirSync(targetDir, { recursive: true });
       (ctx.state.shTmpDirs ??= []).push(path.join(os.tmpdir(), `jishu-e2e-sh-${n}`));
+      // 先核这条会话有落盘的原始文件（发起中/空的会话导不出）：没有就换下一条（最多看 5 条）
+      let located = null;
+      for (const s of [sessions[0], ...sessions.slice(1, 5)]) {
+        if (s.id !== head.id) {
+          const opened = await openSessionById(ctx, s.id);
+          if (!opened) continue;
+        }
+        located = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: (await fullIdOf(ctx, s.id)) ?? s.id, encodedName: project.encodedName }).catch(() => null);
+        if (located?.path) break;
+        located = null;
+      }
+      if (!located) ctx.skip("前 5 条会话都没有落盘的原始文件（前提不成立）");
       // 导出会话（菜单第二组）
       await overflowTrigger(ctx).click();
       await expect(overflowMenu(ctx)).toBeVisible({ timeout: 5000 });
@@ -333,15 +345,15 @@ export const sessionHeaderCases = [
       await expect(dialog).toBeHidden({ timeout: 8000 });
       const exported = fs.readdirSync(targetDir);
       if (!exported.length) throw new Error(`从菜单导出后目标目录是空的：${targetDir}`);
-      // 打开会话原始目录
-      const located = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: (await fullIdOf(ctx, head.id)) ?? head.id, encodedName: project.encodedName });
-      if (!located?.path) ctx.skip("这条会话没有落盘的原始文件（前提不成立；导出半边已验）");
+      // 打开会话原始目录（会话号按当前打开的 head 重查，与导出的那条是同一条）
+      const located2 = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: (await fullIdOf(ctx, head.id)) ?? head.id, encodedName: project.encodedName });
+      if (!located2?.path) ctx.skip("这条会话没有落盘的原始文件（前提不成立；导出半边已验）");
       const beforeWins = await shellWindows();
       await overflowTrigger(ctx).click();
       await expect(overflowMenu(ctx)).toBeVisible({ timeout: 5000 });
       await overflowMenu(ctx).locator("[role='menuitem']", { hasText: "打开会话原始目录" }).first().click();
-      const hit = await waitShellWindowOn(ctx, path.dirname(located.path), { excludeHwnds: beforeWins.map((w) => w.hwnd) });
-      if (!hit) throw new Error(`点「打开会话原始目录」后 12 秒内没有资源管理器窗口开在 ${path.dirname(located.path)}`);
+      const hit = await waitShellWindowOn(ctx, path.dirname(located2.path), { excludeHwnds: beforeWins.map((w) => w.hwnd) });
+      if (!hit) throw new Error(`点「打开会话原始目录」后 12 秒内没有资源管理器窗口开在 ${path.dirname(located2.path)}`);
       (ctx.state.shWindows ??= []).push(hit.hwnd);
       await ctx.shot("SH4-原始目录窗口");
       await quitShellWindow(hit.hwnd);
