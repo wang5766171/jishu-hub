@@ -234,6 +234,10 @@ export function FloatingSessionView() {
           </span>
         )}
         <button
+          type="button"
+          // 测试锚点（集中测试 P-6）：悬浮窗「恢复」钮的 title 走词典（「恢复会话」/
+          // Restore session），积木按 title="恢复" 定位永远不中；给一个稳定记号供它定位。
+          data-floating-restore=""
           onMouseDown={(e) => e.stopPropagation()}
           onClick={handleRestore}
           className="h-4 w-4 flex items-center justify-center rounded-full opacity-60 hover:opacity-100 hover:bg-muted-foreground/20 transition-all ml-1.5"

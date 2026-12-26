@@ -17,7 +17,7 @@ import type { Message, Session } from "@/types";
 import { deleteCachedSessionMessages, getCachedSessionMessages, setCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
 import { devLog } from "@/lib/dev-log";
 import { streamStore } from "@/hooks/use-stream-store";
-import { __resetHubTurnsForTest, isStaleAfterHubTurn, onHubTurnEnded, onHubTurnStarted } from "@/features/session-kernel/kernel/hub-turns";
+import { __resetHubTurnsForTest, isStaleAfterHubTurn, onHubTurnEnded, onHubTurnStarted, reconcileBeforeHubTurn } from "@/features/session-kernel/kernel/hub-turns";
 import { getMessagesLoading as messagesLoading, resetMessagesLoadingForTest, useSessionSelection, type SelectSessionOptions } from "./use-session-selection";
 
 const invokeCommand = vi.hoisted(() => vi.fn());
@@ -27,7 +27,7 @@ vi.mock("@/lib/dev-log", () => ({ devLog: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-function setup({ lensOn, patchSessionRow, sessions: sessionsList = [] }: { lensOn: string | null; patchSessionRow?: (sessionId: string, patch: Partial<Session>) => void; sessions?: Session[] }) {
+function setup({ lensOn, patchSessionRow, sessions: sessionsList = [], sessionMessages: sessionMessagesInit = [] }: { lensOn: string | null; patchSessionRow?: (sessionId: string, patch: Partial<Session>) => void; sessions?: Session[]; sessionMessages?: Message[] }) {
   const el = document.createElement("div");
   // 停在会话中部：离底 300（不算在底部）
   Object.defineProperty(el, "scrollHeight", { configurable: true, value: 1000 });
@@ -57,7 +57,8 @@ function setup({ lensOn, patchSessionRow, sessions: sessionsList = [] }: { lensO
       // 字面量里的 sessions 若是新建数组会放大 effect 依赖抖动——见实施报告）。
       sessions: sessionsList,
       setSessionMessages,
-      sessionMessagesRef: { current: [] as Message[] },
+      // 界面此刻的消息（发发送快照取的就是这份引用——M19 守卫用例用旧的界面视图对照补读回来的缓存）
+      sessionMessagesRef: { current: sessionMessagesInit } as { current: Message[] },
       setSelectedSession,
       selectedSessionRef,
       messageAreaRef: { current: el },
@@ -702,6 +703,35 @@ describe("useSessionSelection · 已有会话发出消息时那一行自己跟�
     expect(calledId).toBe("s3");
     expect(patch.last_active).toBeDefined();
     expect(new Date(patch.last_active ?? "").getTime()).toBeGreaterThan(Date.now() - 5_000);
+  });
+
+  // v0.10.3 需求2 批次07（c）的守卫（变异检查 M19 的用例缺口，修复轮 C 补）：发话前刚补读过
+  // （机枢代送把缓存弄旧、reconcileBeforeHubTurn 补读过并记了「刚补读」），发送那一刻的缓存
+  // 快照必须取补读回来的那一份——不能取界面还没重渲染的旧消息数组（界面状态比缓存慢一拍）。
+  it("刚补读过就发送：缓存快照取补读回来的那一份，不取界面上的旧数组（M19 守卫）——R2G-7c", async () => {
+    __resetHubTurnsForTest();
+    const patchSessionRow = vi.fn();
+    const staleView = [msg("user", "界面上的旧那份"), msg("assistant", "旧回复")];
+    const reconciled = [msg("user", "界面上的旧那份"), msg("assistant", "旧回复"), msg("assistant", "补读回来的代送回合")];
+    const h = setup({ lensOn: null, patchSessionRow, sessionMessages: staleView });
+    // 已有会话（选中态不是空也不是「新对话」占位），缓存里是补读后的最新一份
+    h.selectedSessionRef.current = "s3";
+    setCachedSessionMessages("s3", reconciled);
+    // 走产品的真实路径：代送回合开始把缓存记旧 → 发话前对账（补读 + 记「刚补读」一次性记号）
+    await act(async () => {
+      onHubTurnStarted({ session_id: "s3", turn_no: 7, kind: "completion_report", task_id: "t1" });
+    });
+    expect(isStaleAfterHubTurn("s3"), "代送回合后缓存记旧").toBe(true);
+    await act(async () => {
+      await reconcileBeforeHubTurn("s3", () => Promise.resolve([]));
+    });
+    // 发送：快照若取界面旧数组，缓存会被旧份盖回去（变异 M19 把 takeJustReconciled 短路成 false 时就是这个形态）
+    await act(async () => {
+      h.result.current.handleMessageSent("s3", "新的一句");
+    });
+    expect(getCachedSessionMessages("s3"), "快照取补读回来的那份（含代送回合），不是界面上的旧数组").toEqual(reconciled);
+    expect(patchSessionRow).toHaveBeenCalledTimes(1);
+    expect(patchSessionRow.mock.calls[0][0]).toBe("s3");
   });
 
 

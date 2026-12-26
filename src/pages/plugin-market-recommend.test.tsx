@@ -212,7 +212,7 @@ describe("市场「为你推荐」与套装卡（v0.10.1 需求5）", () => {
     const card = await screen.findByText("技能甲");
     // 技能卡上显示的是下载量（万单位），不显示排序分，也没有星形符号。
     const cardText = (card.closest("[data-market-card]")?.textContent ?? "");
-    expect(cardText).toContain("下载 257.1万");
+    expect(cardText).toContain("下载 257.06万");
     expect(cardText).not.toContain("1200");
     expect(cardText).not.toContain("★");
     // 技能卡上的「详情」按钮（图标钮，读屏名字是「详情」）。

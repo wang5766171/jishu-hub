@@ -30,16 +30,24 @@ import { restoreChinese, switchToEnglish } from "./common-v0100.mjs";
 
 /** 调试口上下文里 URL 带 floating= 的页面（悬浮窗）。 */
 const floatingPages = (ctx) => ctx.page.context().pages().filter((p) => /[?&]floating=/.test(p.url()));
-
-/** 等某个会话号的悬浮窗出现（最多 8s），返回它的 page。 */
+/**
+ * 等某个会话号的悬浮窗出现并挂载完（最多 20s），返回它的 page。
+ * P-9 修复轮 C：FT-1 原来在页面目标一出现就量数——dev 下样式经模块图注入，那一瞬间 body
+ * 还没底色（量到 rgba(0,0,0,0)）；这里等到 #root 有子元素（样式与视图都就位）再返回。
+ */
 async function waitFloatingPage(ctx, sessionId) {
   const deadline = Date.now() + 8000;
+  let win;
   while (Date.now() < deadline) {
     const hit = floatingPages(ctx).find((p) => p.url().includes(`floating=${sessionId}`));
-    if (hit) return hit;
+    if (hit) { win = hit; break; }
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error(`8s 内没开出悬浮窗（floating=${sessionId.slice(0, 8)}…）`);
+  if (!win) throw new Error(`8s 内没开出悬浮窗（floating=${sessionId.slice(0, 8)}…）`);
+  await win
+    .waitForFunction(() => (document.getElementById("root")?.children.length ?? 0) > 0, undefined, { timeout: 20000, polling: 250 })
+    .catch(() => { throw new Error(`悬浮窗页面 20s 内没挂载出视图（floating=${sessionId.slice(0, 8)}…）`); });
+  return win;
 }
 
 /** 把这一轮开出的悬浮窗都关掉（点窗上的关闭钮；窗已经没了就算了）。 */

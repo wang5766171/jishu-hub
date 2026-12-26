@@ -473,13 +473,9 @@ export const sessionHeaderCases = [
         if (h && (!full || full.startsWith(h.id)) && (await page.locator("[data-session-overflow] > button").count())) break;
         await app.sleep(300);
       }
-      // 回合还在输出时开菜单
-      await overflowTrigger(ctx).click();
-      // 竞态兑底：头部重挂载可能吃掉这一下点击，短查一次没开就重点
-      if (!(await overflowMenu(ctx).isVisible().catch(() => false))) {
-        await app.sleep(600);
-        await overflowTrigger(ctx).click();
-      }
+      // 回合还在输出时开菜单（S-R3-1 通道修复：流式重渲染会吃点击，点了核效果、没出菜单就重点；
+      // 旧写法点一下 + 600ms 后兑底重点一次，三遍全红）
+      await app.clickUntil(() => overflowTrigger(ctx), () => overflowMenu(ctx).isVisible().catch(() => false), { label: "流式中点开「…」菜单" });
       await expect(overflowMenu(ctx)).toBeVisible({ timeout: 5000 });
       const refreshRow = overflowMenu(ctx).locator("[role='menuitem']", { hasText: "刷新会话" }).first();
       const disabled = await refreshRow.getAttribute("aria-disabled");
@@ -492,10 +488,10 @@ export const sessionHeaderCases = [
       // 回合不被打断：输出还在继续（或至少会话没有被刷新切走）
       const midHead = await app.sessionHeader();
       if (midHead && full && midHead.id !== full.slice(0, 8)) throw new Error("灰态里点了刷新把会话切走了");
-      // 等回合结束
+      // 等回合结束（S-R3-1：同一通道点开菜单）
       await app.waitTurn({ budgetMs: 300000 });
       await app.waitIdle(4000, 60000);
-      await overflowTrigger(ctx).click();
+      await app.clickUntil(() => overflowTrigger(ctx), () => overflowMenu(ctx).isVisible().catch(() => false), { label: "回合结束后点开「…」菜单" });
       await expect(overflowMenu(ctx)).toBeVisible({ timeout: 5000 });
       const refreshRow2 = overflowMenu(ctx).locator("[role='menuitem']", { hasText: "刷新会话" }).first();
       if ((await refreshRow2.getAttribute("aria-disabled")) === "true") throw new Error("回合结束后「刷新会话」还是灰的——应当恢复");

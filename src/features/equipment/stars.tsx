@@ -6,8 +6,11 @@
 // 收藏数顶替。悬停提示里留原始数字与字段名，排查时看得到。
 //
 // 数字规则（所有口径共用）：小于一万显示整数；一万及以上中文用「万」、英文用
-// K / M（写法跟着市场页原有的那一把键），一位小数、去尾随 .0；非纯数字的原样显示
-// （那份格式不是这里定的）。
+// K / M（写法跟着市场页原有的那一把键），最多两位小数、去尾随 0；非纯数字的原样
+// 显示（那份格式不是这里定的）。
+// v0.10.3 集中测试 P-R3-1 后钉死：一位小数会把 69883 写成「7万」——数量级虽对，
+// 尾数掉得让人对不上原数；两位小数（49.02万 = 490245）数量级与尾数都在，
+// 排序断言也能从显示值反解回原数量级。
 
 import type { TFunction } from "i18next";
 
@@ -22,18 +25,21 @@ export interface BasisLike {
   downloads_at?: number | null;
 }
 
-/** 最多留一位小数、去掉尾随的 .0（1 → "1"；8.5 → "8.5"；257.0628 → "257.1"）。 */
-function oneDecimal(value: number): string {
-  const text = value.toFixed(1);
-  return text.endsWith(".0") ? text.slice(0, -2) : text;
+/** 最多留两位小数、去掉尾随的 0（1 → "1"；8.5 → "8.5"；257.0628 → "257.06"）。 */
+function scaleDecimals(value: number): string {
+  const text = value.toFixed(2);
+  if (text.endsWith(".00")) return text.slice(0, -3);
+  if (text.endsWith("0")) return text.slice(0, -1);
+  return text;
 }
 
 /**
- * 数字规则（所有口径共用；整数和小数的字符串都认）：小于一万原样整数；一万及
- * 以上中文用「万」、英文用 K（不满一百万）/ M（一百万以上）——单位写在两份词典
- * 的 countAbbr / countAbbrMillion 里，百万这条阈值只挑键，中文两把键都是「万」。
- * 非纯数字（带单位 / 千分位 / 文字）与超出双精度逐位表示范围的原样显示；取不到
- * （null / undefined / 非有限数）返回 null。
+ * 数字规则（所有口径共用；整数和小数的字符串都认）：小于一万原样整数（千位以下
+ * 不缩写）；一万及以上中文用「万」、英文用 K（不满一百万）/ M（一百万以上）——
+ * 单位写在两份词典的 countAbbr / countAbbrMillion 里，百万这条阈值只挑键，中文
+ * 两把键都是「万」；缩写最多保留两位小数、去掉尾随的 0。非纯数字（带单位 /
+ * 千分位 / 文字）与超出双精度逐位表示范围的原样显示；取不到（null / undefined /
+ * 非有限数）返回 null。
  */
 export function formatScaleNumber(raw: string | number | null | undefined, t: TFunction): string | null {
   if (raw === null || raw === undefined) return null;
@@ -44,8 +50,8 @@ export function formatScaleNumber(raw: string | number | null | undefined, t: TF
   const intDigits = text.includes(".") ? text.indexOf(".") : text.length;
   if (intDigits > 15) return text;
   const value = Number(text);
-  if (value < 10000) return oneDecimal(value);
-  const args = { wan: oneDecimal(value / 10000), k: oneDecimal(value / 1000), m: oneDecimal(value / 1000000) };
+  if (value < 10000) return scaleDecimals(value);
+  const args = { wan: scaleDecimals(value / 10000), k: scaleDecimals(value / 1000), m: scaleDecimals(value / 1000000) };
   return value >= 1000000 ? t("market.countAbbrMillion", args) : t("market.countAbbr", args);
 }
 

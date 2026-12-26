@@ -155,6 +155,46 @@ describe("插件市场 · 接自有清单源（需求15 界面层）", () => {
     expect(noticeOf("stale")).toBeNull();
   });
 
+  // 集中测试 P-R3-1（2026-12-26 轮3）的组件用例：钉死周下载量的显示规则——
+  // 万位以上才缩写、缩写最多两位小数、万位以下原样；490245 写「49.02万」、
+  // 5696 写「5696」，不允许出现「.49万」「.5696」这类读不出数量级的写法。
+  it("周下载量显示规则：万以上缩写最多两位小数、万以下原样（P-R3-1 钉口径）", async () => {
+    const entry = (name: string, downloads: number) => ({
+      name,
+      description: `${name} 的描述以句号结尾.`,
+      npm_package: name,
+      github_url: null,
+      install_command: `pi install npm:${name}`,
+      category: "扩展包",
+      kind_label: "扩展包",
+      detail_url: `https://www.npmjs.com/package/${name}`,
+      stars: null,
+      weekly_downloads: downloads,
+      download_trend: null,
+      search_text: name,
+    });
+    // 问题卡里的真实数字（含描述结尾带句点——描述与下载量在 textContent 里直接相连，
+    // 正则提取会把句点吞进数字；组件侧只钉显示，提取改走 data-market-weekly 锚点）。
+    mockBase({
+      piindex_search: () =>
+        Promise.resolve([
+          entry("pi-sleep-agent", 490245),
+          entry("pi-web-access", 5843),
+          entry("modern-web-guidance", 5696),
+          entry("context-mode", 4326),
+        ]),
+    });
+    render(<PluginMarketPanel />);
+    fireEvent.click(tabOf("扩展生态"));
+    await waitFor(() => expect(cardOf("pi:npm:pi-sleep-agent")).not.toBeNull());
+    const weeklyOf = (ref: string) =>
+      cardOf(ref)?.querySelector("[data-market-weekly]")?.textContent ?? "";
+    expect(weeklyOf("pi:npm:pi-sleep-agent")).toBe("49.02万/周");
+    expect(weeklyOf("pi:npm:pi-web-access")).toBe("5843/周");
+    expect(weeklyOf("pi:npm:modern-web-guidance")).toBe("5696/周");
+    expect(weeklyOf("pi:npm:context-mode")).toBe("4326/周");
+  });
+
   it("清单靠本机兜底：顶上写「清单可能不是最新」", async () => {
     mockBase({
       registry_list_status: () =>

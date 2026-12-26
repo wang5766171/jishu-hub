@@ -194,11 +194,16 @@ describe("全局兜底错误页", () => {
 describe("处理器先于应用代码装好（二轮评审 P1-2）", () => {
   const read = (rel: string) => readFileSync(join(__dirname, "..", rel), "utf-8");
 
-  it("main.tsx 第一个 import 就是它，排在 ./app 之前；正文里不再自己装", () => {
+  it("main.tsx 第一个 import 就是它；./app 不再静态 import（P-6：悬浮窗分支不背主应用模块图）；正文里不再自己装", () => {
     const main = read("main.tsx");
     const imports = [...main.matchAll(/^import\s[^;]+;/gm)].map((m) => m[0]);
     expect(imports[0]).toContain('import "@/lib/fatal-error-handlers"');
-    expect(main.indexOf('import "@/lib/fatal-error-handlers"')).toBeLessThan(main.indexOf('from "./app"'));
+    // 修复轮 C（P-6）：./app 改成非悬浮分支里的动态 import——静态依赖会让悬浮窗也先背主应用
+    // 整图（含三个顶级页的启动预热）才渲染自己的视图；动态取的运行时顺序不变（处理器仍是
+    // 静态第一个、先于 app 图求值）。
+    expect(imports.some((line) => line.includes('from "./app"'))).toBe(false);
+    expect(main.indexOf('if (isFloating)')).toBeGreaterThan(-1);
+    expect(main.indexOf('import("./app")')).toBeGreaterThan(main.indexOf('if (isFloating)'));
     expect(main).not.toMatch(/installFatalErrorHandlers\(/);
   });
 

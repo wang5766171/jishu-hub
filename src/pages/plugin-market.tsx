@@ -1699,7 +1699,13 @@ export function PluginMarketPanel({
                           </span>
                         )}
                         {entry.weekly_downloads != null && (
-                          <span className="inline-flex items-center gap-0.5" title={t("market.npmWeeklyDownloads", "npm 每周下载量")}>
+                          <span
+                            className="inline-flex items-center gap-0.5"
+                            title={t("market.npmWeeklyDownloads", "npm 每周下载量")}
+                            // 测试锚点（集中测试 P-R3-1）：e2e 从这个节点读周下载量，不再拿卡片
+                            // 整段 textContent 正则——描述结尾的句点会被并进数字（「49万」读成「.49万」）。
+                            data-market-weekly=""
+                          >
                             <ArrowDownToLine className="h-3 w-3" />
                             {formatCount(entry.weekly_downloads, t)}{t("market.perWeek", "/周")}
                             {entry.download_trend && <span className={trendClass(entry.download_trend)}>{entry.download_trend}</span>}
@@ -2212,7 +2218,7 @@ export function PluginMarketPanel({
                     </span>
                   )}
                   {extDetailEntry.weekly_downloads != null && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5">
+                    <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5" data-market-weekly="">
                       <ArrowDownToLine className="h-3 w-3" />
                       {formatCount(extDetailEntry.weekly_downloads, t)}{t("market.perWeek", "/周")}
                       {extDetailEntry.download_trend && (
