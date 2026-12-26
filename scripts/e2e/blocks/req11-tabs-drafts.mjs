@@ -17,7 +17,6 @@ import { expect } from "../lib-pw.mjs";
 import {
   settleWorkspace,
   openProjectViaPlus,
-  createDisposableProject,
   listPlusProjects,
   refreshProjects,
   waitSessionTitles,
@@ -52,11 +51,13 @@ async function ensureTabProject(ctx, name) {
   const listed = await listPlusProjects(ctx);
   const known = listed.find((item) => item.name === name);
   if (!known) {
-    const proj = createDisposableProject(name);
+    // 自建：目录名就是要用的名字（不再另拼后缀，否则「+」清单里按名找不到）
+    const dir = dirOf(name);
+    fs.mkdirSync(dir, { recursive: true });
     const agents = (await app.invoke("agent_list_statuses").catch(() => [])) || [];
     const agentId = (await app.chatAgentId()) || agents[0]?.id;
     if (!agentId) ctx.skip(`读不到当前智能体，登记不出测试项目「${name}」`);
-    await app.invoke("add_project", { agentId, path: proj.dir });
+    await app.invoke("add_project", { agentId, path: dir });
     await refreshProjects(ctx);
     await waitSessionTitles(ctx, 30);
     await settleWorkspace(ctx); // 刷新留在管理页；标签条只在会话工作区画，不回工作区点不到「+」

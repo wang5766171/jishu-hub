@@ -310,6 +310,7 @@ export const sessionHeaderCases = [
     run: async (ctx) => {
       const { app, page } = ctx;
       if (!(await devInstanceRunning())) ctx.skip("答「选择文件夹」窗口的办法只认开发实例的进程；这个实例不是开发实例——前提不成立");
+      await settleWorkspace(ctx); // 从市场/管理页进来时没有侧栏，先回会话工作区
       const project = await currentProject(ctx);
       if (!project) ctx.skip("读不到当前项目");
       const sessions = await listSessions(ctx);

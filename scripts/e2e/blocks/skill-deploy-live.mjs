@@ -377,7 +377,8 @@ export const skillDeployLiveCases = [
       await page.getByRole("button", { name: "知道了", exact: true }).first().click({ timeout: 15000 }).catch(() => {});
       await expect(dialog).toBeHidden({ timeout: 15000 });
 
-      // 原会话下一句：发送前按漂移回收换新进程。
+      // 原会话下一句：发送前按漂移回收换新进程（编辑表单在管理页，先回会话工作区才有侧栏）。
+      await app.ensureWorkspace();
       await app.openSession({ keyword: head.title || undefined });
       const head1b = await app.sessionHeader();
       if (head1b?.id !== head.id) throw new Error(`没回到原会话（现在在 ${head1b?.id ?? "?"}，要 ${head.id}）`);
