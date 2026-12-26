@@ -29,6 +29,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 const nonce = () => String(Date.now()).slice(-6);
 const AGENT_ID = "jishu-self";
@@ -130,7 +131,7 @@ async function srRestore(ctx) {
   ctx.state.srSessions = [];
   for (const dir of ctx.state.srTmpDirs || []) {
     try {
-      fs.rmSync(dir, { recursive: true, force: true });
+      safeRemoveSync(dir, { roots: [os.tmpdir()], origin: "e2e session-record 临时目录", permanent: true });
       notes.push(`导出目录已删除：${path.basename(dir)}`);
     } catch (e) {
       notes.push(`导出目录没删掉（被占用）：${path.basename(dir)}：${String(e?.message ?? e).split("\n")[0]}`);

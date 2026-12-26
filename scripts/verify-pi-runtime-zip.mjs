@@ -16,11 +16,12 @@
  * 用法：`node scripts/verify-pi-runtime-zip.mjs [zip路径]`（pack-pi 打完 zip 会自动调）。
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { safeRemoveSync } from "./lib/safe-delete.mjs";
 
 const TAG = "[pi-zip-smoke]";
 const PROVIDER = "zipcheck";
@@ -61,10 +62,13 @@ function fakeModelsJson() {
   };
 }
 
-function rmWithRetry(path, attempts = 5) {
+/** 运行时 / bundle 级的删除阈值（显式写出来，审计里记）：随包的 pi 运行时整份 node_modules 有几万个文件。 */
+const RUNTIME_LIMITS = { files: 1_000_000, bytes: 64 * 1024 * 1024 * 1024, depth: 64 };
+
+function rmWithRetry(target, attempts = 5) {
   for (let i = 0; i < attempts; i += 1) {
     try {
-      rmSync(path, { recursive: true, force: true });
+      safeRemoveSync(target, { roots: [tmpdir()], origin: "verify-pi-runtime-zip 临时运行时", permanent: true, limits: RUNTIME_LIMITS });
       return;
     } catch {
       // 刚退出的子进程可能还握着句柄，等一下再删

@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { safeRemoveSync } from "./lib/safe-delete.mjs";
 import { execSync } from "child_process";
 import { fixShebang, readRuntimeDeps } from "./lib/pi-common.mjs";
 
@@ -120,7 +121,7 @@ for (const pkg of packagesToPublish) {
 
   const stageDir = path.join(pkgDir, ".publish-stage");
   if (fs.existsSync(stageDir)) {
-    fs.rmSync(stageDir, { recursive: true, force: true });
+    safeRemoveSync(stageDir, { roots: [pkgDir], origin: "publish-pi 上次暂存清理", permanent: true, limits: { files: 50_000 } });
   }
   fs.mkdirSync(stageDir, { recursive: true });
 

@@ -21,6 +21,7 @@
  * 假页面只实现 waitTurn / waitIdle / clickApproval / cancelResidualDialog / waitSessionResolved / forCase 会碰到的那几个方法。
  */
 import { chromium } from "playwright";
+import { safeRemoveSync } from "../lib/safe-delete.mjs";
 
 const results = [];
 const brief = (r) => (r.ok ? "(没有抛错——本该抛的)" : String(r.message).slice(0, 80));
@@ -275,7 +276,7 @@ app = (await settle(open({ log: () => {} }))).v;
       check("T14e 带着 PATH 前置的目录跑 where：第一个 .cmd 是假快捷方式（在真装着的那个前面）", firstCmd.toLowerCase() === shim.toLowerCase(), `${firstCmd}｜共 ${lines.length} 行`);
       check("T14f 假快捷方式要运行的脚本确实不在（产品据此按「没装」处理）", !fs.existsSync(path.join(dir, target)));
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      safeRemoveSync(dir, { roots: [os.tmpdir()], origin: "e2e selftest-lib 临时目录", permanent: true });
     }
   }
 }

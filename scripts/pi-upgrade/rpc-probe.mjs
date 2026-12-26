@@ -9,11 +9,13 @@
 // 不碰你机器上真实的智能体目录：全程 JISHU_CODING_AGENT_DIR 指临时目录，结束时删掉整个临时目录并核对。
 // 用法：node rpc-probe.mjs <pi-runtime.zip> <输出目录> [真实 agent 目录] [--model <模型 id，默认 glm-5.3-flash>]
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { safeRemoveSync } from "../lib/safe-delete.mjs";
+import os from "node:os";
 
 const args = process.argv.slice(2);
 const modelFlag = args.indexOf("--model");
@@ -45,7 +47,7 @@ const note = (label, data) => {
 function rmWithRetry(path) {
   for (let i = 0; i < 8; i += 1) {
     try {
-      rmSync(path, { recursive: true, force: true });
+      safeRemoveSync(path, { roots: [os.tmpdir()], origin: "pi-upgrade rpc-probe 临时运行时", permanent: true });
       return true;
     } catch {
       spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 400)"]);

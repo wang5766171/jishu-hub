@@ -42,6 +42,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..", "..");
@@ -338,7 +339,7 @@ export async function runPiProbe({ scenario = "warm", holdMs, outDir, cli, promp
   }
   const agentDir = path.join(root, "agent");
   const workspace = path.join(root, "workspace");
-  fs.rmSync(root, { recursive: true, force: true });
+  safeRemoveSync(root, { roots: [path.dirname(root)], origin: "e2e engine-probe 收尾", permanent: true }); // 测试自己刚建的目录；借封装的三条：链接不进入、阈值、审计
   fs.mkdirSync(agentDir, { recursive: true });
   fs.mkdirSync(workspace, { recursive: true });
 

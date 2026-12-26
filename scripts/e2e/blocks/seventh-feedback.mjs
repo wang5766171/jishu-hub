@@ -65,6 +65,7 @@ import { getTask, leadConv, planDivider, questionCards, stopButton, waitLeadRepl
 import { startFromConversation } from "../steps/start-task.mjs";
 import { userBubblesOf } from "../steps/stream-chat.mjs";
 import { sessionsRootOfInstance } from "../instance-paths.mjs";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 export { getTask, leadConv, planDivider, questionCards, startFromConversation, stopButton, waitLeadReply };
 
@@ -950,7 +951,7 @@ export const seventhFeedbackCases = [
       try {
         return await ccRestore(ctx);
       } finally {
-        if (!ctx.keepData && ctx.state.sf5Dir && fs.existsSync(ctx.state.sf5Dir)) fs.rmSync(ctx.state.sf5Dir, { recursive: true, force: true });
+        safeRemoveSync(ctx.state.sf5Dir, { roots: [path.dirname(ctx.state.sf5Dir)], origin: "e2e seventh-feedback 临时目录", permanent: true }); // 测试自己刚建的目录；借封装的三条：链接不进入、阈值、审计
       }
     },
     // 判别线：目录真实存在却被打回「不在可用项目清单里」/ 分派者三次都没过 / 项目清单里没有它 / 步骤的项目不是它 —— 会红。

@@ -40,6 +40,7 @@ import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { open } from "../lib-pw.mjs";
 import { createTask, waitTask, ENDED, timeline } from "./command-center.mjs";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -137,7 +138,7 @@ async function countRedispatchEvents(sinceMs, untilMs) {
     db.close();
     return row?.n ?? -1;
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    safeRemoveSync(tmp, { roots: [os.tmpdir()], origin: "e2e req17 临时目录", permanent: true });
   }
 }
 
@@ -313,7 +314,7 @@ export const cases = [
       const c2 = snapshotHome();
       const control = diffSnapshots(c1, c2);
       // 实验轮：起第二个实例（全新数据目录，首启落在开箱引导）
-      fs.rmSync(B_HOME, { recursive: true, force: true });
+      safeRemoveSync(B_HOME, { roots: [path.dirname(B_HOME)], origin: "e2e req17 B 组 home", permanent: true }); // 测试自己刚建的目录；借封装的三条：链接不进入、阈值、审计
       const e1 = snapshotHome();
       const t0 = Date.now() - 5000;
       // 启动脚本在等输入框出来；全新数据目录第一次启动落在开箱引导，引导不走完它等不到——走引导和启动脚本同时进行。
@@ -516,7 +517,7 @@ export const cases = [
     steps: "删掉探针目录 → 记下四份受保护文件的哈希、记下开始时刻 → 带 --agent-home <探针目录> 重起开发实例（新目录第一次启动：现装运行时和内置扩展）→ 看目录里的东西、比哈希",
     expect: "重起退出 0；输出报智能体目录就是探针目录；探针目录下有 agent/settings.json；安装版有模型配置时探针目录里也有、且和那一份逐字相同；四份受保护的文件哈希不变。到主界面的秒数记进结果",
     async run() {
-      fs.rmSync(PROBE_AGENT_HOME, { recursive: true, force: true });
+      safeRemoveSync(PROBE_AGENT_HOME, { roots: [path.dirname(PROBE_AGENT_HOME)], origin: "e2e req17 探针 agent home", permanent: true }); // 测试自己刚建的目录；借封装的三条：链接不进入、阈值、审计
       const before = snapshotProtected();
       const t0 = Date.now();
       const restarted = await runScript("scripts/e2e/restart-dev.mjs", ["--agent-home", PROBE_AGENT_HOME, "--timeout", "1800000"], {

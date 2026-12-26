@@ -19,6 +19,7 @@ import { runCommand, settleWorkspace, fullIdOf, deleteOwnSession } from "./commo
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 const nonce = () => String(Date.now()).slice(-6);
 
@@ -170,7 +171,7 @@ async function maRestore(ctx) {
   ctx.state.maSessions = [];
   for (const dir of ctx.state.maTmpDirs || []) {
     try {
-      fs.rmSync(dir, { recursive: true, force: true });
+      safeRemoveSync(dir, { roots: [os.tmpdir()], origin: "e2e message-actions 临时目录", permanent: true });
       notes.push(`临时目录已删除：${path.basename(dir)}`);
     } catch (e) {
       notes.push(`临时目录没删掉（被占用）：${path.basename(dir)}：${String(e?.message ?? e).split("\n")[0]}`);

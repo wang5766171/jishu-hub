@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { safeRemoveSync } from "../lib/safe-delete.mjs";
 
 const SNAPSHOT_DIR = "结构快照";
 
@@ -110,7 +111,7 @@ function selftest() {
     check("目录里没有「结构快照」：返回 null（由命令行这边报用法）", compareStructure(a, path.join(tmp, "不存在")) === null);
     check("报告是一张 markdown 表、带两轮目录", renderReport(compareStructure(a, a), a, a).includes(`重构前：\`${a}\``) && renderReport(compareStructure(a, a), a, a).startsWith("| 镜头 |"));
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    safeRemoveSync(tmp, { roots: [os.tmpdir()], origin: "compare-structure 自测临时目录", permanent: true });
   }
   console.log(failed ? `== compare-structure 自测：${failed} 条没过` : `== compare-structure 自测：全部通过`);
   process.exit(failed ? 1 : 0);
