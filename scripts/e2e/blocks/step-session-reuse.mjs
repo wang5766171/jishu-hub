@@ -161,13 +161,13 @@ export const stepSessionReuseCases = [
       if (step2.session_from !== step1.id) ctx.skip(`主智能体没有写沿用（对准度记真任务走查）`);
 
       // 暂缓（可编辑状态；防它跑完）。
-      const card = await openStepMenu(ctx, step2.id);
-      await card.locator('[data-step-more-item="hold"]').click();
+      await openStepMenu(ctx, step2.id);
+      await ctx.page.locator('[data-step-more-item="hold"]').click();
       await expect.poll(async () => (await getDetail(ctx, task.id)).steps.find((s) => s.id === step2.id).status, { timeout: 20000 }).toBe("paused");
 
       // 编辑：会话一栏改成「新会话」。
-      const menuCard = await openStepMenu(ctx, step2.id);
-      await menuCard.locator('[data-step-more-item="edit"]').click();
+      await openStepMenu(ctx, step2.id);
+      await ctx.page.locator('[data-step-more-item="edit"]').click();
       const editor = ctx.page.locator(`[data-step-editor="edit"][data-step-editor-step="${step2.id}"]`);
       await expect(editor).toBeVisible({ timeout: 15000 });
       await editor.locator('[data-picker="step-editor-session"]').click();
@@ -180,8 +180,8 @@ export const stepSessionReuseCases = [
       });
 
       // 改回沿用第 1 步。
-      const menuCard2 = await openStepMenu(ctx, step2.id);
-      await menuCard2.locator('[data-step-more-item="edit"]').click();
+      await openStepMenu(ctx, step2.id);
+      await ctx.page.locator('[data-step-more-item="edit"]').click();
       const editor2 = ctx.page.locator(`[data-step-editor="edit"][data-step-editor-step="${step2.id}"]`);
       await expect(editor2).toBeVisible({ timeout: 15000 });
       await editor2.locator('[data-picker="step-editor-session"]').click();
@@ -195,8 +195,8 @@ export const stepSessionReuseCases = [
       await ctx.shot("SR2-看板可改");
 
       // 收尾：取消暂缓，让任务照常走完。
-      const card3 = await openStepMenu(ctx, step2.id);
-      await card3.locator('[data-step-more-item="release"]').click();
+      await openStepMenu(ctx, step2.id);
+      await ctx.page.locator('[data-step-more-item="release"]').click();
       await expect.poll(async () => (await getDetail(ctx, task.id)).steps.find((s) => s.id === step2.id).status, { timeout: 20000 }).not.toBe("paused");
       return { 任务: task.id.slice(0, 6), "改回后的会话": String(step2.session_id).slice(0, 8) };
     },
@@ -231,8 +231,8 @@ export const stepSessionReuseCases = [
       const before = detail.steps.length;
 
       await selectTask(ctx, detail.task.id);
-      const card = await openStepMenu(ctx, step.id);
-      await card.locator('[data-step-more-item="clone"]').click();
+      await openStepMenu(ctx, step.id);
+      await ctx.page.locator('[data-step-more-item="clone"]').click();
       await expect
         .poll(async () => (await getDetail(ctx, detail.task.id)).steps.length, { timeout: 20000 })
         .toBe(before + 1);
@@ -250,9 +250,9 @@ export const stepSessionReuseCases = [
       await ctx.shot("SR3-克隆");
 
       // 收尾：删掉克隆出来的步骤（克隆步可调整，「…」→ 删除两步确认）。
-      const delCard = await openStepMenu(ctx, clone.id);
-      await delCard.locator('[data-step-more-item="remove"]').click();
-      await delCard.locator('[data-step-more-item="remove"]').click();
+      await openStepMenu(ctx, clone.id);
+      await ctx.page.locator('[data-step-more-item="remove"]').click();
+      await ctx.page.locator('[data-step-more-item="remove"]').click();
       await expect.poll(async () => (await getDetail(ctx, detail.task.id)).steps.length, { timeout: 20000 }).toBe(before);
       return { 任务: detail.task.id.slice(0, 6), 克隆自: step.title };
     },

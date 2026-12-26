@@ -192,8 +192,9 @@ export const planCaretakeCases = [
       const step2 = planned.detail.steps.find((s) => (s.instruction || "").includes("pc2-2.txt"));
       if (!step2) throw new Error(`方案里没有第 2 步：${JSON.stringify(planned.detail.steps.map((s) => s.title))}`);
       // 立刻暂缓第 2 步（还没开跑）。
-      const card = await openStepMenu(ctx, step2.id);
-      await card.locator('[data-step-more-item="hold"]').click();
+      await openStepMenu(ctx, step2.id);
+      // 菜单项经 Portal 挂在 body 下（不在 li 里）：page 级定位（command-center-polish 同款）。
+      await ctx.page.locator('[data-step-more-item="hold"]').click();
       await expect
         .poll(async () => (await getDetail(ctx, task.id)).steps.find((s) => s.id === step2.id).status, { timeout: 20000 })
         .toBe("paused");
