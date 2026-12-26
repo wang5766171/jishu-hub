@@ -14,27 +14,54 @@
  * - 测试草稿用 composer_draft_set 空串清掉，不留残留。
  */
 import { expect } from "../lib-pw.mjs";
-import { settleWorkspace, openProjectViaPlus } from "./common-v0100.mjs";
+import {
+  settleWorkspace,
+  openProjectViaPlus,
+  createDisposableProject,
+  listPlusProjects,
+  refreshProjects,
+  waitSessionTitles,
+} from "./common-v0100.mjs";
+import path from "node:path";
+import os from "node:os";
 
-const A = "e2e-fb3-1--458708"; // 主角项目（有 lastSession 记录、有现成会话）
-const B = "e2e-fb19-1--124428"; // 干净项目（无 lastSession，切过去落新对话页）
-const C = "e2e-fb25-1--966621"; // 第三标签（关闭右侧用）
+const nonce = () => String(Date.now()).slice(-6);
+// 一次性测试项目（运行时生成，不依赖历史轮次留下的登记）
+const A = `e2e-tab-a-${nonce()}`; // 主角项目（有 lastSession 记录时用）
+const B = `e2e-tab-b-${nonce()}`; // 干净项目（无 lastSession，切过去落新对话页）
+const C = `e2e-tab-c-${nonce()}`; // 第三标签（关闭右侧用）
+const D = `e2e-tab-d-${nonce()}`; // 置顶用（TD-1）
+const E = `e2e-tab-e-${nonce()}`; // 置顶用（TD-1）
 
-const ENC_A = "C--Users-51743-.jishu-hub-e2e-projects-e2e-fb3-1--458708";
-const ENC_B = "C--Users-51743-.jishu-hub-e2e-projects-e2e-fb19-1--124428";
+const dirOf = (name) => path.join(os.homedir(), ".jishu-hub-e2e-projects", name);
+// 与产品同规则的路径编码（盘符:\\ → --，\\ 和空格 → -）
+const encodeProjectPath = (dir) =>
+  dir.replaceAll("/", "\\").replace(":\\\\", "--").replaceAll("\\", "-").replaceAll(" ", "-");
+const ENC_A = encodeProjectPath(dirOf(A));
+const ENC_B = encodeProjectPath(dirOf(B));
 
-/** 侧栏项目名 → encoded（从 pins 里按显示名反查不可靠；这里按已知清单硬编码 + 兜底报错）。 */
+/** 侧栏项目名 → encoded。 */
 function requireEncoded(name) {
-  const map = {
-    [A]: ENC_A,
-    [B]: ENC_B,
-    [C]: "C--Users-51743-.jishu-hub-e2e-projects-e2e-fb25-1--966621",
-    "e2e-fb19-1--645961": "C--Users-51743-.jishu-hub-e2e-projects-e2e-fb19-1--645961",
-    "e2e-wt-1--728100": "C--Users-51743-.jishu-hub-e2e-projects-e2e-wt-1--728100",
-  };
-  const hit = map[name];
-  if (!hit) throw new Error(`没登记 encoded 名的项目：${name}`);
-  return hit;
+  return encodeProjectPath(dirOf(name));
+}
+
+/** 确保一个一次性项目有目录、登记进产品、开着标签：标签在就不动；不在先看「+」清单，再没有就自建。 */
+async function ensureTabProject(ctx, name) {
+  const { app, page } = ctx;
+  if (await tabLabel(page, name).isVisible().catch(() => false)) return { name, dir: dirOf(name) };
+  const listed = await listPlusProjects(ctx);
+  const known = listed.find((item) => item.name === name);
+  if (!known) {
+    const proj = createDisposableProject(name);
+    const agents = (await app.invoke("agent_list_statuses").catch(() => [])) || [];
+    const agentId = (await app.chatAgentId()) || agents[0]?.id;
+    if (!agentId) ctx.skip(`读不到当前智能体，登记不出测试项目「${name}」`);
+    await app.invoke("add_project", { agentId, path: proj.dir });
+    await refreshProjects(ctx);
+    await waitSessionTitles(ctx, 30);
+  }
+  await openProjectViaPlus(ctx, name);
+  return { name, dir: dirOf(name) };
 }
 
 const tabLabel = (page, name) =>
@@ -129,35 +156,34 @@ export const req11Cases = [
     async run(ctx) {
       const { page } = ctx;
       await settleWorkspace(ctx);
-      // 两个既有 e2e 标签要开着（默认名单里有；没有就经「+」加）
-      for (const name of ["e2e-fb19-1--645961", "e2e-wt-1--728100"]) {
-        const visible = await tabLabel(page, name).isVisible().catch(() => false);
-        if (!visible) await openProjectViaPlus(ctx, name);
+      // 两个测试标签要开着（没有目录就自建：一次性项目 + add_project 登记 + 经「+」开标签）
+      for (const name of [E, D]) {
+        await ensureTabProject(ctx, name);
       }
       const snap = await snapshotTabs(ctx);
       ctx.state.req11TabSnap = ctx.state.req11TabSnap ?? snap;
 
-      // 右键 wt-1--728100：四项在
-      await tabLabel(page, "e2e-wt-1--728100").click({ button: "right" });
+      // 右键 D：四项在
+      await tabLabel(page, D).click({ button: "right" });
       for (const probe of ["close", "close-others", "close-right", "top"]) {
         await expect(page.locator(`[data-tab-menu-${probe}]`)).toBeVisible();
       }
       await page.locator("[data-tab-menu-top]").click();
       let order = await stripOrder(page);
-      expect(order[0]).toBe("e2e-wt-1--728100");
+      expect(order[0]).toBe(D);
 
-      // 再置顶 fb19-1--645961：后置顶的更靠前
-      await tabLabel(page, "e2e-fb19-1--645961").click({ button: "right" });
+      // 再置顶 E：后置顶的更靠前
+      await tabLabel(page, E).click({ button: "right" });
       await expect(page.locator("[data-tab-menu-top]")).toBeVisible();
       await page.locator("[data-tab-menu-top]").click();
       order = await stripOrder(page);
-      expect(order[0]).toBe("e2e-fb19-1--645961");
-      expect(order[1]).toBe("e2e-wt-1--728100");
+      expect(order[0]).toBe(E);
+      expect(order[1]).toBe(D);
 
       // 置顶序落盘（跨重启的机制就是这份 localStorage）
       const topped = await page.evaluate(() => JSON.parse(localStorage.getItem("jishu-titlebar-topped-projects") || "[]"));
-      expect(topped[0]).toBe(requireEncoded("e2e-fb19-1--645961"));
-      expect(topped[1]).toBe(requireEncoded("e2e-wt-1--728100"));
+      expect(topped[0]).toBe(requireEncoded(E));
+      expect(topped[1]).toBe(requireEncoded(D));
       ctx.state.req11Topped = topped;
       return { 菜单四项: "在", 置顶序: order.slice(0, 2), 落盘: topped.length };
     },
@@ -180,8 +206,7 @@ export const req11Cases = [
       const snap = await snapshotTabs(ctx);
       ctx.state.req11TabSnap2 = snap;
       for (const name of [A, B, C]) {
-        const visible = await tabLabel(page, name).isVisible().catch(() => false);
-        if (!visible) await openProjectViaPlus(ctx, name);
+        await ensureTabProject(ctx, name);
       }
       // 当前切到 fb3（关闭其他时要它当幸存的落点锚）
       await switchTo(ctx, A);
@@ -226,7 +251,7 @@ export const req11Cases = [
       const mark3 = `TD3-B-串字源-${Date.now()}`;
       const mark4 = `TD3-A-在B对齐后打-${Date.now()}`;
       // 确保 B 标签开着
-      if (!(await tabLabel(page, B).isVisible().catch(() => false))) await openProjectViaPlus(ctx, B);
+      if (!(await tabLabel(page, B).isVisible().catch(() => false))) await ensureTabProject(ctx, B);
       await switchTo(ctx, A);
       // ① 已有会话
       const titles = await app.listSessionTitles(6);

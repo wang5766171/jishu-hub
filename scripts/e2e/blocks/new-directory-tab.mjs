@@ -241,7 +241,7 @@ export const newDirectoryTabCases = [
       // 发一句话（同样操作含这一步）；完没完不作判据
       await sendFirstMessage(ctx);
       // 切走前点一次侧栏刷新（会话页侧栏动作行的「刷新」；它同时重扫项目清单）
-      await page.locator('button[title="刷新"]').first().click({ timeout: 8000 });
+      await page.locator('button[title="刷新列表"]').first().click({ timeout: 8000 });
       await ctx.app.sleep(1200);
       const afterRefresh = await ctx.app.currentProjectName();
       await ctx.shot("R7-02-刷新以后");
@@ -329,7 +329,7 @@ export const newDirectoryTabCases = [
       const fresh = await openNewDirectoryViaPlus(ctx, proj.dir, proj.name);
       ctx.state.r7.openedDirs.push(fresh);
       // 半段一：点侧栏刷新
-      await page.locator('button[title="刷新"]').first().click({ timeout: 8000 });
+      await page.locator('button[title="刷新列表"]').first().click({ timeout: 8000 });
       await ctx.app.sleep(1200);
       const afterRefresh = await ctx.app.currentProjectName();
       await ctx.shot("R7-04-刷新以后");
@@ -456,8 +456,15 @@ export const newDirectoryTabCases = [
         await waitSessionTitles(ctx, 30);
         const afterOthers = await opened();
         await ctx.shot("R7-06-关闭其他以后");
-        if (afterOthers.tabs.length !== 1 || !afterOthers.tabs[0].current || afterOthers.tabs[0].name !== keepName) {
-          throw new Error(`「关闭其他」没关干净（标签：${shownTabs(afterOthers)}，应只剩「${keepName}」）`);
+        // 关闭其他保留的是被右键的那个（otherFixed）；当前被关时落到它（确认 36）
+        if (
+          afterOthers.tabs.length !== 1 ||
+          !afterOthers.tabs[0].current ||
+          afterOthers.tabs[0].name !== otherFixed.name
+        ) {
+          throw new Error(
+            `「关闭其他」没关干净（标签：${shownTabs(afterOthers)}，应只剩被右键的「${otherFixed.name}」）`,
+          );
         }
       }
 

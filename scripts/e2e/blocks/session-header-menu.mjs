@@ -28,6 +28,9 @@ import {
   deleteOwnSession,
   pickFolderInNativeDialog,
   closeNativeFolderPicker,
+  listPlusProjects,
+  openProjectViaPlus,
+  restoreTabsAfterPlus,
 } from "./common-v0100.mjs";
 import { shellWindows, quitShellWindow, waitShellWindowOn } from "./session-record-live.mjs";
 import os from "node:os";
@@ -37,23 +40,44 @@ import fs from "node:fs";
 const nonce = () => String(Date.now()).slice(-6);
 const AGENT_ID = "jishu-self";
 
-/** 会话头右上角的操作钮（按悬浮提示找；文件夹钮另有 data 标记）。 */
-const headerButtons = (ctx) => ctx.page.locator("[data-session-header] > div:last-child button");
+/** 会话头右上角的操作钮（分界线右边那一排；没有身份区时是整排）。返回它们的悬浮提示。 */
+async function headerOpTitles(ctx) {
+  const { page } = ctx;
+  const divider = await page.locator("[data-session-head-divider]").count();
+  const scope = divider
+    ? page.locator("[data-session-header] [data-session-head-divider] ~ button")
+    : page.locator("[data-session-header] > div:last-child button");
+  return scope.evaluateAll((els) => els.map((el) => el.getAttribute("title")));
+}
 const overflowTrigger = (ctx) => ctx.page.locator("[data-session-overflow] > button").first();
 const overflowMenu = (ctx) => ctx.page.locator("[data-session-overflow-menu]");
 const folderButton = (ctx) => ctx.page.locator("[data-open-project-dir]").first();
 
-/** 等侧栏里把指定短号的会话点开（行序 = 清单序；点完用会话头短号核对）。 */
-async function openSessionByShortId(ctx, short) {
+/** 等会话头显示的短号成为完整会话号的前缀（同项目短号重复时产品会加长显示，不能只比 8 位）。 */
+async function waitForHeadPrefix(ctx, fullId) {
+  for (let k = 0; k < 12; k++) {
+    const head = await ctx.app.sessionHeader();
+    if (head && fullId.startsWith(head.id)) return head;
+    await ctx.app.sleep(300);
+  }
+  return null;
+}
+
+/** 把指定会话点开（行上有 data-session-id 直接点；点完用前缀口径核对）。 */
+async function openSessionById(ctx, fullId) {
+  const direct = ctx.page.locator(`button[data-session-id="${fullId}"]`);
+  if (await direct.count()) {
+    await direct.first().click({ timeout: 5000 });
+    const head = await waitForHeadPrefix(ctx, fullId);
+    if (head) return head;
+  }
+  // 兑底：行上没标记时遍历侧栏行（老口径，核对用前缀）
   const rows = sidebarRows(ctx.app);
   const n = await rows.count();
   for (let i = 0; i < Math.min(n, 6); i++) {
     await rows.nth(i).click({ timeout: 5000 });
-    for (let k = 0; k < 10; k++) {
-      const head = await ctx.app.sessionHeader();
-      if (head && head.id === short) return head;
-      await ctx.app.sleep(300);
-    }
+    const head = await waitForHeadPrefix(ctx, fullId);
+    if (head) return head;
   }
   return null;
 }
@@ -94,6 +118,26 @@ async function shRestore(ctx) {
   return notes;
 }
 
+/** 挑一个短号形态合规（十六进制 / ses_ 且前 8 位在项目里唯一）的会话；当前项目没有就经「+」换个项目找。 */
+async function ensureHexSession(ctx) {
+  const pick = (list) => {
+    const hexes = list.filter((s) => /^(?:[0-9a-f]{8}|ses_)/.test(s.id));
+    return hexes.find((s) => list.filter((x) => x.id.slice(0, 8) === s.id.slice(0, 8)).length === 1) ?? null;
+  };
+  const hit = pick(await listSessions(ctx));
+  if (hit) return hit;
+  // 当前项目的会话短号都重复（比如整批日期名）：经「+」找别的项目；restore 收尾统一关这一趟加的标签
+  const from = await ctx.app.currentProjectName();
+  const listed = await listPlusProjects(ctx);
+  for (const item of listed.slice(0, 10)) {
+    if (!item.name || item.name === from) continue;
+    await openProjectViaPlus(ctx, item.name);
+    const next = pick(await listSessions(ctx));
+    if (next) return next;
+  }
+  return null;
+}
+
 export const sessionHeaderCases = [
   {
     id: "SH-1",
@@ -103,17 +147,21 @@ export const sessionHeaderCases = [
     expect: "右上角恰好三个钮且顺序是「打开项目目录、打开终端、重命名」；头上不再有刷新 / 悬浮窗口的图标钮；「…」紧跟在会话号右边；菜单里第一组是「刷新会话」「悬浮窗口」，中间一条分隔线，第二组是插件动作（至少一条，如「导出会话」）；Esc 与点外面都能收起；没重复的会话号显示 8 位、悬浮全称是完整会话号（中英文由前端单测钉住，真机验中文态）",
     needs: "none",
     timeoutMs: 180000,
-    restore: shRestore,
+    restore: async (ctx) => {
+      const notes = String(await shRestore(ctx));
+      const tabs = String(await restoreTabsAfterPlus(ctx));
+      return `${notes}；${tabs}`;
+    },
     // 判别线：右上角不是恰好三个 / 顺序不对 / 「…」不在会话号旁边 / 菜单分组或分隔线不对 / 收不起来 / 短号位数不对 —— 会红
     run: async (ctx) => {
       const { page } = ctx;
-      const sessions = await listSessions(ctx);
-      if (!sessions.length) ctx.skip("当前项目还没有会话（前提不成立）");
-      const head = await openSessionByShortId(ctx, sessions[0].id.slice(0, 8));
+      const target = await ensureHexSession(ctx);
+      if (!target) ctx.skip("当前项目（及「+」清单里的项目）都没有短号形态合规且不重复的会话（前提不成立）");
+      const head = await openSessionById(ctx, target.id);
       if (!head) ctx.skip("点了几行侧栏都没把会话打开（会话头短号对不上）——前提不成立");
       await expect(page.locator("[data-session-header]")).toBeVisible({ timeout: 8000 });
       // 右上角：恰好三个、文件夹在最前
-      const titles = await headerButtons(ctx).evaluateAll((els) => els.map((el) => el.getAttribute("title")));
+      const titles = await headerOpTitles(ctx);
       if (JSON.stringify(titles) !== JSON.stringify(["打开项目目录", "打开终端", "重命名"])) {
         throw new Error(`右上角的操作钮是 ${JSON.stringify(titles)}，应当是 ["打开项目目录","打开终端","重命名"]`);
       }
@@ -189,7 +237,7 @@ export const sessionHeaderCases = [
       if (!project) ctx.skip("读不到当前项目");
       const sessions = await listSessions(ctx);
       if (!sessions.length) ctx.skip("当前项目还没有会话（前提不成立）");
-      const head = await openSessionByShortId(ctx, sessions[0].id.slice(0, 8));
+      const head = await openSessionById(ctx, sessions[0].id);
       if (!head) ctx.skip("点了几行侧栏都没把会话打开——前提不成立");
       const beforeWins = await shellWindows();
       await folderButton(ctx).click();
@@ -216,7 +264,7 @@ export const sessionHeaderCases = [
       const { app, page } = ctx;
       const sessions = await listSessions(ctx);
       if (!sessions.length) ctx.skip("当前项目还没有会话（前提不成立）");
-      const head = await openSessionByShortId(ctx, sessions[0].id.slice(0, 8));
+      const head = await openSessionById(ctx, sessions[0].id);
       if (!head) ctx.skip("点了几行侧栏都没把会话打开——前提不成立");
       // 悬浮窗口
       await overflowTrigger(ctx).click();
@@ -263,7 +311,7 @@ export const sessionHeaderCases = [
       if (!project) ctx.skip("读不到当前项目");
       const sessions = await listSessions(ctx);
       if (!sessions.length) ctx.skip("当前项目还没有会话（前提不成立）");
-      const head = await openSessionByShortId(ctx, sessions[0].id.slice(0, 8));
+      const head = await openSessionById(ctx, sessions[0].id);
       if (!head) ctx.skip("点了几行侧栏都没把会话打开——前提不成立");
       const n = nonce();
       const targetDir = path.join(os.tmpdir(), `jishu-e2e-sh-${n}`, "E2E 导出目标");
@@ -366,7 +414,7 @@ export const sessionHeaderCases = [
       }
       if (picked === null) ctx.skip("前 8 个任务都没有带会话的（没建过任务的会话）——前提不成立");
       await expect(page.locator("[data-session-header]")).toBeVisible({ timeout: 15000 });
-      const titles = await headerButtons(ctx).evaluateAll((els) => els.map((el) => el.getAttribute("title")));
+      const titles = await headerOpTitles(ctx);
       if (JSON.stringify(titles) !== JSON.stringify(["打开项目目录", "打开终端", "重命名"])) {
         throw new Error(`指挥台主会话页右上角是 ${JSON.stringify(titles)}——应当与会话工作区同一套三个`);
       }
@@ -401,8 +449,19 @@ export const sessionHeaderCases = [
       if (!(await app.awaitTurnStart(30000))) ctx.skip("模型不可用：消息发出后 30 秒内回合未启动（前提不成立）");
       const full = await fullIdOf(ctx, (await app.sessionHeader())?.id ?? "");
       if (full) (ctx.state.shSessions ??= []).push(full);
+      // 等真实会话头就位（发第一条消息后页面从新对话页切到会话头有一窗，点头早了点到轻头部上）
+      for (let i = 0; i < 20; i++) {
+        const h = await app.sessionHeader();
+        if (h && (!full || full.startsWith(h.id)) && (await page.locator("[data-session-overflow] > button").count())) break;
+        await app.sleep(300);
+      }
       // 回合还在输出时开菜单
       await overflowTrigger(ctx).click();
+      // 竞态兑底：头部重挂载可能吃掉这一下点击，短查一次没开就重点
+      if (!(await overflowMenu(ctx).isVisible().catch(() => false))) {
+        await app.sleep(600);
+        await overflowTrigger(ctx).click();
+      }
       await expect(overflowMenu(ctx)).toBeVisible({ timeout: 5000 });
       const refreshRow = overflowMenu(ctx).locator("[role='menuitem']", { hasText: "刷新会话" }).first();
       const disabled = await refreshRow.getAttribute("aria-disabled");

@@ -35,7 +35,7 @@ export const registryListCases = [
     id: "RL-1",
     name: "列表按周下载量从多到少；正常联网时顶上无回落提示（需求15 验收 #2 前半）",
     needs: "network",
-    fn: async (ctx) => {
+    run: async (ctx) => {
       const { page } = ctx;
       await openExtensionsTab(ctx);
       // 第一张卡的周下载量 ≥ 第二张卡（清单排序口径；同数按名字升序）。
@@ -71,7 +71,7 @@ export const registryListCases = [
     id: "RL-2",
     name: "完整包名直查国内镜像：pi 扩展出卡标来源、不是 pi 扩展给提示（需求15 验收 #4）",
     needs: "network",
-    fn: async (ctx) => {
+    run: async (ctx) => {
       const { page } = ctx;
       await openExtensionsTab(ctx);
       const search = page.getByPlaceholder("搜索…");
@@ -94,7 +94,7 @@ export const registryListCases = [
     id: "RL-3",
     name: "「更新清单」按钮照旧能手动刷（需求15 验收 #8）",
     needs: "network",
-    fn: async (ctx) => {
+    run: async (ctx) => {
       const { page } = ctx;
       await openExtensionsTab(ctx);
       const before = await page.locator("[data-market-card^='pi:']").count();

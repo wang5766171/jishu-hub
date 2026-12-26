@@ -91,6 +91,8 @@ export const themeEditCases = [
       await card.hover();
       await card.locator('button[title="编辑这套配色"]').first().click();
       await page.locator("#theme-wizard-name").waitFor({ state: "visible", timeout: 8000 });
+      // 上一次编辑停在「高级」页签：弹层重开不重置页签，先切回「配色」再数派生提示
+      await page.getByRole("tab", { name: "配色", exact: true }).click();
       const seedHint = await page.locator("[data-theme-seed-derive-hint]").count();
       if (!seedHint) throw new Error("配色页签上没有派生提示（反推值再动会重新派生的那句）");
       await page.getByRole("tab", { name: "高级", exact: true }).click();

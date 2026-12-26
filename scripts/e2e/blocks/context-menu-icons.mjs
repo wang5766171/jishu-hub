@@ -85,17 +85,33 @@ export const contextMenuIconsCases = [
     feature: "任务指挥台 · 任务列表",
     steps: "进任务指挥台 → 右键一行任务 → 逐项看菜单（取消任务 / 删除任务 / 归档 / 多选）",
     expect: "每一项都是「图标 + 文字」，尺寸与间距同一规矩；删除项带危险色（text-(--state-err-ink)）",
-    needs: "none",
+    needs: "model",
     restore: async (ctx) => {
+      // 自建的探针任务：取消 + 删除（后端命令，不依赖界面状态）
+      const id = ctx.state.ci2Task;
+      ctx.state.ci2Task = null;
+      if (id) {
+        await ctx.app.invoke("command_center_cancel_task", { taskId: id }).catch(() => {});
+        await ctx.app.invoke("command_center_delete_task", { taskId: id }).catch(() => {});
+      }
       // 指挥台里有输入框会冒充常规会话的输入框：离开时回会话工作区
       if (await ccPage(ctx).count()) await leaveCommand(ctx);
-      return "已回会话工作区";
+      return id ? `探针任务已取消并删除（${String(id).slice(0, 8)}）` : "没有自建任务";
     },
-    // 判别线：任何一项没有 svg 或图标类名不合规矩 —— 会红（档案里没有任务时如实跳过）
+    // 判别线：任何一项没有 svg 或图标类名不合规矩 —— 会红（档案里没有任务时经表单自建一个）
     async run(ctx) {
       await openCommand(ctx);
-      const row = ccPage(ctx).locator("nav[data-task-list] button[data-task-id]").first();
-      if (!(await row.isVisible().catch(() => false))) ctx.skip("档案里没有任务：任务列表是空的");
+      let row = ccPage(ctx).locator("nav[data-task-list] button[data-task-id]").first();
+      if (!(await row.isVisible().catch(() => false))) {
+        // 档案里没有任务：经表单建一个一次性的（分派出一轮方案；右键核对不等它，收尾取消+删除）
+        const { createTask } = await import("./command-center.mjs");
+        const task = await createTask(ctx, {
+          goal: "e2e 图标探针：这个任务建起来只为右键看一眼菜单，不需要任何产出；它会被取消。",
+        });
+        if (task?.id) ctx.state.ci2Task = task.id;
+        row = ccPage(ctx).locator("nav[data-task-list] button[data-task-id]").first();
+        await expect(row).toBeVisible({ timeout: 20000 });
+      }
       await row.click({ button: "right" });
       const total = await assertMenuIconed(ctx, "CI2-任务行右键菜单");
       // 取消任务=Ban、删除任务=Trash2（这次补上的两项）

@@ -180,7 +180,7 @@ export const skillDeployLiveCases = [
       const raw = fs.readFileSync(file, "utf8");
       const mtime0 = fs.statSync(file).mtimeMs;
       ctx.state.sd1 = { file, raw };
-      ctx.log(`目标：${plugin.id} 的 ${file}`);
+      console.log(`[SD-3] 目标：${plugin.id} 的 ${file}`);
 
       // 1) 什么都不改点保存 → 文件不回退（内容与 mtime 都不动）。
       await openSkillTab(ctx);
@@ -351,8 +351,7 @@ export const skillDeployLiveCases = [
       await app.ensureWorkspace();
       await app.newConversation();
       const head = await app.sessionHeader();
-      await app.composerFill("请用一句话介绍这个项目。");
-      await app.send();
+      await app.send("请用一句话介绍这个项目。");
       await app.waitTurn({ budgetMs: 180000, settleMs: 3000 });
       const since = Date.now();
 
@@ -377,8 +376,7 @@ export const skillDeployLiveCases = [
       await app.openSession({ keyword: head.title || undefined });
       const head1b = await app.sessionHeader();
       if (head1b?.id !== head.id) throw new Error(`没回到原会话（现在在 ${head1b?.id ?? "?"}，要 ${head.id}）`);
-      await app.composerFill("继续：再补一句。");
-      await app.send();
+      await app.send("继续：再补一句。");
       await app.waitTurn({ budgetMs: 180000, settleMs: 3000 });
       const log1 = readAppLogSince(since) ?? [];
       expect(
@@ -390,8 +388,7 @@ export const skillDeployLiveCases = [
       const since2 = Date.now();
       fs.mkdirSync(path.dirname(referencesFile), { recursive: true });
       fs.writeFileSync(referencesFile, "SD-3 references 对照（只改附属文件）\n");
-      await app.composerFill("再补一句。");
-      await app.send();
+      await app.send("再补一句。");
       await app.waitTurn({ budgetMs: 180000, settleMs: 3000 });
       const log2 = readAppLogSince(since2) ?? [];
       expect(

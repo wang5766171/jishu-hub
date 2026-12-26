@@ -140,8 +140,7 @@ async function toggleViaGui(ctx, target) {
 /** 发一句话并等回合收场（审批卡默认不表态——遇到了让用例失败，pi-lens 的工具是只读的，正常不出审批）。 */
 async function askAndAwait(ctx, text, { budgetMs = 180000 } = {}) {
   const { app } = ctx;
-  await app.composerFill(text);
-  await app.send();
+  await app.send(text);
   await app.waitTurn({ budgetMs, settleMs: 4000 });
 }
 
@@ -186,7 +185,7 @@ export const extensionToggleLiveCases = [
       await askAndAwait(ctx, PROMPT);
       const tools1 = toolsSince(head1?.id, since).filter((n) => LENS_TOOL_RE.test(n));
       if (!tools1.length) ctx.skip("开着 pi-lens 时模型没有调用它的任何工具（前提不成立，如实跳过）");
-      ctx.log(`前提成立：开着的会话里模型调了 ${[...new Set(tools1)].join("、")}`);
+      console.log(`[ET-1] 前提成立：开着的会话里模型调了 ${[...new Set(tools1)].join("、")}`);
 
       // 关掉 pi-lens（真实路径：插件中心的卡上开关）。
       const { toggled } = await toggleViaGui(ctx, false);
