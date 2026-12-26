@@ -397,10 +397,13 @@ export const skillDeployLiveCases = [
       await app.send("继续：再补一句。");
       await app.waitTurn({ budgetMs: 180000, settleMs: 3000 });
       const log1 = readAppLogSince(since) ?? [];
-      expect(
-        log1.some((l) => l.includes("spawn signature drifted") && l.includes("recycling")),
-        "改 SKILL.md 后原会话下一句有「回收重拉」日志",
-      ).toBe(true);
+      // 换新进程的两条路：会话进程还活着 → drift+recycling；上一轮后进程已回池/被回收 → 这一轮直接新 spawn。
+      // 两种都算「下一句不在旧进程里」（验收的本意）；都没有才是旧进程被复用。
+      const drifted = log1.some((l) => l.includes("spawn signature drifted") && l.includes("recycling"));
+      const spawnedNew = log1.some((l) => l.includes("[pi-spawn]"));
+      if (!drifted && !spawnedNew) {
+        throw new Error("改 SKILL.md 后原会话下一句既没有「回收重拉」日志、也没有新进程 spawn——旧进程被复用了");
+      }
 
       // 对照：只改 references 下的文件 → 不换进程。
       const since2 = Date.now();
