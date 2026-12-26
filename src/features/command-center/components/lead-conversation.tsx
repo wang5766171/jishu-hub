@@ -248,7 +248,9 @@ export function LeadConversation({
   //——轮询是有意的等待（会话号要等引擎起来才解析），不算重复读。
   const ctxLead = cc?.leadSession != null ? cc.leadSession : null;
   const ctxLoading = cc?.leadSessionLoading === true;
-  const info = ctxLead ?? ownInfo;
+  // 自己读过（含 1.5s 轮询补读）优先：刚建的任务上下文那份还是「会话号没解析出来」，轮询拿到号后要
+  // 用新的一份（上下文不会自己重读）；没读过时上下文那份直接顶上（R3：不再重发同一条读）。
+  const info = ownInfo ?? ctxLead;
 
   useEffect(() => {
     // 上下文正读着（选中那一拍同帧发的那一次）：等它，不自己发。

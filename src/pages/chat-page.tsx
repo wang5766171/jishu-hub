@@ -832,8 +832,6 @@ export function ChatPage({
   const recoveryWaiting = sessionRecoveryPending && !selectedSession && !launchPending;
   // 需求31 A3：启动期跳过补读的那一拍只认挂载后的第一次（见 [activeId, projectId] 效果）。
   const skipBootNamesRef = useRef(true);
-  const namesDelegatedRef = useRef(namesDelegated);
-  namesDelegatedRef.current = namesDelegated;
   // 需求31 A2/R6：清单还没落定且手里也没有上一份（启动链 ChatPage 刚挂上那段）不算「新空会话」。
   // 发起适配（指挥台的发起页）不在内：那一屏的契约就是「当场按会话页的样子画」（需求2 第 3 件），
   // 清单在读不换骨架。
@@ -906,13 +904,14 @@ export function ChatPage({
     // 此前这里的 refreshKey 重拉是同一份参数的第二遍（界面用的是后一遍，前一遍白读）。
     // 手动刷新按钮走 handleRefresh 里的 refetchSessions + refreshKey，不在这里。
     // 需求31 A3（R31-4）：挂上后的第一次进这里，app 层的会话名读取在途或已读成（namesDelegated）
-    // 就不再补发同一条 get_session_names——启动链上它只读一次；之后换项目 / 换智能体照旧由这里发
-    //（namesDelegated 经 ref 读，不进依赖：它翻转不重跑这条效果，参数变化才重跑）。
+    // 就不再补发同一条 get_session_names——启动链上它只读一次；之后换项目 / 换智能体照旧由这里发。
+    // namesDelegated 不进依赖（闭包里的值在效果重建——正是参数变化——时才是新的，翻转不重跑这条效果）。
     const skipBootNames = skipBootNamesRef.current;
     skipBootNamesRef.current = false;
-    if (!(skipBootNames && namesDelegatedRef.current)) {
+    if (!(skipBootNames && namesDelegated)) {
       refetchNames(true).catch((e) => devLog("session", "refetch session names failed:", e));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, projectId, refetchNames]);
 
   // Navigate to a specific session (triggered by floating window restore)

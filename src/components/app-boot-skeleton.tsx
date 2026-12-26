@@ -82,14 +82,18 @@ export function ChatMainSkeleton({ className }: { className?: string }) {
 export function StartComposerContentSkeleton() {
   return (
     <div data-start-composer-skeleton="" aria-hidden="true" className="flex w-full flex-col items-center">
-      {/* 品牌区轮廓：与 StartComposerBrand 同一容器（mb-14、max-w 令牌、标记 h-10 w-10 + 标题条） */}
+      {/* 品牌区轮廓：与 StartComposerBrand 同一容器（mb-14、max-w 令牌、标记 h-10 w-10 + 标题条，标题条同真高
+          两字号的标题行高约 40px）——居中布局下轮廓顶 y 与真面板一致（探针 S1 实测对齐，R2 同构误差 ≤1px） */}
       <div className="mb-14 flex w-full max-w-[var(--message-content-max-width)] flex-col items-center">
         <Skeleton className="mb-4 h-10 w-10 rounded-lg" />
-        <Skeleton className="h-8 w-2/3 rounded-md" />
+        <Skeleton className="h-10 w-2/3 rounded-md" />
       </div>
-      {/* 输入框轮廓：与真实输入面板同一宽度令牌与圆角（containerClassName 的 max-w + panelClassName 的 rounded-[22px]） */}
+      {/* 输入框轮廓：与真实输入面板同一宽度令牌与圆角（containerClassName 的 max-w + panelClassName 的 rounded-[22px]）；
+          高度对齐真面板实测 151px（textarea min-h-76 + 尾排控制条，探针 S1 量得 panelH=151 / top=433）——
+          同居中布局下轮廓顶 y 与真面板一致（需求31 R2 同构误差 ≤1px）。
+          data-start-composer-input-outline：探针量「骨架轮廓 y 与真输入框面板 y 一致」的锚点（需求31 R2 同构误差） */}
       <div className="mx-auto w-full max-w-[var(--message-content-max-width)]">
-        <Skeleton className="h-[120px] w-full rounded-[22px]" />
+        <Skeleton className="h-[151px] w-full rounded-[22px]" data-start-composer-input-outline="" />
       </div>
     </div>
   );

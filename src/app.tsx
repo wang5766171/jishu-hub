@@ -82,6 +82,13 @@ const ChatPage = lazy(() => import("@/pages/chat-page").then(m => ({ default: m.
 const ManagePage = lazy(() => import("@/pages/manage-page").then(m => ({ default: m.ManagePage })));
 const CommandCenterPage = lazy(() => import("@/pages/command-center-page").then(m => ({ default: m.CommandCenterPage })));
 
+// 需求31 B1（R9）：三个顶级页的懒块启动即预热——模块顶层发（比 AppContent 挂载还早一拍，
+// onboarded 门那几百毫秒也用上）。dev 下模块图按需转换，预热越早，首次进指挥台 / 设置页
+// 的 Suspense 兑底段越不可能出现；Suspense fallback 只当兑底、且按区域同构（B2）。
+void import("@/pages/chat-page").catch(() => undefined);
+void import("@/pages/command-center-page").catch(() => undefined);
+void import("@/pages/manage-page").catch(() => undefined);
+
 
 /**
  * 会话页第一次画出来以后报一声。它的副作用等整棵子树都提交完才跑，所以报的时候会话页已经在页面上了——
@@ -718,7 +725,9 @@ function AppContent() {
             （批次03）。 */}
         <Suspense fallback={currentPage === "chat"
           // 需求31 A1：外面包一层 flex 容器——ViewerPushRow 不是 flex，骨架件自己的 flex-1 不生效，塌高就是这里来的。
-          ? <div className="flex h-full min-h-0 w-full"><ChatMainSkeleton /></div>
+          // 需求31 A2/R7：兑底形状按「启动终态」给——没有在途跳转（启动链 / 新对话落点）时终态是发起屏，
+          // 兑底也是发起屏形状（骨架期只允许内容填充）；有在途跳转（通知点击那种早到指令）终态是会话，给会话骨架。
+          ? <div className="flex h-full min-h-0 w-full">{navigateToSession ? <ChatMainSkeleton /> : <StartComposerSkeleton />}</div>
           // 需求31 B2（R2）：兑底 fallback 按区域同构——指挥台 = 指挥台左栏骨架（同宽令牌）+ 主区会话骨架；
           // 设置页 = 设置页左栏（w-52）+ 内容骨架。B1 预热后这段本就不该出现，留着当兑底。
           : currentPage === "command" ? <CommandCenterContentSkeleton /> : <ManageContentSkeleton />}>

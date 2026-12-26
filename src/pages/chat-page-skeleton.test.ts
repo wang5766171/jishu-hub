@@ -119,9 +119,10 @@ describe("页面跳转规范化（需求31）· 清单等待期与启动去重",
 
   it("R31-4 · 启动期会话名只读一次：挂载后的第一次 [activeId, projectId] 效果在 namesDelegated（app 层在途或已读成）时不再补发", () => {
     const effectBody = source.slice(source.indexOf("const skipBootNames = skipBootNamesRef.current;"));
-    expect(effectBody).toContain("if (!(skipBootNames && namesDelegatedRef.current)) {");
-    // 跳过只认挂载后的第一次（之后换项目 / 换智能体照旧由会话页发）
+    expect(effectBody).toContain("if (!(skipBootNames && namesDelegated)) {");
+    // 跳过只认挂载后的第一次（之后换项目 / 换智能体照旧由会话页发）；namesDelegated 不进依赖（翻转不重跑）
     expect(source).toContain("const skipBootNamesRef = useRef(true);");
     expect(source).toContain("skipBootNamesRef.current = false;");
+    expect(effectBody).toContain("eslint-disable-next-line react-hooks/exhaustive-deps");
   });
 });
