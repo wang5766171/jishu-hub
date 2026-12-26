@@ -15,8 +15,9 @@
  * - R7-04  打开新目录、还没发消息，点侧栏刷新 / 切一次智能体 → 还停在这个新目录里，不弹回默认空间（#4·核心；
  *          没有第二家已安装智能体时切智能体那一半如实跳过）；
  * - R7-05  打开新目录、没发消息就切走 → 回来还能回到这个目录（#5·核心）；
- * - R7-06  人点的关闭照旧（#6）：新目录标签上的关闭钮、右键「关闭其他」「关闭右侧」照常关得上，
- *          落点按既有规则——没有任何自动清理。
+ * - R7-06  人点的关闭照旧（#6）：新目录标签上的关闭钮、右键「关闭其他」照常关得上；右键「关闭右侧」按
+ *          设计口径（2026-12-26 用户裁定 D4：关闭右侧不含当前操作的标签）关掉右边固定名单里的标签，
+ *          当前操作的标签保留、仍当前，左侧不动——没有任何自动清理。
  *
  * 公共前提：系统的「选择文件夹」窗口只有开发实例的进程能代答（积木只认它）——直启的包上
  * R7-01 ~ R7-06 都如实跳过（写明缘由）。测试打开的一次性目录（空目录，登记在手动添加清单里）
@@ -414,12 +415,12 @@ export const newDirectoryTabCases = [
     id: "R7-06",
     name: "人点的关闭照旧：新目录标签的关闭钮、右键「关闭其他」「关闭右侧」照常（没有任何自动清理）",
     feature: "标题栏 · 项目标签栏（人点的关闭）",
-    steps: "备两个标签（原项目 + 一个别的项目）→ 经「+」→「打开新目录」开一次性空目录（当前）→ 点当前标签的关闭钮（落到左边打得开的标签）→ 右键剩下的固定标签点「关闭其他」→ 经「+」→「打开新目录」再开一次（排在最右）→ 右键最左边的标签点「关闭右侧」→ 看每一步关掉的标签和落点",
-    expect: "三种人点的关闭都照旧关得上、落点按既有规则（关闭钮落到旁边打得开的标签；关闭其他只留被右键的那个；关闭右侧把右边的全关）——没有谁替人自动关标签",
+    steps: "备两个标签（原项目 + 一个别的项目）→ 经「+」→「打开新目录」开一次性空目录（当前）→ 点当前标签的关闭钮（落到左边打得开的标签）→ 右键剩下的固定标签点「关闭其他」→ 再备一个固定标签 → 经「+」→「打开新目录」再开一次（当前、排在最右）→ 右键最左边的标签点「关闭右侧」→ 看每一步关掉的标签和落点（当前操作的标签应保留）",
+    expect: "三种人点的关闭都照旧、落点按既有规则（关闭钮落到旁边打得开的标签；关闭其他只留被右键的那个；关闭右侧关掉右边固定名单里的标签、不包含当前操作的标签——2026-12-26 用户裁定 D4：当前操作的标签保留、其右侧全部关闭、左侧不动）——没有谁替人自动关标签",
     needs: "none",
     timeoutMs: 420000,
     restore: restoreAfterR7,
-    // 判别线：关闭钮点不动 / 关闭其他、关闭右侧没关掉该关的 / 落点不在被关标签的既有邻居上——会红。
+    // 判别线：关闭钮点不动 / 关闭其他没关干净 / 关闭右侧没关掉右边固定名单里的标签、或把当前操作的标签关了 / 落点不在被关标签的既有邻居上——会红。
     run: async (ctx) => {
       const { page } = ctx;
       const { proj } = await begin(ctx);
@@ -468,11 +469,15 @@ export const newDirectoryTabCases = [
         }
       }
 
-      // ③ 关闭右侧：再开一次新目录（排在最右），右键最左边的标签点「关闭右侧」
+      // ③ 关闭右侧（判据按 2026-12-26 用户裁定 D4 对齐设计：关闭右侧不含当前操作的标签）——
+      // 再备一个固定标签 + 开一次新目录（当前、排在最右），右键最左边的标签点「关闭右侧」：
+      // 关掉的是被右键者右边固定名单里的标签；当前操作的标签（新目录、非固定）保留且仍当前；左侧不动。
+      await ensureSpareTab(ctx); // ② 的「关闭其他」把备用标签关掉了，重备一个（被右键者右边要有可关的固定标签）
       const fresh2 = await openNewDirectoryViaPlus(ctx, proj.dir, proj.name);
       ctx.state.r7.openedDirs.push({ ...fresh2, name: `${fresh2.name}（第二次）` });
       const beforeRight = await opened();
       const leftmost = beforeRight.tabs[0];
+      const midPinned = beforeRight.tabs.slice(1, -1).map((t) => t.name); // 被右键者与当前标签之间的固定标签（应被关）
       await page
         .locator("[data-project-tab]")
         .filter({ has: page.locator("span.truncate", { hasText: new RegExp("^" + escapeRegExp(leftmost.name) + "$") }) })
@@ -482,16 +487,25 @@ export const newDirectoryTabCases = [
       await waitSessionTitles(ctx, 30);
       const afterRight = await opened();
       await ctx.shot("R7-06-关闭右侧以后");
-      if (afterRight.tabs.some((t) => t.name === fresh2.name)) {
-        throw new Error(`「关闭右侧」没把右边的新目录标签关掉（标签：${shownTabs(afterRight)}）`);
+      // 当前操作的标签保留：新目录标签（非固定、当前）还在、仍当前——D4：关闭右侧肯定不包含当前操作的标签
+      if (!afterRight.tabs.some((t) => t.name === fresh2.name && t.current)) {
+        throw new Error(`「关闭右侧」把当前操作的标签关掉了 / 不再当前（标签：${shownTabs(afterRight)}）`);
       }
-      if (!afterRight.tabs.some((t) => t.name === leftmost.name && t.current)) {
-        throw new Error(`「关闭右侧」以后没留在被右键的标签上（标签：${shownTabs(afterRight)}）`);
+      // 其右侧全部关闭：被右键者与当前标签之间的固定标签全部关掉
+      const survivedMid = afterRight.tabs.filter((t) => midPinned.includes(t.name));
+      if (survivedMid.length) {
+        throw new Error(
+          `「关闭右侧」没把右边固定名单里的标签关掉（残留：${survivedMid.map((t) => t.name).join("、")}，标签：${shownTabs(afterRight)}）`,
+        );
+      }
+      // 左侧不动：被右键的最左标签还在最左
+      if (afterRight.tabs[0]?.name !== leftmost.name) {
+        throw new Error(`「关闭右侧」以后被右键的标签不在最左了（标签：${shownTabs(afterRight)}）`);
       }
       return {
         关闭钮: `新目录「${fresh.name}」关掉，落在「${landedAfterClose}」`,
         关闭其他: otherFixed ? `只留「${keepName}」` : "没有别的标签可关（跳过这一半核对）",
-        关闭右侧: `「${fresh2.name}」（最右）关掉，留在「${leftmost.name}」`,
+        关闭右侧: `右边的固定标签（${midPinned.join("、") || "无（当前标签右边没有固定标签）"}）关掉；当前操作的标签「${fresh2.name}」保留、仍当前；左侧（「${leftmost.name}」）不动——判据按 D4 裁决对齐设计（不含当前标签）`,
         留下的: `一次性目录「${fresh.name}」（空目录，登记在手动添加清单里，留着不删）`,
       };
     },
