@@ -96,8 +96,15 @@ export const planCaretakeCases = [
         (d) => d.steps.some((s) => s.status === "completed") && d.steps.some((s) => s.status === "running"),
         { budgetMs: 720000, stepMs: 3000 },
       );
-      const step2Before = mid.detail.steps.find((s) => s.status === "running");
-      if (!step2Before) ctx.skip(`没赶上「第 2 步在跑」的窗口（步骤：${JSON.stringify(mid.detail.steps.map((s) => [s.title, s.status]))}）——重新分派没有测到`);
+      // 等在跑的第 2 步把会话建起来再抓快照（status=running 先到、session_id 后到；不然重排后「没变」会误报成「变了」）。
+      const step2Ready = await waitTask(
+        ctx,
+        task.id,
+        (d) => d.steps.some((s) => s.status === "running" && s.session_id),
+        { budgetMs: 120000, stepMs: 2000 },
+      ).catch(() => null);
+      const step2Before = step2Ready?.detail.steps.find((s) => s.status === "running" && s.session_id);
+      if (!step2Before) ctx.skip(`没赶上「第 2 步在跑且会话已建」的窗口（步骤：${JSON.stringify(mid.detail.steps.map((s) => [s.title, s.status]))}）——重新分派没有测到`);
 
       await selectTask(ctx, task.id);
       const box = taskDetail(ctx, task.id);

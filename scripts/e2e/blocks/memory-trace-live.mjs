@@ -87,9 +87,20 @@ async function closeDialogMemory(ctx) {
   await expect(dialogMemoryPanel(ctx)).toHaveCount(0, { timeout: 6000 });
 }
 
+/** 管理页「记忆与进化」子页：标题栏「设置」进管理页，左栏点「记忆与进化」（ctx.app 没有 manage 这类导航口）。 */
+async function openManageMemory(ctx) {
+  const back = ctx.page.locator("[data-manage-back]");
+  if (!(await back.isVisible().catch(() => false))) {
+    await ctx.page.locator("[data-titlebar-left-full]").getByRole("button", { name: /^(设置|Settings)$/ }).click();
+    await back.waitFor({ state: "visible", timeout: 10000 });
+  }
+  await ctx.page.getByRole("button", { name: /^(记忆与进化|Memory & Evolution)$/ }).first().click();
+  await ctx.page.locator("[data-memory-evolve-page]").waitFor({ state: "visible", timeout: 10000 });
+}
+
 /** 经设置页「记忆与进化」放一条全局测试记忆，返回文件名。 */
 async function seedMemory(ctx, name, summary, content) {
-  await ctx.app.manage().goto("memory-evolve");
+  await openManageMemory(ctx);
   await ctx.page.getByRole("button", { name: "添加记忆" }).click();
   await ctx.page.getByLabel("文件名").fill(name);
   await ctx.page.getByLabel("概要").fill(summary);
@@ -102,7 +113,7 @@ async function seedMemory(ctx, name, summary, content) {
 /** 回管理页删测试记忆（找不到就如实跳过——本来就没有）。 */
 async function forgetMemory(ctx, name) {
   try {
-    await ctx.app.manage().goto("memory-evolve");
+    await openManageMemory(ctx);
     const row = ctx.page.getByRole("option", { name: new RegExp(name) });
     if (!(await row.count())) return "本来就没有";
     await row.click();
@@ -162,7 +173,7 @@ async function addPinViaPage(ctx, summary, content) {
 
 /** 设置页「注入记录」展开并找到含指定短号的行。 */
 async function openInjectLogRow(ctx, shortId) {
-  await ctx.app.manage().goto("memory-evolve");
+  await openManageMemory(ctx);
   await ctx.page.getByRole("button", { name: "机制设置" }).click();
   await ctx.page.getByRole("button", { name: "注入记录" }).click();
   const log = ctx.page.getByTestId("memory-inject-log");

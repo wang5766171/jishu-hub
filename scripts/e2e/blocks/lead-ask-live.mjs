@@ -62,6 +62,7 @@ async function openTaskChat(ctx, id) {
 async function askRelayFlow(ctx, task, proj, { needle, outFile, questionNeedle }) {
   const { page } = ctx;
   const since = Date.now();
+  await selectTask(ctx, task.id); // 确认面板只画给选中的任务：先选中再找「开始执行」
   const start = ctx.page.locator(`section[data-plan-confirm="${task.id}"]`).getByRole("button", { name: /^(开始执行|Start)$/ });
   await expect(start).toBeEnabled({ timeout: 20000 });
   await start.click();
