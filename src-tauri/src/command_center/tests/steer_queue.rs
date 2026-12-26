@@ -11,12 +11,15 @@ use crate::command_center::service::LEAD_ENGINE_TURN_PREFIX;
 
 const LEAD: &str = "01a22e2e-lead-4c6d-9f10-dddddddddddd";
 
-/** 登记一个只记录不真发的发送办法，返回（记录，句柄）。 */
-fn recorder() -> (
+/** 登记一个只记录不真发的发送办法，返回（记到的话 + 任务号，记到的路名，句柄）。 */
+type RecordingSender =
+    Box<dyn Fn(&str, crate::command_center::LeadMessageKind, &str) + Send + Sync>;
+type Recorder = (
     Arc<Mutex<Vec<(String, String)>>>,
     Arc<Mutex<Vec<crate::command_center::LeadMessageKind>>>,
-    Box<dyn Fn(&str, crate::command_center::LeadMessageKind, &str) + Send + Sync>,
-) {
+    RecordingSender,
+);
+fn recorder() -> Recorder {
     let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
     let kinds: Arc<Mutex<Vec<crate::command_center::LeadMessageKind>>> = Arc::default();
     let sink = seen.clone();

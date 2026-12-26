@@ -462,9 +462,8 @@ fn the_hub_turn_start_and_end_events_are_emitted_on_the_real_paths() {
     let begin_at = deliver
         .find("begin_hub_turn(")
         .expect("拿到发言权后登记代送回合");
-    let started_at = deliver
-        .find("emit(HUB_TURN_STARTED_EVENT")
-        .expect("发开始事件");
+    // 只认事件名、不认换行：rustfmt 会把 emit 拆成两行。
+    let started_at = deliver.find("HUB_TURN_STARTED_EVENT").expect("发开始事件");
     let send_at = deliver.find("chat::send_message_as(").expect("送话");
     assert!(
         begin_at < started_at && started_at < send_at,

@@ -108,7 +108,8 @@ impl CommandCenterService {
         })
     }
 
-    /// 这个会话上此刻有没有登记着的代送回合（只读内存；排查与用例用）。
+    /// 这个会话上此刻有没有登记着的代送回合（只读内存；用例对账用）。
+    #[cfg(test)]
     pub fn active_hub_turn(&self, session_key: &str) -> Option<HubTurn> {
         let rt = self.lock_rt();
         let key = rt.canonical_key(session_key)?;
