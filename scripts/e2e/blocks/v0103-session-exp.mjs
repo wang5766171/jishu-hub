@@ -56,6 +56,21 @@ async function openById(ctx, id) {
   await sleep(800);
 }
 
+/** 输入区预览条里图片附件的张数。 */
+const attachmentCount = (page) => page.locator('[data-composer-panel] img[alt^="图片"], [data-composer-panel] img[alt^="Image"]').count();
+/** 挂一张图并确认挂上（预览图多出一张才算；attachByPasteEvent 的返回值只看占位文案变没变，
+ *  附件多张时占位不变、返回假但实际挂上了）。 */
+async function attachImage(ctx, file) {
+  const before = await attachmentCount(ctx.page);
+  await ctx.app.attachByPasteEvent(file, { name: "demo-chart.png" }).catch(() => null);
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if ((await attachmentCount(ctx.page)) > before) return;
+    await sleep(400);
+  }
+  throw new Error("附件没有挂上（合成粘贴事件后 8 秒内预览图没有多出来）");
+}
+
 export const sessionExpCases = [
   {
     id: "R26-A1",
@@ -152,8 +167,7 @@ export const sessionExpCases = [
       const draftText = `草稿附件走查 ${nonce}：这段文字没有发送`;
       await app.type(draftText);
       const file = ctx.fixture("demo-chart.png");
-      const attached = await app.attachByPasteEvent(file, { name: "demo-chart.png" });
-      if (!attached) throw new Error("附件没有挂上（合成粘贴事件后 8 秒内没出现预览）");
+      await attachImage(ctx, file);
       await expect(attachmentImg(page)).toBeVisible({ timeout: 5000 });
       await ctx.shot("R28-A1-草稿含图-暗色");
 
@@ -206,8 +220,7 @@ export const sessionExpCases = [
       const nonce = String(Date.now()).slice(-6);
       await app.type(`发送清空走查 ${nonce}：这句话带着一张图发出，只回：收到。`);
       const file = ctx.fixture("demo-chart.png");
-      const attached = await app.attachByPasteEvent(file, { name: "demo-chart.png" });
-      if (!attached) throw new Error("附件没有挂上（合成粘贴事件后 8 秒内没出现预览）");
+      await attachImage(ctx, file);
       await expect(attachmentImg(page)).toBeVisible({ timeout: 5000 });
       await app.composer().press("Enter");
       const r = await app.waitTurn({ budgetMs: 300000, settleMs: 4000 });

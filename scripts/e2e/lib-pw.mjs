@@ -628,10 +628,20 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
   /** 清掉输入框里残留的半截输入（输入框可见且非空时）；返回被清掉的内容，没有返回 ""。 */
   const clearComposerLeftover = async () => {
     const box = composer();
-    if (!(await box.isVisible().catch(() => false))) return "";
-    const value = await box.inputValue().catch(() => "");
-    if (!value) return "";
-    await box.fill("").catch(() => {});
+    let value = "";
+    if (await box.isVisible().catch(() => false)) {
+      value = await box.inputValue().catch(() => "");
+      if (value) await box.fill("").catch(() => {});
+    }
+    // 半截输入不只是文字：上一条用例挂了没发出去的附件也要清（预览条上各自的删除钮），
+    // 不清的话会在「新对话」的草稿里一直累积、混进后面的用例
+    const removeBtns = page.locator(
+      '[data-composer-panel] button[aria-label="删除"], [data-composer-panel] button[title="删除"], [data-composer-panel] button[aria-label="Delete"], [data-composer-panel] button[title="Delete"]',
+    );
+    for (let i = 0; i < 12 && (await removeBtns.count()); i++) {
+      await removeBtns.first().click().catch(() => {});
+      await sleep(250);
+    }
     return value;
   };
   /**
