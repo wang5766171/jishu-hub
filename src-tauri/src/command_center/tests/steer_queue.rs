@@ -14,16 +14,21 @@ const LEAD: &str = "01a22e2e-lead-4c6d-9f10-dddddddddddd";
 /** 登记一个只记录不真发的发送办法，返回（记录，句柄）。 */
 fn recorder() -> (
     Arc<Mutex<Vec<(String, String)>>>,
-    Box<dyn Fn(&str, &str) + Send + Sync>,
+    Arc<Mutex<Vec<crate::command_center::LeadMessageKind>>>,
+    Box<dyn Fn(&str, crate::command_center::LeadMessageKind, &str) + Send + Sync>,
 ) {
     let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let kinds: Arc<Mutex<Vec<crate::command_center::LeadMessageKind>>> = Arc::default();
     let sink = seen.clone();
+    let kind_sink = kinds.clone();
     (
         seen,
-        Box::new(move |task_id: &str, message: &str| {
+        kinds,
+        Box::new(move |task_id: &str, kind: crate::command_center::LeadMessageKind, message: &str| {
             sink.lock()
                 .unwrap()
                 .push((task_id.to_string(), message.to_string()));
+            kind_sink.lock().unwrap().push(kind);
         }),
     )
 }
@@ -63,7 +68,7 @@ async fn a_steer_during_a_live_engine_round_is_queued_and_flushed_after_it_settl
         .expect("第二句也排队");
     assert_eq!(h.svc.lead_busy(&task.id).queued_messages, 2);
     // 收场后要把队列里的话按「用户在主会话里说话」的正常路径送出去：登记一个记录用的发送办法。
-    let (seen, send) = recorder();
+    let (seen, _kinds, send) = recorder();
     h.svc.set_lead_message_sender(Arc::new(send));
     // 那一轮正常收场、交了方案：结果照常送到引擎（方案落了地），排队的两句话按先后送出。
     h.dispatcher_reply(1, &plan(&[("s1", "干活", PROJECT_A, &[])]))
@@ -89,7 +94,7 @@ async fn the_queue_flushes_when_the_round_times_out_and_only_ends_late() {
         .svc
         .queue_lead_steer(LEAD, "停下，先看看现在的代码")
         .expect("排队");
-    let (seen, send) = recorder();
+    let (seen, _kinds, send) = recorder();
     h.svc.set_lead_message_sender(Arc::new(send));
     // 引擎等到超时、不再等了（那一轮还在跑）：状态可查，排队的话还挂着。
     h.clock.advance_secs(600);
@@ -126,7 +131,7 @@ async fn cancelling_the_task_drops_queued_words_with_a_timeline_event() {
         .svc
         .queue_lead_steer(LEAD, "先别动，我想改需求")
         .expect("排队");
-    let (seen, send) = recorder();
+    let (seen, _kinds, send) = recorder();
     h.svc.set_lead_message_sender(Arc::new(send));
     h.svc.cancel_task(&task.id).await.unwrap();
     // 排队的话没有送出去，时间线记了为什么（档案库 + 发出去的事件都有）。

@@ -19,10 +19,12 @@ impl CommandCenterService {
     }
 
     /// 把待发的话交给接入层交来的发送办法（[`Self::set_lead_message_sender`]）。没交 = 送不出去，
-    /// 记日志（引擎内部的事，不丢给界面）。
+    /// 记日志（引擎内部的事，不丢给界面）。`kind`：这条路的名字（v0.10.3 需求2 批次07）——接入层把它写进
+    /// 代送回合的开始事件，界面与日志都认。
     pub(in crate::command_center) fn send_lead_messages(
         &self,
         task_id: &str,
+        kind: LeadMessageKind,
         messages: Vec<String>,
     ) {
         if messages.is_empty() {
@@ -36,7 +38,7 @@ impl CommandCenterService {
         match sender {
             Some(sender) => {
                 for message in messages {
-                    sender(task_id, &message);
+                    sender(task_id, kind, &message);
                 }
             }
             None => log::warn!(
@@ -54,7 +56,63 @@ impl CommandCenterService {
             .lead_pending_messages
             .remove(task_id)
             .unwrap_or_default();
-        self.send_lead_messages(task_id, drained);
+        self.send_lead_messages(task_id, LeadMessageKind::QueuedMessage, drained);
+    }
+
+    /// 机枢代送的回合开始（v0.10.3 需求2 批次07）：接入层拿到发言权、话就要送出去的那一刻登记——
+    /// 发一个只增不减的回合号、按会话的规范键记着；这一轮的收场过门时由
+    /// [`Self::hub_turn_ended_by_turn_complete`] 取走。同一个会话同一时刻只有一轮（发言权按任务串行），
+    /// 重复登记按后来的为准。只改内存。
+    pub fn begin_hub_turn(
+        &self,
+        session_key: &str,
+        task_id: &str,
+        kind: LeadMessageKind,
+    ) -> HubTurn {
+        let mut rt = self.lock_rt();
+        rt.next_hub_turn_no += 1;
+        let key = rt
+            .canonical_key(session_key)
+            .unwrap_or_else(|| session_key.to_string());
+        let turn = HubTurn {
+            turn_no: rt.next_hub_turn_no,
+            task_id: task_id.to_string(),
+            kind,
+            session_id: key.clone(),
+            started_at: self.now(),
+        };
+        rt.hub_turns.insert(key, turn.clone());
+        turn
+    }
+
+    /// 这一轮的收场过门了：这个会话上有登记着的代送回合就取走，连「怎么结束的」一起交出去
+    /// （界面据此发结束事件——没接着流的页面补读一次）。只改内存；不是代送的回合（人自己说话、
+    /// 引擎问）→ `None`。
+    pub fn hub_turn_ended_by_turn_complete(&self, session_key: &str) -> Option<HubTurnEndedEvent> {
+        self.hub_turn_ended(session_key, HubTurnEnd::TurnComplete)
+    }
+
+    /// 话没发出去：这一轮不存在了，取走登记（界面把开始事件起的流撤掉）。
+    pub fn cancel_hub_turn(&self, session_key: &str) -> Option<HubTurnEndedEvent> {
+        self.hub_turn_ended(session_key, HubTurnEnd::SendFailed)
+    }
+
+    fn hub_turn_ended(&self, session_key: &str, reason: HubTurnEnd) -> Option<HubTurnEndedEvent> {
+        let mut rt = self.lock_rt();
+        let key = rt.canonical_key(session_key)?;
+        let turn = rt.hub_turns.remove(&key)?;
+        Some(HubTurnEndedEvent {
+            turn,
+            reason,
+            at: self.now(),
+        })
+    }
+
+    /// 这个会话上此刻有没有登记着的代送回合（只读内存；排查与用例用）。
+    pub fn active_hub_turn(&self, session_key: &str) -> Option<HubTurn> {
+        let rt = self.lock_rt();
+        let key = rt.canonical_key(session_key)?;
+        rt.hub_turns.get(&key).cloned()
     }
 
     /// 人在主会话里点了「引导」（`chat.rs` 的 `steer_chat`）先问这里（v0.10.2 需求15 批次02，

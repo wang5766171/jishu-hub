@@ -259,6 +259,13 @@ pub(super) struct Runtime {
     /// 交回最多 [`MAX_REPLAN_RETRIES`] 轮，仍不过才停下等人；方案成功落地时清零（`replan_task`），
     /// 重启归零（内存态，重启后第一次再没成从头计）。
     pub replan_retries: HashMap<String, u32>,
+    /// 正在主会话里跑的「机枢代送的回合」（v0.10.3 需求2 批次07）：会话键 ─▶ 这一轮的身份。
+    /// 接入层送话前登记（[`CommandCenterService::begin_hub_turn`]）、这一轮的收场过门时取走
+    /// （[`CommandCenterService::hub_turn_ended_by_turn_complete`]）——两头各发一条显式事件给界面，
+    /// 界面据此接流 / 补读。重启后为空（上一轮随进程没了）。
+    pub hub_turns: HashMap<String, HubTurn>,
+    /// 代送回合的号，一轮一个、只增不减：界面拿它对上开始 / 结束两条事件。
+    pub next_hub_turn_no: u64,
 }
 
 /// 分派者「打断并继续」（`handle.rs`）里「打断之后要接着发给执行者的话」。只在内存里：重启后
@@ -299,12 +306,68 @@ pub type SessionReader = std::sync::Arc<
     dyn Fn(&str, &str, &str) -> Result<Vec<crate::session::Message>, String> + Send + Sync,
 >;
 
+/// 机枢替人送进主会话的那一句话是哪条路送来的（v0.10.3 需求2 批次07）：三条路都经
+/// [`LeadMessageSender`] → 接入层的 `deliver_queued_lead_message` → 会话发送本体，界面只认
+/// 「这一轮是机枢代送的」；带上路名只为日志与排查（哪条路发的、在哪个会话上）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeadMessageKind {
+    /// 任务完成后的汇报（`completion.rs` 的 `run_completion_report`）。
+    CompletionReport,
+    /// 步骤停下等人时请主会话说明（`completion.rs` 的 `run_stop_report`）。
+    StopReport,
+    /// 引擎问着的那一轮收场后，把人排在主会话里的话冲出去（`service/lead_queue.rs` 的 `flush_lead_pending`）。
+    QueuedMessage,
+    /// 调整方案没成，把原因交回主智能体改了再交（`talk.rs` 的 `after_replan_failed`）。
+    ReplanRetry,
+}
+
+impl LeadMessageKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LeadMessageKind::CompletionReport => "completion_report",
+            LeadMessageKind::StopReport => "stop_report",
+            LeadMessageKind::QueuedMessage => "queued_message",
+            LeadMessageKind::ReplanRetry => "replan_retry",
+        }
+    }
+}
+
+/// 一个正在跑的「机枢代送的回合」的身份（v0.10.3 需求2 批次07）：开始 / 结束两条事件
+/// （`hub-turn-started` / `hub-turn-ended`）带的就是它，字段跨端 snake_case。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct HubTurn {
+    pub turn_no: u64,
+    pub task_id: String,
+    pub kind: LeadMessageKind,
+    /// 跑在哪个会话上（在册的规范键）。
+    pub session_id: String,
+    pub started_at: i64,
+}
+
+/// 结束事件多带一样：怎么结束的（`turn_complete` = 这一轮正常收场过门；`send_failed` = 话没发出去，
+/// 根本没有这一轮——界面把开始事件起的流撤掉）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HubTurnEnd {
+    TurnComplete,
+    SendFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct HubTurnEndedEvent {
+    #[serde(flatten)]
+    pub turn: HubTurn,
+    pub reason: HubTurnEnd,
+    pub at: i64,
+}
+
 /// 「怎么把一句排队的话按用户的正常路径送进主会话」（接入层建服务之后交给引擎，
-/// [`CommandCenterService::set_lead_message_sender`]）：收任务号和那句话，自己拿发言权、附任务
+/// [`CommandCenterService::set_lead_message_sender`]）：收任务号、这条路的名字和那句话，自己拿发言权、附任务
 /// 现状块、走会话发送（v0.10.2 需求15 批次02，02 的 17.4 / E48）。事件门在引擎问着的那一轮
 /// 收场时调它——必须立刻返回（IO 自己起任务做），事件通路上不做 IO。没告诉过 = 排队的话
 /// 送不出去（记日志）。
-pub type LeadMessageSender = Arc<dyn Fn(&str, &str) + Send + Sync>;
+pub type LeadMessageSender = Arc<dyn Fn(&str, LeadMessageKind, &str) + Send + Sync>;
 
 /// 「把这些会话的引擎停掉并等它们退出」（接入层建服务之后交给引擎，
 /// [`CommandCenterService::set_engine_stopper`]，v0.10.2 需求16）：收场清树在删一棵树之前先收掉
@@ -354,6 +417,8 @@ impl Default for Runtime {
             lead_slots: Arc::new(Semaphore::new(LEAD_TURN_LIMIT)),
             ask_user_answered: HashMap::new(),
             replan_retries: HashMap::new(),
+            hub_turns: HashMap::new(),
+            next_hub_turn_no: 0,
         }
     }
 }

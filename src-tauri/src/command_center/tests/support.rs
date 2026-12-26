@@ -678,6 +678,8 @@ pub struct Harness {
     dispatch_index: Mutex<usize>,
     /// 引子消息（批次11）被送进了主会话的记录（按发送顺序）。
     lead_messages: Arc<Mutex<Vec<String>>>,
+    /// 每句送进主会话的话是哪条路送的（与 `lead_messages` 同序）。
+    lead_message_kinds: Arc<Mutex<Vec<crate::command_center::LeadMessageKind>>>,
     /// 排好的主会话回话（按引子顺序取；不排就不回）。
     lead_replies: Arc<Mutex<std::collections::VecDeque<Option<String>>>>,
     /// 假主会话（引子与回话都落在这里，兜底判定的会话读取器读它）。
@@ -781,17 +783,24 @@ impl Harness {
         // 接入层的发送办法在测试里就是这份内存记录：引子记进 `lead_messages`、落进假主会话
         // （`lead_session`），排了回话就跟着落一条助手消息（`script_lead_replies` 另排；不排就不回）。
         let lead_messages: Arc<Mutex<Vec<String>>> = Arc::default();
+        // v0.10.3 需求2 批次07：假接入层顺手记下每句话是哪条路送来的（完成汇报 / 停下转告 / 排队话 / 交回重试）。
+        let lead_message_kinds: Arc<Mutex<Vec<crate::command_center::LeadMessageKind>>> = Arc::default();
         let lead_session: Arc<Mutex<Vec<crate::session::Message>>> = Arc::default();
         let lead_replies: Arc<Mutex<std::collections::VecDeque<Option<String>>>> = Arc::default();
         svc.set_lead_message_sender({
             let lead_messages = Arc::clone(&lead_messages);
+            let lead_message_kinds = Arc::clone(&lead_message_kinds);
             let lead_session = Arc::clone(&lead_session);
             let lead_replies = Arc::clone(&lead_replies);
-            Arc::new(move |_task_id: &str, message: &str| {
+            Arc::new(move |_task_id: &str, kind: crate::command_center::LeadMessageKind, message: &str| {
                 lead_messages
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .push(message.to_string());
+                lead_message_kinds
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(kind);
                 let mut session = lead_session.lock().unwrap_or_else(|e| e.into_inner());
                 session.push(lead_message("user", message));
                 let reply = lead_replies
@@ -844,6 +853,7 @@ impl Harness {
             changed,
             dispatch_index: Mutex::new(0),
             lead_messages,
+            lead_message_kinds,
             lead_replies,
             lead_session,
             gate: crate::commands::command_center_launcher::command_center_gate(
@@ -863,6 +873,14 @@ impl Harness {
     /// 引子消息（批次11）被送进了主会话几次、都说了什么（按发送顺序）。
     pub fn lead_messages(&self) -> Vec<String> {
         self.lead_messages
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 每句送进主会话的话是哪条路送的（与 `lead_messages` 同序；v0.10.3 需求2 批次07）。
+    pub fn lead_message_kinds(&self) -> Vec<crate::command_center::LeadMessageKind> {
+        self.lead_message_kinds
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()

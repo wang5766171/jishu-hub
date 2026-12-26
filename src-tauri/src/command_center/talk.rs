@@ -31,6 +31,7 @@ use super::identity::lead_message_identity;
 use super::launcher::Role;
 use super::model::*;
 use super::service::CommandCenterService;
+use super::LeadMessageKind;
 use crate::agent::internal_prompts;
 use crate::session::{ContentBlock, Message};
 
@@ -2563,7 +2564,7 @@ impl CommandCenterService {
             ))
             .await;
         let message = Self::replan_retry_message(round, MAX_REPLAN_RETRIES, &reason);
-        self.send_lead_messages(task_id, vec![message]);
+        self.send_lead_messages(task_id, LeadMessageKind::ReplanRetry, vec![message]);
         log::info!(
             "[command-center] 任务 {task_id} 的调整方案没成，第 {round}/{MAX_REPLAN_RETRIES} 次交回主智能体重试"
         );

@@ -37,6 +37,7 @@
 use serde::Serialize;
 
 use super::model::{Step, StepStatus, StopBy, StopKind, StopNote, Task};
+use super::LeadMessageKind;
 use super::prompt_render;
 use crate::agent::internal_prompts;
 
@@ -335,7 +336,7 @@ impl CommandCenterService {
             return;
         }
         let message = completion_report_message(&summary);
-        self.send_lead_messages(&task_id, vec![message]);
+        self.send_lead_messages(&task_id, LeadMessageKind::CompletionReport, vec![message]);
         log::info!(
             "[command-center] completion: 任务 {task_id} 汇报已送主会话（第 {} 次，finished_at={:?}）",
             prior_reports + 1,
@@ -429,7 +430,7 @@ impl CommandCenterService {
             at: stop_at,
         };
         let message = stopped_report_message(position, &title, &note);
-        self.send_lead_messages(&task_id, vec![message]);
+        self.send_lead_messages(&task_id, LeadMessageKind::StopReport, vec![message]);
         self.task_changed(&task_id);
     }
 }

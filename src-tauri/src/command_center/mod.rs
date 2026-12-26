@@ -131,7 +131,10 @@ pub use artifacts::StepToolCalls;
 pub use launcher::{BoxFut, InteractionValue, SendRequest, SendResult, TurnLauncher};
 pub use model::*;
 pub use plan_revisions::{ExecutionSettingsView, PlanRevisionSummary, PlanSnapshotStep};
-pub use service::{CommandCenterService, EngineTurnView, LeadTurnStarted, LEAD_TURN_LIMIT};
+pub use service::{
+    CommandCenterService, EngineTurnView, HubTurn, HubTurnEnd, HubTurnEndedEvent, LeadMessageKind,
+    LeadTurnStarted, LEAD_TURN_LIMIT,
+};
 pub use store::Store;
 // v0.10.2 需求15（02 第 2 条）：人在界面上直接调整——命令层转手参数要用的类型。
 pub(crate) use step_edits::{MoveDirection, NewStepContent, StepEditPatch};

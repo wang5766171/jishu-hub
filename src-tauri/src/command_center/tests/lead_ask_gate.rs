@@ -267,3 +267,232 @@ fn the_gate_asks_the_single_source_and_the_emitter_records_what_the_gate_lets_th
         .expect("再记登记簿");
     assert!(gate_at < observe_at, "镜像与运行时同一个顺序");
 }
+
+// ── v0.10.3 需求2 批次07：机枢代送的回合（完成汇报 / 停下转告 / 排队话 / 交回重试）开始 / 结束各发一条
+// 显式事件，界面据此接流 / 补读（2026-12-26 08:37 完成汇报那一轮在开着的页面上看不见：页面不在那条会话上，
+// `agent-event` 整串落地即丢，回来看到的是旧缓存）────────────────────────────────────────────────
+
+use crate::command_center::{HubTurnEnd, LeadMessageKind};
+
+/// 把分派者的临时键解析成真实会话号（与 `steer_queue` 同款）。
+async fn resolve_lead(h: &Harness, pending: &str, real: &str) {
+    h.push(
+        pending,
+        vec![TapEvent::SessionResolved {
+            native_id: real.to_string(),
+        }],
+    );
+    h.tick_now().await;
+    assert!(h.svc.is_tracked(real), "真实会话号也认得");
+}
+
+/// 搭一个「引擎正问着分派者出方案」的现场，返回 (夹具, 任务号)（排队话 / 登记用例用）。
+async fn lead_waiting_for_a_plan_turn(lead: &str) -> (Harness, String) {
+    let h = Harness::new();
+    let task = h.create(Tier::FullAuto).await;
+    let pending = h.dispatcher_key(1).await;
+    resolve_lead(&h, &pending, lead).await;
+    (h, task.id)
+}
+
+/// R2G-1（验收 1）：三条路都带着路名经接入层送出——完成汇报 `CompletionReport`、排队话冲队列
+/// `QueuedMessage`、停下转告 `StopReport`；接入层按路名登记代送回合、发开始事件（R2G-3 守卫读源码）。
+#[tokio::test]
+async fn hub_sent_turns_carry_their_path_on_every_route() {
+    // ① 完成汇报：任务 Done → 巡检把引子送进主会话。
+    let h = Harness::new();
+    h.set_dispatch_timeout(60);
+    let (task, _, key) = h.start_single(Tier::FullAuto).await;
+    let n = h.dispatcher_calls() + 1;
+    h.push(&key, vec![text_event("建好了\nSTEP_RESULT: done"), complete_event()]);
+    h.tick_now().await;
+    h.dispatcher_reply(n, r#"{"verdict": "done", "note": "建好了"}"#).await;
+    assert_eq!(h.task(&task.id).status, TaskStatus::Done);
+    h.store.set_task_dispatcher_session(&task.id, "lead-r2g").expect("落主会话号");
+    h.script_lead_replies(vec![Some("任务做完啦")]);
+    h.tick_now().await;
+    h.settle().await;
+    let kinds = h.lead_message_kinds();
+    assert_eq!(
+        kinds,
+        vec![LeadMessageKind::CompletionReport],
+        "完成汇报那条路带 CompletionReport：{kinds:?}"
+    );
+
+    // ② 排队话冲队列：引擎问着的那一轮收场，人排在主会话里的话按正常路径送出。
+    let lead2 = "01a22e2e-lead-r2g-0000-000000000001";
+    let (h2, _task2) = lead_waiting_for_a_plan_turn(lead2).await;
+    let _ = h2.svc.queue_lead_steer(lead2, "先别跑测试").expect("排队");
+    h2.dispatcher_reply(1, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    until(|| !h2.lead_messages().is_empty()).await;
+    assert_eq!(
+        h2.lead_message_kinds(),
+        vec![LeadMessageKind::QueuedMessage],
+        "排队话那条路带 QueuedMessage"
+    );
+
+    // ③ 停下转告：步骤受阻 → 复核判 blocked → 处置轮「交给人」→ 任务停在「需要你处理」→ 巡检请主会话说明。
+    let h3 = Harness::new();
+    let (task3, _step, key3) = h3.start_single(Tier::FullAuto).await;
+    let n3 = h3.dispatcher_calls() + 1;
+    h3.push(
+        &key3,
+        vec![
+            text_event("卡住了\nSTEP_RESULT: blocked — 需要口令"),
+            complete_event(),
+        ],
+    );
+    h3.tick_now().await;
+    h3.dispatcher_reply(n3, r#"{"verdict": "blocked", "note": "执行者要一个口令", "rework_instruction": "", "question": "用哪个口令"}"#)
+        .await;
+    let handle_key = h3.handle_key(1).await;
+    h3.push(
+        &handle_key,
+        vec![
+            text_event(r#"{"action": "escalate", "reason": "要用户给口令"}"#),
+            complete_event(),
+        ],
+    );
+    h3.settle().await;
+    assert_eq!(h3.task(&task3.id).status, TaskStatus::Attention);
+    h3.store.set_task_dispatcher_session(&task3.id, "lead-r2g-3").expect("落主会话号");
+    h3.tick_now().await;
+    h3.settle().await;
+    assert_eq!(
+        h3.lead_message_kinds(),
+        vec![LeadMessageKind::StopReport],
+        "停下转告那条路带 StopReport"
+    );
+}
+
+/// R2G-2（验收 2）：代送回合登记在主会话上；这一轮的收场过门时（真实的门）登记被取走、交出带「怎么结束的」
+/// 的结束事件；不是收场的那一批不交；取过一次就没有了；话没发出去的取消交 `SendFailed`。
+#[tokio::test]
+async fn a_registered_hub_turn_is_handed_out_when_its_turn_end_passes_the_gate() {
+    let lead = "01a22e2e-lead-r2g-0000-000000000002";
+    let (h, task_id) = lead_waiting_for_a_plan_turn(lead).await;
+    h.dispatcher_reply(1, &plan(&[("s1", "干活", PROJECT_A, &[])]))
+        .await;
+    h.settle().await;
+    let announce = |events: &[NormalizedEvent]| {
+        crate::commands::command_center::hub_turn_end_announcements(&h.svc, events, lead)
+    };
+
+    // 登记前：这个会话上没有代送回合，收场过门什么都不交。
+    let reached = h.push_through_gate(
+        lead,
+        vec![text_delta("人的一句话"), turn_complete(TurnEndReason::Complete)],
+    );
+    assert_eq!(event_kinds(&reached), ["text_delta", "turn_complete"]);
+    assert!(announce(&[turn_complete(TurnEndReason::Complete)]).is_empty());
+
+    let turn = h
+        .svc
+        .begin_hub_turn(lead, &task_id, LeadMessageKind::CompletionReport);
+    assert_eq!(turn.turn_no, 1, "第一个代送回合是 #1");
+    assert_eq!(h.svc.active_hub_turn(lead).as_ref(), Some(&turn));
+    // 中间事件过门（没有收场）：不交，登记还在。
+    let _ = h.push_through_gate(lead, vec![text_delta("简报的回答")]);
+    assert!(announce(&[text_delta("简报的回答")]).is_empty(), "没有收场不交");
+    assert_eq!(h.svc.active_hub_turn(lead).as_ref(), Some(&turn), "登记还在");
+    // 收场过门（门外层判这一批里有收场）：取走、交出结束事件（同一个回合号）；再交一次就没有了。
+    let batch = vec![
+        text_delta("简报的回答"),
+        turn_complete(TurnEndReason::Complete),
+    ];
+    let _ = h.push_through_gate(lead, batch.clone());
+    let mut ended = announce(&batch);
+    assert_eq!(ended.len(), 1, "一批收场交一条结束事件");
+    let ended = ended.remove(0);
+    assert_eq!(ended.turn, turn);
+    assert_eq!(ended.reason, HubTurnEnd::TurnComplete);
+    assert!(h.svc.active_hub_turn(lead).is_none(), "取过一次就没有了");
+    assert!(announce(&batch).is_empty());
+
+    // 再登记一个、按会话键取消（话没发出去）：交 SendFailed。
+    let turn2 = h
+        .svc
+        .begin_hub_turn(lead, &task_id, LeadMessageKind::QueuedMessage);
+    assert_eq!(turn2.turn_no, 2, "回合号只增不减");
+    let cancelled = h
+        .svc
+        .cancel_hub_turn(lead)
+        .expect("取消交出结束事件");
+    assert_eq!(cancelled.turn, turn2);
+    assert_eq!(cancelled.reason, HubTurnEnd::SendFailed);
+    assert!(h.svc.active_hub_turn(lead).is_none());
+}
+
+/// R2G-3（验收 3）：机枢代送回合的事件必到界面——读源码守卫：① 接入层送话那条唯一出口在拿到发言权之后、
+/// 送出之前登记并发 `hub-turn-started`，话没发出去时取消并发 `hub-turn-ended`；② 事件门外层在门之后判收场、
+/// 发 `hub-turn-ended`（门里没有 app）；③ 四条路都带路名；④ 前端应用级监听两条事件（跨端事件名逐字）。
+#[test]
+fn the_hub_turn_start_and_end_events_are_emitted_on_the_real_paths() {
+    fn body_of<'a>(source: &'a str, signature: &str) -> &'a str {
+        let start = source
+            .find(signature)
+            .unwrap_or_else(|| panic!("源码里找不到 {signature}"));
+        let end = start + source[start..].find("\n}\n").expect("函数的收尾");
+        &source[start..end]
+    }
+
+    // ① 接入层：登记 → 开始事件 → 送话；没发出去 → 取消 → 结束事件
+    let lead_talk = include_str!("../../commands/command_center/lead_talk.rs").replace("\r\n", "\n");
+    let deliver = body_of(&lead_talk, "pub(crate) async fn deliver_queued_lead_message(");
+    let begin_at = deliver.find("begin_hub_turn(").expect("拿到发言权后登记代送回合");
+    let started_at = deliver
+        .find("emit(HUB_TURN_STARTED_EVENT")
+        .expect("发开始事件");
+    let send_at = deliver.find("chat::send_message_as(").expect("送话");
+    assert!(begin_at < started_at && started_at < send_at, "登记 → 开始事件 → 送话");
+    let err_branch = deliver.find("if let Err(error) = sent").expect("送话失败分支");
+    let cancel_at = deliver[err_branch..].find("cancel_hub_turn(").expect("没发出去取消登记") + err_branch;
+    let ended_at = deliver[err_branch..].find("HUB_TURN_ENDED_EVENT").expect("没发出去发结束事件") + err_branch;
+    assert!(cancel_at < ended_at, "取消 → 结束事件");
+    assert!(
+        deliver.contains("代送回合开始") && deliver.contains("代送回合结束"),
+        "开始 / 结束各一行应用日志（§11）"
+    );
+
+    // ② 事件门外层：先过门、再判收场发结束事件
+    let commands = include_str!("../../commands/command_center.rs").replace("\r\n", "\n");
+    let setup = body_of(&commands, "pub(crate) fn setup(app: &AppHandle)");
+    let gate_call = setup.find("let out = gate(events, session_key);").expect("先过门");
+    let announce = setup.find("hub_turn_end_announcements(&svc, events, session_key)").expect("再判收场");
+    let emit = setup.find("app_for_hub.emit(HUB_TURN_ENDED_EVENT").expect("发结束事件");
+    assert!(gate_call < announce && announce < emit, "过门 → 判收场 → 发结束事件");
+    let announcements = body_of(&lead_talk, "pub(crate) fn hub_turn_end_announcements(");
+    assert!(
+        announcements.contains("svc.hub_turn_ended_by_turn_complete(session_key)"),
+        "结束事件只认登记着的代送回合"
+    );
+    let check = announcements.find("NormalizedEvent::TurnComplete { .. })").expect("这一批里找收场");
+    let hand_out = announcements.find("svc.hub_turn_ended_by_turn_complete(session_key)").expect("交出");
+    assert!(check < hand_out, "没有收场就不交（判在门外的纯函数里，门本身不改）");
+
+    // ③ 四条路都带路名
+    let completion = include_str!("../completion.rs").replace("\r\n", "\n");
+    assert!(completion.contains("LeadMessageKind::CompletionReport, vec![message])"), "完成汇报");
+    assert!(completion.contains("LeadMessageKind::StopReport, vec![message])"), "停下转告");
+    let lead_queue = include_str!("../service/lead_queue.rs").replace("\r\n", "\n");
+    let flush = body_of(&lead_queue, "pub(in crate::command_center) fn flush_lead_pending(");
+    assert!(flush.contains("LeadMessageKind::QueuedMessage"), "排队话冲队列");
+    let talk = include_str!("../talk.rs").replace("\r\n", "\n");
+    assert!(talk.contains("LeadMessageKind::ReplanRetry, vec![message])"), "交回重试");
+
+    // ④ 前端应用级监听（事件名跨端逐字）
+    let hub_turns_ts = include_str!("../../../../src/features/session-kernel/kernel/hub-turns.ts").replace("\r\n", "\n");
+    assert!(hub_turns_ts.contains("\"hub-turn-started\""), "前端监听开始事件");
+    assert!(hub_turns_ts.contains("\"hub-turn-ended\""), "前端监听结束事件");
+    assert_eq!(
+        crate::commands::command_center::HUB_TURN_STARTED_EVENT,
+        "hub-turn-started",
+        "后端事件名"
+    );
+    assert_eq!(
+        crate::commands::command_center::HUB_TURN_ENDED_EVENT,
+        "hub-turn-ended",
+        "后端事件名"
+    );
+}
