@@ -403,12 +403,13 @@ export async function open({ log = console.log, viewport = DEFAULT_VIEWPORT, act
     }, limit);
   /** 会话头（标题 + 短 id）——落点校验锚；未停在会话页返回 null。
    *  短 id 是会话号的前 8 个字：内置智能体 / Claude Code / Codex 是 8 位十六进制，Open Code 是 `ses_` 加 4 个字符
+   *  （短号同项目重复时会自动加长，形如 01a2b1e9-0c1——认这种加长形）；
    *  （只认十六进制的时候，打开 Open Code 的会话会被判成「没有会话头」——UL-15 补跑时碰到）。 */
   const sessionHeader = () =>
     page.evaluate(() => {
       const idEl = [...document.querySelectorAll("span.font-mono")].find((e) => {
         const r = e.getBoundingClientRect();
-        return r.top >= 0 && r.top < 90 && r.left > 230 && /^(?:[0-9a-f]{8}|ses_[0-9A-Za-z]{4})$/.test((e.textContent || "").trim());
+        return r.top >= 0 && r.top < 90 && r.left > 230 && /^(?:[0-9a-f]{8}(?:-[0-9a-z]+)*|ses_[0-9A-Za-z]{4,})$/.test((e.textContent || "").trim());
       });
       if (!idEl) return null;
       return { id: (idEl.textContent || "").trim(), title: (idEl.previousElementSibling?.textContent || "").trim() };

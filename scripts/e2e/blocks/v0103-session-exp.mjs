@@ -292,12 +292,13 @@ export const sessionExpCases = [
               if (ox > 1 && oy > 1) facts.重叠对.push(`卡${i}钮${a}×钮${b}(${Math.round(ox)}×${Math.round(oy)})`);
             }
           }
-          // 图标对齐 + 可访问名
+          // 图标对齐 + 可访问名：只量卡头那一枚（卡里第一枚方向图标——展开后的条目行各有各的对齐基准，
+          // 拿条目图标跟卡头标题比对会误报；验收的「图标对齐首行」说的是折叠行/卡头那一枚）
           const icons = card.locator("[data-interaction-direction-icon]");
           const iconN = await icons.count();
           facts.图标数 += iconN;
-          for (let k = 0; k < iconN; k++) {
-            const icon = icons.nth(k);
+          const icon = icons.first();
+          {
             const ir = await icon.boundingBox();
             const tr = (await title.boundingBox()) || (await card.locator("[data-interaction-title]").first().boundingBox());
             const svg = icon.locator("svg[role='img']");
@@ -306,7 +307,7 @@ export const sessionExpCases = [
             if (ir && tr) {
               const lineH = ir.height; // 容器高 = 1lh，即首行行盒高
               const delta = ir.y + ir.height / 2 - (tr.y + lineH / 2);
-              if (Math.abs(delta) > 2) facts.对齐超差.push(`卡${i}图${k}:${delta.toFixed(1)}px`);
+              if (Math.abs(delta) > 2) facts.对齐超差.push(`卡${i}头图:${delta.toFixed(1)}px`);
             }
           }
         }
