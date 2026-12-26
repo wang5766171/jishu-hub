@@ -309,11 +309,14 @@ export const longScrollCases = [
       const best = await pickLongestSession(ctx);
       await openByTitle(ctx, best.title);
       await viewport(ctx.page).waitFor({ state: "visible", timeout: 8000 });
-      // 取当前视口里一段可见正文的前 6 个字当搜索词（会话里必有）
+      // 取当前视口里一段可见正文的前 6 个字当搜索词（会话里必有）——只从消息行里取，避开界面自己的标签文案
       const sample = await ctx.page.evaluate(() => {
-        const scope = document.querySelector('[data-turn-scope="main"]');
-        const text = (scope?.textContent || "").replace(/\s+/g, " ").trim();
-        return text.slice(0, 6);
+        const rows = [...document.querySelectorAll('[data-turn-scope="main"] [data-message-index]')];
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const text = (rows[i].textContent || "").replace(/\s+/g, " ").trim();
+          if (text.length >= 6) return text.slice(0, 6);
+        }
+        return "";
       });
       if (!sample) throw new Skip("消息区没有可见正文可取词（会话是空的）");
       // 消息搜索是能力中心里的悬浮面板（不是侧栏搜索）：从能力中心点开它的卡片，输入框才在页面上
@@ -323,7 +326,9 @@ export const longScrollCases = [
       await input.fill(sample);
       await sleep(600); // 等搜索计划（延迟生效）落地
       const status = await ctx.page.evaluate(() => {
-        const counter = [...document.querySelectorAll("*")].find((e) => e.children.length === 0 && /\d+\s*\/\s*\d+/.test(e.textContent || ""));
+        // 计数行：搜索面板里「N / M」样式的叶子（只在面板里找，全页扫描会命中别的文本）
+        const panel = document.querySelector('[data-panel-id="session.search"]') ?? document;
+        const counter = [...panel.querySelectorAll("*")].find((e) => e.children.length === 0 && /^\d+\s*\/\s*\d+$/.test((e.textContent || "").trim()));
         return counter ? (counter.textContent || "").trim() : null;
       });
       // 下一处：搜索条里 input 后面第一个 title=「下一个」的箭头钮（命中 > 1 处才出现）
@@ -341,6 +346,15 @@ export const longScrollCases = [
         }
         if (!vp) return false;
         const vr = vp.getBoundingClientRect();
+        // 搜索高亮走 CSS 自定义高亮（::highlight），不是 DOM 元素——从注册表拿当前命中的 Range 量矩形；
+        // 拿不到（田机器不支持）再退回 DOM <mark>
+        const cur = [...(CSS.highlights?.get?.("jishu-search-current")?.ranges ?? [])];
+        if (cur.length) {
+          return cur.some((range) => {
+            const r = range.getBoundingClientRect();
+            return r.width + r.height > 0 && r.bottom > vr.top && r.top < vr.bottom;
+          });
+        }
         const marks = [...document.querySelectorAll("[data-match-idx], mark")];
         const hit = marks.find((m) => (m.textContent || "").includes(word)) ?? marks[0];
         if (!hit) return false;
