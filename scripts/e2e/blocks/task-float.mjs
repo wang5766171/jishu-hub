@@ -32,15 +32,24 @@ const menu = (ctx) => ctx.page.getByRole("menu");
 const floatItem = (ctx) => ctx.page.getByRole("menuitem", { name: /悬浮窗口|Floating Window/ });
 /** 调试口上下文里 URL 带 floating= 的页面（悬浮窗）。 */
 const floatingPages = (ctx) => ctx.page.context().pages().filter((p) => /[?&]floating=/.test(p.url()));
-/** 等某个会话号的悬浮窗出现（最多 8s），返回它的 page。 */
+/**
+ * 等某个会话号的悬浮窗出现并挂载完（最多 20s），返回它的 page。
+ * P-6 修复轮 C：页面目标一出现就断言会在 dev 冷首开时扑空——悬浮窗要加载完自己那份模块图
+ * React 才画得出标题栏与「恢复」钮；这里等到 #root 有子元素再返回，下面的断言不再背装载时间。
+ */
 async function waitFloatingPage(ctx, sessionId) {
   const deadline = Date.now() + 8000;
+  let win;
   while (Date.now() < deadline) {
     const hit = floatingPages(ctx).find((p) => p.url().includes(`floating=${sessionId}`));
-    if (hit) return hit;
+    if (hit) { win = hit; break; }
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error(`8s 内没开出悬浮窗（floating=${sessionId.slice(0, 8)}…）`);
+  if (!win) throw new Error(`8s 内没开出悬浮窗（floating=${sessionId.slice(0, 8)}…）`);
+  await win
+    .waitForFunction(() => (document.getElementById("root")?.children.length ?? 0) > 0, undefined, { timeout: 20000, polling: 250 })
+    .catch(() => { throw new Error(`悬浮窗页面 20s 内没挂载出视图（floating=${sessionId.slice(0, 8)}…）`); });
+  return win;
 }
 /** 右键点开这一行的菜单（不点项；交给用例自己核）。 */
 async function openRowMenu(ctx, id) {
@@ -113,8 +122,13 @@ export const taskFloatCases = [
       await openRowMenu(ctx, task.id);
       await floatItem(ctx).click();
       const win = await waitFloatingPage(ctx, usableLead(task));
-      await win.locator('button[title="恢复"], button[aria-label="恢复"], button[title="Restore"], button[aria-label="Restore"]')
-        .first().click({ timeout: 6000 });
+      // P-6 修复轮 C：恢复钮的 title 走词典（zh「恢复会话」/ en "Restore session"），
+      // 按 title="恢复" 定位永远不中；优先用产品加的 data-floating-restore 锚点。
+      await win.locator(
+        'button[data-floating-restore], button[title="恢复会话"], button[aria-label="恢复会话"], '
+        + 'button[title="Restore session"], button[aria-label="Restore session"], '
+        + 'button[title="恢复"], button[aria-label="恢复"]',
+      ).first().click({ timeout: 6000 });
       // 悬浮窗自己会销毁；主窗口导航到指挥台（懒加载 + 选中都要时间）
       await expect(ctx.page.locator('[data-page="command-center"]')).toBeVisible({ timeout: 15000 });
       await expect(taskRow(ctx, task.id)).toHaveAttribute("data-selected", "true", { timeout: 15000 });
