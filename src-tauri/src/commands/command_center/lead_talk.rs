@@ -6,9 +6,47 @@
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Manager};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::{blocking, service, service_of, CommandCenterState};
+use crate::agent::normalized::NormalizedEvent;
+use crate::command_center::{HubTurn, HubTurnEndedEvent, LeadMessageKind};
+
+/// 机枢代送的回合开始（v0.10.3 需求2 批次07）：接入层拿到发言权、话就要送出去的那一刻发。
+/// 载荷见 [`HubTurnStartedEvent`]。为什么不靠 `agent-event`：那一串是按「页面正好开着这条会话、
+/// 正好是这家智能体」才有人收——2026-12-26 08:37 完成汇报那一轮，页面在别的会话上，整串事件落地即丢，
+/// 回来看到的是 07:38 的旧缓存（应用日志：07:38:23 之后到 08:47 没有一次整读）。这条事件不认页面、不认智能体，应用级监听。
+pub(crate) const HUB_TURN_STARTED_EVENT: &str = "hub-turn-started";
+
+/// 机枢代送的回合结束（同一批的 `agent-event` 里带了这一轮的收场，或话没发出去）。载荷见 [`HubTurnEndedEvent`]。
+pub(crate) const HUB_TURN_ENDED_EVENT: &str = "hub-turn-ended";
+
+/// 开始事件的载荷：跨端 snake_case，前端 `features/session-kernel/kernel/hub-turns.ts` 镜像。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct HubTurnStartedEvent {
+    #[serde(flatten)]
+    pub turn: HubTurn,
+}
+
+/// 这一批事件里有没有机枢代送回合的收场：有就取走登记、交出结束事件（v0.10.3 需求2 批次07）。
+/// 装在事件门外层（`commands::command_center::setup`）：门里先把收场交给引擎（发言权还回去），这里才
+/// 发结束事件——门只改内存、没有 app。没登记的会话（人自己说话、引擎问）→ 空。只改内存。
+pub(crate) fn hub_turn_end_announcements(
+    svc: &crate::command_center::CommandCenterService,
+    events: &[NormalizedEvent],
+    session_key: &str,
+) -> Vec<HubTurnEndedEvent> {
+    if !events
+        .iter()
+        .any(|event| matches!(event, NormalizedEvent::TurnComplete { .. }))
+    {
+        return Vec::new();
+    }
+    svc.hub_turn_ended_by_turn_complete(session_key)
+        .into_iter()
+        .collect()
+}
 
 /// 人往分派者的会话里发话（只有 `send_message` 命令调用——人在会话页里说话；引擎自己发起的
 /// 回合走 `chat::send_message_as`，不经这里，v0.10.0 公司实测反馈轮装包后第二轮反馈）：
@@ -72,9 +110,16 @@ pub(crate) fn queue_lead_steer(
 /// 等那个任务的发言权（引擎那一轮已经收场；真还有别的轮次占着就排在它后面）、附任务现状块，
 /// 走会话发送的本体——和人在会话页里发话同一条链。任务不在了（刚被取消 / 删除：取消时已把
 /// 排队的话记进时间线）或话没发出去：不送、还发言权，只记日志。
+///
+/// v0.10.3 需求2 批次07：这是机枢代送回合（完成汇报 / 停下转告 / 排队话 / 交回重试）的唯一出口——
+/// 拿到发言权那一刻登记这一轮、发 `hub-turn-started`（界面据此接流、给简报气泡画「机枢」角标）；
+/// 这一轮的收场过门时由事件门外层发 `hub-turn-ended`（页面没接着流的补读一次）；话没发出去就
+/// 自己发一条 `send_failed` 的结束（界面把开始事件起的流撤掉）。日志按仓库的日志规矩：开始 / 结束各一行，带会话号、
+/// 回合号、路名。
 pub(crate) async fn deliver_queued_lead_message(
     app: &AppHandle,
     task_id: &str,
+    kind: LeadMessageKind,
     message: &str,
 ) -> Result<(), String> {
     let Some(service) = service_of(app) else {
@@ -95,6 +140,16 @@ pub(crate) async fn deliver_queued_lead_message(
     let Some(started) = service.begin_lead_turn_gated(&session_id).await else {
         return Ok(());
     };
+    let turn = service.begin_hub_turn(&session_id, &started.task_id, kind);
+    log::info!(
+        "[command-center] 代送回合开始：会话 {session_id} #{} 路 {}（hub-turn-started）",
+        turn.turn_no,
+        kind.as_str()
+    );
+    let _ = app.emit(
+        HUB_TURN_STARTED_EVENT,
+        HubTurnStartedEvent { turn: turn.clone() },
+    );
     let project_path = service.lead_workspace().project_path;
     let state = app.state::<Mutex<crate::AppState>>();
     let sent = crate::chat::send_message_as(
@@ -102,7 +157,7 @@ pub(crate) async fn deliver_queued_lead_message(
         state,
         task.dispatcher_agent_id.clone(),
         project_path,
-        Some(session_id),
+        Some(session_id.clone()),
         message.to_string(),
         None,
         None,
@@ -111,8 +166,17 @@ pub(crate) async fn deliver_queued_lead_message(
         None,
     )
     .await;
-    if sent.is_err() {
+    if let Err(error) = sent {
         service.release_lead_turn(&started.task_id);
+        // 话没发出去：这一轮不存在。登记取走、发一条 send_failed 的结束（界面把开始事件起的流撤掉）。
+        if let Some(ended) = service.cancel_hub_turn(&session_id) {
+            log::info!(
+                "[command-center] 代送回合结束：会话 {session_id} 回合 #{} 路 {} → send_failed（{error}）",
+                ended.turn.turn_no,
+                ended.turn.kind.as_str()
+            );
+            let _ = app.emit(HUB_TURN_ENDED_EVENT, ended);
+        }
     }
     Ok(())
 }

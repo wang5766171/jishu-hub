@@ -17,6 +17,7 @@ import type { Message, Session } from "@/types";
 import { deleteCachedSessionMessages, getCachedSessionMessages, setCachedSessionMessages } from "@/features/session-kernel/kernel/session-cache";
 import { devLog } from "@/lib/dev-log";
 import { streamStore } from "@/hooks/use-stream-store";
+import { __resetHubTurnsForTest, isStaleAfterHubTurn, onHubTurnEnded, onHubTurnStarted } from "@/features/session-kernel/kernel/hub-turns";
 import { getMessagesLoading as messagesLoading, resetMessagesLoadingForTest, useSessionSelection, type SelectSessionOptions } from "./use-session-selection";
 
 const invokeCommand = vi.hoisted(() => vi.fn());
@@ -346,6 +347,37 @@ describe("useSessionSelection · 打开后视图停在哪只由打开函数决�
     await open(h, "s2");
     expect(h.selectedSessionRef.current).toBe("s2");
     expect(h.setSessionMessages).toHaveBeenLastCalledWith([]);
+  });
+
+  it("缓存旧了（上次读盘之后有过机枢代送的回合、页面没接着流）→ 打开时不用缓存、读盘——R2G-4（v0.10.3 需求2 批次07）", async () => {
+    const cached = [msg("user", "07:38 读到的旧一份")];
+    setCachedSessionMessages("s1", cached);
+    const h = setup({ lensOn: null });
+    // 2026-12-26 08:37 那一轮：页面在别的会话上，开始 / 结束事件到了（没有事件管线接着流）
+    onHubTurnStarted({ turn_no: 5, task_id: "t", kind: "completion_report", session_id: "s1", started_at: 1 });
+    onHubTurnEnded({ turn_no: 5, task_id: "t", kind: "completion_report", session_id: "s1", started_at: 1, reason: "turn_complete", at: 2 });
+    expect(isStaleAfterHubTurn("s1")).toBe(true);
+    expect(getCachedSessionMessages("s1")).toBeUndefined();
+    // 回到这条会话：没有缓存可用了，读盘
+    const latest = [msg("user", "【任务简报】任务「示例」已完成"), msg("assistant", "做完了")];
+    invokeCommand.mockImplementation((cmd: string) => Promise.resolve(cmd === "chat_turn_active" ? false : cmd === "get_session_messages" ? latest : []));
+    await open(h, "s1");
+    expect(readCalls()).toHaveLength(1);
+    expect(h.setSessionMessages).toHaveBeenLastCalledWith(latest);
+    expect(getCachedSessionMessages("s1")).toEqual(latest);
+    // 读回来（写缓存）之后不再旧；切走再回来用缓存（s1 不再读盘）
+    expect(isStaleAfterHubTurn("s1")).toBe(false);
+    await open(h, "s2");
+    await open(h, "s1");
+    expect(readCalls().filter(([cmd, args]) => cmd === "get_session_messages" && (args as { sessionId?: string }).sessionId === "s1")).toHaveLength(1);
+    expect(h.setSessionMessages).toHaveBeenLastCalledWith(latest);
+
+    // 正跑着一代送回合（开始事件到了、还没结束）：缓存也按旧的对待——打开时读盘，直播由流接着画
+    setCachedSessionMessages("s1", cached);
+    onHubTurnStarted({ turn_no: 6, task_id: "t", kind: "stop_report", session_id: "s3", started_at: 1 });
+    setCachedSessionMessages("s3", cached);
+    await open(h, "s3");
+    expect(readCalls().filter(([cmd, args]) => cmd === "get_session_messages" && (args as { sessionId?: string }).sessionId === "s3")).toHaveLength(1);
   });
 });
 

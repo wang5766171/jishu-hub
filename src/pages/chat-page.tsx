@@ -26,6 +26,7 @@ import {
 } from "@/features/session-kernel/kernel/steer-projection";
 import { closeSteerQueueOnLocalDrop } from "@/features/session-kernel/kernel/steer-resend";
 import { reconcileStreamingSessions } from "@/features/session-kernel/kernel/stream-reconcile";
+import { onRequestSessionReload, reconcileBeforeHubTurn } from "@/features/session-kernel/kernel/hub-turns";
 import { devLog } from "@/lib/dev-log";
 import type { ReactNode } from "react";
 import { MessageView } from "@/components/sessions/message-view";
@@ -1287,6 +1288,36 @@ export function ChatPage({
     });
   }, [onRegisterReload]);
 
+  // v0.10.3 需求2 批次07：机枢代送的回合（完成汇报 / 停下转告 / 排队话）结束时页面没接着流——缓存已被
+  // 标旧、清掉；正看着这条会话的页面就地重读一次（可见会话不是它就什么都不做，回来时打开链读盘）。
+  // 与上面壳层要求的重读同一条路：手头的先显示、读回来再替换，不重挂。
+  useEffect(
+    () =>
+      onRequestSessionReload((sessionId) => {
+        if (selectedSessionRef.current !== sessionId) return;
+        devLog("session", "机枢代送的回合没接着流：正看着这条会话，补读一次", { session: sessionId });
+        void reloadSessionMessagesRef.current(sessionId, null, true);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // 发话前对账（v0.10.3 需求2 批次07（c））：上次读盘之后这条会话上有过机枢代送的回合、页面没接着流——缓存
+  // 里的那一份是旧的，先补读再发，别让这句话排在旧消息后面（2026-12-26 08:41 那一句就是发在 07:38 的旧缓存上：
+  // 简报和回复都不在列表里）。补读失败照发（读盘毛刺不该拦住发话）；补读过记一笔，发送成功那一刻的缓存快照
+  // 取补读回来的那一份（界面状态慢一拍）。输入框的每个出口（回车 / 斜杠命令 / 提问卡的回答 / 暂存区的话）
+  // 与 Route 2 自动送暂存区都经这里。
+  const reconcileBeforeSend = useCallback(
+    (sessionId: string | null) =>
+      reconcileBeforeHubTurn(sessionId, (sid) => reloadSessionMessagesRef.current(sid, null, true)),
+    [],
+  );
+  const reconcileBeforeSendRef = useRef<((sessionId: string) => Promise<void>) | null>(null);
+  // 在 effect 里写 ref（不在渲染期写）：事件管线只在 Route 2 真要送话时才读它，晚一拍无妨。
+  useEffect(() => {
+    reconcileBeforeSendRef.current = reconcileBeforeSend;
+  }, [reconcileBeforeSend]);
+
   const handleNewSession = async () => {
     if (!projectId) return;
 
@@ -1860,9 +1891,11 @@ export function ChatPage({
       }
       return true;
     }
+    // v0.10.3 需求2 批次07（c）：发话前对账（见 reconcileBeforeSend）。按 ref 读当前会话（这个钩子的依赖是空的）。
+    await reconcileBeforeSend(selectedSessionRef.current === "new" ? null : selectedSessionRef.current);
     // 其余消息正常发送。
     return false;
-  }, []);
+  }, [reconcileBeforeSend]);
 
   // Stream listener (mount-only). Each chunk is routed into the per-session
   // store entry via streamStore.push, regardless of which session is currently
@@ -1891,6 +1924,7 @@ export function ChatPage({
         syncSessionListMessagesRef,
         runStagedCompactionRef,
         takeCompactionRequest: compaction.takeCompactionRequest,
+        reconcileBeforeSendRef,
         visitedSessions,
         setLiveThinkingLevel,
         setOptimisticSessions,
@@ -2563,6 +2597,8 @@ export function ChatPage({
                         role: "user",
                         content: [{ type: "text", text: state.pendingUserMessage }],
                         timestamp: Date.now(),
+                        // v0.10.3 需求2 批次07：机枢代送的回合里的那条用户消息是 hub 替人落的，带上 origin = hub。
+                        ...(state.hubTurnNo !== undefined ? { origin: "hub" as const } : {}),
                       });
                     }
                     const assistantContent = buildAssistantContentFromStreamState(state);

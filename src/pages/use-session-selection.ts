@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { invokeCommand } from "@/hooks/use-invoke";
 import { streamStore } from "@/hooks/use-stream-store";
+import { isStaleAfterHubTurn, takeJustReconciled } from "@/features/session-kernel/kernel/hub-turns";
 import { getPlanTurnTitle } from "@/features/command-center/api";
 import {
   getCachedSessionMessages,
@@ -293,7 +294,10 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
    */
   reloadSessionMessagesRef.current = (sessionId: string, agentId: string | null, fresh = false): Message[] | Promise<Message[]> => {
     const cached = getCachedSessionMessages(sessionId);
-    if (cached && !fresh) {
+    // v0.10.3 需求2 批次07：上次读盘之后这条会话上有过机枢代送的回合（完成汇报 / 停下转告 / 排队话）、页面没接着流
+    // ——缓存里的那一份是旧的（2026-12-26 08:37 那轮简报与回复就是这样被 07:38 的旧缓存挡住的）：不用缓存，读盘。
+    const staleAfterHubTurn = isStaleAfterHubTurn(sessionId);
+    if (cached && !fresh && !staleAfterHubTurn) {
       show(sessionId, cached);
       return cached;
     }
@@ -498,6 +502,16 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
     } else {
       // Existing session: snapshot the currently displayed messages so we can
       // append the assistant turn on completion without re-reading JSONL.
+      // v0.10.3 需求2 批次07（c）：发话前刚补读过（机枢代送的回合把缓存弄旧了）——界面状态比缓存慢一拍，
+      // 快照取补读回来的那一份（缓存里），不取还没重渲染的旧界面。
+      if (takeJustReconciled(sid)) {
+        const reconciled = getCachedSessionMessages(sid);
+        if (reconciled) {
+          setCachedSessionMessages(sid, reconciled);
+          patchSessionRowRef.current?.(sid, { last_active: new Date().toISOString() });
+          return;
+        }
+      }
       setCachedSessionMessages(sid, sessionMessagesRef.current);
       // v0.10.2 需求10（确认35）：发出消息那一刻就把这一行的最后活跃时间补成现在——
       // 分组立刻归「今天」、行尾时间跟着变，不等回合结束，也不重读整张清单。

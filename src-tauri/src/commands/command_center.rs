@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::command_center::{CommandCenterService, Step, Task, TaskEvent};
+use crate::command_center::{CommandCenterService, LeadMessageKind, Step, Task, TaskEvent};
 use crate::commands::command_center_launcher::{command_center_gate, HubLauncher, Memo};
 use crate::AppState;
 
@@ -295,18 +295,21 @@ pub(crate) fn setup(app: &AppHandle) {
             // 主会话里排队的话怎么送（v0.10.2 需求15 批次02，02 的 17.4 / E48）：引擎问着的那一轮
             // 收场后，把队列里的话按「用户在主会话里说话」的正常路径发出去——拿发言权、附任务
             // 现状块，和人在会话页里发话同一条链。IO 在起出来的任务里做（事件门只负责叫它）。
+            // v0.10.3 需求2 批次07：带上路名（完成汇报 / 停下转告 / 排队话 / 交回重试）——接入层把它写进
+            // 代送回合的开始事件。
             {
                 let app_for_sender = app.clone();
                 service.set_lead_message_sender(Arc::new(
-                    move |task_id: &str, message: &str| {
+                    move |task_id: &str, kind: LeadMessageKind, message: &str| {
                         let app = app_for_sender.clone();
                         let (task_id, message) = (task_id.to_string(), message.to_string());
                         tauri::async_runtime::spawn(async move {
                             if let Err(error) =
-                                deliver_queued_lead_message(&app, &task_id, &message).await
+                                deliver_queued_lead_message(&app, &task_id, kind, &message).await
                             {
                                 log::warn!(
-                                    "[command-center] 任务 {task_id} 在主会话里排队的话没送出去：{error}"
+                                    "[command-center] 任务 {task_id} 代送的话没送出去（{}）：{error}",
+                                    kind.as_str()
                                 );
                             }
                         });
@@ -340,10 +343,29 @@ pub(crate) fn setup(app: &AppHandle) {
                 }));
             }
             backfill_lead_marks_once(&service);
-            crate::acp_runtime::set_event_gate(Some(command_center_gate(
-                service.clone(),
-                launcher.memo(),
-            )));
+            // v0.10.3 需求2 批次07：机枢代送的回合（完成汇报 / 停下转告 / 排队话）开始时接入层发一条显式事件，
+            // 结束时这里发——这一轮的收场过门那一刻（判在门里、发在门外：门只改内存，这里才有 app）。
+            // 界面据此接流 / 补读，不用再靠「页面正好开着、agent-event 正好被谁收着」。结束事件比同批的
+            // `agent-event` 先到，界面两头都认（接上了的不补读）。
+            {
+                let gate = command_center_gate(service.clone(), launcher.memo());
+                let svc = service.clone();
+                let app_for_hub = app.clone();
+                crate::acp_runtime::set_event_gate(Some(Arc::new(move |events, session_key| {
+                    let out = gate(events, session_key);
+                    for ended in hub_turn_end_announcements(&svc, events, session_key) {
+                        log::info!(
+                            "[command-center] 代送回合结束：会话 {} #{} 路 {} → {}（hub-turn-ended）",
+                            ended.turn.session_id,
+                            ended.turn.turn_no,
+                            ended.turn.kind.as_str(),
+                            serde_json::to_string(&ended.reason).unwrap_or_default()
+                        );
+                        let _ = app_for_hub.emit(HUB_TURN_ENDED_EVENT, &ended);
+                    }
+                    out
+                })));
+            }
             // v0.10.2 需求15 批次04（D19）：任务会话判定源装进运行时层（事件门同款——运行时层
             // 不认识任务层，上层把判定装下来）。起引擎（prepare_gui_turn）与审批链（policy）
             // 都问它：任务会话在只读档下按完全访问，不带只读白名单。

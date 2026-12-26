@@ -38,6 +38,7 @@ use serde::Serialize;
 
 use super::model::{Step, StepStatus, StopBy, StopKind, StopNote, Task};
 use super::prompt_render;
+use super::LeadMessageKind;
 use crate::agent::internal_prompts;
 
 /// 「任务已完成并汇报过」的时间线事件种类：触发一次的判定依据（发送前先写——与停住转告
@@ -335,7 +336,7 @@ impl CommandCenterService {
             return;
         }
         let message = completion_report_message(&summary);
-        self.send_lead_messages(&task_id, vec![message]);
+        self.send_lead_messages(&task_id, LeadMessageKind::CompletionReport, vec![message]);
         log::info!(
             "[command-center] completion: 任务 {task_id} 汇报已送主会话（第 {} 次，finished_at={:?}）",
             prior_reports + 1,
@@ -429,7 +430,7 @@ impl CommandCenterService {
             at: stop_at,
         };
         let message = stopped_report_message(position, &title, &note);
-        self.send_lead_messages(&task_id, vec![message]);
+        self.send_lead_messages(&task_id, LeadMessageKind::StopReport, vec![message]);
         self.task_changed(&task_id);
     }
 }

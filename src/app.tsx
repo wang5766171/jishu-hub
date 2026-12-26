@@ -1,6 +1,7 @@
 
 import "@/i18n";
 import { attachRuntimeLogBridge, devLog, hydrateDevLogForced } from "@/lib/dev-log";
+import { attachHubTurnListeners } from "@/features/session-kernel/kernel/hub-turns";
 import { flushSessionDrafts, migrateComposerState } from "@/lib/input-history";
 import { startMarketUpdateSignal } from "@/lib/market-update-signal";
 import { installHairline } from "@/lib/hairline";
@@ -214,6 +215,12 @@ function AppContent() {
     void attachRuntimeLogBridge().then((fn) => {
       unlistenRuntime = fn;
     });
+    // v0.10.3 需求2 批次07：机枢代送的回合（完成汇报 / 停下转告 / 排队话）开始 / 结束两条事件的应用级监听——
+    // 不认页面、不认智能体（和日志中心的运行时桥同一个挂法：主链挂一次，懒加载模块的副作用订阅会错过）。
+    let unlistenHubTurns: (() => void) | null = null;
+    void attachHubTurnListeners().then((fn) => {
+      unlistenHubTurns = fn;
+    });
     // 输入历史/草稿的一次性搬迁（旧版 localStorage 键 → hub 数据目录，逐键
     // 幂等，中途失败留给下次启动）；页面隐藏时把防抖中还没写出去的草稿立刻落库。
     void migrateComposerState().catch((e) => devLog("ipc", "Composer state migration failed:", e));
@@ -226,6 +233,7 @@ function AppContent() {
       detachHairline();
       detachLinkGate();
       unlistenRuntime?.();
+      unlistenHubTurns?.();
       document.removeEventListener("visibilitychange", flushDraftsOnHidden);
     };
   }, []);

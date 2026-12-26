@@ -351,8 +351,11 @@ export const StreamingMessage = memo(function StreamingMessage({ sessionId, isCo
           toolIds={resolvedUserToolIds}
           toolNames={toolNames}
           toolCats={toolCats}
+          // v0.10.3 需求2 批次07：机枢代送的回合（完成汇报 / 停下转告 / 排队话）里的用户气泡写「机枢」角标、
+          // 不给自己编辑入口——和读盘投影（`origin = hub`）同口径。回合号是开始事件打的（`markHubTurn`）。
+          origin={state?.hubTurnNo !== undefined ? "hub" : undefined}
           onEdit={
-            onEditUserMessage
+            onEditUserMessage && state?.hubTurnNo === undefined
               ? (newText, remainingToolIds) => onEditUserMessage(resolvedUserMessage, newText, remainingToolIds)
               : null
           }
@@ -594,7 +597,7 @@ function buildStreamRenderItems(content: ContentBlock[], calls: ToolCall[]): Str
  */
 /** 流式阶段主用户消息（v0.9.0 需求3 方案 C：pill 数据源为 toolIds 元数据——
  * compose 时前端已知、经 streamStore.pendingToolIds 传递；文本标记解析已废弃）。 */
-function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { text: string; toolIds: string[]; toolNames: Record<string, string>; toolCats?: Record<string, string>; onEdit?: ((newText: string, remainingToolIds?: string[]) => void) | null }) {
+function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit, origin }: { text: string; toolIds: string[]; toolNames: Record<string, string>; toolCats?: Record<string, string>; onEdit?: ((newText: string, remainingToolIds?: string[]) => void) | null; /** v0.10.3 需求2 批次07：`hub` = 机枢代送的那句话（角标写「机枢」）；缺省 = 人自己打的。 */ origin?: string }) {
   const { t } = useTranslation();
   // 需求13：流式中原位编辑（回复过程中可编辑本条——停止回复并重发）。
   const [editing, setEditing] = useState(false);
@@ -611,10 +614,13 @@ function StreamingUserBubble({ text, toolIds, toolNames, toolCats, onEdit }: { t
   // 文案（原回填整段 JISHU_HUB_IMAGES 标记原文）；不禁用编辑（文本可补充）。
   const imageOnlyEdit = !stripped && text.includes("JISHU_HUB_IMAGES");
   return (
-    <div className="w-full flex justify-end" data-user-message="true">
+    <div className="w-full flex justify-end" data-user-message="true" data-user-message-origin={origin ?? "user"}>
       <div className={USER_BUBBLE_WRAP_CLASS}>
         <div className="flex items-center gap-2 mb-0.5 text-2xs">
-          <span className="font-medium text-muted-foreground">{t("sessions.user")}</span>
+          {/* 机枢代送的那句话（完成汇报 / 停下转告 / 排队话）角标写「机枢」，和回放的用户气泡同一个标记（message-view.tsx）。 */}
+          <span className="font-medium text-muted-foreground" data-user-label={origin === "hub" ? "hub" : "user"}>
+            {origin === "hub" ? t("sessions.hubDropped") : t("sessions.user")}
+          </span>
         </div>
         <div
           ref={bubbleRef}
