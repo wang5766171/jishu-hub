@@ -239,7 +239,7 @@ export const taskRenameCases = [
       const [p] = await prepareProjects(ctx, "e2e-tr6-");
       // 不勾自动执行（start=false）：方案出来后停在「待确认方案」，用例自己在确认面板点「开始执行」。
       const task = await createTask(ctx, {
-        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 tr6.txt，文件内容只有一行：renamed。不要创建其它文件。`,
+        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。在项目根目录创建 tr6.txt，文件内容只有一行：renamed。不要创建其它文件。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`,
         scope: [p.name],
       });
       // 分派者还在出方案的那几分钟里改名：清单快照是发起时读的旧名，改名落在库里。

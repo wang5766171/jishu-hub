@@ -60,7 +60,7 @@ export const leadReportCases = [
       const [proj] = await prepareProjects(ctx, "e2e-lr1-");
       const tag = nonce();
       const task = await createTask(ctx, {
-        goal: `分两步：①创建 report-a-${tag}.txt（内容一行 ok）；②读取这个文件并把内容原样说出来。`,
+        goal: `分两步：①创建 report-a-${tag}.txt（内容一行 ok）；②读取这个文件并把内容原样说出来。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`,
         scope: [proj.name],
         autoRun: true,
       });

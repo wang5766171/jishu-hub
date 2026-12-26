@@ -167,7 +167,7 @@ export const taskFloatCases = [
     // 判别线：归档后这一项不见了 / 点了开不出窗 / 还原没做成 —— 会红
     run: async (ctx) => {
       const tasks = await listTasks(ctx);
-      const endedTexts = new Set(["已完成", "已取消", "Completed", "Cancelled"]);
+      const endedTexts = new Set(["done", "cancelled"]);
       const task = tasks.find((t) => usableLead(t) && endedTexts.has(t.status));
       if (!task) throw new Skip("档案里没有已结束且有主会话的任务（command-live 跑过一轮就有）");
       await openCommand(ctx);

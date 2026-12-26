@@ -53,9 +53,9 @@ export const leadInteractionCases = [
     // 判别线：对话流里没有往来卡片 / 折叠着就露出全文 / 展开钮不在右上角 / 展开后没有限高滚动 —— 会红
     run: async (ctx) => {
       const tasks = await listTasks(ctx);
-      const task = tasks[0];
+      const task = tasks.find((t) => t.dispatcher_session_id && t.status !== "confirming");
       if (!task) {
-        throw new Skip("档案里没有任务（跑 command-live 建真实任务，再来）");
+        throw new Skip("档案里没有带主会话的任务——造数：跑一个真实任务让它派活，再来");
       }
       const view = await openTaskChat(ctx, task.id);
       const card = view.locator("[data-interaction-card]").first();
@@ -90,9 +90,9 @@ export const leadInteractionCases = [
     // 判别线：还画着「主智能体的决定」小条 / 动作没有写明的卡片 —— 会红
     run: async (ctx) => {
       const tasks = await listTasks(ctx);
-      const task = tasks.find((t) => t.dispatcher_session_id);
+      const task = tasks.find((t) => t.dispatcher_session_id && t.status !== "confirming");
       if (!task) {
-        throw new Skip("档案里没有带主会话的任务（跑 command-live 建真实任务，再来）");
+        throw new Skip("档案里没有带主会话的任务——造数：跑一个真实任务让它派活，再来");
       }
       const view = await openTaskChat(ctx, task.id);
       const body = view;

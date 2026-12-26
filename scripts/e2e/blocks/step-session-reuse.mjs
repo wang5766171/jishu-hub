@@ -68,7 +68,7 @@ export const stepSessionReuseCases = [
       await requireModels(ctx);
       const [p] = await prepareProjects(ctx, "e2e-sr1-");
       const task = await createTask(ctx, {
-        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。新建 a.txt，内容只有一行 hello，提交。就这一件事，一步完成。`,
+        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。新建 a.txt，内容只有一行 hello，提交。就这一件事，一步完成。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`,
         scope: [p.name],
         start: true,
       });
@@ -140,7 +140,7 @@ export const stepSessionReuseCases = [
       await requireModels(ctx);
       const [p] = await prepareProjects(ctx, "e2e-sr2-");
       const task = await createTask(ctx, {
-        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。新建 a.txt，内容只有一行 hello，提交。就这一件事，一步完成。`,
+        goal: `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。新建 a.txt，内容只有一行 hello，提交。就这一件事，一步完成。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`,
         scope: [p.name],
         start: true,
       });
@@ -211,7 +211,7 @@ export const stepSessionReuseCases = [
     // 判别线：四样有一样没带过来 / 标题没加「（续）」/ 指令不为空 —— 会红
     run: async (ctx) => {
       // 逐个找合用的任务：有已做完、带真实会话号（非临时键）的步骤。
-      const list = await ctx.app.invoke("command_center_tasks", {});
+      const list = await ctx.app.invoke("command_center_list_tasks", {});
       let picked = null;
       for (const row of list) {
         if (row.archived === true) continue; // 归档的行不在列表 DOM 上，后面看板对账点不着

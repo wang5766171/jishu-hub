@@ -88,7 +88,7 @@ export const planCaretakeCases = [
       await requireModels(ctx);
       const p = await prepareProject(ctx, "e2e-pc1-");
       const marker = `E2E附加${nonce()}`;
-      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2→3 的顺序做（后一步等前一步完成，depends_on）：\n1）创建 pc-1.txt，内容一行 one。\n2）在项目根目录【前台】执行这条命令并等它跑完（约 3 分钟；不要放后台、不要缩短）：${SILENT_LONG_COMMAND}。\n3）创建 pc-3.txt，内容一行 three。`;
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2→3 的顺序做（后一步等前一步完成，depends_on）：\n1）创建 pc-1.txt，内容一行 one。\n2）在项目根目录【前台】执行这条命令并等它跑完（约 3 分钟；不要放后台、不要缩短）：${SILENT_LONG_COMMAND}。\n3）创建 pc-3.txt，内容一行 three。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
       const task = await createTask(ctx, { goal, scope: [p.name], start: true });
       const mid = await waitTask(
         ctx,
@@ -161,7 +161,7 @@ export const planCaretakeCases = [
     run: async (ctx) => {
       await requireModels(ctx);
       const p = await prepareProject(ctx, "e2e-pc2-");
-      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。两步：\n1）创建 pc2-1.txt，内容一行 one。\n2）创建 pc2-2.txt，内容一行 two。\n【安排】出方案时第 2 步照常排；我会把第 2 步暂缓。你复核第 1 步的时候，顺带把暂缓中的第 2 步放出来（在复核结论里写 "release": [2]），它就接着做。`;
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。两步：\n1）创建 pc2-1.txt，内容一行 one。\n2）创建 pc2-2.txt，内容一行 two。\n【安排】出方案时第 2 步照常排；我会把第 2 步暂缓。你复核第 1 步的时候，顺带把暂缓中的第 2 步放出来（在复核结论里写 "release": [2]），它就接着做。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
       const task = await createTask(ctx, { goal, scope: [p.name], start: true });
       const planned = await waitTask(ctx, task.id, (d) => d.steps.length >= 2, { budgetMs: 300000, stepMs: 2000 });
       const step2 = planned.detail.steps.find((s) => (s.instruction || "").includes("pc2-2.txt"));
@@ -202,7 +202,7 @@ export const planCaretakeCases = [
       await requireModels(ctx);
       await setCommandCenterSettings(ctx, { stuck: 1 });
       const p = await prepareProject(ctx, "e2e-pc3-");
-      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。一步做完两件事：先在项目根目录【前台】执行这条命令并等它跑完（约 2.5 分钟；不要放后台、不要缩短、期间它没有任何输出，属正常）：${SILENT_LONG_COMMAND}；命令结束后再创建 pc3.txt，内容一行 ok。`;
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。一步做完两件事：先在项目根目录【前台】执行这条命令并等它跑完（约 2.5 分钟；不要放后台、不要缩短、期间它没有任何输出，属正常）：${SILENT_LONG_COMMAND}；命令结束后再创建 pc3.txt，内容一行 ok。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
       const task = await createTask(ctx, { goal, scope: [p.name], start: true });
       // 命令在跑的窗口（阈值 1 分钟早就过了）：盯档案与时间线。
       const deadline = Date.now() + 300000;
@@ -236,7 +236,7 @@ export const planCaretakeCases = [
     run: async (ctx) => {
       await requireModels(ctx);
       const p = await prepareProject(ctx, "e2e-pc4-");
-      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2 的顺序做（第 2 步等第 1 步完成）：\n1）在项目根目录【前台】执行这条命令并等它跑完（约 2.5 分钟；不要放后台、不要缩短），结束后创建 pc4-1.txt，内容一行 one。\n2）创建 pc4-2.txt，内容一行 two。`;
+      const goal = `只在项目「${p.name}」里操作（项目根目录：${p.dir}）。必须按 1→2 的顺序做（第 2 步等第 1 步完成）：\n1）在项目根目录【前台】执行这条命令并等它跑完（约 2.5 分钟；不要放后台、不要缩短），结束后创建 pc4-1.txt，内容一行 one。\n2）创建 pc4-2.txt，内容一行 two。所有步骤的执行者都用内置的 Jishu Agent（jishu-self），不要配 Claude Code、Codex 这类第三方智能体。`;
       const task = await createTask(ctx, { goal, scope: [p.name], start: true });
       const running = await waitTask(ctx, task.id, (d) => d.steps.some((s) => s.status === "running"), { budgetMs: 600000, stepMs: 3000 });
       const step1 = running.detail.steps.find((s) => s.status === "running");

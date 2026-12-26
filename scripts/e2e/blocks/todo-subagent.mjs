@@ -86,7 +86,6 @@ export const todoSubagentCases = [
       await app.newConversation();
       ctx.state.sessionsCreated = (ctx.state.sessionsCreated ?? 0) + 1;
       ctx.since = Date.now();
-      await expect(page.locator('[data-session-hub-button]').first(), "会话页的能力中心按钮").toBeVisible({ timeout: 20000 });
 
       await app.send(
         [
@@ -99,6 +98,8 @@ export const todoSubagentCases = [
           "不要做别的事，不要自己替它建待办。",
         ].join("\n"),
       );
+      // 新对话先落发起页：发话后等会话页出现（能力中心按钮在会话页才有）。
+      await expect(page.locator('[data-session-hub-button]').first(), "会话页的能力中心按钮").toBeVisible({ timeout: 20000 });
       if (!(await app.awaitTurnStart(30000))) ctx.skip("模型不可用：30 秒内回合未启动");
       // 待办面板的数据面按回合提交：行在主回合结束后出现（后台子代理可能还在跑）。
       await app.waitTurn({ budgetMs: 300000 });

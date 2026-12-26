@@ -21,6 +21,7 @@ import {
   createTask,
   listTasks,
   openCommand,
+  openCreateForm,
   requireModels,
   taskRow,
   waitPlan,
@@ -49,10 +50,9 @@ export const leadDispatchCases = [
     needs: "none",
     run: async (ctx) => {
       await openCommand(ctx);
-      // 建任务表单：没有「执行者方式」标题、没有两档单选。
-      await ctx.app.invoke("command_center_list_tasks", {});
+      // 建任务表单：没有「执行者方式」标题、没有两档单选。（指挥台默认落「会话」页签，先点「新建任务」把表单带出来。）
+      await openCreateForm(ctx);
       const form = ctx.page.locator('[data-create-layout="create-task"]');
-      await form.waitFor({ state: "visible", timeout: 15000 });
       expect(await form.getByText("执行者方式").count()).toBe(0);
       expect(await ctx.page.locator("[data-create-executor-mode-field]").count()).toBe(0);
       expect(await ctx.page.locator("[data-executor-mode]").count()).toBe(0);
