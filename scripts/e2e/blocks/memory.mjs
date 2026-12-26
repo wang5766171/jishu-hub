@@ -31,6 +31,7 @@ import {
   hubHome, isoEnv, listSessions, openManage, openProjectDetail, projectCard, projectSearchBox, refreshProjects, waitSessionTitles,
   registerDisposableProject, removeDisposableProject, restoreChinese, runCli, settleWorkspace, sidebarRows, switchToEnglish, twoStep as twoStepButton,
 } from "./common-v0100.mjs";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 const HOME = hubHome();
 const MEM_DIR = path.join(HOME, "memory");
@@ -582,7 +583,7 @@ async function withCliHome(fn) {
   try {
     return await fn({ home, memDir: path.join(home, "memory"), env: isoEnv(home) });
   } finally {
-    fs.rmSync(home, { recursive: true, force: true });
+    safeRemoveSync(home, { roots: [os.tmpdir()], origin: "e2e memory 临时 home", permanent: true });
   }
 }
 const jsonLines = (stdout) =>
@@ -595,7 +596,7 @@ const withTempDir = async (prefix, fn) => {
   try {
     return await fn(dir);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    safeRemoveSync(dir, { roots: [os.tmpdir()], origin: "e2e memory 临时目录", permanent: true });
   }
 };
 /** 经标准输入给内容跑一次 memo add（真实管道）。 */
@@ -703,7 +704,7 @@ export const memoryCliCases = [
           if (!/--global|--project/.test(err) || !/层/.test(err)) throw new Error(`报错没有指出需指定层：${err}`);
           return { 退出码: r.code, 报错: err.slice(0, 200), 当前目录在: base === path.resolve(os.tmpdir()) ? "系统临时目录" : `${base}（系统临时目录的祖先里有项目标记 .jishu-hub：hub 的数据目录就在用户目录下，产品按「祖先里有 .jishu-hub/」认项目根）` };
         } finally {
-          fs.rmSync(cwd, { recursive: true, force: true });
+          safeRemoveSync(cwd, { roots: [path.dirname(cwd)], origin: "e2e memory 临时 cwd", permanent: true }); // 测试自己刚建的目录；借封装的三条：链接不进入、阈值、审计
         }
       }),
   },
@@ -1243,7 +1244,7 @@ const mgBlocks = [
         bad.push("机制设置没调回：" + String(e?.message || e).split("\n")[0]);
       }
       if (ctx.state.memZip && fs.existsSync(ctx.state.memZip)) fs.rmSync(ctx.state.memZip, { force: true });
-      if (ctx.state.memZip) fs.rmSync(path.dirname(ctx.state.memZip), { recursive: true, force: true }); // 自己建的临时目录
+      safeRemoveSync(path.dirname(ctx.state.memZip), { roots: [path.dirname(path.dirname(ctx.state.memZip))], origin: "e2e memory 导出临时目录", permanent: true }); // 自己建的临时目录
       if (bad.length) throw new Error(bad.join("；"));
       return { 还原: "测试记忆已删除，机制设置已调回，导出的 zip 已删除" };
     },

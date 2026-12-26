@@ -48,6 +48,7 @@ import {
   switchToEnglish,
 } from "./common-v0100.mjs";
 import { prepareProjects } from "./command-center.mjs";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 // ── 小工具 ──
 
@@ -630,7 +631,7 @@ async function removeQuietly(ctx, proj) {
     ctx.warn?.(`一次性项目「${proj.name}」收尾没做成：${String(e?.message || e).split("\n")[0]}`);
   } finally {
     try {
-      fs.rmSync(proj.dir, { recursive: true, force: true });
+      safeRemoveSync(proj.dir, { roots: [path.dirname(proj.dir)], origin: "e2e v0100 一次性项目收尾", permanent: true }); // 测试自己刚建的一次性项目；借封装的三条：链接不进入、阈值、审计
     } catch {
       /* 目录被占用就留着 */
     }

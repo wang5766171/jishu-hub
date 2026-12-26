@@ -33,6 +33,7 @@ import { spawn, execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { safeRemoveSync } from "../lib/safe-delete.mjs";
 import { fileURLToPath } from "node:url";
 import { runPowerShell, isJishuPageUrl } from "./lib-pw.mjs";
 import { sessionsRootOfInstance } from "./instance-paths.mjs";
@@ -139,7 +140,7 @@ export function withDirFirstOnPath(pathEnv, dir) {
   return [dir, ...rest].join(";");
 }
 
-const dropDeadShim = () => fs.rmSync(DEAD_SHIM_DIR, { recursive: true, force: true });
+const dropDeadShim = () => safeRemoveSync(DEAD_SHIM_DIR, { roots: [path.join(HERE, "results")], origin: "e2e 清掉死桥 shim 目录", permanent: true });
 
 const cdpJson = async (port, route) => {
   try {

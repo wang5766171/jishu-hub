@@ -30,9 +30,10 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { safeRemoveSync } from "./lib/safe-delete.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -150,7 +151,7 @@ async function cargoTestWithGuard(args) {
     rewritten += 1;
     log(`⚠ 有测试改写了用户目录里的${entry.label}，已按跑之前的内容写回（现在${digestOf(entry.file) === entry.digest ? "一致" : "仍然不一致，要人来看"}）。这是测试隔离的欠账：会写用户目录的测试必须换成临时目录。`);
   });
-  rmSync(dir, { recursive: true, force: true });
+  safeRemoveSync(dir, { roots: [path.dirname(dir)], origin: "pre-push 用户配置备份清理", permanent: true });
   if (rewritten) log(`⚠ 这一轮有 ${rewritten} 份用户配置被测试改写过（已还原）。`);
   return code;
 }

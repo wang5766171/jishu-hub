@@ -21,6 +21,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, escapeRegExp, runPowerShell } from "../lib-pw.mjs";
 import { hubHomeOfInstance, sessionsRootOfInstance } from "../instance-paths.mjs";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "..", "..", "..");
@@ -634,7 +635,7 @@ export async function restoreTabsAfterPlus(ctx) {
 function rmDirWithRetry(dir) {
   for (let i = 0; i < 8; i++) {
     try {
-      fs.rmSync(dir, { recursive: true, force: true });
+      safeRemoveSync(dir, { roots: [path.dirname(dir)], origin: "e2e common-v0100 收尾", permanent: true }); // 测试自己刚建的目录；借封装的三条：链接不进入、阈值、审计
     } catch {
       /* 还被占用 */
     }

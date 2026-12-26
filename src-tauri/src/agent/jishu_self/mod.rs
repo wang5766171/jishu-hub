@@ -210,7 +210,13 @@ impl JishuSelfAgent {
             .join("node_modules")
             .join("pi-mcp-adapter");
         if npm_dir.is_dir() {
-            std::fs::remove_dir_all(&npm_dir).map_err(|e| format!("remove adapter dir: {e}"))?;
+            let node_modules = agent_dir.join("npm").join("node_modules");
+            crate::safe_delete::remove_under(
+                &npm_dir,
+                &[node_modules],
+                crate::safe_delete::DeleteOrigin::system("退役 MCP 适配器"),
+            )
+            .map_err(|e| format!("remove adapter dir: {e}"))?;
             changed = true;
             log::info!(
                 "[mcp-native] removed retired adapter dir {}",

@@ -49,6 +49,8 @@ mod process_control;
 mod project;
 mod project_config;
 mod project_signals;
+// v0.10.3 需求32：删除安全基线（范围 / 阈值 / 去向 / 审计）——递归删除的唯一入口。
+mod safe_delete;
 mod session;
 // v0.9.7 需求14：会话级模型表（模型切换只影响当前会话）。
 mod session_models;
@@ -373,6 +375,9 @@ pub fn run() {
             // 只调用这一处、按登记表走，不逐件手写一行——v0.10.1 需求4 真机核对时抓到：新加的「执行者
             // 上报结果」登记了，开机这一串逐件的调用里却漏了它，工具根本没部署出去。
             extension_deploy::ensure_bundled_extensions();
+            // v0.10.3 需求32：hub 回收目录的过期清理（保留天数在设置里，默认 14 天；回收站不可用时删除的
+            // 去向）。只动 hub 自己的 trash/<日期>/，失败不阻断启动。
+            safe_delete::cleanup_expired_trash_at_startup();
             // v0.9.5 需求5：自研 dispatch_subagent 扩展下线（能力由 npm 包
             // pi-subagents 的 subagent 承接，前台流式工具卡不变）+ pi-subagents
             // 运行时配置（asyncByDefault:false）+ packages 注册与插件启停对齐。
@@ -580,6 +585,8 @@ pub fn run() {
             commands::settings::toggle_always_on_top,
             commands::settings::load_theme,
             commands::settings::save_theme,
+            commands::settings::safe_delete_settings_load,
+            commands::settings::safe_delete_settings_save,
             commands::settings::load_last_project,
             commands::settings::open_url,
             // v0.10.3 需求29 批次03：应用内侧边栏浏览器（独立 WebviewWindow 承载）。

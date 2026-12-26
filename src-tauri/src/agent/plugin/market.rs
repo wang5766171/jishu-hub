@@ -261,7 +261,12 @@ pub async fn market_uninstall(id: &str) -> Result<String, String> {
         "composed" | "composed-theme" => {
             let dir = composed::composed_plugins_dir().join(id);
             if dir.exists() {
-                std::fs::remove_dir_all(&dir).map_err(|err| format!("remove {id}: {err}"))?;
+                crate::safe_delete::remove_under(
+                    &dir,
+                    &[composed::composed_plugins_dir()],
+                    crate::safe_delete::DeleteOrigin::user("市场卸载插件"),
+                )
+                .map_err(|err| format!("remove {id}: {err}"))?;
             }
             forget_plugin_disabled(id);
             Ok(format!("{id} uninstalled"))

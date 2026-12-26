@@ -248,17 +248,29 @@ fn restore_managed_pi_runtime(
     target: &std::path::Path,
     backup: &std::path::Path,
 ) -> Result<(), String> {
+    use crate::safe_delete::{DeleteOrigin, DeleteOptions, Outcome};
+    // 安装回滚：把 hub 自己的运行时目录换回备份——随包 zip 可整份重装的东西，永久删（显式 opt-in）；
+    // 根钉在运行时目录，阈值按运行时级（见 agent_runtime_init::RUNTIME_LIMITS），审计里记。
+    let roots = [target.to_path_buf()];
+    let opts = DeleteOptions::new(&roots, DeleteOrigin::system("运行时安装回滚"))
+        .permanent()
+        .limits(crate::agent_runtime_init::RUNTIME_LIMITS);
+    let clear = |dir: &std::path::Path| match crate::safe_delete::delete(dir, &opts) {
+        Outcome::NotFound | Outcome::Deleted(_) => Ok(()),
+        Outcome::NeedsReview(r) => Err(r.describe()),
+        Outcome::Rejected(r) => Err(r.describe()),
+    };
     for name in ["packages", "node_modules"] {
         let current = target.join(name);
         if current.exists() {
-            std::fs::remove_dir_all(&current).map_err(|error| error.to_string())?;
+            clear(&current).map_err(|error| error.to_string())?;
         }
         let previous = backup.join(name);
         if previous.exists() {
             std::fs::rename(&previous, &current).map_err(|error| error.to_string())?;
         }
     }
-    let _ = std::fs::remove_dir_all(backup);
+    let _ = clear(backup);
     Ok(())
 }
 
@@ -273,7 +285,7 @@ async fn install_internal_jishu_agent(app: tauri::AppHandle) -> Result<String, S
     // 单 zip 化后必然报「bundled pi-bundle not found」。
     let temp_bundle = crate::agent_runtime_init::extract_bundled_runtime_for_manual_install(&app)?;
     let output = install_pi_bundle_from(&temp_bundle);
-    let _ = std::fs::remove_dir_all(&temp_bundle);
+    let _ = crate::agent_runtime_init::clear_temp_bundle(&temp_bundle);
     let output = output?;
     // v0.9.5 需求11（pi 1.1.0）：MCP 接入改为 pi 原生 mcp.json 条目自愈
     //（幂等；失败不阻断——启动自愈与环境检测页手动安装兜底）。adapter
@@ -372,9 +384,20 @@ pub(crate) fn install_pi_bundle_to(
         engine_bin::unpark(parked);
         return Err(format!("Failed to copy bundled pi agent files: {}", e));
     }
-    let _ = std::fs::remove_dir_all(&backup);
+    let _ = clear_backup_after_install(target, &backup);
     engine_bin::sweep_parked(target);
     Ok("Bundled Jishu Agent runtime installed.".to_string())
+}
+
+/// 装好后的运行时备份目录清掉（hub 自己刚建的、从随包 zip 可再生的东西：永久删，显式 opt-in，根 = 运行时目录）。
+fn clear_backup_after_install(target: &std::path::Path, backup: &std::path::Path) -> Result<(), String> {
+    crate::safe_delete::remove_under_permanently(
+        backup,
+        std::slice::from_ref(&target.to_path_buf()),
+        crate::agent_runtime_init::RUNTIME_LIMITS,
+        crate::safe_delete::DeleteOrigin::system("运行时安装后的备份清理"),
+    )
+    .map(|_| ())
 }
 
 /// 在 hub 安装目录创建 `jishu` CLI shim，指向 ~/.jishu-agent 的 pi cli.js。
@@ -453,7 +476,7 @@ pub fn run_install_agent_cli() -> i32 {
         }
     };
     let result = install_pi_bundle_from(&temp_bundle);
-    let _ = std::fs::remove_dir_all(&temp_bundle);
+    let _ = crate::agent_runtime_init::clear_temp_bundle(&temp_bundle);
     match result {
         Ok(_) => {
             // v0.9.5 需求11：确保 pi 原生 mcp.json 条目（幂等；失败仅告警——

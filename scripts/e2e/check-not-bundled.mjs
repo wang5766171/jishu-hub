@@ -27,6 +27,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { safeRemoveSync } from "../lib/safe-delete.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
@@ -459,7 +460,7 @@ function selftest({ quiet = false } = {}) {
     say(ok ? "守卫自测通过：干净产物放行、各处污染都能抓到、缺失与解析不出按失败、提示档只提示不拦。" : "守卫自测失败：检查逻辑有误。");
     return ok ? 0 : 1;
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    safeRemoveSync(tmp, { roots: [os.tmpdir()], origin: "check-not-bundled 自测临时目录", permanent: true });
   }
 }
 

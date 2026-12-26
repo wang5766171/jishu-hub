@@ -385,11 +385,40 @@ async fn refuse_while_running_in_tree(
 /// 叫用着**干净的那些**树的会话的引擎退出（命令层给的是 `chat::stop_session_engine`；报 Err 就
 /// 整体不动，让人稍后再试）→ 改记录、删树。返回：回到主目录的会话数 + 没删掉的工作树和原因。
 /// 这一段不碰 AppHandle——闸门（树里有回合在跑不动）和「这一栏的样子」的组装留在命令壳里。
+/// 同上，发起方按「用户 · 工作树清理」、不带超阈值确认（用户路径的缺省；要确认的那一回由命令层带 confirm 再来）。
+#[cfg(test)]
 pub(crate) async fn remove_worktree_targets<Stop, StopFut>(
     dir: &Path,
     project: &str,
     role: &dyn WorktreeSessionAdapter,
     targets: &[GitWorktree],
+    stop_engines: Stop,
+) -> Result<(usize, Vec<GitWorktreeKept>), String>
+where
+    Stop: Fn(&[WorktreeSession]) -> StopFut,
+    StopFut: std::future::Future<Output = Result<(), String>>,
+{
+    remove_worktree_targets_with(
+        dir,
+        project,
+        role,
+        targets,
+        crate::safe_delete::DeleteOrigin::user("工作树清理"),
+        false,
+        stop_engines,
+    )
+    .await
+}
+
+/// [`remove_worktree_targets`] 的全参版（v0.10.3 需求32）：发起方进审计；`review_confirmed` = 用户已经在
+/// 界面上确认过超阈值的那一次（没确认的树回 `[worktree_review]` 原因、不删）。
+pub(crate) async fn remove_worktree_targets_with<Stop, StopFut>(
+    dir: &Path,
+    project: &str,
+    role: &dyn WorktreeSessionAdapter,
+    targets: &[GitWorktree],
+    origin: crate::safe_delete::DeleteOrigin,
+    review_confirmed: bool,
     stop_engines: Stop,
 ) -> Result<(usize, Vec<GitWorktreeKept>), String>
 where
@@ -420,9 +449,11 @@ where
     git_worktree::release_sessions(role, project, &bound)?;
     let released = bound.len();
     for target in &clean {
-        if let Err(reason) = git_worktree::remove(
+        if let Err(reason) = git_worktree::remove_as(
             dir,
             Path::new(&target.path),
+            origin.clone(),
+            review_confirmed,
             SWITCH_TIMEOUT,
             REMOVE_TIMED_OUT,
         )
@@ -448,6 +479,7 @@ pub(crate) async fn git_worktree_remove_tree(
     agent_id: String,
     session_id: Option<String>,
     path: String,
+    confirm: Option<bool>,
 ) -> Result<GitWorktreeRemoveResult, String> {
     let registry = require_worktree_registry(state.inner(), &agent_id)?;
     let dir = git_project_dir(&project_path, "这个项目不是 git 仓库，用不了工作树。").await?;
@@ -457,8 +489,16 @@ pub(crate) async fn git_worktree_remove_tree(
     let target = validate_managed_tree(&dir, &path).await?;
     refuse_while_running_in_tree(&app, state.inner(), &project, &target.path).await?;
 
-    let (released, kept) =
-        stop_and_remove(&app, &agent_id, &dir, &project, role, &[target]).await?;
+    let (released, kept) = stop_and_remove(
+        &app,
+        &agent_id,
+        &dir,
+        &project,
+        role,
+        &[target],
+        confirm.unwrap_or(false),
+    )
+    .await?;
     let info = worktree_info(
         &app,
         state.inner(),
@@ -484,10 +524,18 @@ async fn stop_and_remove(
     project: &str,
     role: &dyn WorktreeSessionAdapter,
     targets: &[GitWorktree],
+    review_confirmed: bool,
 ) -> Result<(usize, Vec<GitWorktreeKept>), String> {
     let agent_for_stop = agent_id.to_string();
     let app_for_stop = app.clone();
-    remove_worktree_targets(dir, project, role, targets, |sessions| {
+    remove_worktree_targets_with(
+        dir,
+        project,
+        role,
+        targets,
+        crate::safe_delete::DeleteOrigin::user("工作树清理"),
+        review_confirmed,
+        |sessions| {
         let app = app_for_stop.clone();
         let agent_id = agent_for_stop.clone();
         // 会话号先抄出来：交给引擎退出那一步的将来不借调用方的东西
@@ -505,7 +553,8 @@ async fn stop_and_remove(
             }
             Ok(())
         }
-    })
+    },
+    )
     .await
 }
 
@@ -519,6 +568,7 @@ pub(crate) async fn git_worktree_remove(
     project_path: String,
     agent_id: String,
     session_id: Option<String>,
+    confirm: Option<bool>,
 ) -> Result<GitWorktreeRemoveResult, String> {
     let registry = require_worktree_registry(state.inner(), &agent_id)?;
     let dir = git_project_dir(&project_path, "这个项目不是 git 仓库，用不了工作树。").await?;
@@ -577,8 +627,16 @@ pub(crate) async fn git_worktree_remove(
             to_clean.push(target.clone());
         }
     }
-    let (released, mut kept) =
-        stop_and_remove(&app, &agent_id, &dir, &project, role, &to_clean).await?;
+    let (released, mut kept) = stop_and_remove(
+        &app,
+        &agent_id,
+        &dir,
+        &project,
+        role,
+        &to_clean,
+        confirm.unwrap_or(false),
+    )
+    .await?;
     kept.extend(kept_busy);
     // 模式关掉（连目的地一起清）；先删树再关——删树那一步会把指向它们的目的地清掉。
     let _ = crate::session_worktrees::set_mode(sid, false);
@@ -803,7 +861,7 @@ pub(crate) async fn worktree_tool_action(
             let target = validate_managed_tree(&dir, path).await?;
             refuse_while_running_in_tree(&app, state, &project, &target.path).await?;
             let (released, kept) =
-                stop_and_remove(&app, "jishu-self", &dir, &project, role, &[target]).await?;
+                stop_and_remove(&app, "jishu-self", &dir, &project, role, &[target], false).await?;
             if let Some(kept) = kept.first() {
                 return Ok(serde_json::json!({
                     "message": format!("没删掉：{}", kept.reason),

@@ -41,6 +41,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { hubHome, openManage } from "./common-v0100.mjs";
+import { safeRemoveSync } from "../../lib/safe-delete.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -241,7 +242,7 @@ export const skillDeployLiveCases = [
       ctx.state.sd2 = null;
       const notes = [];
       if (saved.mine && fs.existsSync(saved.mine) && !saved.mineExisted) {
-        fs.rmSync(saved.mine, { recursive: true, force: true });
+        safeRemoveSync(saved.mine, { roots: [path.dirname(saved.mine)], origin: "e2e skill-deploy 还原手副本", permanent: true }); // 测试自己刚建的目录；借封装的三条：链接不进入、阈值、审计
         notes.push("手工副本已删");
       }
       if (saved.enabled !== null) {

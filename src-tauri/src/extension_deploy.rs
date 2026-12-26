@@ -479,16 +479,19 @@ fn retire_task_runner_extension_in(agent_dir: &Path) {
         }
     }
     let _ = std::fs::remove_dir(&skill_dir);
-    remove_dir_all_if_exists(&agent_dir.join(TASK_PLANNER_SKILL_DIR_REL));
+    let roots = [agent_dir.to_path_buf()];
+    let origin = crate::safe_delete::DeleteOrigin::system("回收任务执行器扩展残留");
+    retire_dir_if_exists(&agent_dir.join(TASK_PLANNER_SKILL_DIR_REL), &roots, &origin);
     // 早期版本的误部署位置（`<根>/skills/`，根 = agent 目录的上一级）。
     if let Some(root) = agent_dir.parent() {
+        let roots = [root.to_path_buf()];
         for stale in ["jishu-conductor-dev", "jishu-task-planner"] {
-            remove_dir_all_if_exists(&root.join("skills").join(stale));
+            retire_dir_if_exists(&root.join("skills").join(stale), &roots, &origin);
         }
     }
 
     // 4. 任务规划技能目录。
-    remove_dir_all_if_exists(&agent_dir.join(TASK_PLAN_DIR_REL));
+    retire_dir_if_exists(&agent_dir.join(TASK_PLAN_DIR_REL), &roots, &origin);
 
     if had_residue {
         log::info!("[extension-deploy] 任务执行器扩展已下线，用户侧残留已回收");
@@ -538,13 +541,13 @@ fn prune_default_tools(agent_dir: &Path, tool_names: &[&str]) {
     }
 }
 
-/// 目录存在则递归删除（失败只记日志——回收不阻断启动）。
-fn remove_dir_all_if_exists(path: &Path) {
+/// 目录存在则递归删掉（只走 safe_delete：根 = 调用方自己的目录，去向回收站；失败只记日志——回收不阻断启动）。
+fn retire_dir_if_exists(path: &Path, roots: &[PathBuf], origin: &crate::safe_delete::DeleteOrigin) {
     if !path.exists() {
         return;
     }
-    if let Err(e) = std::fs::remove_dir_all(path) {
-        log::warn!("[extension-deploy] 目录回收失败 {}: {e}", path.display());
+    if let Err(e) = crate::safe_delete::remove_under(path, roots, origin.clone()) {
+        log::warn!("[extension-deploy] 目录回收失败 {}：{e}", path.display());
     }
 }
 

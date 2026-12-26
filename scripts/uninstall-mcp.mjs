@@ -6,9 +6,10 @@
  * 3. 清理 npm/node_modules/pi-mcp-adapter 残留（pi remove 有时只更新 settings 不删文件）
  * 4. 验证 settings.json 的 packages 字段已移除该包
  */
-import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
+import { safeRemoveSync } from "./lib/safe-delete.mjs";
 import { spawnSync } from "node:child_process";
 
 const home = os.homedir();
@@ -51,7 +52,11 @@ console.log("");
 
 // 3. 清理残留目录（pi remove 有时不删 node_modules）
 if (existsSync(adapterDir)) {
-  rmSync(adapterDir, { recursive: true, force: true });
+  safeRemoveSync(adapterDir, {
+    roots: [join(agentDir, "npm", "node_modules")],
+    origin: "uninstall-mcp 清理残留",
+    permanent: true,
+  });
   console.log(`=== 清理残留 ===`);
   console.log(`  删除: ${adapterDir}`);
   console.log("");

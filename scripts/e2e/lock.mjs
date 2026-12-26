@@ -18,6 +18,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { safeRemoveSync } from "../lib/safe-delete.mjs";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -149,7 +150,7 @@ export async function selftest() {
     check("读不出来的锁文件当没有锁", broken.ok === true);
     await broken.release();
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    safeRemoveSync(root, { roots: [os.tmpdir()], origin: "e2e 锁自测临时目录", permanent: true });
   }
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n自测：${results.length - failed}/${results.length} 过`);

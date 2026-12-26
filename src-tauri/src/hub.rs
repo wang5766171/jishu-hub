@@ -127,6 +127,10 @@ pub struct AppState {
     /// 所以 None / Some(false) = 关（默认），Some(true) = 开。
     #[serde(default)]
     pub ambient_light: Option<bool>,
+    /// v0.10.3 需求32：删除安全基线的阈值与回收目录保留天数（None = 默认值；读写经
+    /// `safe_delete::load_settings` / `save_settings`，每项都要在可调范围内）。
+    #[serde(default)]
+    pub safe_delete: Option<crate::safe_delete::SafeDeleteSettings>,
     /// v0.10.1 需求1 D-7：界面密度（compact 紧凑 / standard 标准 / comfortable 宽松）。
     /// 它是全局外观偏好，不随主题走。None = 没设置过（界面按标准处理）；只存上面三个值，
     /// 别的在落盘前就拦住。

@@ -812,9 +812,12 @@ fn remove(id: &str, ctx: &ExecutionContext) -> Result<(), CliError> {
             // 先清 disabled 引用再删目录（known_plugin_ids 扫描 plugins/，
             // 目录删除后 id 不可知 → set_plugin_enabled 会拒）。
             let _ = agent::plugin::set_plugin_enabled(id, true);
-            std::fs::remove_dir_all(&dir).map_err(|e| {
-                CliError::InvalidArg(format!("cannot remove {}: {e}", dir.display()))
-            })?;
+            crate::safe_delete::remove_under(
+                &dir,
+                &[agent::plugin::composed_plugins_dir()],
+                crate::safe_delete::DeleteOrigin::user("CLI 卸载插件"),
+            )
+            .map_err(|e| CliError::InvalidArg(format!("cannot remove {}: {e}", dir.display())))?;
             // 评审十：skillhub 台账收尾——对齐 GUI 卸载链「先 plugin_remove
             // 后清台账」语义（skillhub_install 注册的 hub 插件目录形态，
             // id 即台账 slug；无条目幂等无操作）。
@@ -848,9 +851,12 @@ fn remove(id: &str, ctx: &ExecutionContext) -> Result<(), CliError> {
                 )));
             }
             agent::plugin::forget_plugin_disabled(id); // 清 disabled 引用（T16：id 已离 known 集时 set_enabled 静默失败残留死键）（先于删目录）
-            std::fs::remove_dir_all(&composed_dir).map_err(|e| {
-                CliError::InvalidArg(format!("cannot remove {}: {e}", composed_dir.display()))
-            })?;
+            crate::safe_delete::remove_under(
+                &composed_dir,
+                &[agent::plugin::composed_plugins_dir()],
+                crate::safe_delete::DeleteOrigin::user("CLI 卸载插件"),
+            )
+            .map_err(|e| CliError::InvalidArg(format!("cannot remove {}: {e}", composed_dir.display())))?;
             // 评审十：skillhub 台账收尾（同上——卸载链先删目录后清台账）。
             // 评审修复轮 R3：台账读不出来时它不写（写等于清空），如实提示。
             if let Err(e) = agent::skillhub::skillhub_forget(id) {
@@ -898,8 +904,13 @@ fn remove(id: &str, ctx: &ExecutionContext) -> Result<(), CliError> {
             .unwrap_or(false);
     if is_dir_form {
         let dir = source.parent().expect("plugin.toml has parent");
-        std::fs::remove_dir_all(dir)
-            .map_err(|e| CliError::InvalidArg(format!("cannot remove {}: {e}", dir.display())))?;
+        // 删目录只走 safe_delete（根 = 组合插件根；去向回收站）
+        crate::safe_delete::remove_under(
+            dir,
+            &[agent::plugin::composed_plugins_dir()],
+            crate::safe_delete::DeleteOrigin::user("CLI 卸载插件"),
+        )
+        .map_err(|e| CliError::InvalidArg(format!("cannot remove {}: {e}", dir.display())))?;
     } else {
         std::fs::remove_file(&source).map_err(|e| {
             CliError::InvalidArg(format!("cannot remove {}: {e}", source.display()))

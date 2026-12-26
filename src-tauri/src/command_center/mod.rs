@@ -117,7 +117,7 @@ mod step_agent;
 // 暂缓 / 取消暂缓）。
 mod step_edits;
 // v0.10.2 需求16（02 第 2.2 节）：任务步骤的工作树——第一次派发前备树、任务收场 / 安排下一批时清树。
-mod step_worktree;
+pub(crate) mod step_worktree;
 // v0.10.1 需求4 L5：任务级操作与人的介入（取消、打断、推进、重试、跳过）。
 mod step_ops;
 pub mod store;

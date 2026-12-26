@@ -197,6 +197,7 @@ describe("git 分支浮层的「Worktree 模式」一栏（v0.10.2 需求16 第�
         agentId: "jishu-self",
         sessionId: "sess-1",
         path: "D:\\repo\\.jishu-hub\\worktrees\\wt-01a2b3c4-2",
+        confirm: false,
       }),
     );
     await waitFor(() => expect(notice()).toHaveTextContent("已清理"));
@@ -316,7 +317,7 @@ describe("git 分支浮层的「Worktree 模式」一栏（v0.10.2 需求16 第�
     await openMenu();
     fireEvent.click(stop()!);
     await waitFor(() =>
-      expect(invokeCommand).toHaveBeenCalledWith("git_worktree_remove", { projectPath: PROJECT, agentId: "jishu-self", sessionId: "sess-1" }),
+      expect(invokeCommand).toHaveBeenCalledWith("git_worktree_remove", { projectPath: PROJECT, agentId: "jishu-self", sessionId: "sess-1", confirm: false }),
     );
     await waitFor(() => expect(notice()).toHaveTextContent("工作树没有删掉"));
     expect(notice()).toHaveTextContent("工作树里有没提交的改动");
@@ -338,6 +339,73 @@ describe("git 分支浮层的「Worktree 模式」一栏（v0.10.2 需求16 第�
     await waitFor(() => expect(backend.commands()).toContain("git_branch_info"));
     await act(async () => {});
     expect(badge()).toBeNull();
+  });
+
+  it("WT-12 超过删除阈值没自动删（v0.10.3 需求32）：说明带数字、弹「仍然清理」卡；点了才带 confirm 再删，没点不发", async () => {
+    const backend = fakeBackend(info("main", ["main"]));
+    backend.worktreeInfo = info("wt-01a2b3c4-1", ["wt-01a2b3c4-1"]);
+    backend.worktree = inWorktree();
+    const review = "[worktree_review] " + WT + " 有 ≥6000 个文件 / 1.2 GB，超过删除阈值（文件 6000 > 5000）；没有自动删，要删请确认后手动清理";
+    let calls = 0;
+    vi.mocked(invokeCommand).mockImplementation(async (command, args) => {
+      backend.calls.push([command, args]);
+      if (command === "git_branch_info") return info("main", ["main"]);
+      if (command === "git_worktree_info") return backend.worktree;
+      if (command === "git_worktree_remove_tree") {
+        calls += 1;
+        if (args?.confirm) {
+          backend.worktree = noWorktree();
+          return { mode: false, active: null, trees: [], released: 0, kept: [] } as GitWorktreeRemoveResult;
+        }
+        return { mode: true, active: null, trees: [], released: 0, kept: [{ path: WT, reason: review }] } as GitWorktreeRemoveResult;
+      }
+      throw new Error("unexpected command " + command);
+    });
+    render(<GitBranchBadge projectPath={PROJECT} agentId="jishu-self" sessionId="sess-1" />);
+    await openMenu();
+    fireEvent.click(cleanOf(WT)!);
+    await waitFor(() => expect(notice()).toHaveTextContent("超过删除阈值"));
+    expect(notice()).toHaveTextContent("6000");
+    expect(notice()).not.toHaveTextContent("[worktree_review]");
+    const ask = menu()?.querySelector("[data-git-worktree-review]") as HTMLElement | null;
+    expect(ask).not.toBeNull();
+    expect(ask).toHaveTextContent("仍然清理");
+    // 第一次不带 confirm；卡出来了，树还在
+    expect(calls).toBe(1);
+    expect(invokeCommand).toHaveBeenCalledWith("git_worktree_remove_tree", {
+      projectPath: PROJECT,
+      agentId: "jishu-self",
+      sessionId: "sess-1",
+      path: WT,
+      confirm: false,
+    });
+    expect(cleanOf(WT)).not.toBeNull();
+    // 点「仍然清理」才带 confirm 再删一次；删完卡收起
+    fireEvent.click(menu()!.querySelector("[data-git-worktree-review-confirm]")!);
+    await waitFor(() => expect(calls).toBe(2));
+    expect(invokeCommand).toHaveBeenCalledWith("git_worktree_remove_tree", {
+      projectPath: PROJECT,
+      agentId: "jishu-self",
+      sessionId: "sess-1",
+      path: WT,
+      confirm: true,
+    });
+    await waitFor(() => expect(menu()?.querySelector("[data-git-worktree-review]")).toBeNull());
+  });
+
+  it("WT-12b 卡上点「先不删」：不再发删除，卡收起，树还在", async () => {
+    const backend = fakeBackend(info("main", ["main"]));
+    backend.worktreeInfo = info("wt-01a2b3c4-1", ["wt-01a2b3c4-1"]);
+    backend.worktree = inWorktree();
+    backend.removeKept = [{ path: WT, reason: "[worktree_review] 超过删除阈值" }];
+    render(<GitBranchBadge projectPath={PROJECT} agentId="jishu-self" sessionId="sess-1" />);
+    await openMenu();
+    fireEvent.click(cleanOf(WT)!);
+    await waitFor(() => expect(menu()?.querySelector("[data-git-worktree-review]")).not.toBeNull());
+    fireEvent.click(menu()!.querySelector("[data-git-worktree-review-cancel]")!);
+    await waitFor(() => expect(menu()?.querySelector("[data-git-worktree-review]")).toBeNull());
+    expect(backend.commands().filter((c) => c === "git_worktree_remove_tree")).toHaveLength(1);
+    expect(cleanOf(WT)).not.toBeNull();
   });
 
   it("WT-11 英文界面：这一栏全英文（标题、开关、组行的字段、按钮、提示）", async () => {

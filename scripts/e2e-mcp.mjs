@@ -15,6 +15,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execSync, spawnSync } from "node:child_process";
 import os from "node:os";
+import { safeRemoveSync } from "./lib/safe-delete.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const home = os.homedir();
@@ -131,7 +132,11 @@ section("2. pi install npm:pi-mcp-adapter 真实安装");
 
 // 先确保干净状态
 if (existsSync(adapterDir)) {
-  rmSync(adapterDir, { recursive: true, force: true });
+  safeRemoveSync(adapterDir, {
+    roots: [join(agentDir, "npm", "node_modules")],
+    origin: "e2e-mcp 清理旧适配器",
+    permanent: true,
+  });
   check("清理旧 pi-mcp-adapter 安装", true);
 }
 

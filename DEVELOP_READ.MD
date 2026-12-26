@@ -651,3 +651,30 @@ cargo test --manifest-path src-tauri/Cargo.toml
 | R10 | 顶级页之间标题栏与侧栏列位置不变 | 侧栏列同宽、标题栏左区同宽，中间区的切换在目标页首帧一起换 |
 
 守卫落点：源码契约与组件用例在各文件测试里（`app-boot-skeleton.test.tsx` / `chat-page-skeleton.test.ts` / `main-skeleton.test.tsx` / `use-command-center.test.tsx` / `chat-sidebar.test.tsx`）；连续帧探针契约是 `src/page-jump-probe-contract.test.ts`（读需求31 测试目录下探针改后产物的 frames.json，产物不在时整组跳过）。**改跳转接线（骨架件、加载态判定、并行读取）时这些契约是回归面**；骨架形状参数（如发起屏骨架输入面板轮廓 151px）对齐的是真面板实测值，真面板改高时探针守卫会红——那是显式变更的提醒，按新实测值对齐并更新注释。
+
+## 20. 删除安全基线
+
+**递归删除只走一个入口**：Rust 是 `src-tauri/src/safe_delete.rs`（`delete` / `remove_under` / `remove_under_permanently`），scripts 是 `scripts/lib/safe-delete.mjs`（`safeDelete` / `safeRemove` / `safeRemoveSync`，带命令行）。别处**禁止**直接 `remove_dir_all` / `rmSync recursive` / `fs.rm recursive` / `rm -rf` / `Remove-Item -Recurse` / `rimraf` / `rmdir /s`，也禁止让 git 自己删工作树（`git worktree remove` 会穿过目录联接）。守卫：`src-tauri/tests/safe_delete_guard.rs`（`cargo test`）+ `scripts/guard/checks/unsafe-delete.mjs`（`npm run guard`，C-48）。
+
+用户原话（2026-12-26）：「两个根子要修，这没问题，但是你的结论不对，你不应该基于我现在目录情况去设计逻辑，你应该设计成通用的安全基线：1、比如删除阈值（删除文件到多少量级：数量、大小）拦截 2、比如删除权限范围，只能删除自己项目目录的内容，不能删除 链接 / junction 的内容 3、比如删除默认删除到回收站」。
+
+事件经过：2026-12-26 22:16 任务完成时引擎清理工作树，`git worktree remove` 穿过了工作树里的 develop 目录联接，把仓库根 develop 链接的真身目录（用户的资料库，26,405 个文件）清空，用户用恢复工具全量找回；此前每次任务完成后主检出 node_modules 被清空也是同一机制（工作树里的 node_modules 联接）。
+
+入口的四条规矩（任何删除都按同一套判，不针对任何当前目录）：
+
+| # | 规矩 | 怎么做 |
+| --- | --- | --- |
+| 1 | **范围** | 每个路径 canonicalize（解析到真实路径）之后必须落在调用方**显式声明**的允许根里（`roots`）；根之外、`..`、相对路径、UNC / 跨盘、路径本身或根本身是链接，一律拒绝；**不允许「没给根」的调用**。遍历目录树用 symlink_metadata / lstat 识别链接（符号链接 / 目录联接），**只删链接本身、绝不进入目标**（进回收站 / hub 回收目录前先把树里的链接摘掉） |
+| 2 | **阈值** | 删前干算文件数 / 字节数 / 深度，超过阈值转人工审核：自动路径（任务收场、脚本）不删、写时间线 / 日志等你确认；用户路径弹「仍然清理」卡、点了才带确认再删。阈值在设置里（`state.json` → `safe_delete`，命令 `safe_delete_settings_load` / `safe_delete_settings_save`），默认 5000 个文件 / 512 MiB / 深 64（代定 E(需求32)-1）。hub 自己可再生的运行时 / bundle（随包 zip 重装的东西）可以显式声明更宽的阈值并永久删（`remove_under_permanently` / `permanent: true`），阈值照样过、审计里记 |
+| 3 | **去向** | 默认删到回收站——Windows 用 IFileOperation（FOF_ALLOWUNDO \| FOFX_RECYCLEONDELETE，跨卷可用；系统打算永久删的一律在 PreDeleteItem 里拦下来，改走 hub 回收目录，绝不悄悄永久删）；回收站不可用时移到 hub 数据目录的 `trash/<日期>/`，保留 14 天（启动时清理过期，天数在设置里，代定 E(需求32)-2）；永久删除只允许显式 opt-in 且过了阈值检查 |
+| 4 | **审计** | 每次删除记一行日志（`[safe-delete]`：路径、条目数、字节数、去向、发起方、耗时）；任务内发起的再经观察者记一条时间线事件（`safe_delete` / `safe_delete_review` / `safe_delete_rejected`，字段在 data 里）；scripts 侧每次一行 JSON |
+
+怎么用：
+
+- 删「我自己根下的一个子目录」（插件 / 技能 / 扩展 / 记忆目录这类）：`safe_delete::remove_under(&dir, &[根], DeleteOrigin::user("卸载插件"))`——去向回收站，`Ok(None)` = 本来就不在，`Err` = 超阈值 / 越界 / 没删掉的一句说明。
+- 删 hub 自己可再生的运行时 / 暂存（安装器的临时解压、运行时 node_modules、技能市场暂存）：`remove_under_permanently(&dir, &[根], RUNTIME_LIMITS, DeleteOrigin::system("…"))`——显式 opt-in，阈值照样过。
+- 工作树：只走 `git_worktree::remove_as`（根钉死在 `<项目>/.jishu-hub/worktrees`，任务收场带任务号、用户路径带 confirm）；超过阈值回 `[worktree_review]`，界面弹「仍然清理」。
+- scripts：`safeRemoveSync(dir, { roots: [os.tmpdir()], origin: "谁删的", permanent: true })`；命令行 `node scripts/lib/safe-delete.mjs --root <绝对路径> --origin <谁删的> [--permanent] [--yes] <路径>…`（退出码 0 处理完 / 2 超阈值没删 / 3 被拒绝）。
+- **工作树 / 仓库目录里禁止建指向外部的链接（目录联接 / 符号链接）**：缺依赖就在工作树里 `npm ci`，不接合主检出的 node_modules，更不接合 develop 这类资料目录（2026-12-26 的事故入口就是工作树里的一个联接）。守卫：`scripts/guard/checks/worktree-junction-advice.mjs`（C-49）。
+
+测试里回收站一律关着（`cfg(test)` 下 `recycle_bin_available()` 恒 false，走 hub 回收目录退化），不往用户的回收站放东西；真回收站那条用例 `#[ignore]`，集中测试时手动跑。用例、变异检查与接入清单见版本开发目录里「需求32-删除安全基线」的需求文档（不进仓库）。

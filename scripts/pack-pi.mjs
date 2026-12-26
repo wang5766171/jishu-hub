@@ -3,10 +3,13 @@ import { cpSync, rmSync, existsSync, readdirSync, statSync, readFileSync, writeF
 import { resolve, join, relative } from "node:path";
 import archiver from "archiver";
 import { fixShebang, readRuntimeDeps } from "./lib/pi-common.mjs";
+import { removeLinkEntry, safeRemoveSync } from "./lib/safe-delete.mjs";
 
 const root = resolve(process.cwd());
 const piRoot = resolve(root, "third_party", "pi");
 const piBundle = resolve(root, "third_party", "pi-bundle");
+/** 运行时 / bundle 级的删除阈值（显式写出来，审计里记）：随包的 pi 运行时整份 node_modules 有几万个文件。 */
+const RUNTIME_LIMITS = { files: 1_000_000, bytes: 64 * 1024 * 1024 * 1024, depth: 64 };
 
 // 子步骤失败必须大声失败（事故复盘的教训）。任何一步非零退出立即终止打包。
 function runStep(label, args, cwd) {
@@ -57,7 +60,7 @@ if (shouldSkipRebuild()) {
   // ── 全量重建路径 ──
   // 1. Remove old pi-bundle
   if (existsSync(piBundle)) {
-    rmSync(piBundle, { recursive: true, force: true });
+    safeRemoveSync(piBundle, { roots: [resolve(root, "third_party")], origin: "pack-pi 重建前清旧 bundle", permanent: true, limits: RUNTIME_LIMITS });
   }
 
   // 2. Copy pi to pi-bundle（含 dist——跳过 generate-models 等网络依赖步骤，
@@ -117,7 +120,7 @@ function cleanDirectory(dir) {
     const stat = statSync(fullPath);
     if (stat.isDirectory()) {
       if (dirsToClean.includes(item) || item.endsWith(".test") || item.endsWith(".spec")) {
-        rmSync(fullPath, { recursive: true, force: true });
+        safeRemoveSync(fullPath, { roots: [piBundle], origin: "pack-pi 清 bundle 里的测试目录", permanent: true, limits: RUNTIME_LIMITS });
       } else if (item !== "node_modules") {
         cleanDirectory(fullPath);
       }
@@ -213,7 +216,7 @@ function collectLinkEntries(rootDir) {
 function dereferenceLinks(rootDir) {
   const links = collectLinkEntries(rootDir);
   for (const [linkPath, realPath] of links) {
-    rmSync(linkPath, { recursive: true, force: true });
+    removeLinkEntry(linkPath);
     cpSync(realPath, linkPath, { recursive: true, dereference: true });
   }
   return links.length;

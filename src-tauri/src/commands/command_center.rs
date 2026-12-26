@@ -343,6 +343,8 @@ pub(crate) fn setup(app: &AppHandle) {
                 }));
             }
             backfill_lead_marks_once(&service);
+            // v0.10.3 需求32：删除审计 → 任务时间线（任务内发起的删除每条一个事件）。
+            crate::command_center::step_worktree::install_safe_delete_bridge(&service);
             // v0.10.3 需求2 批次07：机枢代送的回合（完成汇报 / 停下转告 / 排队话）开始时接入层发一条显式事件，
             // 结束时这里发——这一轮的收场过门那一刻（判在门里、发在门外：门只改内存，这里才有 app）。
             // 界面据此接流 / 补读，不用再靠「页面正好开着、agent-event 正好被谁收着」。结束事件比同批的

@@ -786,8 +786,13 @@ fn sync_with(
             continue; // 启用前就在的：不删目录、记录保留
         }
         if dir.exists() {
-            match std::fs::remove_dir_all(&dir) {
-                Ok(()) => report.push(agent_id, skill_dir, "Removed"),
+            let roots = [root.clone()];
+            match crate::safe_delete::remove_under(
+                &dir,
+                &roots,
+                crate::safe_delete::DeleteOrigin::system("技能分发同步"),
+            ) {
+                Ok(_) => report.push(agent_id, skill_dir, "Removed"),
                 Err(e) => {
                     report.push(agent_id, skill_dir, &format!("Error: {e}"));
                     continue;
