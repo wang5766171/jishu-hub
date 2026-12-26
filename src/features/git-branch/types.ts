@@ -64,7 +64,7 @@ export interface GitWorktreeInfo {
 /** 没删掉的工作树和原因（后端 `GitWorktreeKept`）。 */
 export interface GitWorktreeKept {
   path: string;
-  /** `[worktree_dirty] <路径>`，或者 git 自己的话。 */
+  /** `[worktree_dirty] <路径>`、`[worktree_review] <超过删除阈值的说明>`，或者 git 自己的话。 */
   reason: string;
 }
 

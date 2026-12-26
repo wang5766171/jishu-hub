@@ -36,6 +36,8 @@ const TURN_RUNNING_PREFIX = "[turn_running]";
 const WORKTREE_DIRTY_PREFIX = "[worktree_dirty]";
 const WORKTREE_STARTED_PREFIX = "[worktree_started]";
 const WORKTREE_UNSUPPORTED_PREFIX = "[worktree_unsupported]";
+/** v0.10.3 需求32：超过删除阈值没自动删——说明 + 「仍然清理」的确认。 */
+const WORKTREE_REVIEW_PREFIX = "[worktree_review]";
 
 export interface GitBranchBadgeProps {
   /** 当前项目的目录；不是 git 仓库 / 没有项目时不画。 */
@@ -77,6 +79,8 @@ export function GitBranchBadge({
   /** 最近一次失败：刚才在做的是哪一件事 + 给人看的那句（回合进行中的那句说明也放这里）。 */
   const [error, setError] = useState<{ kind: Exclude<Busy, null>; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** v0.10.3 需求32：后端回「超过删除阈值没自动删」的那一棵（组），等用户点「仍然清理」再带 confirm 删。 */
+  const [reviewAsk, setReviewAsk] = useState<{ kind: "tree"; path: string } | { kind: "group" } | null>(null);
 
   // 浮层关掉时收掉上一次的输入；打开时收掉上一次的提示
   useEffect(() => {
@@ -127,6 +131,8 @@ export function GitBranchBadge({
     if (raw.startsWith(WORKTREE_DIRTY_PREFIX)) return t("gitBranch.worktree.dirty");
     if (raw.startsWith(WORKTREE_STARTED_PREFIX)) return t("gitBranch.worktree.existingSession");
     if (raw.startsWith(WORKTREE_UNSUPPORTED_PREFIX)) return t("gitBranch.worktree.unsupported");
+    if (raw.startsWith(WORKTREE_REVIEW_PREFIX))
+      return t("gitBranch.worktree.review", { detail: raw.slice(WORKTREE_REVIEW_PREFIX.length).trim() });
     return null;
   };
 
@@ -182,26 +188,31 @@ export function GitBranchBadge({
       setNotice(t("gitBranch.worktree.enterDone"));
     });
 
-  // 「清理」（一行一棵）：删这一棵。删不掉的把原因说出来。
-  const cleanTree = (path: string) =>
+  // 「清理」（一行一棵）：删这一棵。删不掉的把原因说出来；超过删除阈值的那一回弹「仍然清理」确认卡，
+  // 点了才带 confirm 再删一次（v0.10.3 需求32：阈值拦截弹卡）。
+  const cleanTree = (path: string, confirmed = false) =>
     void run("worktreeClean", async () => {
-      const result = await removeGitWorktreeTree(projectPath ?? "", agentId ?? "", sessionId, path);
+      const result = await removeGitWorktreeTree(projectPath ?? "", agentId ?? "", sessionId, path, confirmed);
       await worktree.reread();
       if (result.kept.length > 0) {
         const reasons = result.kept.map((kept) =>
           worktreeMessage(kept.reason) ?? userFacingError(kept.reason),
         );
         setNotice(`${t("gitBranch.worktree.kept")}\n${reasons.join("\n")}`);
+        if (!confirmed && result.kept.some((kept) => kept.reason.startsWith(WORKTREE_REVIEW_PREFIX))) {
+          setReviewAsk({ kind: "tree", path });
+        }
       } else {
+        setReviewAsk(null);
         setNotice(t("gitBranch.worktree.cleared"));
       }
     });
 
   // 「停用并清理」：按整组算——模式关掉、会话回主目录（徽标换回项目目录那份分支），干净的树删掉。
-  // 没删掉的把原因说出来。
-  const stopWorktree = () =>
+  // 没删掉的把原因说出来；超阈值的同样弹确认卡。
+  const stopWorktree = (confirmed = false) =>
     void run("worktreeRemove", async () => {
-      const result = await removeGitWorktree(projectPath ?? "", agentId ?? "", sessionId);
+      const result = await removeGitWorktree(projectPath ?? "", agentId ?? "", sessionId, confirmed);
       await worktree.reread();
       if (projectPath) void refreshGitBranch(projectPath, null);
       if (result.kept.length > 0) {
@@ -209,7 +220,11 @@ export function GitBranchBadge({
           worktreeMessage(kept.reason) ?? userFacingError(kept.reason),
         );
         setNotice(`${t("gitBranch.worktree.kept")}\n${reasons.join("\n")}`);
+        if (!confirmed && result.kept.some((kept) => kept.reason.startsWith(WORKTREE_REVIEW_PREFIX))) {
+          setReviewAsk({ kind: "group" });
+        }
       } else {
+        setReviewAsk(null);
         setNotice(
           result.released > 0 ? t("gitBranch.worktree.stopped") : t("gitBranch.worktree.cleared"),
         );
@@ -374,11 +389,11 @@ export function GitBranchBadge({
             }
             onEnable={setWorktreeMode}
             onEnter={enterTree}
-            onCleanTree={cleanTree}
-            onStop={stopWorktree}
+            onCleanTree={(path) => cleanTree(path)}
+            onStop={() => stopWorktree()}
           />
         )}
-        {(error || notice || readError || worktree.readError || turnActive || projectBusy) && (
+        {(error || notice || reviewAsk || readError || worktree.readError || turnActive || projectBusy) && (
           <div className="space-y-1 border-t border-border px-3 py-2 text-xs">
             {error &&
               // v0.10.1 需求1 A3-1：git 留了原话的失败画成三段式（第一句翻成人话，原话收在技术信息里）；
@@ -396,6 +411,34 @@ export function GitBranchBadge({
               <p data-git-branch-notice="" className="whitespace-pre-line break-words text-muted-foreground">
                 {notice}
               </p>
+            )}
+            {reviewAsk && (
+              <div data-git-worktree-review="" className="space-y-1">
+                <p className="text-muted-foreground">{t("gitBranch.worktree.reviewAsk")}</p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    data-git-worktree-review-confirm=""
+                    className="rounded-md border border-border px-2 py-0.5 hover:bg-hover"
+                    onClick={() => {
+                      const ask = reviewAsk;
+                      setReviewAsk(null);
+                      if (ask?.kind === "tree") cleanTree(ask.path, true);
+                      else stopWorktree(true);
+                    }}
+                  >
+                    {t("gitBranch.worktree.reviewConfirm")}
+                  </button>
+                  <button
+                    type="button"
+                    data-git-worktree-review-cancel=""
+                    className="rounded-md border border-border px-2 py-0.5 hover:bg-hover"
+                    onClick={() => setReviewAsk(null)}
+                  >
+                    {t("gitBranch.worktree.reviewCancel")}
+                  </button>
+                </div>
+              </div>
             )}
             {readError && (
               <ErrorNotice compact what={t("gitBranch.readFailed")} why={userFacingError(readError)} />

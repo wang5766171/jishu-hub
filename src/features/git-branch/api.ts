@@ -64,14 +64,16 @@ export function enterGitWorktree(
   return invokeCommand<GitWorktreeInfo>("git_worktree_enter", { projectPath, agentId, sessionId, path });
 }
 
-/** 「清理」（一行一棵）：删这一棵；脏则拒绝；这棵树里有回合在跑则等一等。 */
+/** 「清理」（一行一棵）：删这一棵；脏则拒绝；这棵树里有回合在跑则等一等。超过删除阈值的那一回回
+ * `[worktree_review]` 原因、不删；`confirm` = 用户已在界面上确认「仍然清理」。 */
 export function removeGitWorktreeTree(
   projectPath: string,
   agentId: string,
   sessionId: string | null,
   path: string,
+  confirm = false,
 ): Promise<GitWorktreeRemoveResult> {
-  return invokeCommand<GitWorktreeRemoveResult>("git_worktree_remove_tree", { projectPath, agentId, sessionId, path });
+  return invokeCommand<GitWorktreeRemoveResult>("git_worktree_remove_tree", { projectPath, agentId, sessionId, path, confirm });
 }
 
 /** 「停用并清理」：按整组算——模式关掉、会话回主目录、干净的树删掉，脏的留着并说明。 */
@@ -79,6 +81,7 @@ export function removeGitWorktree(
   projectPath: string,
   agentId: string,
   sessionId: string | null,
+  confirm = false,
 ): Promise<GitWorktreeRemoveResult> {
-  return invokeCommand<GitWorktreeRemoveResult>("git_worktree_remove", { projectPath, agentId, sessionId });
+  return invokeCommand<GitWorktreeRemoveResult>("git_worktree_remove", { projectPath, agentId, sessionId, confirm });
 }
