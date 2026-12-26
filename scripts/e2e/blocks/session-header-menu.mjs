@@ -324,7 +324,7 @@ export const sessionHeaderCases = [
       // 先在数据层挑一条有落盘原始文件的会话（发起中/空的导不出；直接查命令，不依赖侧栏行序），再打开它
       let target = null;
       for (const s of sessions.slice(0, 8)) {
-        const loc = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: s.id, encodedName: project.encodedName }).catch((e) => {
+        const loc = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: s.id, encodedName: project.encoded_name }).catch((e) => {
           throw new Error(`locate_session_record 调用失败（${s.id.slice(0, 8)}）：${String(e?.message ?? e).slice(0, 200)}`);
         });
         if (loc?.path) { target = s; break; }
@@ -349,7 +349,7 @@ export const sessionHeaderCases = [
       const exported = fs.readdirSync(targetDir);
       if (!exported.length) throw new Error(`从菜单导出后目标目录是空的：${targetDir}`);
       // 打开会话原始目录（会话号按当前打开的 head 重查，与导出的那条是同一条）
-      const located2 = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: (await fullIdOf(ctx, head.id)) ?? head.id, encodedName: project.encodedName });
+      const located2 = await app.invoke("locate_session_record", { agentId: AGENT_ID, sessionId: (await fullIdOf(ctx, head.id)) ?? head.id, encodedName: project.encoded_name });
       if (!located2?.path) ctx.skip("这条会话没有落盘的原始文件（前提不成立；导出半边已验）");
       const beforeWins = await shellWindows();
       await overflowTrigger(ctx).click();
