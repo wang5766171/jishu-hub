@@ -74,17 +74,97 @@ pub fn ensure_schema() -> Result<(), String> {
               PRIMARY KEY (plugin_id, pkg_key)
             );
             -- schema 版本记在 user_version 里：今后改表结构时递增，并在这里写迁移。
-            PRAGMA user_version = 1;
+            -- v2：manual_version 见 record_manual_version
+            PRAGMA user_version = 2;
             "#,
-        )
+        )?;
+        migrate_v2(conn)
     })
 }
+
+/// v2 迁移（幂等）：v1 建的 `extensions` 表没有 `manual_version` 列——补上。
+/// 新库走上面的 CREATE TABLE 也不带这列（保持建表语句与 v1 逐字一致、迁移路径只有一条）。
+fn migrate_v2(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_column = {
+        let mut stmt = conn.prepare("PRAGMA table_info(extensions)")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        let has = rows.filter_map(|r| r.ok()).any(|c| c == "manual_version");
+        has
+    };
+    if !has_column {
+        conn.execute("ALTER TABLE extensions ADD COLUMN manual_version TEXT", [])?;
+        log::info!("[extensions-db] extensions.db 升 v2：extensions 加 manual_version 列");
+    }
+    Ok(())
+}
+
+/// extensions.db 的 schema 版本（[`schema_version_is_stamped`] 钉住）。
+pub const SCHEMA_VERSION: i64 = 2;
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+// ── v0.10.3 需求33：内置包的手动更新记录 ──
+//
+// 「装着的 == 该装的」里的「该装的」= 意图版本：有手动更新记录就是它，否则是
+// 清单钉版（`install.rs` 的 `intent_version_of`）。记录只在用户经 hub 换版本时写
+// （市场的「更新」与「安装」，见 `piindex.rs` / `commands/packages.rs`）；自愈、
+// 完整性修复、npm 结算都不写它——它们只负责把实装拉回意图。列长在 `extensions`
+// 行上，随库文件走（备份 / 恢复整库带着）；注册面对账的 upsert 不碰它。
+
+/// 记一笔手动更新：`pkg_key`（`npm:<目录名>`）的内置包被用户换到 `version`。
+/// 行不在就先建一行（source = `npm:<目录名>@<version>`，builtin 标记置位；注册面
+/// 对账随后会把 source / display 刷成注册串与预置显示名）。
+pub fn record_manual_version(pkg_key: &str, version: &str) -> Result<(), String> {
+    let version = version.trim();
+    if version.is_empty() {
+        return Err("手动更新记录的版本为空".to_string());
+    }
+    let dir = pkg_key.trim_start_matches("npm:");
+    let source = format!("npm:{dir}@{version}");
+    // 市场更新可能先于任何一次注册面对账发生——先把表建好。
+    ensure_schema()?;
+    with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO extensions (source, pkg_key, display, builtin, state, updated_at, manual_version)
+             VALUES (?1, ?2, ?3, 1, 'active', ?4, ?5)
+             ON CONFLICT(pkg_key) DO UPDATE SET
+               manual_version = excluded.manual_version,
+               updated_at = excluded.updated_at",
+            rusqlite::params![source, pkg_key, dir, now_ms(), version],
+        )?;
+        Ok(())
+    })
+}
+
+/// 读手动更新记录（没有 / 读不出 → None）。
+pub fn manual_version_of(pkg_key: &str) -> Option<String> {
+    with_conn(|conn| {
+        conn.query_row(
+            "SELECT manual_version FROM extensions WHERE pkg_key = ?1",
+            rusqlite::params![pkg_key],
+            |row| row.get::<_, Option<String>>(0),
+        )
+    })
+    .ok()
+    .flatten()
+    .filter(|v| !v.trim().is_empty())
+}
+
+/// 清掉手动更新记录（自愈判定记录已失效——低于钉版或超出允许范围——时调；
+/// 之后意图版本回到清单钉版）。
+pub(crate) fn clear_manual_version(pkg_key: &str) -> Result<(), String> {
+    with_conn(|conn| {
+        conn.execute(
+            "UPDATE extensions SET manual_version = NULL WHERE pkg_key = ?1",
+            rusqlite::params![pkg_key],
+        )?;
+        Ok(())
+    })
 }
 
 /// `npm:pkg@1.0` → 无版本关系键 `npm:pkg`（复用 pi_registry 的目录名
@@ -1076,9 +1156,81 @@ mod tests {
         let version = || -> i64 {
             with_conn(|conn| conn.query_row("PRAGMA user_version", [], |row| row.get(0))).unwrap()
         };
-        assert_eq!(version(), 1);
+        assert_eq!(version(), SCHEMA_VERSION);
         ensure_schema().unwrap();
-        assert_eq!(version(), 1, "重复建表不改版本");
+        assert_eq!(version(), SCHEMA_VERSION, "重复建表不改版本");
+        std::env::remove_var("JISHU_EXTENSIONS_DB");
+    }
+
+    /// v0.10.3 需求33：v1 的库（没有 manual_version 列）升到 v2 补列；手动更新记录
+    /// 写了读得回、随行不被注册面对账冲掉；清掉后读不到。
+    #[test]
+    fn manual_version_column_migrates_and_roundtrips() {
+        let _guard = crate::agent::manifest::env_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISHU_EXTENSIONS_DB", tmp.path().join("extensions.db"));
+        // 布一个 v1 的库：建表语句去掉 manual_version 相关，user_version = 1。
+        {
+            let conn = rusqlite::Connection::open(tmp.path().join("extensions.db")).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE extensions (
+                  source TEXT NOT NULL, pkg_key TEXT NOT NULL UNIQUE, display TEXT NOT NULL,
+                  builtin INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'active',
+                  replaced_by TEXT, gui_verdict TEXT NOT NULL DEFAULT 'pending', verdict_note TEXT,
+                  updated_at INTEGER NOT NULL
+                );
+                PRAGMA user_version = 1;
+                "#,
+            )
+            .unwrap();
+        }
+        ensure_schema().unwrap();
+        let conn = rusqlite::Connection::open(tmp.path().join("extensions.db")).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION, "v1 的库升级到 v2");
+        let columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(extensions)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(columns.iter().any(|c| c == "manual_version"), "{columns:?}");
+
+        assert_eq!(manual_version_of("npm:pi-lens"), None, "没记过 → None");
+        record_manual_version("npm:pi-lens", "4.5.3").unwrap();
+        assert_eq!(
+            manual_version_of("npm:pi-lens").as_deref(),
+            Some("4.5.3"),
+            "写了读得回"
+        );
+        // 注册面对账的 upsert 冲它不掉。
+        sync_registry_face(
+            &[(
+                "npm:pi-lens@4.3.0".to_string(),
+                "pi-lens".to_string(),
+                "写后诊断".to_string(),
+            )],
+            &["npm:pi-lens@4.5.3".to_string()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            manual_version_of("npm:pi-lens").as_deref(),
+            Some("4.5.3"),
+            "对账不冲手动更新记录"
+        );
+        clear_manual_version("npm:pi-lens").unwrap();
+        assert_eq!(manual_version_of("npm:pi-lens"), None, "清掉 → None");
+        assert!(
+            record_manual_version("npm:pi-lens", "  ").is_err(),
+            "空版本拒绝"
+        );
         std::env::remove_var("JISHU_EXTENSIONS_DB");
     }
 
