@@ -2,7 +2,18 @@
 
 > 仓库内摘录版（中英双语）——完整版见产品文档《产品路线图》，发版时人工同步。
 
-## Now · v0.10.2 Refinements & Task Mode Rework
+## Now · v0.10.3 Dispatcher as the Unified Control Hub
+
+- The task command center reworked around one idea: the dispatcher is your control hub — you talk only to it, it picks an executor for every step (the one you named → what you said before → recommendations from past records → default), tags agents as it goes and learns who is good at what; every exchange with executors is visible, and anything that needs your decision comes to you as a question card. Plus a round of post-install fixes (sessions, settings, floating window, plugin market, the to-do and memory plugins) and a deletion safety baseline
+- Dispatcher and executors: the “unified / per-step” setting is gone — every step says “Executor: X” and can be switched before it starts; exchanges (dispatch, results, reviews, rework, blocked, your answers, plan adjustments, next-batch planning) become collapsed cards in the dispatcher conversation and on the board's activity feed; the right-hand “Needs your attention” panel is replaced by a badge that lands in the task's dispatcher conversation
+- Steps and task list: a later step can reuse an earlier step's session (or be cloned from it); task list right-click gains “Floating window”, “Add to group” (up to 5 groups, shown at the top of the list) and “Rename” in place
+- Mid-run plan adjustment is safer: only changed steps are touched, a running step is never torn down, rejected adjustments go back to the dispatcher (up to two rounds) and the impact is confirmed before landing; the watchdog tells “still running” from “stuck”, an interrupted step is “stopped” rather than “failed”, and every completion — also after adding a batch — gets a briefing; the plan card, task card and board share one look (completed batches fold, running steps breathe); a global cap on simultaneous dispatcher requests prevents rate-limit storms
+- Sessions: switching a project tab shows the list first; a folder you add counts as a project right away; long-conversation navigation measures real heights and “scroll to bottom” keeps following; compaction keeps its divider; loading draws skeletons and startup is one continuous loading page; drafts include attachments; a new session inherits the last thinking level
+- Plugins: a switched-off extension is really off; the to-do panel opens by itself with sub-agent to-dos and a right sidebar to watch a sub-agent; the plugin market reads Jishu Hub's own registry (Gitee → GitHub → local cache → bundled snapshot) sorted by weekly downloads; skill deployment no longer reverts your updates or deletes copies you placed yourself; external links open in the side web panel as an independent browser window; bundled extensions are pinned to engine-compatible versions, “Check for updates” stays within the allowed range, and “Uninstall update” restores the bundled version
+- Memory, settings & UI: a “Memory trace” block and a per-session injection log that jumps to the session; the session header's top-right keeps three buttons and moves the rest into a “…” menu; saved themes can be edited and duplicated; the settings sidebar fits 16 items at 1440×900 with a full-width content area; every context-menu item has an icon; section headers keep their action next to the title; the floating window follows the theme and shows the latest line while thinking
+- Deletion safety baseline: recursive deletes go through one gate — only inside declared roots, links never followed, over a threshold it asks first, and by default to the Recycle Bin
+
+### Released · v0.10.2 Refinements & Task Mode Rework
 
 - A polish release: no new headline features — existing features completed and daily friction removed
 - Task command center reworked around the dispatcher as the controller: the plan folds into a floating capsule that expands above it; every step is a card showing its executor and model, and small changes (add / edit / reorder / delete a step, swap a step's agent or model) are made right on the card — no re-clicking “execute” afterwards; plan revisions are kept as versions with continuous step numbering; tell the dispatcher to continue, hold, skip or redo a step; when a task finishes, the dispatcher session receives a briefing; plans are no longer capped at six steps, independent steps run in parallel, and task sessions no longer offer the read-only access tier
@@ -49,6 +60,16 @@
 - Fix batch from hands-on testing (final state of retried commands, concurrent installs, first-run detection state, …)
 - Post-release fix batch: an extension that fails to load is disabled automatically instead of taking every conversation down
 
+## Next · v0.10.4 (planned candidates, not yet opened)
+
+- Agent engine upgrade to pi upstream v1.12.0 (research done: the hub's lifelines show zero diff, the fork's own additions are not replaced upstream; includes the evaluation of pi-subagents 0.91.0's nine-tool shape); target version and ordering are pending
+- Built-in extensions × engine compatibility management: a compatibility matrix, a checklist to run on every engine upgrade, and pin linkage so bundled extension versions move in step with the engine
+- A per-task engine channel for the dispatcher: the dispatcher's exchanges with the engine (reviews, reasoning, tool traces) move into a dedicated channel per task and the main session keeps only your conversation and a summary card; three decisions pending (channel visibility, plan-card / batch-card form, migration of existing tasks)
+- Long conversations return to where you left: switching away and back restores the exact scroll position
+- Engine launch errors surfaced in plain language (launch failures and model-config validation errors are no longer swallowed)
+- Test-coverage gaps from the v0.10.3 full run to be closed in the v0.10.4 full run (long-command data setup, GUI verification of the extension toggle, floating-window error states)
+- Project management moves to GitHub issues (one per requirement, milestone = version, commits reference issues)
+
 ## Next · v0.11.x Connection Layer (Onboarding Capability)
 
 - v0.11.0 — stability foundation: the first of the connection-layer series; the goal of this one is that connections stop dropping, messages aren't lost and nothing executes twice — a spawned agent's identity is recorded and “dead” is only ever declared from hard evidence, a proper stop ladder, bounded framing with real backpressure, a unified handshake timeout, a persisted receipt for the first message, idle sessions hibernate instead of being silently recycled, errors are classified into types, and a send result of “unknown” never auto-resends; exit criteria: the four agents behave identically across line drops, killed processes, long idle and hub restarts
@@ -69,7 +90,18 @@
 
 # 路线图（中文）
 
-## 进行中 · v0.10.2 体验打磨与任务模式重做
+## 进行中 · v0.10.3 主智能体作为统一控制中枢
+
+- 任务指挥台围绕一个想法重做：分派者就是你的控制中枢——你只和它打交道，它给每一步配执行者（你点名的 → 你以前说过的 → 按过往记录推荐 → 默认）、顺手给智能体贴标签、越用越知道谁适合干什么；它和执行者的每一次往来你都看得到，需要你拿主意的事以提问卡交到你面前。另收进一批装包后的体验修正（会话、设置、悬浮窗、插件市场、待办与记忆两个内置插件）和一条删除安全基线
+- 分派者与执行者：「统一执行 / 分步指定」设置去掉——每一步直接写「执行：X」，没开始就能换；往来（派活、结果、复核、返工、受阻、你的答复、调整方案、安排下一批）在主会话和看板动态里成折叠卡片；右侧「需要你处理」面板换成角标、点进去落任务的主会话
+- 步骤与任务列表：后面的步骤可以沿用前面某一步的会话（或从它克隆）；任务列表右键加「悬浮窗口」「加入分组」（最多 5 组、列表最上方）和原地「重命名」
+- 执行中调整方案更稳：只动改了的步骤、在跑的不拆、没过的退回分派者改（最多两轮）、影响面先确认；看护分清「还在跑」和「卡死」，打断是「停住」不是「失败」；每一次完成（包括加批后再完成）都有汇报；方案卡、任务卡、看板三处同一套（已完成批次折叠、进行中步骤呼吸点）；请主智能体的请求有全局上限，不再限流风暴
+- 会话：切项目标签先出列表；新加的目录立即算项目；长会话导航先量真实高度、「滚到底」贴底跟随；压缩保留分隔线；加载画骨架、启动只有一个连续加载页；草稿含附件；新会话继承最近选的思考等级
+- 插件：关闭是真的关；待办面板自动弹开、子智能体的待办进面板、右侧侧边栏看它的过程；插件市场读机枢自己的清单（Gitee → GitHub → 本地缓存 → 随包快照）按周下载量排；技能分发不再冲回你的更新、不删你自己放的副本；会话里的外站链接在侧边网页面板里以独立浏览器窗口正常显示；内置扩展钉在引擎兼容的版本上，「检查更新」只到允许范围，「卸载更新」装回随包版本
+- 记忆、设置与界面：「记忆追踪」块与按会话的注入记录（点行进会话）；会话页右上角只留三个按钮、其余收进「…」菜单；自己存的主题可编辑、可复制；设置页左栏 1440×900 下 16 项全看得见、内容区全宽；右键菜单每项带图标；区块标题行的操作紧跟标题；悬浮窗跟主题走、思考时显示最新一行
+- 删除安全基线：递归删除只走一个入口——只删声明范围内的、链接不进入、超阈值先问、默认进回收站
+
+### 已发布 · v0.10.2 体验打磨与任务模式重做
 
 - 小版本，不加新的大功能：把已有的功能完善好、把日常用着硌手的地方理顺
 - 任务指挥台按「分派者是总控」重做：方案收成一颗悬浮胶囊，点开在胶囊上方展开；每一步是一张卡，写着这一步的执行智能体和模型，加一步、删一步、挪顺序、换智能体或模型直接在卡上改，改完不用再点「执行」；方案按一版一版留记录，步骤编号连续；可以吩咐分派者让某一步接着做、先放一放、跳过、重跑；任务做完，分派者的会话里收到一份简报；拆方案不再限六步，没有先后关系的步骤同时执行；任务的会话不再提供「只读」这一档
@@ -115,6 +147,16 @@
 - 会话搜索适配长对话：只显示命中的消息并高亮，双击结果即可进入完整会话
 - 体验实测修复批（命令重试的最终呈现、并发安装、首启检测状态等）
 - 发版后修复批：装载失败的扩展自动停用，不再让所有对话「连接中断」
+
+## 近期 · v0.10.4（候选，未开版）
+
+- 智能体引擎升 pi 上游 v1.12.0（调研已完成：机枢生命线零差异、fork 自研面官方均不能替代；含 pi-subagents 0.91.0 九工具形态评估）；目标版本与排法待定
+- 内置扩展 × 引擎兼容性管理：兼容矩阵、每次升引擎要跑的检查清单、钉版联动——升引擎时内置扩展钉的版本跟着核
+- 每任务一条引擎通道：分派者与引擎的往来（复核、思考、工具流水）旁路到任务专属通道，主会话只留对话与摘要卡；三件待裁（通道可见性、方案卡 / 批次卡形态、老任务迁移策略）
+- 长会话返回位置恢复：在哪离开的，回来就回到哪
+- 引擎起不来的报错用人话透出（拉起失败与模型配置校验失败不再被吞）
+- v0.10.3 版本全量留下的测试覆盖缺口在 v0.10.4 版本全量补齐（长命令造数、扩展开关的界面验证、悬浮窗出错态）
+- 产品管理方式落到 GitHub issue（一需求一票、milestone = 版本、提交关联 issue）
 
 ## 近期 · v0.11.x 底层接入系列
 
