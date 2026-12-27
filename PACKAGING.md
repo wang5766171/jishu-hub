@@ -19,13 +19,17 @@ Jishu Hub 只发布一个发行版：内嵌 `pi` 引擎（jishu agent）的**全
 
 打包前确保已安装 **Node.js**（22.19+ / 24+，与 README 的本地开发要求一致）与 **Rust**（1.89+，以 `Cargo.lock` 锁定的依赖为准）。
 
-全新克隆先构建一次内置引擎（它的构建产物不入库）：
+全新克隆不需要再手工预构建引擎：`pack-pi.mjs` 全量重建路径会自己把 fork 装好（缺 node_modules 时 `npm ci --ignore-scripts`）、先 `npm run clean` 清掉 dist 残根再 `build:offline` 干净重建（v0.10.3 需求33：fork 的 dist 从未被清理过，pi-agent-core 曾带 441 个残根发货，构建链断言拒绝残根回流）。
+
+唯一的手工前置是 fork 的**模型数据**（`third_party/pi/packages/ai/src/providers/data/*.json`，含 `.manifest.json`）——它是 gitignore 的本地生成物，全新克隆没有。两条路任选：
 
 ```bash
-cd third_party/pi && npm install && npm run build && cd ../..
+# 路 A：联网生成（拉各家公开模型目录）
+cd third_party/pi && npm run hydrate:model-data && cd ../..
+# 路 B：从既有构建机的同路径拷贝整目录
 ```
 
-`pack-pi.mjs` 发现引擎没有构建产物会直接退出，并提示这一步。
+缺它时 `pack-pi.mjs` 会在 build:offline 前大声报错并给同样两条路；旧文档里的 `cd third_party/pi && npm install && npm run build` 手工步已被上面的自动流程取代。
 
 1. 在项目根目录执行：
    ```bash

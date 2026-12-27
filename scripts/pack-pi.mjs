@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, rmSync, existsSync, readdirSync, statSync, readFileSync, writeFileSync, mkdirSync, createWriteStream, realpathSync } from "node:fs";
+import { cpSync, rmSync, existsSync, readdirSync, statSync, readFileSync, writeFileSync, createWriteStream, realpathSync } from "node:fs";
 import { resolve, join, relative } from "node:path";
 import archiver from "archiver";
 import { fixShebang, readRuntimeDeps } from "./lib/pi-common.mjs";
@@ -38,6 +38,10 @@ function piBundleIsValid() {
     join(piBundle, "packages", "ai", "dist", "providers", "data", "anthropic.json"),
     join(piBundle, "bin"),
   ];
+  // v0.10.3 需求33（D5 ⑧）：bundle 里还带着 fork dist 残根（pi-agent-core/dist/harness——
+  // 2026-09 的产物，fork 从 1.1.0-13 起已无 harness）就视为无效，强制走全量重建（clean + build）
+  // 把它洗掉。若未来上游重新引入 harness，本探针会退化成「每次全量重建」（浪费但安全），届时同步修订。
+  if (existsSync(join(piBundle, "node_modules", "@earendil-works", "pi-agent-core", "dist", "harness"))) return false;
   return checks.every((p) => existsSync(p));
 }
 
@@ -51,8 +55,53 @@ function shouldSkipRebuild() {
   return piBundleIsValid();
 }
 
-console.log("Preparing pi-bundle...");
+// fork packages/*/dist 目录清单（含 dist 的包名）。用于清理前后的残根断言。
+function distDirs(piRoot) {
+  const out = [];
+  const packagesDir = join(piRoot, "packages");
+  if (!existsSync(packagesDir)) return out;
+  for (const item of readdirSync(packagesDir, { withFileTypes: true })) {
+    if (item.isDirectory() && existsSync(join(packagesDir, item.name, "dist"))) out.push(item.name);
+  }
+  return out.sort();
+}
 
+// fork dist 残根清理 + 干净重建（v0.10.3 需求33，见上方 1.5 的注释）。
+// 重建后断言：仍带 dist 的包必须都在 fork 根 build:offline 脚本的构建链内——
+// 链外的 dist（如 client / protocol / server 这类已不在链上的包）就是残根，拒绝继续。
+function prepareCleanForkDist(piRoot) {
+  // 模型数据预检：packages/ai/src/providers/data/*.json 是 fork 里 gitignore 的本地生成物
+  //（npm run hydrate:model-data 产出，不进 git）。新克隆没有它，build:offline 的
+  // check:model-data 会在这里深处的 npm 报错里才败——提前拦下来，给可操作的指引。
+  const modelDataDir = join(piRoot, "packages", "ai", "src", "providers", "data");
+  if (!existsSync(join(modelDataDir, "anthropic.json"))) {
+    console.error(
+      `[pack-pi] FAILED: fork 缺模型数据（${modelDataDir}\ 下没有 anthropic.json）。\n` +
+        `这份数据是 gitignore 的本地生成物：在 fork 里跑 npm run hydrate:model-data（联网拉取各家公开模型目录），\n` +
+        `或从已有构建机的同路径拷贝，然后重跑。`,
+    );
+    process.exit(1);
+  }
+  if (!existsSync(join(piRoot, "node_modules"))) {
+    console.log("[pack-pi] fork 没装 node_modules——先 npm ci --ignore-scripts（新克隆 / 工作树首跑，遵守主仓 node_modules 用 npm ci 的规矩）。");
+    runStep("npm ci (fork)", ["ci", "--ignore-scripts"], piRoot);
+  }
+  const before = distDirs(piRoot);
+  console.log(`[pack-pi] 清理前 fork 里带 dist 的包 ${before.length} 个：${before.join("、") || "无"}`);
+  runStep("npm run clean (fork 清残根)", ["run", "clean"], piRoot);
+  runStep("npm run build:offline (fork 干净重建)", ["run", "build:offline"], piRoot);
+  const buildScript = JSON.parse(readFileSync(join(piRoot, "package.json"), "utf-8"))?.scripts?.["build:offline"] ?? "";
+  const chain = new Set([...buildScript.matchAll(/cd (?:packages\/|\.\.\/)([\w-]+)/g)].map((m) => m[1]));
+  const after = distDirs(piRoot);
+  const residual = after.filter((name) => !chain.has(name));
+  if (residual.length > 0) {
+    console.error(`[pack-pi] FAILED: clean 之后构建链外的 dist 仍在（残根）：${residual.join("、")}——拒绝把残根打进运行时包。`);
+    process.exit(1);
+  }
+  console.log(`[pack-pi] 清理后带 dist 的包 ${after.length} 个，全部在构建链内：${after.join("、") || "无"}`);
+}
+
+console.log("Preparing pi-bundle...");
 if (shouldSkipRebuild()) {
   console.log(`[pack-pi] pi commit unchanged (${getPiCommit()?.slice(0, 8)}…) and bundle valid — skipping rebuild.`);
   console.log("[pack-pi] (set PI_SKIP_CACHE=1 to force full rebuild)");
@@ -62,6 +111,15 @@ if (shouldSkipRebuild()) {
   if (existsSync(piBundle)) {
     safeRemoveSync(piBundle, { roots: [resolve(root, "third_party")], origin: "pack-pi 重建前清旧 bundle", permanent: true, limits: RUNTIME_LIMITS });
   }
+
+  // 1.5 前置清理：fork dist 残根（v0.10.3 需求33）。fork 的 packages/*/dist 只增不删（tsc 不清旧产物、clean 没人跑）：pi-agent-core 的
+  // dist/harness（432 文件，2026-09 的产物）、dist/node.js（已删 harness 的转出口）等 441 个
+  // 残根随「pre-built dist」一路复制进 pi-bundle、打进 pi-runtime.zip 发货——它们既是「文件在、
+  // exports 不认」假象的来源（D5 直接病灶），也白占运行时包体积。改为在 fork 里
+  // npm run clean → build:offline（全程离线；generate-models 等网络步骤仍不跑），
+  // 复制进 bundle 的 dist 恒为干净构建的产物，并用构建链断言残根没再回来。
+  console.log("Cleaning fork dist residuals before copy (npm run clean → build:offline)...");
+  prepareCleanForkDist(piRoot);
 
   // 2. Copy pi to pi-bundle（含 dist——跳过 generate-models 等网络依赖步骤，
   //    使用源码树已构建的 dist；pi 内部代码变更时需先在 pi 源码树构建 dist）
@@ -79,8 +137,9 @@ if (shouldSkipRebuild()) {
   const sourceCli = join(piRoot, "packages", "coding-agent", "dist", "bundle", "cli.js");
   if (!existsSync(sourceCli)) {
     console.error("[pack-pi] pi source tree has no pre-built dist (cli.js missing).");
-    console.error("[pack-pi] Run the following first, then retry:");
-    console.error("[pack-pi]   cd third_party/pi && npm install && npm run build");
+    console.error("[pack-pi] 全量重建路径已在复制前跑过 fork clean + build:offline，这里仍缺说明 fork 构建本身败了——");
+    console.error("[pack-pi] 先单独跑（看真实报错）：cd third_party/pi && npm run clean && npm run build:offline");
+    console.error("[pack-pi] 若报模型数据缺失，见 PACKAGING.md 的 hydrate:model-data / 拷贝两条路。");
     process.exit(1);
   }
 
@@ -234,7 +293,7 @@ if (existsSync(nodeModulesPath)) {
         rmSync(fullPath, { force: true });
         console.log(`Removed broken symlink: ${item}`);
       }
-    } catch (e) {
+    } catch {
       rmSync(fullPath, { force: true });
     }
   }
