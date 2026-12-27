@@ -31,8 +31,8 @@
 import os from "node:os";
 import path from "node:path";
 import { expect } from "../lib-pw.mjs";
-import { findSessionFilesById, listSessions } from "./common-v0100.mjs";
-import { createTask, enterStepSession, selectTask } from "./command-center.mjs";
+import { findSessionFilesById, listSessions, cliAvailable, CLI_SKIP, createDisposableProject, registerDisposableProject } from "./common-v0100.mjs";
+import { createTask, enterStepSession, waitTask } from "./command-center.mjs";
 import fs from "node:fs";
 
 const PANEL = '[data-panel-id="session.todo-board"]';
@@ -182,18 +182,28 @@ export const todoSubagentCases = [
       const { app, page } = ctx;
       await app.ensureWorkspace();
       if (app.closeGuideCards) await app.closeGuideCards();
-      // 一次性项目 + 一步任务（真实路径；测试建的任务默认留着）。
-      const proj = { name: `e2e-r13c-tp3-${Date.now()}`, path: "" };
+      // 一次性项目 + 一步任务（真实路径；测试建的任务默认留着）。造数项目要先经真实命令
+      // 登记进项目列表——「项目范围」只列登记过的项目（F/G/H 复测三次「造数项目不在可选
+      // 清单」的根因）；jishu-cli 没构建时如实跳过。
+      if (!cliAvailable()) ctx.skip(`一次性项目登记要真实命令 jishu-cli。${CLI_SKIP}`);
+      const proj = createDisposableProject("e2e-r13c-tp3-");
+      await registerDisposableProject(ctx, proj, { what: "步骤会话面板装配" });
       try {
         const task = await createTask(ctx, {
           goal: "只验证步骤会话的面板装配。第 1 步：不要调用任何工具，回复两个字：收到。完成后结束。",
           scope: [proj.name],
           start: true,
         });
-        await selectTask(ctx, task.id);
-        // 等第 1 步跑完再进步骤会话（跑动中进去也行，但空态判据在跑动中会被工具卡搅浑）。
-        await sleep(60000);
-        await enterStepSession(ctx, task.id, 1);
+        // 等第 1 步跑完（有会话号）再进步骤会话（跑动中进去也行，但空态判据在跑动中会被工具卡搅浑）。
+        const end = await waitTask(
+          ctx,
+          task.id,
+          (d) => d.steps.some((s) => s.position === 1 && s.session_id && ["completed", "running"].includes(s.status)),
+          { budgetMs: 180000, stepMs: 3000 },
+        );
+        const step1 = end.detail.steps.find((s) => s.position === 1 && s.session_id);
+        if (!step1) ctx.skip(`第 1 步一直没起会话（${JSON.stringify(end.detail.steps.map((s) => [s.position, s.status]))}）——判据不适用`);
+        await enterStepSession(ctx, step1);
       } catch (e) {
         ctx.skip(`一次性任务或步骤会话进不去（${String(e).slice(0, 120)}）——判据不适用`);
       }

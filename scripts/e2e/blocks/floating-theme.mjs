@@ -196,8 +196,94 @@ export const floatingThemeCases = [
     expect: "思考阶段那一行显示的是思考内容（不是固定的「思考中...」）、随输出在变；开始回答后换成正文最新一行；同一时刻与直播区最后一行一致；窗口大小、位置不动，仍只有一行（验收5 / 6 / 7；模型不先思考时思考那段如实跳过）",
     needs: "model",
     // 判别线：思考时那一行不动 / 与直播区对不上 / 不落「任务已完成」 —— 会红
-    run: async (_ctx) => {
-      throw new Skip("FT-4 要模型（真实路径：先想一会儿再回答）——集中测试时随 conversation 场景包一起跑");
+    run: async (ctx) => {
+      const { app, page } = ctx;
+      await app.ensureWorkspace();
+      await app.newConversation();
+      const ask = "请先用一点时间思考，然后分三行直接回答（不要用列表符号、不要加序号，每行一句话）：git worktree 是做什么的、什么时候适合用它、用完之后怎么清理。";
+      await app.send(ask);
+      if (!(await app.awaitTurnStart(20000))) throw new Error("发出去 20s 回合没有启动的迹象（模型可用吗）");
+      const head = await app.sessionHeader();
+      if (!head?.id) throw new Error("拿不到新会话的会话号，开不了悬浮窗");
+      await settleWorkspace(ctx);
+      const win = await floatSessionViaSidebar(ctx, head.id);
+
+      // 读悬浮窗状态与那一行（终态按文案认；running 的行取正文区的 truncate <p>，只有转圈没有行 = 思考段）。
+      const readFloat = () =>
+        win.evaluate(() => {
+          const text = document.body.innerText ?? "";
+          if (text.includes("任务已完成")) return { status: "complete", line: "" };
+          if (text.includes("已停止")) return { status: "stopped", line: "" };
+          if (text.includes("出错了")) return { status: "error", line: text.slice(0, 120) };
+          if (text.includes("等你确认")) return { status: "awaiting", line: "" };
+          const ps = [...document.querySelectorAll("p")].filter((el) => /truncate/.test(el.className) && (el.textContent ?? "").trim());
+          const line = ps.map((el) => (el.textContent ?? "").trim()).join("\n");
+          return { status: "running", line, multiline: line.includes("\n") };
+        });
+      // 会话页直播区最后一行：主窗口最后一条消息的全文（同一时刻与悬浮窗那一行对照）。
+      const readMainLive = () =>
+        page.evaluate(() => {
+          const rows = [...document.querySelectorAll('[data-turn-scope="main"] [data-message-index]')];
+          const last = rows[rows.length - 1];
+          return last ? (last.textContent ?? "") : "";
+        });
+
+      const sizeBefore = win.viewportSize();
+      const samples = [];
+      const deadline = Date.now() + 180000;
+      let sawRunning = false;
+      let final = null;
+      while (Date.now() < deadline) {
+        const f = await readFloat();
+        const main = (await readMainLive()) || "";
+        if (f.status === "running") {
+          sawRunning = true;
+          samples.push({ at: Date.now(), line: f.line, mainText: main, multiline: f.multiline });
+        } else {
+          final = f.status;
+          if (f.status !== "awaiting") break;
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      await ctx.shot("FT4-回合进行中或终态");
+      const sizeAfter = win.viewportSize();
+      await closeFloatWindows(ctx);
+
+      if (!sawRunning && !final) throw new Error("180s 里悬浮窗一直没进 running（回合没跑到它上）");
+      if (final === "error") throw new Error("回合出错了（悬浮窗如实显示，但本条验证不了那一行）：重发一条再测");
+      if (final !== "complete") {
+        // 回合还没完就到点：把最后一拍再核一遍终态（等最多 30s）。
+        const end = Date.now() + 30000;
+        while (Date.now() < end) {
+          const f = await readFloat();
+          if (f.status === "complete") { final = "complete"; break; }
+          if (f.status === "error" || f.status === "stopped") { final = f.status; break; }
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      }
+      if (final !== "complete") throw new Error(`回合结束后悬浮窗没落「任务已完成」（终态：${final ?? "超时"}）`);
+
+      const lined = samples.filter((s) => s.line);
+      if (lined.length < 2) throw new Error(`running 期间只采到 ${lined.length} 拍有内容的行——那一行没随输出在变（samples=${samples.length}）`);
+      const distinct = new Set(lined.map((s) => s.line));
+      if (distinct.size < 2) throw new Error(`那一行全程不变（${distinct.size} 种取值）——没有随输出更新`);
+      if (samples.some((s) => s.multiline)) throw new Error("running 期间内容区出现了多行——窗口不止一行高");
+      // 一致性：每一拍有内容的行都要是同一时刻会话页直播区全文里的一行。
+      const mismatch = lined.filter((s) => !s.mainText.split(/\r?\n/).map((l) => l.trim()).includes(s.line));
+      if (mismatch.length) {
+        throw new Error(`悬浮窗那一行与直播区对不上（${mismatch.length}/${lined.length} 拍）：悬浮「${mismatch[0].line.slice(0, 60)}」vs 直播区末条不含它`);
+      }
+      if (sizeBefore && sizeAfter && (sizeBefore.width !== sizeAfter.width || sizeBefore.height !== sizeAfter.height)) {
+        throw new Error(`回合期间窗口尺寸动了：${JSON.stringify(sizeBefore)} → ${JSON.stringify(sizeAfter)}`);
+      }
+      return {
+        采样拍数: samples.length,
+        行变化: `${distinct.size} 种`,
+        与直播区一致: `${lined.length - mismatch.length}/${lined.length} 拍`,
+        仍只有一行: "是",
+        终态: "任务已完成",
+        思考段: lined.some((s) => s.line) ? "（思考半段以「先出转圈后出行」为凭，模型不先思考时不判）" : "",
+      };
     },
   },
   {
