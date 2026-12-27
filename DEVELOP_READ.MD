@@ -680,3 +680,20 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - **工作树 / 仓库目录里禁止建指向外部的链接（目录联接 / 符号链接）**：缺依赖就在工作树里 `npm ci`，不接合主检出的 node_modules，更不接合 develop 这类资料目录（2026-12-26 的事故入口就是工作树里的一个联接）。守卫：`scripts/guard/checks/worktree-junction-advice.mjs`（C-49）。
 
 测试里回收站一律关着（`cfg(test)` 下 `recycle_bin_available()` 恒 false，走 hub 回收目录退化），不往用户的回收站放东西；真回收站那条用例 `#[ignore]`，集中测试时手动跑。用例、变异检查与接入清单见版本开发目录里「需求32-删除安全基线」的需求文档（不进仓库）。
+
+## 21. 内置扩展版本纪律
+
+**钉死的版本必须与引擎兼容、装着的必须等于该装的、只有手动更新才换版本、装不上有兜底有报错。** 来历：v0.10.3 集中测试 D5——`builtin.json` 钉的 pi-subagents 0.72.0 要求引擎导出 `./node`，fork 自 1.1.0-13（hub v0.9.5 合并上游）起没有；清单 09-27 钉版后从没和宿主对过账，任何装着 0.72.0 的安装版后台派单都起不来，而扩展装得齐、起得来，界面上什么都不显示。用户裁决原话（2026-12-27）：「全部放到这个版本修复，另外你得考虑下，如何调研 pi 和扩展的兼容性管理，这个可以放到下个版本。就是我们内置的扩展版本和底层 pi 兼容性管理，只有管起来了，每次升底层 pi 版本，才能检查扩展是否需要同步升级钉住的版本」。
+
+四条判据（任何一条不过都是缺陷，不是「环境问题」）：
+
+| # | 判据 | 怎么做到 | 在哪 |
+| --- | --- | --- | --- |
+| 1 | **钉版与宿主兼容** | 清单钉版必须能在当前引擎上**用得了**：装完核对时用引擎自带的 node 对宿主根（`~/.jishu-agent/packages/coding-agent`）跑一次 pi-subagents 自己的 `resolveHostPeerAliases`（`integrity.rs` 的 `HOST_PROBE_SCRIPT`，与 D5 报告附录 A 的探针同一段逻辑），缺别名即不兼容 | `integrity::probe_host_compat` / `check_builtin_assertions` |
+| 2 | **装着的 == 该装的** | 该装的 = **意图版本**：有手动更新记录（`extensions.db` 的 `manual_version`，用户经市场「更新」/「安装」换版本时写）就是它，否则清单钉版。自愈按意图装、不降级；手动记录失效（低于钉版 / 超出允许范围）就清掉回到钉版 | `install::intent_version_of` / `plan_builtin_package` |
+| 3 | **只有手动更新才换版本** | 允许范围 `[钉版, max)` 写在 `builtin.json` 的 `max`（不含）：范围内不动、≥ max 视为不对装回钉版（0.91.0 九工具 breaking 形态）；内置包在池 `package.json` 里写**精确版本**（`pi install` 后 `pin_builtin_pool_versions_exact` 改掉 `^`，`npm_install_to_pool` 带 `--save-exact`）；市场换内置包版本过 `builtin_update_refusal` 闸门；**绝不回落 latest**——自愈要装的 spec 过 `assert_concrete_version`（`latest` / 范围写法直接拒） | `install.rs` / `piindex.rs` / `commands/packages.rs` |
+| 4 | **装不上 / 不兼容有兜底有报错** | 换版本前把能装载的那份挪成 `<dir>.last-good`（指纹与记录一致才配）；装不上放回去；新装的与宿主不兼容、`.last-good` 能过预检也放回去；不兼容记 `incompatible`（同一宿主版本、同一意图不再重装）；两条断言没过的记进核对记录，插件中心「已装」顶部出横幅（`pi_builtin_extensions_health` → `builtin-health-banner.tsx`）：哪个内置扩展、哪条断言不过、怎么处理 | `integrity.rs` / `plugins-page/builtin-health-banner.tsx` |
+
+五本账（谁改、谁读、谁校验）：A 清单钉版（`builtin.json`，只有发版能改）/ B 池 `package.json`（pi 写，hub 装完精确化）/ C `package-lock.json`（npm 写，本就精确）/ D 目录 `package.json` 的 version（npm 解包，真正在跑的代码）/ E 注册表（pi `settings.json` 的注册串，pi install 写）。**没有任何一处校验五账一致**是 D5 的根因；现在修复链的取证日志记五账快照（`evidence_message`），修复装回的版本顺序是**手动更新记录 → 目录 version → 清单钉版 → 注册串**（`previous_version_of`）。
+
+升 pi（合并上游 / 换运行时包）**必复核**：`PI_CHANGE.MD` §1.6 第 3 步强制跑 `scripts/pi-upgrade/recheck-builtin-pins.mjs`（钉版自带的别名探针 = 判据 1 + 五账对账 = 判据 2，不过就停），装包后看插件中心「已装」顶部有没有横幅即是真机复核；不过就同步改 `builtin.json` 的钉版与 `max`。「pi 与扩展兼容性管理」的系统调研按用户裁决放下一版本。用例、变异检查与隔离迁移证据见版本开发目录里「需求33-内置扩展钉版与宿主兼容」的需求文档（不进仓库）。

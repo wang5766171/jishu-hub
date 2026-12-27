@@ -518,4 +518,14 @@ export const CONSTRAINTS = [
     生效日期: "2026-12-27",
     备注: "删树侧的根治在 C-48（删树不进入链接）；这一条守另一半——别再建那种链接。技能文件（jishu-version-management / jishu-auto-test）里的同类说法不在仓库里，随需求32 的实施报告登记",
   },
+  {
+    id: "C-50",
+    规则: "内置扩展版本纪律：钉版与宿主兼容、装着的 == 意图版本（手动更新记录否则清单钉版）、只有手动更新才换版本（允许范围 [钉版, max) + 池 package.json 精确版本 + 绝不回落 latest）、装不上 / 不兼容有 .last-good 兑底与横幅",
+    出处: "DEVELOP_READ.MD「§21 内置扩展版本纪律」（v0.10.3 需求33，集中测试 D5：pi-subagents 0.72.0 × fork 宿主不兼容、五本账无人校验）",
+    判据: "自愈 / 修复给内置包的 spec 不带精确版本（latest / ^ / ~ / 裸名）；实装 ≥ max 仍不动；有手动更新记录却按清单钉版装回；宿主×预检缺别名不列没过；换版本前不挪 .last-good 或装不上不放回",
+    guard: { kind: "cargo-lib", target: "builtin_version_tests" },
+    状态: "部分守卫",
+    生效日期: "2026-12-27",
+    备注: "装完核对的断言 / .last-good / 修复顺序由 src-tauri/src/agent/jishu_self/integrity.rs 的 integrity::tests 守（--with-rust 时以过滤串抽查）；「升 pi 必复核内置钉版」（PI_CHANGE.MD §1.6 第 3 步，scripts/pi-upgrade/recheck-builtin-pins.mjs 带假宿主自测）是流程项，合并时靠人跑那一步，装包后靠横幅兜底",
+  },
 ];

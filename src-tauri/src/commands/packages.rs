@@ -282,6 +282,15 @@ pub(crate) async fn pi_package_installed_versions(
     .map_err(|e| format!("scan node_modules failed: {e}"))?
 }
 
+/// v0.10.3 需求33：内置扩展的健康快照（横幅数据源）——最近一次核对没过的断言
+/// （装着 == 意图版本 / 宿主 exports × 子代理预检）+ 判为不兼容的内置包。全过 = 两张空表；
+/// 还没核过 = `checked_at_ms` 为空。只读记录文件，不起引擎、不装包。
+#[tauri::command]
+pub(crate) fn pi_builtin_extensions_health() -> Result<serde_json::Value, String> {
+    let health = agent::jishu_self::integrity::health_snapshot();
+    serde_json::to_value(&health).map_err(|e| format!("序列化健康快照失败: {e}"))
+}
+
 /// 当前 settings.json packages 数组（在线包「已安装」判定真源）。
 ///
 /// v0.9.8 评审修复轮 R2：读不到、或读出来不是合法 JSON → Err。此前这两种
@@ -520,6 +529,9 @@ pub(crate) async fn pi_package_install_online(
     // 不绕过启停开关（修前只写引擎注册不写登记簿，关掉的包被悄悄装载回去：
     // 市场说已装、插件中心说关着，三处说法矛盾）。
     install_disabled_guard(&source)?;
+    // v0.10.3 需求33：内置包换版本的闸门——目标版本必须在允许范围 [钉版, max) 内
+    //（低于钉版会被自愈装回、不低于上界是 hub 没适配的形态），超出范围不装、说清楚。
+    builtin_update_guard(&source)?;
     let progress = InstallProgress::new(app, &source);
     // 需求15 方案 A v2（用户裁决：「装的时候判断工具是否已存在，而不是
     // 判断报错」）——npm 源走**注册前预检**：npm 装文件到池（settings
@@ -691,6 +703,25 @@ pub(super) fn record_pi_install(source: &str, meta: &Option<agent::equipment_db:
         meta.title.as_deref(),
         meta.tags.as_deref(),
     );
+    // v0.10.3 需求33：装成功的是内置包 → 记成手动更新（意图版本从此是它，自愈不降级）。
+    if source.starts_with("npm:") {
+        let (pkg, ver) = agent::jishu_self::parse_npm_source(source);
+        if !ver.is_empty() {
+            agent::jishu_self::record_builtin_manual_update(&pkg, &ver);
+        }
+    }
+}
+
+/// v0.10.3 需求33：市场安装 / 冲突确认安装内置包时的版本范围闸门（与市场「更新」同一道：[`agent::jishu_self::builtin_update_refusal`]）。非内置包、非 npm 源不拦。
+fn builtin_update_guard(source: &str) -> Result<(), String> {
+    let Some(body) = source.strip_prefix("npm:") else {
+        return Ok(());
+    };
+    let (pkg, ver) = agent::jishu_self::parse_npm_source(body);
+    if ver.is_empty() {
+        return Ok(());
+    }
+    agent::jishu_self::builtin_update_refusal(&pkg, &ver)
 }
 
 /// 安装源 → 来源台账里的装备 ref：npm 源去版本（`npm:pkg@1.2` →
@@ -738,6 +769,8 @@ pub(crate) async fn pi_package_install_confirmed(
     let source = source.trim().to_string();
     // 需求14：确认安装走同一条进度链（文件保障复装 → 登记 → 自检 →
     // 停用冲突项 → 自检）。
+    // v0.10.3 需求33：内置包版本范围闸门与直接安装同一道（确认流可能是前端留着旧源进来的）。
+    builtin_update_guard(&source)?;
     let progress = InstallProgress::new(app, &source);
     let (pkg, spec) = agent::jishu_self::npm_precheck_spec(&source)
         .map(|(pkg, spec)| (Some(pkg), Some(spec)))
