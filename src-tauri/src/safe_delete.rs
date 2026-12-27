@@ -170,6 +170,14 @@ impl DeleteLimits {
     /// 超了哪一项（中文一句）；没超 → None。
     pub fn exceeded_by(&self, run: &DryRun) -> Option<String> {
         let mut over = Vec::new();
+        // 没数完按超阈值处理（评审 D-33-1）：截断多半是文件早就爆表，但极端形状（20 万个
+        // 目录 / 链接、文件没到阈值）会让截断的数字样样不超——「超阈值转人工」不能留这个口。
+        if run.truncated {
+            over.push(format!(
+                "条目超过 {} 个没数完（按超阈值处理）",
+                MEASURE_ENTRY_CAP
+            ));
+        }
         if run.files > self.max_files {
             over.push(format!("文件 {} > {}", run.files, self.max_files));
         }
@@ -1720,6 +1728,17 @@ mod tests {
         let run = DryRun { files: 1, bytes: 600 * 1024 * 1024, depth: 1, links: 2, ..Default::default() };
         assert!(DeleteLimits::default().exceeded_by(&run).unwrap().contains("大小"));
         assert_eq!(run.summary(), "1 个文件 / 600.0 MB（链接 2）");
+    }
+
+    /// 截断的干算按超阈值处理（收尾01 评审 D-33-1）：数到 20 万个条目没数完时，
+    /// 若多数是目录 / 链接、文件没到阈值，截断的数字样样不超——不能让「超阈值转人工」漏掉它。
+    #[test]
+    fn truncated_measure_counts_as_over_threshold() {
+        let run = DryRun { files: 1, bytes: 10, depth: 1, truncated: true, ..Default::default() };
+        let over = DeleteLimits::default().exceeded_by(&run).expect("截断即超阈值");
+        assert!(over.contains("没数完"), "提示里写明是没数完：{over}");
+        let clean = DryRun { files: 1, bytes: 10, depth: 1, ..Default::default() };
+        assert_eq!(DeleteLimits::default().exceeded_by(&clean), None, "没截断、没超项 → 放行");
     }
 
     // 跨卷：trash 在另一个卷上时复制后删原件（用「rename 必败」的形状模拟不了，这里验 copy_tree 不进入链接）。
