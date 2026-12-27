@@ -408,6 +408,11 @@ describe("MemoryEvolvePage", () => {
       const row = log.querySelector("[data-memory-inject-row]");
       expect(row).not.toBeNull();
       expect(row).toHaveTextContent("会话 修登录页");
+      // 会话钮带记录里的会话号（端到端用例按它找「这个会话的那一行」：标题是模型起的，不能按标题文本找）
+      expect(within(row as HTMLElement).getByTestId("memory-inject-session")).toHaveAttribute(
+        "data-memory-inject-session-id",
+        "sess-1",
+      );
 
       fireEvent.click(within(row as HTMLElement).getByTestId("memory-inject-session"));
       expect(openStepSessionMock).toHaveBeenCalledWith({

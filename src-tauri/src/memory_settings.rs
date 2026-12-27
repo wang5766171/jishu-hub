@@ -22,8 +22,10 @@
 //!   形态）**不再读写、不做历史迁移**（改数据结构不兼容历史，用户裁决
 //!   2026-12-25）：首次写入新结构时归档成 `memory-inject-trace.legacy.json`
 //!   （删不删这份归档等你定 → 决策清单 E(走查C)-a）。旧的全局 20 条照旧写在
-//!   `memory-settings.json`（设置页那张全局表不受影响）；临时会话号
-//!   （`pending-` / `new_session_`）的追踪与 memory_inject 的注入状态同一套
+//!   `memory-settings.json`（设置页那张全局表不受影响），**会话号解析时同样回改**：
+//!   [`rename_session_trace`] 搬按会话那份的同一步，把全局表里按临时号写的条目改成
+//!   真实号（收尾02 D6 补刀——只改按会话那份时设置页行仍是「会话 pending-…」）；
+//!   临时会话号（`pending-` / `new_session_`）的追踪与 memory_inject 的注入状态同一套
 //!   语义——不落盘、由进程内暂存区承接，会话号解析时整体搬到真实号下落盘。
 //!
 //! 语义：设置文件缺失 / 损坏 / 取值越界 → 默认值（不崩溃）；`update_settings`
@@ -482,10 +484,37 @@ fn merge_trace_list(list: &mut Vec<InjectLogEntry>, moved: Vec<InjectLogEntry>) 
     list.truncate(INJECT_TRACE_CAP_PER_SESSION);
 }
 
+/// 全局注入记录（`memory-settings.json` 的 inject_log，设置页「注入记录」那张表读的）里
+/// `session_id == from` 的条目改成 `to`——[`rename_session_trace`] 的一部分。这张表是注入
+/// 时刻 [`push_inject_log`] 直接落的（临时号原样写入、不走暂存区），唯一写点就在那里，
+/// 不随会话号解析回改的话每个新会话首轮那一行永远是「会话 pending-…」（收尾02 D6 补刀，
+/// 版本全量 P-VT-1）。没有命中不落盘（设置文件缺失时不凭空建一份——每个会话 id 解析都会
+/// 走到这里）。调用方须已持 `write_lock`。
+fn rename_inject_log_entries(from: &str, to: &str) -> Result<(), String> {
+    let mut file = load()?;
+    let mut hits = 0usize;
+    for e in &mut file.inject_log {
+        if e.session_id == from {
+            e.session_id = to.to_string();
+            hits += 1;
+        }
+    }
+    if hits == 0 {
+        return Ok(());
+    }
+    save(&file)?;
+    // 关键数据 + 状态变化：临时号 → 真实号在两份数据上都要对得上（会话号是跨端对账的标识）。
+    log::info!(
+        "[memory-settings] 注入记录 {from} → {to}：全局表回改 {hits} 条（设置页「注入记录」按它找会话）"
+    );
+    Ok(())
+}
+
 /// 会话号迁移（临时号回改真实号；与 `memory_inject::migrate_session_state`
 /// 同一挂载点，在 id 解析回调里调用）：临时号下的注入追踪搬到真实号下落盘；
-/// 真实号已有记录时合并（按时间新→旧重排，截到上限）。`from == to` 或
-/// `from` 无记录时无操作；失败只记日志（迁移是尽力而为，最坏结果是首轮那笔
+/// 真实号已有记录时合并（按时间新→旧重排，截到上限）；同时把**全局**注入记录里按
+/// 旧号写的条目回改成真实号（设置页「注入记录」那张表读的是全局表，收尾02 D6 补刀）。
+/// `from == to` 或 `from` 无记录时无操作；失败只记日志（迁移是尽力而为，最坏结果是首轮那笔
 /// 不在追踪里）。
 pub fn rename_session_trace(from: &str, to: &str) {
     if from == to || from.trim().is_empty() || to.trim().is_empty() {
@@ -493,6 +522,12 @@ pub fn rename_session_trace(from: &str, to: &str) {
     }
     let result = (|| -> Result<(), String> {
         let _guard = write_lock();
+        // 先回改全局表、在「旧号下无追踪可搬」的早退之前：追踪那份可能已被淘汰（500 会话 /
+        // 200 条上限）或临时号暂存区随进程重启丢了，全局表的行照样该回改。两份数据各尽力而为：
+        // 全局表写失败不挡追踪照搬（下面各自记日志）。
+        if let Err(e) = rename_inject_log_entries(from, to) {
+            log::warn!("[memory-settings] 注入记录 {from} → {to} 回改全局表失败（追踪照搬）：{e}");
+        }
         let mut moved = if is_transient_session_id(from) {
             transient_traces().remove(from).unwrap_or_default()
         } else {
@@ -507,8 +542,8 @@ pub fn rename_session_trace(from: &str, to: &str) {
         if moved.is_empty() {
             return Ok(());
         }
-        // 条目里的会话号跟着搬（评审 P1-3）：设置页「注入记录」按条目的 session_id 找会话标题、
-        // 点行进会话——只改文件壳的话，搬过来的每条在设置页上还是临时号、全是哑行。
+        // 条目里的会话号跟着搬（评审 P1-3）：文件壳改了、条目不改的话这份文件里的记录还是临时号，
+        // 与全局表回改后的对不上（设置页读的是全局表，由上面的 rename_inject_log_entries 回改）。
         for e in &mut moved {
             e.session_id = to.to_string();
         }
@@ -1060,6 +1095,101 @@ mod tests {
             moved[0].session_id, "real-r12-3",
             "条目字段也回改成真实号（设置页按它找会话标题）"
         );
+    }
+
+    /// 改名时**全局**注入记录（`memory-settings.json` 的 inject_log，设置页「注入记录」那张表读的）
+    /// 里按旧号写的条目一起回改（收尾02 D6 补刀，版本全量 P-VT-1）：P1-3 只回改了按会话追踪
+    /// 文件里的条目，而设置页读的全局表是注入时刻 `push_inject_log` 直接落的（临时号原样写入、
+    /// 不走暂存区），没有别的写点——不回改它，每个新会话首轮那一行永远是「会话 pending-…」、
+    /// 没标题、点行进不去（会话面板的「记忆追踪」读的是按会话那份，一直是好的）。
+    #[test]
+    fn rename_session_trace_rewrites_global_inject_log_entries() {
+        let _home = HubHome::new();
+        // 注入时刻两份都记、都是临时号：全局表（设置页读）+ 按会话追踪（面板读）。
+        let mut entry = log_entry(1);
+        entry.session_id = "pending-r12-e".into();
+        entry.project_path = Some("D:/work/app".into());
+        push_inject_log(&entry).unwrap();
+        push_inject_trace(&entry).unwrap();
+        // 同一张全局表里别的会话的条目（也是临时号）：不该被这一笔改名碰到。
+        let mut other = log_entry(2);
+        other.session_id = "pending-r12-other".into();
+        push_inject_log(&other).unwrap();
+        assert!(
+            load()
+                .unwrap()
+                .inject_log
+                .iter()
+                .all(|e| e.session_id.starts_with("pending-"))
+        );
+
+        rename_session_trace("pending-r12-e", "real-r12-4");
+
+        let log = load().unwrap().inject_log;
+        let mine = log.iter().find(|e| e.at == 1).expect("全局表里这一笔还在");
+        assert_eq!(
+            mine.session_id, "real-r12-4",
+            "全局表条目回改成真实号（设置页按它找会话标题、点行进会话）"
+        );
+        assert_eq!(
+            mine.project_path.as_deref(),
+            Some("D:/work/app"),
+            "其余字段不动"
+        );
+        let untouched = log.iter().find(|e| e.at == 2).unwrap();
+        assert_eq!(
+            untouched.session_id, "pending-r12-other",
+            "别的会话的条目不动"
+        );
+        assert_eq!(log.len(), 2, "条数不变、不新增不丢");
+        // 两份数据一致：按会话那份（P1-3）与全局那份（本刀）都是真实号。
+        assert_eq!(
+            session_injections("real-r12-4").unwrap()[0].session_id,
+            "real-r12-4"
+        );
+        // 落盘形态：读文件本身（设置页读的就是它）
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(settings_path()).unwrap()).unwrap();
+        let sids: Vec<&str> = raw["inject_log"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["session_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            sids,
+            ["pending-r12-other", "real-r12-4"],
+            "新在前、顺序不变"
+        );
+    }
+
+    /// 全局表的回改不依赖「旧号下有没有追踪可搬」：追踪可能已被淘汰（500 会话 / 200 条上限）、
+    /// 临时号的暂存区随进程重启丢了——全局表的行照样回改。没有命中时不落盘（设置文件缺失
+    /// 不凭空建一份）。
+    #[test]
+    fn rename_session_trace_rewrites_global_inject_log_without_trace_entries() {
+        let _home = HubHome::new();
+        // 没有设置文件、没有命中：改名不建文件（每个会话 id 解析都会走到这里，不能留副作用）。
+        rename_session_trace("pending-r12-none", "real-r12-6");
+        assert!(!settings_path().exists(), "无命中不落盘、不凭空建设置文件");
+
+        // 只有全局表有这一笔（追踪那份没有）→ 照样回改。
+        let mut entry = log_entry(3);
+        entry.session_id = "pending-r12-f".into();
+        push_inject_log(&entry).unwrap();
+        rename_session_trace("pending-r12-f", "real-r12-5");
+        let log = load().unwrap().inject_log;
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].session_id, "real-r12-5", "没有追踪可搬也回改全局表");
+        assert!(
+            session_injections("real-r12-5").unwrap().is_empty(),
+            "追踪那份本来就是空的"
+        );
+
+        // 自迁 / 空号：不碰全局表。
+        rename_session_trace("real-r12-5", "real-r12-5");
+        rename_session_trace(" ", "real-r12-7");
+        assert_eq!(load().unwrap().inject_log[0].session_id, "real-r12-5");
     }
 
     #[test]
