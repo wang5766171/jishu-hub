@@ -29,6 +29,7 @@
  * 测试记忆与会话用完删掉（真实路径用例同一规矩）。跑的时候别改仓库里的文件。
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { Skip } from "../kit.mjs";
@@ -346,9 +347,12 @@ const traceCases = [
       const file = await seedMemory(ctx, `e2e-隔离-${n}.md`, "会话隔离验证（自动化测试放的）", `占位：${n}`);
       let a = null;
       let b = null;
+      const titles = [];
       try {
         a = await chatOnce(ctx, `E2E记忆${n}甲只回复一个字：甲。`);
+        titles.push(((await ctx.app.sessionHeader()) ?? {}).title ?? "");
         b = await chatOnce(ctx, `E2E记忆${n}乙只回复一个字：乙。`);
+        titles.push(((await ctx.app.sessionHeader()) ?? {}).title ?? "");
         const trace = traceOf();
         const ta = trace[a] ?? [];
         const tb = trace[b] ?? [];
@@ -371,6 +375,9 @@ const traceCases = [
         await ctx.shot(`R12-MT4-隔离-${n}`);
         await closeDialogMemory(ctx);
         if (rowsA !== ta.length || rowsB !== tb.length) throw new Error(`面板笔数与落盘对不上（甲 ${rowsA}/${ta.length}，乙 ${rowsB}/${tb.length}）`);
+        // 给 MT5 交接：运行器每组是独立子进程、ctx.state 不跨组，写临时文件（30 分钟内有效）；
+        // 带上会话标题——重启后侧栏按标题找回会话（ctx.app 没有 openConversation，短号在侧栏行文本里不可靠）。
+        try { fs.writeFileSync(path.join(os.tmpdir(), "e2e-mt-chain.json"), JSON.stringify({ at: Date.now(), sessions: [a, b], titles })); } catch {}
         return { 甲: a.slice(0, 8), 乙: b.slice(0, 8), 甲笔数: rowsA, 乙笔数: rowsB };
       } finally {
         ctx.state.traceMemory = file;
@@ -389,11 +396,16 @@ const traceCases = [
     timeoutMs: 300000,
     // 判别线：重启后追踪空了 / 落盘还留着 pending- 键 —— 会红；不是接着 MT4 跑的如实跳过
     run: async (ctx) => {
-      const session = (ctx.state.traceSessions ?? []).at(-1);
-      if (!session) ctx.skip("没有接着 R12-MT4 跑（没有记录的会话号）——先跑 MT4 再重启开发实例");
+      // 会话号从 MT4 写的临时文件接（运行器每组是独立子进程，ctx.state 不跨组；文件 30 分钟内有效）。
+      const chainFile = path.join(os.tmpdir(), "e2e-mt-chain.json");
+      const chain = (() => { try { return JSON.parse(fs.readFileSync(chainFile, "utf8")); } catch { return null; } })();
+      const session = chain?.sessions?.at(-1);
+      if (!session || Date.now() - (chain?.at ?? 0) > 30 * 60 * 1000) ctx.skip("没有接着 R12-MT4 跑（交接文件不在或已过期）——先跑 MT4 再重启开发实例");
+      const title = chain?.titles?.at(-1) ?? "";
       const expected = (traceOf()[session] ?? []).length;
       if (!expected) ctx.skip(`重启后落盘里没有会话 ${session.slice(0, 8)} 的追踪——先跑 MT4 再重启`);
-      await ctx.app.openConversation?.(session);
+      // 回到 MT4 的会话乙：按标题从侧栏开（重启后停在发起页；ctx.app 没有 openConversation 这个方法）。
+      if (title) await ctx.app.openSession({ keyword: title });
       await openDialogMemory(ctx);
       const rows = await traceSection(ctx).locator("[data-memory-trace-row]").count();
       if (rows !== expected) throw new Error(`重启后面板追踪笔数变了（${rows} ≠ 落盘 ${expected}）`);
