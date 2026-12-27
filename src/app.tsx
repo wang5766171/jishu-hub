@@ -227,15 +227,22 @@ function AppContent() {
     // v0.10.3 需求29 批次03：面板承载按参考实现重做成独立 WebviewWindow（批次01 的子 webview
     // 在真机上把主窗口拖死，批次02 一度改成系统浏览器；用户裁决恢复应用内显示外站）。
     const detachLinkGate = installExternalLinkGate(openWebPanel);
+    // 监听是异步挂的（动态 import），清理是同步的：StrictMode 下第一次的清理会跑在
+    // then 之前、unlisten 还是 null——等 then 回来监听挂上了却再没人卸，事件收两遍。
+    // 取消标志 + then 里补卸（评审 L-33-2，两处同款一起改；同款先例：attachRuntimeLogBridge）。
     let unlistenRuntime: (() => void) | null = null;
+    let runtimeBridgeCancelled = false;
     void attachRuntimeLogBridge().then((fn) => {
-      unlistenRuntime = fn;
+      if (runtimeBridgeCancelled) fn();
+      else unlistenRuntime = fn;
     });
     // v0.10.3 需求2 批次07：机枢代送的回合（完成汇报 / 停下转告 / 排队话）开始 / 结束两条事件的应用级监听——
     // 不认页面、不认智能体（和日志中心的运行时桥同一个挂法：主链挂一次，懒加载模块的副作用订阅会错过）。
     let unlistenHubTurns: (() => void) | null = null;
+    let hubTurnsCancelled = false;
     void attachHubTurnListeners().then((fn) => {
-      unlistenHubTurns = fn;
+      if (hubTurnsCancelled) fn();
+      else unlistenHubTurns = fn;
     });
     // 输入历史/草稿的一次性搬迁（旧版 localStorage 键 → hub 数据目录，逐键
     // 幂等，中途失败留给下次启动）；页面隐藏时把防抖中还没写出去的草稿立刻落库。
@@ -248,7 +255,9 @@ function AppContent() {
       detachActivity();
       detachHairline();
       detachLinkGate();
+      runtimeBridgeCancelled = true;
       unlistenRuntime?.();
+      hubTurnsCancelled = true;
       unlistenHubTurns?.();
       document.removeEventListener("visibilitychange", flushDraftsOnHidden);
     };
