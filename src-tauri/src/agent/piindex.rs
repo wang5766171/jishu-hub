@@ -177,7 +177,7 @@ fn read_packages() -> Result<Vec<String>, String> {
         .unwrap_or_default())
 }
 
-async fn npm_latest(pkg: &str) -> Result<String, String> {
+async fn npm_index(pkg: &str) -> Result<NpmIndex, String> {
     // v0.10.3 需求15：「检查更新」改查 npm 国内镜像的单个包信息（此前查
     // 国外官方源 registry.npmjs.org，国内不保证一直稳；镜像同一
     // 份 npm 数据，dist-tags.latest 相同）。
@@ -191,12 +191,46 @@ async fn npm_latest(pkg: &str) -> Result<String, String> {
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    value
+    let latest = value
         .get("dist-tags")
         .and_then(|t| t.get("latest"))
         .and_then(|v| v.as_str())
         .map(str::to_string)
-        .ok_or_else(|| format!("npm 无 latest 标签（{pkg}）"))
+        .ok_or_else(|| format!("npm 无 latest 标签（{pkg}）"))?;
+    // 需求33 批次03：内置包的可更新目标要从全量版本列表里挑「允许范围内的最新
+    // 正式版」，latest 只是 dist-tags——同一份响应里就有 versions 全集，不多发请求。
+    let versions = value
+        .get("versions")
+        .and_then(|v| v.as_object())
+        .map(|m| m.keys().cloned().collect::<Vec<String>>())
+        .unwrap_or_default();
+    Ok(NpmIndex { latest, versions })
+}
+
+/// 镜像单包索引：dist-tags.latest + 全量版本列表（需求33 批次03 加 versions）。
+struct NpmIndex {
+    latest: String,
+    versions: Vec<String>,
+}
+
+/// 需求33 批次03：可更新目标 = **允许范围内的最新正式版**，三处（检查更新命令 /
+/// 市场卡 / 插件中心卡）同一口径：内置包走 [`jishu_self::builtin_update_target_of`]，
+/// 非内置包照旧 npm latest。latest 被范围排除时记一行日志（包名 / latest / 上界 /
+/// 目标），只进日志与文档，不面向用户（用户裁决：与已是最新版完全同态，不加注释）。
+fn resolve_update_target(pkg: &str, idx: &NpmIndex) -> String {
+    match super::jishu_self::builtin_update_target_of(pkg, &idx.versions) {
+        Some(target) => {
+            if target != idx.latest {
+                let max = super::jishu_self::builtin_max_version_of(pkg);
+                log::info!(
+                    "[piindex] {pkg}: latest {latest} 超范围 max={max:?}，目标 {target}",
+                    latest = idx.latest
+                );
+            }
+            target
+        }
+        None => idx.latest.clone(),
+    }
 }
 
 fn split_package(entry: &str) -> Option<(&str, &str)> {
@@ -285,8 +319,12 @@ pub async fn extension_check_updates() -> Result<Vec<ExtensionUpdateStatus>, Str
             let (pkg, ver) = split_package(entry)?;
             let installed_in_pool = super::jishu_self::installed_package_version(pkg);
             Some(async move {
-                match npm_latest(pkg).await {
-                    Ok(latest) => update_status(pkg, installed_in_pool, ver, &latest),
+                match npm_index(pkg).await {
+                    Ok(idx) => {
+                        // 需求33 批次03：可更新目标 = 允许范围内最新正式版（不再直接拿 latest）。
+                        let target = resolve_update_target(pkg, &idx);
+                        update_status(pkg, installed_in_pool, ver, &target)
+                    }
                     Err(e) => {
                         log::warn!("[piindex] {e}");
                         let installed = installed_in_pool.unwrap_or_else(|| ver.to_string());
@@ -448,12 +486,13 @@ pub async fn extension_check_update(package: &str) -> Result<ExtensionUpdateStat
         .find(|e| split_package(e).is_some_and(|(pkg, _)| pkg == package))
         .ok_or_else(|| format!("未安装: {package}"))?;
     let (pkg, ver) = split_package(entry).unwrap();
-    let latest = npm_latest(pkg).await?;
+    let idx = npm_index(pkg).await?;
+    let target = resolve_update_target(pkg, &idx);
     Ok(update_status(
         pkg,
         super::jishu_self::installed_package_version(pkg),
         ver,
-        &latest,
+        &target,
     ))
 }
 
@@ -537,6 +576,48 @@ mod tests {
         assert_eq!(s.installed, "4.3.0");
         let s = update_status("pi-lens", None, "4.5.3", "4.5.3");
         assert!(!s.has_update);
+    }
+
+    /// partial failure 不丢失败项也不拦成功项。
+    #[test]
+    /// 需求33 批次03：检查更新命令的目标口径——内置包取允许范围内最新正式版，
+    /// 不再出现 npm latest；非内置包照旧 latest。这份用例锁的就是三处共用
+    /// （检查更新 / 市场卡 / 插件中心卡都消费同一 ExtensionUpdateStatus）的那个源头。
+    #[test]
+    fn resolve_update_target_keeps_update_inside_allowed_range() {
+        let idx = |latest: &str, versions: &[&str]| NpmIndex {
+            latest: latest.to_string(),
+            versions: versions.iter().map(|s| s.to_string()).collect(),
+        };
+        // 现场复现（截图）：已装 0.90.0、npm latest 0.91.0、max 0.91.0 →
+        // 目标是范围内最新 0.90.7，不再端 0.91.0。
+        let target = resolve_update_target(
+            "pi-subagents",
+            &idx("0.91.0", &["0.72.0", "0.90.0", "0.90.7", "0.91.0"]),
+        );
+        assert_eq!(target, "0.90.7");
+        // 已装 == 目标：与现有「已是最新版」同一判定（version_ne 不报）。
+        let s = update_status(
+            "pi-subagents",
+            Some("0.90.7".to_string()),
+            "0.90.0",
+            &target,
+        );
+        assert!(!s.has_update, "已装在范围内已是最新 → 不报可更新");
+        // 已装在范围内但落后于目标：按钮指向范围内那版。
+        let s = update_status(
+            "pi-subagents",
+            Some("0.90.0".to_string()),
+            "0.90.0",
+            &target,
+        );
+        assert!(s.has_update);
+        assert_eq!(s.latest, "0.90.7", "按钮只指向范围内那版，不出现 0.91.0");
+        // 非内置包照旧 latest，不受清单管。
+        assert_eq!(
+            resolve_update_target("left-pad", &idx("9.9.9", &["1.0.0", "9.9.9"])),
+            "9.9.9"
+        );
     }
 
     /// partial failure 不丢失败项也不拦成功项。

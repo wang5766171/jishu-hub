@@ -738,6 +738,95 @@ mod builtin_version_tests {
         }
     }
 
+    /// 需求33 批次03：范围内最大正式版——latest 0.91.0 超上界时，目标应落在范围内那版
+    /// （pi-subagents 现场：钉 0.90.0、max 0.91.0，范围内最新 0.90.x）。
+    #[test]
+    fn max_stable_in_range_picks_latest_below_max() {
+        let versions: Vec<String> = ["0.72.0", "0.90.0", "0.90.7", "0.91.0"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            max_stable_in_range(&versions, "0.90.0", Some("0.91.0")),
+            Some("0.90.7".to_string()),
+            "latest 0.91.0 超上界，目标取范围内最大 0.90.7"
+        );
+        // 现场还有一形态：范围内只有钉版自己 → 目标 = 无可更新（None，调方回落钉版）。
+        let only_pin: Vec<String> = ["0.72.0", "0.90.0", "0.91.0"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            max_stable_in_range(&only_pin, "0.90.0", Some("0.91.0")),
+            None,
+            "范围内没有高于钉版的版本 → None"
+        );
+    }
+
+    /// 需求33 批次03（代定 E(需求33)-11）：没写 max 的内置包默认范围 = 同一 major
+    /// （^钉版）——跨 major 的更新不进目标。
+    #[test]
+    fn max_stable_in_range_without_max_stays_in_same_major() {
+        let versions: Vec<String> = ["1.4.0", "1.9.0", "1.10.0", "2.0.0", "2.5.0"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            max_stable_in_range(&versions, "1.4.0", None),
+            Some("1.10.0".to_string()),
+            "无 max 默认同 major：取 1.10.0，不跨到 2.x"
+        );
+    }
+
+    /// 需求33 批次03：预发布一律不进目标（beta / rc 都排除）。
+    #[test]
+    fn max_stable_in_range_skips_prereleases() {
+        let versions: Vec<String> = ["0.90.0", "0.90.5-beta.1", "0.91.0-rc.1", "0.91.0"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            max_stable_in_range(&versions, "0.90.0", Some("0.91.0")),
+            None,
+            "范围内高于钉版的只有预发布 → None（没有可更新）"
+        );
+        let versions: Vec<String> = ["0.90.0", "0.90.5-beta.1", "0.90.5"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            max_stable_in_range(&versions, "0.90.0", Some("0.91.0")),
+            Some("0.90.5".to_string()),
+            "同版本号的预发布不挡正式版"
+        );
+    }
+
+    /// 需求33 批次03：可更新目标单一来源——内置包取允许范围内最新正式版（真清单），
+    /// 非内置包 None（照旧 latest）；范围内空 → 回落钉版（= 没有可更新）。
+    #[test]
+    fn builtin_update_target_follows_allowed_range() {
+        let versions: Vec<String> = ["0.72.0", "0.90.0", "0.90.7", "0.91.0"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            builtin_update_target_of("pi-subagents", &versions),
+            Some("0.90.7".to_string()),
+            "真清单：钉 0.90.0 × max 0.91.0 → 目标 0.90.7"
+        );
+        assert_eq!(
+            builtin_update_target_of("left-pad", &versions),
+            None,
+            "非内置包不受清单管，照旧 npm latest"
+        );
+        let empty_range: Vec<String> = ["0.72.0", "0.91.0"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            builtin_update_target_of("pi-subagents", &empty_range),
+            Some("0.90.0".to_string()),
+            "范围内一个正式版都没有 → 钉版本身（视作没有可更新）"
+        );
+    }
+
     /// 需求33：市场更新 / 市场安装内置包的版本范围闸门——范围内放行，范围外拒绝并说清
     /// 范围；非内置包不管。
     #[test]
@@ -876,6 +965,68 @@ pub(crate) fn builtin_update_refusal(pkg: &str, version: &str) -> Result<(), Str
     Err(format!(
         "{pkg} 是内置扩展，允许的版本范围是 [{pin}{upper}]；{version} 超出范围不装（低于钉版会被启动自愈装回，不低于上界是 hub 还没适配的形态）"
     ))
+}
+
+/// v0.10.3 需求33 批次03：**可更新目标单一来源**——内置包的「允许范围内的最大正式版」。
+/// 输入包名 + npm 全量版本列表（镜像 `versions` 对象的键），输出 [`max_stable_in_range`]；
+/// 范围内没有高于钉版的正式版 → 钉版本身（= 视作没有可更新，卡面与已是最新版同态）。
+/// 非内置包 → None（调用方照旧用 npm latest，不受清单管）。
+pub(crate) fn builtin_update_target_of(pkg: &str, npm_versions: &[String]) -> Option<String> {
+    let source = JishuSelfAgent::pinned_source_for_package(pkg)?;
+    let pin = parse_npm_source(source).1;
+    let max = super::builtin_max_version_of(pkg);
+    Some(max_stable_in_range(npm_versions, &pin, max.as_deref()).unwrap_or(pin))
+}
+
+/// 纯函数：版本列表里允许范围 [钉版, max) 内**严格高于钉版**的最大正式版。
+/// - 预发布（带连字符后缀，如 0.91.0-beta.1）与非数字段一律排除；
+/// - 没写 max 的内置包默认范围 = 同一 major 内（^钉版，代定 E(需求33)-11）；
+/// - 范围内没有高于钉版的正式版 → None（没有可更新；调用方回落钉版 = 同态最新）。
+pub(crate) fn max_stable_in_range(
+    versions: &[String],
+    pin: &str,
+    max: Option<&str>,
+) -> Option<String> {
+    // ^钉版 的上界 = 下一 major 的 0.0（1.4.0 → [1.4.0, 2.0.0)）。
+    let same_major_cap = || {
+        let major = pin
+            .trim()
+            .split('.')
+            .next()
+            .and_then(|seg| seg.parse::<u64>().ok())?;
+        Some(format!("{}.0.0", major.saturating_add(1)))
+    };
+    let cap = match max {
+        Some(m) => Some(m.trim().to_string()),
+        None => same_major_cap(),
+    };
+    // 严格高于钉版（数值序比较，两向）：钉版自身不算「可更新」。
+    let strictly_above_pin = |v: &str| version_at_least(v, pin) && !version_at_least(pin, v);
+    let mut best: Option<&String> = None;
+    for v in versions {
+        if is_stable_version(v) && strictly_above_pin(v) && version_in_range(v, pin, cap.as_deref())
+        {
+            let better = match best {
+                None => true,
+                Some(cur) => version_at_least(v, cur) && v.trim() != cur.trim(),
+            };
+            if better {
+                best = Some(v);
+            }
+        }
+    }
+    best.cloned()
+}
+
+/// 正式版判定：剥掉构建元数据（+…）后没有连字符后缀（-…），且各段是纯数字。
+/// 1.0.0、1.2 是正式；1.0.0-beta.1、next、abc 不是。
+fn is_stable_version(version: &str) -> bool {
+    let core = version.trim().split('+').next().unwrap_or("");
+    if core.contains('-') || core.is_empty() {
+        return false;
+    }
+    core.split('.')
+        .all(|seg| !seg.is_empty() && seg.parse::<u64>().is_ok())
 }
 
 /// v0.10.3 需求33：用户经 hub（市场更新 / 市场安装）把内置包换到了 `version`——记成
