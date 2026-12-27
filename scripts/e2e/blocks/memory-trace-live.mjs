@@ -180,16 +180,25 @@ async function addPinViaPage(ctx, summary, content) {
   return fullId;
 }
 
-/** 设置页「注入记录」展开并找到含指定短号的行。 */
-async function openInjectLogRow(ctx, shortId) {
+/** 设置页「注入记录」展开并找到目标行（按用例预期「行显示会话标题」的文本找；找不到时带全部行文本报错——判据过时与产品缺陷都能当场分清）。 */
+async function openInjectLogRow(ctx, textMatcher, { budget = 8000 } = {}) {
   await openManageMemory(ctx);
   await ctx.page.getByRole("button", { name: "机制设置" }).click();
   await ctx.page.getByRole("button", { name: "注入记录" }).click();
   const log = ctx.page.getByTestId("memory-inject-log");
   await expect(log).toBeVisible({ timeout: 8000 });
-  const row = log.locator("[data-memory-inject-row]").filter({ hasText: shortId.slice(0, 8) }).first();
-  await expect(row).toBeVisible({ timeout: 8000 });
-  return row;
+  const rows = log.locator("[data-memory-inject-row]");
+  const deadline = Date.now() + budget;
+  let texts = [];
+  while (Date.now() < deadline) {
+    texts = await rows.allInnerTexts();
+    const hit = texts.find((t) => t.includes(textMatcher));
+    if (hit) return rows.filter({ hasText: textMatcher }).first();
+    await ctx.page.waitForTimeout(400);
+  }
+  throw new Error(
+    `设置页「注入记录」共 ${texts.length} 行，没有一行的会话处显示「${textMatcher}」（用例预期：行显示会话标题、点行进得去）；首行文本：${(texts[0] ?? "（无行）").slice(0, 120)}`,
+  );
 }
 
 const traceCases = [
@@ -232,8 +241,8 @@ const traceCases = [
         if (!entry.project_path) throw new Error("落盘的 first 笔没有 project_path");
         if (!JSON.stringify(entry.entries).includes(file)) throw new Error(`落盘条目里没有 ${file}：${JSON.stringify(entry.entries)}`);
 
-        // 设置页：行显示会话标题、点一下回到该会话
-        const row = await openInjectLogRow(ctx, short8);
+        // 设置页：行显示会话标题（用例自己的预期）、点一下回到该会话
+        const row = await openInjectLogRow(ctx, `E2E记忆${n}`);
         await expect(row).toContainText("会话", { timeout: 4000 });
         await ctx.shot(`R12-MT1-设置页行-${n}`);
         await row.locator("[data-memory-inject-session]").click();
