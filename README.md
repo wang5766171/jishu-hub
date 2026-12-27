@@ -69,7 +69,7 @@ The “Chat” tab is your conversation with the dispatcher — the planning pro
 <p align="center">
   <img src="./screenshots/任务指挥台.png" alt="Task Command Center · Board tab" width="100%" />
 </p>
-The “Board” tab is the whole task at a glance: every step's status, artifacts grouped by batch, and the task's settings and activity. When something needs your decision, “Needs your attention” opens on the right and collapses into a capsule in the corner.
+The “Board” tab is the whole task at a glance: every step's status, artifacts grouped by batch, and the task's settings and activity. When something needs your decision, a red “Needs your attention” bell with a count lights up on the board — click it and you land in that task's dispatcher conversation, where the question waits for you as a card.
 
 ### Memory & Instructions
 <p align="center">
@@ -128,7 +128,7 @@ Ditch manual JSON edits. The settings page comes in five groups (Projects & Plug
 - Executors work in ordinary sessions, the same path as a hand-typed conversation (streaming, stop, memory injection); a “Task” panel in each step session and in the dispatcher's conversation lists the task's steps, jumps to any of them, and opens the task's board from the icon in its top-right corner
 - Three approval tiers, chosen per task and changeable at any time: fully delegated (no questions — ordinary actions are allowed straight away, high-risk ones still come to you), auto review (executors may ask; the dispatcher decides), manual review (the dispatcher brings it to you)
 - Watching over steps: a step with no progress for a while is marked “Possibly stuck” and reported. A troubled step is first judged by the dispatcher — wait, add a word, interrupt and continue, or adjust the plan (up to a set number of times) — and only comes to you when it cannot decide. You can also interrupt, advance, retry, or skip a step at any time, or have the dispatcher re-dispatch. Crashed steps are retried automatically; after an app restart, steps that were executing are marked “Interrupted” and wait for you to advance or retry them
-- “Needs your attention”: executors' questions and blocked or stuck steps gather in a right-hand sidebar that collapses into a capsule
+- “Needs your attention”: executors' questions and blocked or stuck steps come to you as a bell badge on the board — click it to land in that task's dispatcher conversation, where the question waits as a card (since v0.10.3; the earlier right-hand sidebar is gone)
 - Task batches: once a batch has run, plan the next batch on top of what already happened — dispatcher and executors both carry the earlier results; a cancelled task can be continued this way too
 - Artifacts: the files a task wrote, grouped by batch, previewed on the right
 - Command-center settings live on the task bar (right after the Board / Chat switch; the “Command Center” card in the plugin center's “Core” tab works too): how long without progress counts as stuck, automatic handling, and defaults for new tasks
