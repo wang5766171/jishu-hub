@@ -333,10 +333,24 @@ pub async fn extension_update(packages: Option<Vec<String>>) -> Result<BatchUpda
     let mut results: Vec<(String, Result<String, String>)> = Vec::new();
     for status in &targets {
         let source = format!("npm:{}@{}", status.package, status.latest);
+        // v0.10.3 需求33：内置包的允许范围上界——npm latest 落在 [钉版, max) 外的（如
+        // pi-subagents 0.91.0 九工具 breaking 形态）不装，如实报失败；用户换版本的意图
+        // （手动更新记录）只认装成功的。
+        if let Err(e) =
+            super::jishu_self::builtin_update_refusal(status.package.as_str(), &status.latest)
+        {
+            log::warn!("[piindex] 扩展更新 {} 不装：{e}", status.package);
+            results.push((status.package.clone(), Err(e)));
+            continue;
+        }
         let outcome =
             crate::agent::jishu_self::JishuSelfAgent::run_pi_package_command("install", &source)
                 .await
                 .map(|_| status.latest.clone());
+        if outcome.is_ok() {
+            // 装完核对据此判「装了仍对不上」才记 install_missed。
+            crate::agent::jishu_self::integrity::note_install_attempted(&status.package, &source);
+        }
         if let Err(e) = &outcome {
             log::warn!("[piindex] 扩展更新失败 {}: {e}", status.package);
         }
@@ -347,6 +361,12 @@ pub async fn extension_update(packages: Option<Vec<String>>) -> Result<BatchUpda
     if results.iter().any(|(_, r)| r.is_ok()) {
         if let Err(e) = crate::agent::jishu_self::integrity::verify_after_install().await {
             log::warn!("[piindex] 更新后核对未通过: {e}");
+        }
+    }
+    // v0.10.3 需求33：更新成功的内置包记成手动更新记录（之后自愈按它装回、不降级）。
+    for (pkg, result) in &results {
+        if let Ok(version) = result {
+            crate::agent::jishu_self::record_builtin_manual_update(pkg, version);
         }
     }
     Ok(batch_report(results))
