@@ -37,6 +37,7 @@ use std::path::PathBuf;
 // F3 纯搬迁：以下符号搬进 install.rs，原对外路径用重导出保持不变。
 //（PiExtensionsInstallOutcome 的旧路径在全仓无引用，随搬随新，不重导出。）
 pub(crate) use install::builtin_update_refusal;
+pub(crate) use install::builtin_update_target_of;
 pub(crate) use install::installed_package_version;
 pub(crate) use install::record_builtin_manual_update;
 

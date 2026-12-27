@@ -209,6 +209,9 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn second_acquire_waits_until_first_releases() {
         let _shared = lock_shared_state();
+        // 锁文件必须落在临时 home（修复：修前没换 home，acquire 会把测试标签写进正式
+        // ~/.jishu-agent/install.lock——测试硬规则 E-1 同类泄漏，2026-12-27 批次03 五门复核抓出）。
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
         let first = InstallGuard::acquire("测试A")
             .await
             .expect("第一个应直接拿到");
@@ -238,6 +241,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn acquire_times_out_with_a_message() {
         let _shared = lock_shared_state();
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
         let _first = InstallGuard::acquire("测试A")
             .await
             .expect("第一个应直接拿到");
@@ -258,6 +262,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn holding_the_guard_blocks_pi_spawn() {
         let _shared = lock_shared_state();
+        let _home = crate::agent::jishu_self::paths::use_temp_home_for_test();
         assert!(
             !crate::agent_runtime_init::pi_spawn_blocked(),
             "没人在装时不该挡"

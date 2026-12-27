@@ -139,7 +139,8 @@
         "src-tauri/src/image.rs::#[cfg(target_os = \"windows\")]",
         "src-tauri/src/image.rs::let mut command = std::process::Command::new(\"powershell\");",
         "src-tauri/src/process_command.rs::#[cfg(target_os = \"windows\")]",
-        "src-tauri/src/process_control.rs::#[cfg(target_os = \"windows\")]"
+        "src-tauri/src/process_control.rs::#[cfg(target_os = \"windows\")]",
+        "src-tauri/src/agent/jishu_self/integrity_assertions.rs::#[cfg(target_os = \"windows\")]"
       ]
     },
     "prompt-inline": {
@@ -822,7 +823,12 @@
         "src-tauri/src/agent/jishu_self/install.rs::Ok(()) => log::info!(\"[pi-ext] {pkg} 记手动更新：{version}（之后自愈按它装回、不降级）\"),",
         "src-tauri/src/agent/jishu_self/install.rs::Err(e) => log::warn!(\"[pi-ext] {pkg} 手动更新记录没写成（{e}）——下次按注册串补记\"),",
         "src-tauri/src/agent/jishu_self/install.rs::\"[pi-ext] 池 package.json 里内置包改写成精确版本：{}\",",
-        "src-tauri/src/agent/jishu_self/mod.rs::\"[builtin-extensions] builtin.json 里 {} 的 max {max:?} 不合法（要纯数字点分段且高于钉版 {pin}），按没有上界处理\","
+        "src-tauri/src/agent/jishu_self/mod.rs::\"[builtin-extensions] builtin.json 里 {} 的 max {max:?} 不合法（要纯数字点分段且高于钉版 {pin}），按没有上界处理\",",
+        "src-tauri/src/agent/jishu_self/integrity_assertions.rs::\"与当前引擎不兼容：后台派单预检缺 {}\",",
+        "src-tauri/src/agent/jishu_self/integrity_assertions.rs::log::info!(\"[pi-ext-assert] 池里没有 pi-subagents 或定位不到宿主根，宿主×预检跳过\");",
+        "src-tauri/src/agent/jishu_self/integrity_assertions.rs::\"[pi-ext-assert] 两条断言全过（核了 {checked} 条：装着 == 意图；宿主×预检无缺）\"",
+        "src-tauri/src/agent/jishu_self/integrity_assertions.rs::\"[pi-integrity] {dir} {} 与当前引擎（{host_ver}）不兼容（预检缺 {}），已放回上一份能装载的 {}\",",
+        "src-tauri/src/agent/jishu_self/integrity_assertions.rs::\"[pi-integrity] {dir} 的 .last-good 副本（{}）也过不了预检，不放回\","
       ]
     },
     "e2e-palette-selector": {
