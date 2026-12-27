@@ -1727,7 +1727,7 @@ mod tests {
             ],
         );
         assert!(!plan.iter().any(|v| v.starts_with("npm:pi-mcp-adapter")));
-        assert!(plan.contains(&"npm:pi-subagents@0.72.0".to_string()));
+        assert!(plan.contains(&"npm:pi-subagents@0.90.0".to_string()));
         assert!(!plan.contains(&"npm:pi-subagents@0.71.0".to_string()));
         assert!(plan.contains(&"npm:pi-lens@4.3.0".to_string()));
         assert!(plan.contains(&"npm:other-package".to_string()));

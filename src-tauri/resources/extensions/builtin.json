@@ -1,9 +1,10 @@
 [
   {
-    "source": "npm:pi-subagents@0.72.0",
+    "source": "npm:pi-subagents@0.90.0",
     "dir": "pi-subagents",
+    "max": "0.91.0",
     "display": "子代理",
-    "note": "子代理委派（subagent/bg_wait 工具；替换自研 jishu-subagent.ts）",
+    "note": "子代理委派（subagent/bg_wait 工具；替换自研 jishu-subagent.ts；v0.10.3 需求33：钉 0.90.0——0.72.0 的后台派单预检硬要宿主导出 ./node，fork 自 1.1.0-13 起没有；允许范围 [0.90.0, 0.91.0)，0.91.0 是九工具 breaking 形态）",
     "gui_verdict": "noneeded",
     "verdict_note": "子代理在后台并行运行，结果直接回传模型——无独立界面属预期"
   },

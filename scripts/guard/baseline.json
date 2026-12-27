@@ -817,7 +817,12 @@
         "src-tauri/src/window_lifecycle.rs::log::warn!(\"[window] 托盘创建失败，不能隐藏窗口: {e}\");",
         "src-tauri/src/command_center/identity.rs::Some(\"出方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）\")",
         "src-tauri/src/command_center/identity.rs::Some(\"调整方案超时，已不再等待（主智能体这一轮还在跑，可以点停止）\")",
-        "src-tauri/src/command_center/identity.rs::Some(\"安排下一批超时，已不再等待（主智能体这一轮还在跑，可以点停止）\")"
+        "src-tauri/src/command_center/identity.rs::Some(\"安排下一批超时，已不再等待（主智能体这一轮还在跑，可以点停止）\")",
+        "src-tauri/src/agent/jishu_self/install.rs::\"{pkg} 是内置扩展，允许的版本范围是 [{pin}{upper}]；{version} 超出范围不装（低于钉版会被启动自愈装回，不低于上界是 hub 还没适配的形态）\"",
+        "src-tauri/src/agent/jishu_self/install.rs::Ok(()) => log::info!(\"[pi-ext] {pkg} 记手动更新：{version}（之后自愈按它装回、不降级）\"),",
+        "src-tauri/src/agent/jishu_self/install.rs::Err(e) => log::warn!(\"[pi-ext] {pkg} 手动更新记录没写成（{e}）——下次按注册串补记\"),",
+        "src-tauri/src/agent/jishu_self/install.rs::\"[pi-ext] 池 package.json 里内置包改写成精确版本：{}\",",
+        "src-tauri/src/agent/jishu_self/mod.rs::\"[builtin-extensions] builtin.json 里 {} 的 max {max:?} 不合法（要纯数字点分段且高于钉版 {pin}），按没有上界处理\","
       ]
     },
     "e2e-palette-selector": {

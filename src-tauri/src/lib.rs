@@ -766,6 +766,7 @@ pub fn run() {
             commands::market::skillhub_check_update,
             commands::packages::extension_check_updates,
             commands::packages::extension_update,
+            commands::packages::pi_builtin_extensions_health,
             commands::market::skillhub_check_updates,
             commands::market::skillhub_update,
             commands::plugins::hybrid_preview_write,

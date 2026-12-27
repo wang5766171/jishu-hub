@@ -102,12 +102,20 @@
    ```
    *注意：如果在合并时产生冲突，请手动解决冲突，保留 Jishu 的定制改动。*
 
-3. **验证通过后推送到远端自有 fork**：
+3. **复核内置钉版与宿主兼容——升 pi 必复核内置钉版，不过就停（v0.10.3 需求33 起强制）**：
+   ```bash
+   # 回到 jishu-hub 主仓根（先装好依赖 npm ci），对合并后的 fork 跑：
+   node scripts/pi-upgrade/recheck-builtin-pins.mjs --fork third_party/pi --agent-home ~/.jishu-agent
+   python scripts/pi-upgrade/check-pins.py third_party/pi <新版本带尾号，如 1.12.0-15> scripts/upgrade-version.mjs
+   ```
+   *为什么必须有这一步（D5 排查的直接教训）：内置清单 `src-tauri/resources/extensions/builtin.json` 钉过的 pi-subagents@0.72.0 硬性要求宿主 pi-agent-core 导出 `./node`，而 fork 自 release_v1.1.0-13（2026-10-08 合并上游 v1.1.0）起跟着上游删了它——当时合并流程里没有任何复核步骤，钉版与宿主的版本耦合没人管，不兼容的组合一路发上用户机器，后台派单（subagent async / 指挥台派发）静默死。所以：合并完成后、推送 fork 之前，必须用钉版包自带的 `resolveHostPeerAliases` 探针（脚本自动从 agent-home 同版实装或 npm pack 取钉版原件）对宿主逐条解析后台派生需要的别名——缺任一即退出 1、合并流程停止；同时跑五账对账（清单钉版 A vs agent-home 实装 D / 池 package.json C / settings.json 注册串 B：实装低于钉版即停——自愈/修复链会把它降回去；实装高于钉版视为手动更新领先，报告不拦）与逐件 `npm view` 钉版可下核对。探针红了两条出路：升内置钉版到兼容版本（同时人工核对工具形态没变），或在 fork 补齐宿主能力并把改动记进本文档第二部分。check-pins.py 那条是从 fork 侧反着核：清单/锁文件里的内部包钉版是否都升到了新尾号。*
+
+4. **验证通过后推送到远端自有 fork**：
    ```bash
    git push -u origin release_v0.79.1-7
    ```
 
-4. **更新 jishu-hub 仓库的子模块指向**：
+5. **更新 jishu-hub 仓库的子模块指向**：
    - 记得同时更新 `.gitmodules` 文件里的 `branch` 字段为新的 `release_v0.79.1-7`。
    ```bash
    cd ../..
@@ -128,6 +136,57 @@ fork 的存在意义是「上游还没有的缺口」，不是「我们自己的
 ---
 
 # 第二部分：改动记录
+
+## 2026-12-27 | 流程与构建侧加固：合并复核内置钉版闸 + fork dist 残根清理——jishu-hub v0.10.3 需求33（批次02 流程与构建侧）
+
+D5 排查（2026-12-27 的问题档案，不入库；指针见需求33 首页与决策清单 D5 裁决记录）核出：内置清单钉的 pi-subagents@0.72.0 与宿主的版本耦合从 2026-10-08 起没人复核，fork 的 `packages/*/dist` 又只增不删——441 个残根（其中 pi-agent-core 的 `dist/harness` 432 文件、`dist/node.js` 转出口）随「pre-built dist」进 pi-runtime.zip 发货，还制造了「文件在、exports 不认」的假象盖住真实的不兼容。本次只动主仓脚本与流程，**不改 fork 源码**（fork 检出在 74fdfff3e6 = release_v1.8.0-15 不变）。
+
+### ① 上游合并流程加「复核内置钉版与宿主兼容」（排查报告 §7.2 ⑦）
+
+- 新脚本 `scripts/pi-upgrade/recheck-builtin-pins.mjs`：解析 `builtin.json` 钉版（拒绝范围/dist-tag）→ 用钉版 pi-subagents 自带的 `resolveHostPeerAliases`（node 直接 import 钉版原件；查找顺序：`--runner-aliases` 显式路径 > agent-home 同版实装 > npm pack 临时解包，用完即删）对宿主根逐条解析后台派生别名，缺任一即退出 1；五账对账（给 `--agent-home` 时）：实装 D 低于钉版 A → 停（自愈/修复链会降版本），D 高于 A → 报告「手动领先」不拦（v0.10.0 需求13 只升不降的合法态，s1 落地手动更新记账后按意图版本判）；逐件 `npm view` 核对钉版可下（`--skip-npm` 可跳）。§1.6 合并流程同步加第 3 步与「升 pi 必复核内置钉版」一句。
+- 自测 `scripts/pi-upgrade/recheck-builtin-pins.selftest.mjs`：合成假宿主把 D5 报告 §5 的 E1/E2 翻转实验固化成 18 项断言——E1（宿主缺 `./node` 导出）恰好红出 `@earendil-works/pi-agent-core/node` 一条、CLI 退出 1；E2（补上导出）缺失清零、CLI 退出 0；外加范围钉版拒绝、版本比较口径等。**2026-12-27 实跑全过。**
+- 真机取证（只读，未改 agent-home）：对干净重建后的 fork（1.8.0-15）× 清单钉版 0.72.0 × agent-home 实装的 0.72.0 runner-aliases 跑复核 → 恰好缺 `@earendil-works/pi-agent-core/node` 一条、退出 1——这道闸放在 10-08 那次合并上就能拦住 D5。五账对账同跑：pi-subagents A=D=0.72.0 ok、pi-lens A=4.3.0/D=4.5.3 manual-ahead（12-06 手动更新，合法）、五件钉版 npm 均可下。证据：随需求33 批次02 实施报告留档（develop 侧，不入库：复核 JSON 与 stdout 全文各一份）。
+
+### ② fork dist 构建前清理（排查报告 §7.2 ⑧）
+
+- `scripts/pack-pi.mjs` 全量重建路径在复制 pre-built dist **之前**新增加固步 `prepareCleanForkDist`：fork 缺 node_modules 先 `npm ci --ignore-scripts`（遵守主仓 node_modules 用 npm ci 的规矩）→ `npm run clean`（各包删自己的 dist）→ `npm run build:offline`（全程离线，generate-models 等联网步骤仍不跑）→ **构建链断言**：清理后仍带 dist 的包必须都在 fork 根 `build:offline` 脚本的链内（链外的 client/protocol/server 之类就是残根，拒绝继续）。增量缓存守卫同步收紧：bundle 里还带着 `pi-agent-core/dist/harness` 残根就视为无效，强制走全量重建洗掉。
+- 新克隆前置条件变化：fork 的模型数据 `packages/ai/src/providers/data/*.json`（含 `.manifest.json`）是 gitignore 的本地生成物——pack-pi 预检缺它时大声报错并给出两条路（fork 里 `npm run hydrate:model-data` 联网生成，或从既有构建机同路径拷贝）；`PACKAGING.md` 的手工预构建一步同步改写。本次实测用拷贝路径（主检出同路径只读拷贝 43 文件）。
+- **pi-runtime.zip 重打并过校验**（2026-12-27，工作树全量重建路径实跑）：
+
+| 指标 | 清理前（feature_v0.10.3 现行 zip） | 清理后（重打） |
+|---|---|---|
+| zip 大小 | 271,989,928 B | 258,446,490 B（−13.5 MB） |
+| zip 总条目 | 22,089 | 20,459（−1,630） |
+| pi-agent-core 条目 | 487 | 31 |
+| 其中 dist/harness 残根 | 447 | **0** |
+| 其中 dist/node.js 残根 | 2 | **0** |
+
+  清理后的 pi-agent-core dist（agent-loop/agent/index/proxy/stream-fn/types 各 js+d.ts+map）与官方 1.8.0 的 26 文件形状一致。运行时闭包 125 包（与 1.8.0-15 合并记录一致，未变）。`verify-pi-runtime-zip.mjs` 冒烟过（解压副本 `--list-models` + RPC get_state）。**校验脚本不需同步更新**：它只断言特定文件必须存在（coding-agent/package.json 的 piConfig 身份、bin/node、bundle 入口）与行为冒烟，没钉文件总数/清单条数——残根本来就不在它的断言面上；反向的「残根必须不在」断言放在了 pack-pi 的构建链检查里（在源头拦，不等 zip 打完）。
+
+### ③ 开发目录 exports 补丁撤除——操作手册（排查报告 §7.2 ⑩，前置未满足，本步未执行）
+
+2026-12-27 01:56 修复轮 B 给开发目录 `~/.jishu-agent-dev` 的宿主 `node_modules/@earendil-works/pi-agent-core/package.json` 补的 `"./node"` 导出，是一条死要求的伪造解析（D5 §7.3：不作正式修法）。撤除**前置条件**（2026-12-27 核对：两条均未满足，故本步只交手册不动手）：
+
+1. 需求33 批次01（s1，后端与规则）已合入：`builtin.json` 钉版已是 `pi-subagents@0.90.0`（本工作树 tip 上仍是 0.72.0）；
+2. 开发版已重装：`~/.jishu-agent-dev/agent/npm/node_modules/pi-subagents/package.json` 的 version 是 **0.90.0**（现状仍 **0.72.0**），且装完核对（integrity verify）绿。
+
+前置满足后执行（撤除即恢复与 fork 源码 / npm 官方 1.8.0 一致的 exports）——
+
+| | exports 内容 |
+|---|---|
+| **撤除前（现状，2026-12-27 实读）** | `{ ".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"}, "./node": {"types": "./dist/node.d.ts", "import": "./dist/node.js"}, "./package.json": "./package.json" }` |
+| **撤除后（应为）** | `{ ".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"}, "./package.json": "./package.json" }` |
+
+```bash
+node -e "const fs=require('fs');const p='C:/Users/51743/.jishu-agent-dev/node_modules/@earendil-works/pi-agent-core/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));delete j.exports['./node'];fs.writeFileSync(p,JSON.stringify(j,null,2));console.log(JSON.stringify(j.exports))"
+# 撤除后验证：对开发目录跑一次复核探针应仍绿（0.90.0 起 ./node 是 optional），
+# node scripts/pi-upgrade/recheck-builtin-pins.mjs --fork third_party/pi --agent-home ~/.jishu-agent-dev --skip-npm
+# 再跑一次开发实例冒烟（后台派单一发），确认无回归后在本节追加一行「已撤除 + 日期」。
+```
+
+注：撤除后 `~/.jishu-agent-dev/node_modules/@earendil-works/pi-agent-core/dist/node.js` 文件仍在（宿主 dist 同样有残根），但 exports 不再指向它——0.90.0 的预检不要求这条别名，如报错回到「MISSING pi-agent-core/node」说明开发版 pi-subagents 被降回了 0.72.0，先查版本再查别的。
+
+---
 
 ## 2026-12-07 | 合并上游 v1.8.0（release_v1.8.0-15）——jishu-hub v0.10.1 需求7
 

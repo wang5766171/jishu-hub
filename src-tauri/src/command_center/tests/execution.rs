@@ -2013,3 +2013,99 @@ async fn a_user_stop_arriving_as_an_error_stops_not_fails() {
     assert_eq!(stopped.status, StepStatus::Interrupted);
     assert!(!h.has_event("已标记为失败"), "{}", h.texts().join(" | "));
 }
+
+/// v0.10.3 需求33 (f)：指挥台任务步骤的执行者会话是**引擎直起的常规会话**——步骤发起时
+/// 引擎向接缝（[`TurnLauncher`]）要的是一个**新会话**（`session_id` 为空、带预分配的临时键）、
+/// 执行者是步骤自己的智能体、消息是步骤指令——与界面发送走同一条装配路径
+/// （`commands/command_center_launcher.rs` 的 `HubLauncher::send` → `chat::send_message_as`），
+/// 不经 pi-subagents 的后台派生。D5 排查报告的影响面一节曾把 dispatcher 目录下的异步 run 记录当成
+/// 「指挥台派发走后台派生」的证据——那是分派者模型自己调 subagent 工具的痕迹，不是步骤
+/// 发起路径。隔离复现：假接缝记下每一次发起；指挥台源码里没有任何 subagent / bg_wait 引用。
+#[tokio::test]
+async fn step_executor_is_launched_as_its_own_session_not_via_subagent() {
+    let h = Harness::new();
+    let (task, step, key) = h.start_single(Tier::FullAuto).await;
+    let sends = h.launcher.sends();
+    // 第一次发起 = 分派者出方案（分派者自己的会话）；第二次 = 步骤执行者（新会话）。
+    let executor_send = sends
+        .iter()
+        .find(|r| r.agent_id != DISPATCHER)
+        .expect("步骤执行者的发起");
+    assert_eq!(executor_send.agent_id, EXECUTOR, "执行者是步骤自己的智能体");
+    assert_eq!(
+        executor_send.session_id, None,
+        "执行者第一轮是新会话，由引擎直起"
+    );
+    assert!(
+        executor_send
+            .pending_key
+            .as_deref()
+            .is_some_and(|k| k.starts_with("pending-")),
+        "新会话的临时键由引擎预分配：{:?}",
+        executor_send.pending_key
+    );
+    assert_eq!(executor_send.project_path, PROJECT_A, "落在步骤的项目里");
+    assert!(
+        executor_send.message.contains("干活"),
+        "消息是步骤指令：{}",
+        executor_send.message
+    );
+    assert_eq!(
+        key,
+        h.launcher.key_of_send(2).unwrap(),
+        "步骤会话键 = 这次发起回来的键"
+    );
+    assert_eq!(step.status, StepStatus::Running);
+    let _ = task;
+
+    // 代码路径：指挥台源码与它的运行时适配器里没有 subagent / bg_wait 的影子。
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut offending = Vec::new();
+    for (rel, is_dir) in [
+        ("command_center", true),
+        ("commands/command_center_launcher.rs", false),
+        ("commands/command_center.rs", false),
+    ] {
+        let path = src.join(rel);
+        let files: Vec<std::path::PathBuf> = if is_dir {
+            let mut out = Vec::new();
+            collect_rs_files(&path, &mut out);
+            out
+        } else if path.exists() {
+            vec![path]
+        } else {
+            Vec::new()
+        };
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let code = line.trim_start();
+                if code.starts_with("//") {
+                    continue;
+                }
+                if code.contains("subagent") || code.contains("bg_wait") {
+                    offending.push(format!("{}:{}", file.display(), n + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        offending.is_empty(),
+        "指挥台的步骤发起路径不该引用 subagent：{offending:?}"
+    );
+}
+
+/// 递归收集 .rs 文件，跳过 `tests` 目录（测试代码里允许提到 subagent 这个词）。
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|n| n == "tests") {
+                continue;
+            }
+            collect_rs_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}

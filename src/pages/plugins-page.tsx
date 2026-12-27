@@ -33,6 +33,7 @@ import { usePluginCenterData } from "./plugins-page/use-plugin-center-data";
 import { usePluginCenterActions } from "./plugins-page/use-plugin-center-actions";
 import { renderPluginCard, type UsageHintEntry } from "./plugins-page/plugin-card";
 import { renderExtCards as renderExtCardsImpl } from "./plugins-page/ext-cards";
+import { BuiltinHealthBanner } from "./plugins-page/builtin-health-banner";
 import { renderUpdateBar } from "./plugins-page/update-bar";
 import { renderFilterToolbar } from "./plugins-page/filter-toolbar";
 import { renderPendingInstalls } from "./plugins-page/pending-installs";
@@ -531,6 +532,8 @@ export function PluginsPage({
       )}
 
       {view === "installed" && (<>
+      {/* v0.10.3 需求33：内置扩展健康横幅——装完 / 启动核对的断言有没过的才显示，在提示区最上面。 */}
+      <BuiltinHealthBanner refreshKey={result} />
       {result && result.manifest_errors.length > 0 && (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
           <div className="flex items-center gap-2 text-sm font-medium text-(--state-err-ink)">

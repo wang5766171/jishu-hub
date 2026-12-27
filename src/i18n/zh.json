@@ -878,6 +878,16 @@
     "extListUnreadable": "已安装的扩展清单读取失败",
     "extListRetry": "重试",
     "listUnreadable": "插件清单读取失败",
+    "builtinHealth": {
+      "title": "内置扩展需要处理",
+      "version": "装着 {{installed}}，该装 {{intent}}（{{source}}）",
+      "sourceManual": "你手动更新到的版本",
+      "sourcePin": "随包钉定的版本",
+      "hostCompat": "与当前引擎不兼容——后台派单预检缺 {{missing}}",
+      "incompatible": "{{version}} 已判定与引擎 {{host}} 不兼容{{fellBack}}；同一引擎不再自动重装",
+      "fellBack": "，已放回能用的 {{version}}",
+      "howTo": "处理：到插件市场「扩展包」页签对它点「更新」或重装到允许范围；引擎升级后机枢会自动重试。机枢不会把它换成 latest。"
+    },
     "skillLedgerUnreadable": "已安装技能的清单读取失败",
     "catSkill": "技能",
     "identityCore": "核心引擎",

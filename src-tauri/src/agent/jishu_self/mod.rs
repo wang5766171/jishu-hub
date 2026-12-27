@@ -34,7 +34,9 @@ use crate::project_config::ProjectSettings;
 use std::path::PathBuf;
 // F3 纯搬迁：以下符号搬进 install.rs，原对外路径用重导出保持不变。
 //（PiExtensionsInstallOutcome 的旧路径在全仓无引用，随搬随新，不重导出。）
+pub(crate) use install::builtin_update_refusal;
 pub(crate) use install::installed_package_version;
+pub(crate) use install::record_builtin_manual_update;
 
 pub struct JishuSelfAgent;
 
@@ -677,6 +679,9 @@ pub(crate) async fn npm_install_to_pool(spec: &str) -> Result<(), String> {
             "--legacy-peer-deps".to_string(),
             "--no-audit".to_string(),
             "--no-fund".to_string(),
+            // v0.10.3 需求33：写进池 package.json 的依赖值不带 `^`（npm 缺省 save-prefix
+            // 会存成 `^x.y.z`，给结算留浮动空间）。
+            "--save-exact".to_string(),
         ],
     );
     #[cfg(target_os = "windows")]
@@ -1898,6 +1903,53 @@ pub(crate) fn builtin_extensions() -> &'static Vec<(String, String, String)> {
     })
 }
 
+/// v0.10.3 需求33：内置包的允许范围上界 `max`（builtin.json 每条可选；**不含**——
+/// 允许范围 = [钉版, max)）。格式不对（不是纯数字点分段、或不高于钉版）的条目
+/// 解析时告警并当作没有上界；单测锁住「清单里写了的 max 都合法」。返回
+/// (目录名, max)；没写 max 的包不在表里。
+pub(crate) fn builtin_extension_maxes() -> &'static Vec<(String, String)> {
+    static CACHE: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            source: String,
+            dir: String,
+            #[serde(default)]
+            max: Option<String>,
+        }
+        let raw = include_str!("../../../resources/extensions/builtin.json");
+        serde_json::from_str::<Vec<Entry>>(raw)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| {
+                let max = e.max.filter(|m| !m.trim().is_empty())?;
+                let numeric = max
+                    .trim()
+                    .split('.')
+                    .all(|seg| seg.parse::<u64>().is_ok());
+                let pin = parse_npm_source(&e.source).1;
+                // 上界必须严格高于钉版（钉版 ≥ 上界 = 允许范围为空）。
+                if !numeric || !install::version_at_least(&max, &pin) || max.trim() == pin.trim() {
+                    log::error!(
+                        "[builtin-extensions] builtin.json 里 {} 的 max {max:?} 不合法（要纯数字点分段且高于钉版 {pin}），按没有上界处理",
+                        e.dir
+                    );
+                    return None;
+                }
+                Some((e.dir, max.trim().to_string()))
+            })
+            .collect()
+    })
+}
+
+/// 某个内置包的允许范围上界（不含）；没写 / 不合法 → None（= 不设上界）。
+pub(crate) fn builtin_max_version_of(dir: &str) -> Option<String> {
+    builtin_extension_maxes()
+        .iter()
+        .find(|(d, _)| d == dir)
+        .map(|(_, m)| m.clone())
+}
+
 /// 内置扩展的预置适配关系（builtin.json preset_adapters——R2 用户裁决：
 /// 内置扩展若有 hub 侧适配件，在数据层建立关系，使「基于」可见、启停级联）。
 /// v0.10.0：待办清单 → 任务看板的那一对已随任务看板退役，当前没有内置扩展
@@ -2198,6 +2250,35 @@ mod mcp_tests {
             super::JishuSelfAgent::pinned_source_for_package("pi-mcp-adapter").is_none(),
             "退役包不得再有钉定源"
         );
+    }
+
+    /// v0.10.3 需求33：钉版 0.90.0（0.72.0 × fork 宿主不兼容——后台派单预检硬要
+    /// `./node` 导出）；允许范围上界写在 builtin.json 的 `max`（不含）：pi-subagents
+    /// 是 0.91.0（九工具 breaking 形态）；清单里写了的 max 都合法（纯数字、高于钉版）。
+    #[test]
+    fn builtin_pins_and_maxes_are_consistent() {
+        let (pkg, ver) = super::parse_npm_source(
+            super::JishuSelfAgent::pinned_source_for_package("pi-subagents").unwrap(),
+        );
+        assert_eq!(pkg, "pi-subagents");
+        assert_eq!(ver, "0.90.0", "子代理钉版必须是 0.90.0");
+        assert_eq!(
+            super::builtin_max_version_of("pi-subagents").as_deref(),
+            Some("0.91.0")
+        );
+        assert!(
+            super::builtin_max_version_of("pi-lens").is_none(),
+            "没写 max 的包没有上界"
+        );
+        for (source, dir, _) in builtin_extensions() {
+            let pin = super::parse_npm_source(source).1;
+            if let Some(max) = super::builtin_max_version_of(dir) {
+                assert!(
+                    super::install::version_at_least(&max, &pin) && max != pin,
+                    "{dir} 的 max {max} 必须严格高于钉版 {pin}"
+                );
+            }
+        }
     }
 }
 
