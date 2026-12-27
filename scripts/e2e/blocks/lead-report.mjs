@@ -85,8 +85,17 @@ export const leadReportCases = [
       }
       const briefs = countBrief(texts);
       if (briefs !== 1) throw new Error(`主会话对话流里【任务简报】引子应恰好一条，实为 ${briefs}`);
-      const idx = texts.findIndex((t) => t.includes("【任务简报】"));
-      if (!(texts.slice(idx + 1).some((t) => t.length > 10))) throw new Error("引子后面没有主会话自己的回话（汇报只落了引子）");
+      // 引子落屏后主会话自己的回话是异步跟上（引擎再起一轮，实测晚几秒到几十秒）：轮询等回话上屏再断言，
+      // 不抢读（CT2 首跑在这里竞速红：简报一出现就读、回话晚 6 秒没赶上；落盘里两条都在，产品无过）。
+      let texts2 = texts;
+      for (let i = 0; i < 60; i += 1) {
+        const idx2 = texts2.findIndex((t) => t.includes("【任务简报】"));
+        if (idx2 >= 0 && texts2.slice(idx2 + 1).some((t) => t.length > 10)) break;
+        await ctx.app.sleep(2000);
+        texts2 = await messageTexts(ctx);
+      }
+      const idx = texts2.findIndex((t) => t.includes("【任务简报】"));
+      if (!(texts2.slice(idx + 1).some((t) => t.length > 10))) throw new Error("引子后面 120s 内没有主会话自己的回话（汇报只落了引子）");
       const all = texts.join("\n");
       if (all.includes("主会话的汇报")) throw new Error("消息列尾部出现了固定的汇报卡片（「主会话的汇报」），汇报应走普通消息");
       await ctx.shot("LR1-完成汇报-普通消息");

@@ -38,14 +38,27 @@ import fs from "node:fs";
 const PANEL = '[data-panel-id="session.todo-board"]';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 打开待办卡片（能力中心 → 待办；没开就点开，开着就复用）。 */
+/** 打开待办卡片（能力中心 → 待办；没开就点开，开着就复用）。
+ * 回合收尾的重渲染会把刚开的菜单顶掉（CT2 R13C-TP1 取证：入口当时确实不在 DOM）：整段重试三遍。 */
 async function openTodoPanel(page) {
   const panel = page.locator(PANEL);
   if ((await panel.count()) > 0) return panel;
-  await page.locator('[data-session-hub-button]').first().click();
-  await page.locator('[data-session-hub-entry="session.todo-board"]').first().click();
-  await expect(panel).toBeVisible({ timeout: 10000 });
-  return panel;
+  let lastErr = null;
+  for (let i = 0; i < 3; i++) {
+    try {
+      await page.locator("[data-session-hub-button]").first().click();
+      const entry = page.locator('[data-session-hub-entry="session.todo-board"]').first();
+      await entry.waitFor({ state: "visible", timeout: 4000 });
+      await entry.click();
+      await expect(panel).toBeVisible({ timeout: 10000 });
+      return panel;
+    } catch (e) {
+      lastErr = e;
+      await page.keyboard.press("Escape").catch(() => {});
+      await sleep(600);
+    }
+  }
+  throw lastErr ?? new Error("能力中心里打不开待办");
 }
 
 /** 主会话落盘里有没有 subagent 工具的调用（判断「没弹」是不是因为没派子代理）。 */

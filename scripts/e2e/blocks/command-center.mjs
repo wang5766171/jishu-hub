@@ -645,7 +645,8 @@ export async function prepareProjects(ctx, prefix, count = 1) {
 export async function enterStepSession(ctx, step) {
   await selectTask(ctx, step.task_id);
   await stepCard(ctx, step.id).getByRole("button", { name: /^(进入会话|Open session)$/ }).click();
-  await expect.poll(async () => (await ctx.app.sessionHeader())?.id, { timeout: 20000 }).toBe(step.session_id.slice(0, 8));
+  // 会话头的短号是显示形态（如 01a2b66c-7，后缀长度不固定）：按前 8 位对号，不比整串。
+  await expect.poll(async () => (await ctx.app.sessionHeader())?.id?.slice(0, 8), { timeout: 20000 }).toBe(step.session_id.slice(0, 8));
   return ctx.app.sessionHeader();
 }
 /** 从任务的会话经面板回指挥台：点面板上的「进入任务看板」（落在这个任务的看板上）；面板收起了就从左栏入口进。 */

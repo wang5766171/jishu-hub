@@ -101,7 +101,8 @@ async function openManageMemory(ctx) {
 /** 经设置页「记忆与进化」放一条全局测试记忆，返回文件名。 */
 async function seedMemory(ctx, name, summary, content) {
   await openManageMemory(ctx);
-  await ctx.page.getByRole("button", { name: "添加记忆" }).click();
+  // 按钮的可访问名是「添加」（v0.10.3 UI 规范改造后不是「添加记忆」；CT2 取证截图实锥）。
+  await ctx.page.getByRole("button", { name: /^添加$/ }).click();
   await ctx.page.getByLabel("文件名").fill(name);
   await ctx.page.getByLabel("概要").fill(summary);
   await ctx.page.getByLabel("内容").fill(content);

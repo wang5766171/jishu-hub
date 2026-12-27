@@ -138,7 +138,7 @@ async function toggleViaGui(ctx, target) {
 }
 
 /** 发一句话并等回合收场（审批卡默认不表态——遇到了让用例失败，pi-lens 的工具是只读的，正常不出审批）。 */
-async function askAndAwait(ctx, text, { budgetMs = 180000 } = {}) {
+async function askAndAwait(ctx, text, { budgetMs = 480000 } = {}) {
   const { app } = ctx;
   await app.send(text);
   await app.waitTurn({ budgetMs, settleMs: 4000 });

@@ -203,8 +203,13 @@ export const floatingThemeCases = [
       const ask = "请先用一点时间思考，然后分三行直接回答（不要用列表符号、不要加序号，每行一句话）：git worktree 是做什么的、什么时候适合用它、用完之后怎么清理。";
       await app.send(ask);
       if (!(await app.awaitTurnStart(20000))) throw new Error("发出去 20s 回合没有启动的迹象（模型可用吗）");
-      const head = await app.sessionHeader();
-      if (!head?.id) throw new Error("拿不到新会话的会话号，开不了悬浮窗");
+      // 新会话的头号是后端解析后才上屏的（发送后几百毫秒到几秒）：轮询等它，不抢读（CT2 首跑在这里拿不到号）。
+      let head = null;
+      for (let i = 0; i < 75 && !head?.id; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        head = await app.sessionHeader();
+      }
+      if (!head?.id) throw new Error("15s 内拿不到新会话的会话号，开不了悬浮窗");
       await settleWorkspace(ctx);
       const win = await floatSessionViaSidebar(ctx, head.id);
 
