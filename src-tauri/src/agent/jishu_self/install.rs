@@ -274,15 +274,18 @@ pub(crate) fn version_in_range(installed: &str, pin: &str, max: Option<&str>) ->
     }
 }
 
-/// 意图版本（纯读 + 一处补记）：
+/// 意图版本（纯读 + 一处补记 + 一处撤销）：
 /// - 手动更新记录（`extensions.db` 的 `manual_version`）有效 = 不低于钉版且在允许范围内 → 它；
 ///   失效（钉版追上去了 / 超出允许范围）→ 清掉记录、告警、回到钉版；
+///   有效但装着 == 钉版 **且** 注册串 == 钉版 → **视为已撤销**（批次04 D8 兜底支：用户已经回到
+///   钉版——终端 `pi install` 装回、或旧版「卸载更新」改写出的钉版号记录），清记录、回钉版；
+///   注册串仍是手动版的（只是池目录被结算拖回去了）不判撤销，照旧按记录装回（不降级）；
 /// - 没有记录、装着在允许范围内但 ≠ 钉版、且 pi 自己写的注册串（settings.json）正是
 ///   装着的版本——那是用户在终端 `pi install` 换的，hub 没见到，**补记**成手动更新记录
 ///   （只有这一处补记；之后它就是意图，自愈不降级）；
 /// - 其余 → 清单钉版。
 ///
-/// `installed` 给出池目录此刻装着的版本（读不出 → None）；传 None 不会补记。
+/// `installed` 给出池目录此刻装着的版本（读不出 → None）；传 None 不会补记、也不会判撤销。
 pub(crate) fn intent_version_of(dir: &str, installed: Option<&str>) -> BuiltinIntent {
     let pin = super::JishuSelfAgent::pinned_source_for_package(dir)
         .map(|s| parse_npm_source(s).1)
@@ -290,17 +293,31 @@ pub(crate) fn intent_version_of(dir: &str, installed: Option<&str>) -> BuiltinIn
     let max = super::builtin_max_version_of(dir);
     let pkg_key = format!("npm:{dir}");
     if let Some(manual) = crate::agent::extensions_db::manual_version_of(&pkg_key) {
-        if version_in_range(&manual, &pin, max.as_deref()) {
+        if !version_in_range(&manual, &pin, max.as_deref()) {
+            log::warn!(
+                "[pi-ext] {dir} 的手动更新记录 {manual} 已失效（钉版 {pin}，允许上界 {}）——清掉，意图回到钉版",
+                max.as_deref().unwrap_or("无")
+            );
+            let _ = crate::agent::extensions_db::clear_manual_version(&pkg_key);
+        } else if installed.is_some_and(|v| v.trim() == pin.trim())
+            && super::pi_registry::registered_source_of(dir)
+                .map(|s| parse_npm_source(&s).1)
+                .is_some_and(|registered| registered.trim() == pin.trim())
+        {
+            // 批次04（D8）兜底：记录有效，但装着与注册串都已是钉版——用户已经回到钉版，
+            // 这条记录没有可「装回」的东西了，视为已撤销。只有注册串也回到钉版才算：
+            // 注册串仍是手动版的（只是池目录被结算拖回去了）走 else 支按记录装回，
+            // 「自愈不降级」不被这支破坏。这支排在「按记录装回」之前判。
+            log::info!(
+                "[pi-ext] {dir} 的手动更新记录 {manual} 视为已撤销：装着 == 钉版 {pin} 且注册串同为钉版——清掉，意图回到钉版"
+            );
+            let _ = crate::agent::extensions_db::clear_manual_version(&pkg_key);
+        } else {
             return BuiltinIntent {
                 version: manual,
                 manual: true,
             };
         }
-        log::warn!(
-            "[pi-ext] {dir} 的手动更新记录 {manual} 已失效（钉版 {pin}，允许上界 {}）——清掉，意图回到钉版",
-            max.as_deref().unwrap_or("无")
-        );
-        let _ = crate::agent::extensions_db::clear_manual_version(&pkg_key);
     }
     if let Some(v) = installed {
         if v.trim() != pin.trim()
@@ -714,6 +731,125 @@ mod builtin_version_tests {
         );
     }
 
+    /// 需求33 批次04（D8 修法①）：「卸载更新」= 经 hub 把内置包装回钉版——显式撤销手动更新
+    /// 记录：记录清掉、意图回到清单钉版（不是把记录改写成钉版号）、自愈随后不动。装的是别的
+    /// 版本才照旧记成手动更新；非内置包不记也不清。
+    #[test]
+    fn uninstall_update_revokes_the_manual_record_and_returns_intent_to_the_pin() {
+        let _guard = HomeGuard::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        crate::agent::extensions_db::ensure_schema().unwrap();
+        crate::agent::extensions_db::record_manual_version("npm:pi-subagents", "0.90.5").unwrap();
+        lay(root, "pi-subagents", "0.90.0");
+        _guard.pi_settings(&["npm:pi-subagents@0.90.0"]);
+
+        // 插件中心内置件的垃圾桶 → reinstallRef(pi:钉版 source) → 装成功的记账入口。
+        settle_builtin_version_after_install("pi-subagents", "0.90.0");
+        assert_eq!(
+            crate::agent::extensions_db::manual_version_of("npm:pi-subagents"),
+            None,
+            "卸载更新 = 撤销手动记录（清掉，不是改写成钉版号）"
+        );
+        assert_eq!(
+            intent_version_of("pi-subagents", Some("0.90.0")),
+            BuiltinIntent {
+                version: "0.90.0".to_string(),
+                manual: false
+            },
+            "意图回到清单钉版，不再带手动标记"
+        );
+        assert!(
+            up_to_date(&plan_builtin_package(root, "pi-subagents", SUBAGENTS)),
+            "自愈：装着 == 钉版 == 意图 → 不动（卸载更新不会被自愈撤销）"
+        );
+
+        // 对照：经 hub 装的是别的版本 → 照旧记手动更新。
+        settle_builtin_version_after_install("pi-subagents", "0.90.5");
+        assert_eq!(
+            crate::agent::extensions_db::manual_version_of("npm:pi-subagents").as_deref(),
+            Some("0.90.5")
+        );
+        // 对照：非内置包不记也不清。
+        crate::agent::extensions_db::record_manual_version("npm:glimpseui", "1.2.3").unwrap();
+        settle_builtin_version_after_install("glimpseui", "1.2.3");
+        assert_eq!(
+            crate::agent::extensions_db::manual_version_of("npm:glimpseui").as_deref(),
+            Some("1.2.3"),
+            "非内置包的记录不碰"
+        );
+    }
+
+    /// 需求33 批次04（D8 修法②）：兜底一支——有手动记录、但装着 == 钉版 **且** 注册串 == 钉版
+    /// （终端 `pi install` 装回钉版 / 旧版按钮改写出的钉版号记录）→ 视为已撤销：清记录、
+    /// 意图回钉版；再判一次自愈仍停在钉版。
+    #[test]
+    fn manual_record_is_revoked_when_installed_and_registered_are_both_the_pin() {
+        let _guard = HomeGuard::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        crate::agent::extensions_db::ensure_schema().unwrap();
+        crate::agent::extensions_db::record_manual_version("npm:pi-subagents", "0.90.5").unwrap();
+        lay(root, "pi-subagents", "0.90.0");
+        _guard.pi_settings(&["npm:pi-subagents@0.90.0"]);
+
+        assert_eq!(
+            intent_version_of("pi-subagents", Some("0.90.0")),
+            BuiltinIntent {
+                version: "0.90.0".to_string(),
+                manual: false
+            },
+            "装着 == 钉版且注册串 == 钉版 → 视为已撤销，意图回钉版"
+        );
+        assert_eq!(
+            crate::agent::extensions_db::manual_version_of("npm:pi-subagents"),
+            None,
+            "撤销 = 清记录"
+        );
+        assert!(
+            up_to_date(&plan_builtin_package(root, "pi-subagents", SUBAGENTS)),
+            "再触发一次自愈：装着 == 钉版 == 意图 → 不动"
+        );
+        assert_eq!(
+            crate::agent::extensions_db::manual_version_of("npm:pi-subagents"),
+            None,
+            "第二次自愈不补记（装着 == 钉版不满足补记条件）"
+        );
+    }
+
+    /// 需求33 批次04（D8 修法② 的护栏）：注册串仍是手动版（只是池目录被结算拖回钉版）——
+    /// **不**判撤销，照旧按记录装回（自愈不降级不被兜底支破坏）。
+    #[test]
+    fn manual_record_stays_when_the_registry_still_points_at_the_manual_version() {
+        let _guard = HomeGuard::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        crate::agent::extensions_db::ensure_schema().unwrap();
+        crate::agent::extensions_db::record_manual_version("npm:pi-subagents", "0.90.5").unwrap();
+        lay(root, "pi-subagents", "0.90.0");
+        _guard.pi_settings(&["npm:pi-subagents@0.90.5"]);
+
+        assert_eq!(
+            intent_version_of("pi-subagents", Some("0.90.0")),
+            BuiltinIntent {
+                version: "0.90.5".to_string(),
+                manual: true
+            },
+            "注册串 ≠ 钉版 → 不判撤销，意图仍是手动记录"
+        );
+        assert_eq!(
+            crate::agent::extensions_db::manual_version_of("npm:pi-subagents").as_deref(),
+            Some("0.90.5"),
+            "记录保留"
+        );
+        assert!(
+            matches!(&plan_builtin_package(root, "pi-subagents", SUBAGENTS), BuiltinPlan::Install { spec, why }
+                if spec == "npm:pi-subagents@0.90.5" && why.contains("不降级")),
+            "被结算拖回钉版 → 按记录装回手动版：{:?}",
+            plan_builtin_package(root, "pi-subagents", SUBAGENTS)
+        );
+    }
+
     /// 需求33：内置扩展绝不回落 latest——自愈要装的 spec 必须带精确版本；latest / 裸名 /
     /// 范围写法一律拒绝。
     #[test]
@@ -847,9 +983,9 @@ mod builtin_version_tests {
             builtin_update_refusal("glimpseui", "99.0.0").is_ok(),
             "非内置包不拦"
         );
-        // 只有手动记录（且在范围内）会被记下来；非内置包不记。
-        record_builtin_manual_update("glimpseui", "99.0.0");
-        record_builtin_manual_update("pi-subagents", "0.90.7");
+        // 经 hub 装到范围内别的版本才记手动记录；非内置包不记。
+        settle_builtin_version_after_install("glimpseui", "99.0.0");
+        settle_builtin_version_after_install("pi-subagents", "0.90.7");
         assert_eq!(
             crate::agent::extensions_db::manual_version_of("npm:glimpseui"),
             None
@@ -1029,14 +1165,39 @@ fn is_stable_version(version: &str) -> bool {
         .all(|seg| !seg.is_empty() && seg.parse::<u64>().is_ok())
 }
 
-/// v0.10.3 需求33：用户经 hub（市场更新 / 市场安装）把内置包换到了 `version`——记成
-/// 手动更新记录，它就是之后的意图版本（自愈不降级、修复优先按它）。非内置包不记。
-/// 只在装成功后调。
-pub(crate) fn record_builtin_manual_update(pkg: &str, version: &str) {
-    if JishuSelfAgent::pinned_source_for_package(pkg).is_none() {
+/// v0.10.3 需求33：用户经 hub（市场更新 / 市场安装 / 插件中心内置件的「卸载更新」）把内置包
+/// 换到了 `version`——**装成功之后**的记账，它就是之后的意图版本（自愈不降级、修复优先按它）。
+/// 非内置包不记。只在装成功后调。
+///
+/// 批次04（D8 修法①）：换到的是**钉版本身** = 「卸载更新」（还原钉版）——不记、反而**撤销**
+/// 手动更新记录：清掉、意图回到清单钉版。修前这里无脑记：插件中心内置件的垃圾桶把钉版重装
+/// 回去之后，记录被改写成钉版号，留一条「手动 == 钉版」的假记录——之后用户在终端换到范围内
+/// 新版会被 `intent_version_of` 的「记录优先」支拦住、被自愈拽回钉版。经 hub 装回钉版就是撤销。
+pub(crate) fn settle_builtin_version_after_install(pkg: &str, version: &str) {
+    let Some(source) = JishuSelfAgent::pinned_source_for_package(pkg) else {
+        return;
+    };
+    let version = version.trim();
+    let pin = parse_npm_source(source).1;
+    let pkg_key = format!("npm:{pkg}");
+    if !version.is_empty() && version == pin.trim() {
+        if crate::agent::extensions_db::manual_version_of(&pkg_key).is_some() {
+            match crate::agent::extensions_db::clear_manual_version(&pkg_key) {
+                Ok(()) => log::info!(
+                    "[pi-ext] {pkg} 经 hub 装回钉版 {pin}——卸载更新 = 撤销手动更新记录，意图回到清单钉版"
+                ),
+                Err(e) => log::warn!(
+                    "[pi-ext] {pkg} 装回钉版 {pin}，手动更新记录没清成（{e}）——下次自愈按兜底支（装着 == 钉版且注册串 == 钉版）清"
+                ),
+            }
+        } else {
+            log::info!(
+                "[pi-ext] {pkg} 经 hub 装回钉版 {pin}（本就没有手动更新记录，意图仍是清单钉版）"
+            );
+        }
         return;
     }
-    match crate::agent::extensions_db::record_manual_version(&format!("npm:{pkg}"), version) {
+    match crate::agent::extensions_db::record_manual_version(&pkg_key, version) {
         Ok(()) => log::info!("[pi-ext] {pkg} 记手动更新：{version}（之后自愈按它装回、不降级）"),
         Err(e) => log::warn!("[pi-ext] {pkg} 手动更新记录没写成（{e}）——下次按注册串补记"),
     }

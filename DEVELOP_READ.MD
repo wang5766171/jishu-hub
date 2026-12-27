@@ -690,7 +690,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 | # | 判据 | 怎么做到 | 在哪 |
 | --- | --- | --- | --- |
 | 1 | **钉版与宿主兼容** | 清单钉版必须能在当前引擎上**用得了**：装完核对时用引擎自带的 node 对宿主根（`~/.jishu-agent/packages/coding-agent`）跑一次 pi-subagents 自己的 `resolveHostPeerAliases`（`integrity_assertions.rs` 的 `HOST_PROBE_SCRIPT`，与 D5 报告附录 A 的探针同一段逻辑），缺别名即不兼容 | `integrity_assertions::probe_host_compat` / `check_builtin_assertions` |
-| 2 | **装着的 == 该装的** | 该装的 = **意图版本**：有手动更新记录（`extensions.db` 的 `manual_version`，用户经市场「更新」/「安装」换版本时写）就是它，否则清单钉版。自愈按意图装、不降级；手动记录失效（低于钉版 / 超出允许范围）就清掉回到钉版 | `install::intent_version_of` / `plan_builtin_package` |
+| 2 | **装着的 == 该装的** | 该装的 = **意图版本**：有手动更新记录（`extensions.db` 的 `manual_version`，用户经市场「更新」/「安装」换版本时写）就是它，否则清单钉版。自愈按意图装、不降级；手动记录失效（低于钉版 / 超出允许范围）就清掉回到钉版；**卸载更新 = 撤销手动记录**（v0.10.3 需求33 批次04：经 hub 把内置包装回钉版〔插件中心内置件的垃圾桶〕在装成功的记账入口清记录；有记录但装着与注册串都已是钉版〔终端装回〕也视为已撤销——注册串仍是手动版的不算，照旧按记录装回） | `install::intent_version_of` / `plan_builtin_package` / `settle_builtin_version_after_install` |
 | 3 | **只有手动更新才换版本** | 允许范围 `[钉版, max)` 写在 `builtin.json` 的 `max`（不含）：范围内不动、≥ max 视为不对装回钉版（0.91.0 九工具 breaking 形态）；内置包在池 `package.json` 里写**精确版本**（`pi install` 后 `pin_builtin_pool_versions_exact` 改掉 `^`，`npm_install_to_pool` 带 `--save-exact`）；市场换内置包版本过 `builtin_update_refusal` 闸门；**绝不回落 latest**——自愈要装的 spec 过 `assert_concrete_version`（`latest` / 范围写法直接拒） | `install.rs` / `piindex.rs` / `commands/packages.rs` |
 | 4 | **装不上 / 不兼容有兜底有报错** | 换版本前把能装载的那份挪成 `<dir>.last-good`（指纹与记录一致才配）；装不上放回去；新装的与宿主不兼容、`.last-good` 能过预检也放回去；不兼容记 `incompatible`（同一宿主版本、同一意图不再重装）；两条断言没过的记进核对记录，插件中心「已装」顶部出横幅（`pi_builtin_extensions_health` → `builtin-health-banner.tsx`）：哪个内置扩展、哪条断言不过、怎么处理 | `integrity.rs` / `plugins-page/builtin-health-banner.tsx` |
 
