@@ -43,6 +43,7 @@ fork 在 `third_party/pi/packages/coding-agent/package.json` 里用 `piConfig: {
 - spawn 时以 `--append-system-prompt` 注入身份提示（`agent/jishu_self/mod.rs` 的 `JISHU_AGENT_IDENTITY_PROMPT`），对用户呈现为 jishu agent。
 - 前端所有用户感知文案不暴露内部引擎代号（Pi、jishu-self），统一走 i18n 泛化名词，规则见 `DEVELOP_READ.MD` 的「§5.2 差异表达的唯一通道」。
 - 会话走 Pi session 机制，Hub 维护 GUI session 与 native session 的映射（见 `DEVELOP_READ.MD` 的「§15 内置 Jishu Agent」）。
+- **记忆注入与追踪**：发记忆的时机与追踪分两份账——按会话的追踪文件 `<hub_home>/memory-inject-trace/<会话号>.json`（一会话一文件，`{ session_id, entries }`）与设置页「注入记录」读的全局 20 条表（`memory-settings.json` 的 `inject_log`）；注入时刻记的是临时号，会话号解析成真实号的同一迁移点回改追踪文件（`memory_settings.rs` 的 `rename_session_trace`，条目内 session_id 一并回改）。主会话的记忆取任务的项目（记忆集合），见《[任务指挥台现状](../04-任务指挥台/01-任务指挥台现状.md)》。
 
 ## 安装链路
 
