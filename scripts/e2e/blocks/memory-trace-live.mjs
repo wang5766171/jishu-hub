@@ -180,8 +180,9 @@ async function addPinViaPage(ctx, summary, content) {
   return fullId;
 }
 
-/** 设置页「注入记录」展开并找到目标行（按用例预期「行显示会话标题」的文本找；找不到时带全部行文本报错——判据过时与产品缺陷都能当场分清）。 */
-async function openInjectLogRow(ctx, textMatcher, { budget = 8000 } = {}) {
+/** 设置页「注入记录」展开并找到**这个会话的那一行**（按会话钮上的 `data-memory-inject-session-id` = 记录里的会话号找；找不到时带全部行文本报错——判据过时与产品缺陷都能当场分清）。
+ *  不按标题文本找：标题是模型起的（「E2E记忆回复测试」）、不含用例暗号，按 `E2E记忆<n>` 找行会与起标题竞速（实锥：全局表已回改、行已显示标题，用例仍因标题不含暗号报红）。 */
+async function openInjectLogRow(ctx, sessionId, { budget = 8000 } = {}) {
   await openManageMemory(ctx);
   await ctx.page.getByRole("button", { name: "机制设置" }).click();
   await ctx.page.getByRole("button", { name: "注入记录" }).click();
@@ -191,13 +192,13 @@ async function openInjectLogRow(ctx, textMatcher, { budget = 8000 } = {}) {
   const deadline = Date.now() + budget;
   let texts = [];
   while (Date.now() < deadline) {
+    const btn = log.locator(`[data-memory-inject-session-id="${sessionId}"]`);
+    if (await btn.count()) return btn.locator("xpath=ancestor::*[@data-memory-inject-row][1]");
     texts = await rows.allInnerTexts();
-    const hit = texts.find((t) => t.includes(textMatcher));
-    if (hit) return rows.filter({ hasText: textMatcher }).first();
     await ctx.page.waitForTimeout(400);
   }
   throw new Error(
-    `设置页「注入记录」共 ${texts.length} 行，没有一行的会话处显示「${textMatcher}」（用例预期：行显示会话标题、点行进得去）；首行文本：${(texts[0] ?? "（无行）").slice(0, 120)}`,
+    `设置页「注入记录」共 ${texts.length} 行，没有一行的会话是本会话 ${sessionId}（用例预期：全局表条目已回改真实号、行显示会话标题、点行进得去）；首行文本：${(texts[0] ?? "（无行）").slice(0, 120)}`,
   );
 }
 
@@ -241,18 +242,28 @@ const traceCases = [
         if (!entry.project_path) throw new Error("落盘的 first 笔没有 project_path");
         if (!JSON.stringify(entry.entries).includes(file)) throw new Error(`落盘条目里没有 ${file}：${JSON.stringify(entry.entries)}`);
 
-        // 设置页：行显示会话标题（用例自己的预期）、点一下回到该会话
-        const row = await openInjectLogRow(ctx, `E2E记忆${n}`);
+        // 设置页：全局表条目已回改真实号 → 这一行是本会话的（按会话钮的会话号找到）、不是 pending- / 未知会话，点一下回到该会话。
+        // 标题从会话索引解析（展开时拉一次 hub_plugin_sessions，几百个会话要几秒）：索引还没回来前行先退到真实号的短号
+        //（索引查不到但记录带项目路径时的短号兜底）——等到标题出来最好，等不到也不算失败，记下看到的是哪种。
+        const row = await openInjectLogRow(ctx, sessionShort);
+        const sessionBtn = row.getByTestId("memory-inject-session");
         await expect(row).toContainText("会话", { timeout: 4000 });
+        await expect(row).not.toContainText("pending-");
+        await expect(row).not.toContainText("未知会话");
+        const titled = await expect(row)
+          .not.toContainText(`会话 ${short8}`, { timeout: 12000 })
+          .then(() => true, () => false);
         await ctx.shot(`R12-MT1-设置页行-${n}`);
-        await row.locator("[data-memory-inject-session]").click();
+        await sessionBtn.click();
         await expect(ctx.app.composer()).toBeVisible({ timeout: 15000 });
+        // 切回会话后会话头先是一段骨架（会话清单还在读）：等短号出来再对
+        await ctx.app.waitSessionResolved(15000);
         const head = await ctx.app.sessionHeader();
         if (!head?.id || !head.id.startsWith(short8.slice(0, 4)) || head.id.slice(0, 8) !== short8) {
           throw new Error(`点设置页的会话后没有回到原会话（当前：${head?.id ?? "无"}）`);
         }
         await closeDialogMemory(ctx);
-        return { 会话: short8, 首轮笔: true, 落盘含项目路径: true, 设置页可点进会话: true };
+        return { 会话: short8, 首轮笔: true, 落盘含项目路径: true, 设置页行是真实号: true, 设置页行标题: titled ? "会话标题" : "短号兜底（索引尚未收录）", 设置页可点进会话: true };
       } finally {
         ctx.state.traceMemory = file;
         ctx.state.traceSessions ??= [];

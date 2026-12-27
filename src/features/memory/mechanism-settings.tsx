@@ -336,7 +336,9 @@ export function MechanismSettings({ refreshKey, onViewChange }: MechanismSetting
 
 /** 一条注入记录：时间 · 会话 · 时机 · 水位 · 块体积 · 钉住条数，下面是块内的记忆条目。
  *  会话（v0.10.3 需求12）：标题从会话索引解析，点一下经 openStepSession 进那个会话；
- *  索引查不到但记录带着项目路径的退到短号、照样可点；都查不到的显示「未知会话」、不可点。 */
+ *  索引查不到但记录带着项目路径的退到短号、照样可点；都查不到的显示「未知会话」、不可点。
+ *  会话钮带 `data-memory-inject-session-id`（记录里的会话号）：端到端用例按它找「这个会话的那一行」
+ *  ——标题是模型生成的、不含用例暗号，按标题文本找行会与起标题竞速（收尾02 D6 补刀复测实锥）。 */
 function InjectLogRow({ record, session }: { record: InjectLogEntry; session: HubSessionRow | null }) {
   const { t } = useTranslation();
   const water = record.water_percent !== null && record.water_percent !== undefined && record.water_source !== "unavailable";
@@ -359,6 +361,7 @@ function InjectLogRow({ record, session }: { record: InjectLogEntry; session: Hu
             onClick={openSession}
             title={t("memory.injectLogSessionGoto")}
             data-testid="memory-inject-session"
+            data-memory-inject-session-id={record.session_id}
           >
             {t("memory.injectLogSession", { title })}
           </button>
