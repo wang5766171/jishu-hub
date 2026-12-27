@@ -225,12 +225,19 @@ export const floatingThemeCases = [
           const line = ps.map((el) => (el.textContent ?? "").trim()).join("\n");
           return { status: "running", line, multiline: line.includes("\n") };
         });
-      // 会话页直播区最后一行：主窗口最后一条消息的全文（同一时刻与悬浮窗那一行对照）。
+      // 会话页直播区现场：末个助手气泡全文（直播中的流式气泡不在 [data-message-index] 行里，
+      // 但与落定气泡共用 message-assistant-bg 的类）+ 是否还在思考相位（主窗口思考期不渲染思考正文：
+      // ThinkingBlock 默认折叠 + 「深度思考中...」占位——思考相位的那一行无法与直播区文字对账，
+      // 这是 CT2 取证实锥的产品形态，见问题卡；判据里这一相位如实标未核对）。
       const readMainLive = () =>
         page.evaluate(() => {
-          const rows = [...document.querySelectorAll('[data-turn-scope="main"] [data-message-index]')];
-          const last = rows[rows.length - 1];
-          return last ? (last.textContent ?? "") : "";
+          const bubbles = [...document.querySelectorAll('[class*="message-assistant-bg"]')];
+          const last = bubbles[bubbles.length - 1];
+          const body = document.body.innerText ?? "";
+          return {
+            lastText: last ? (last.textContent ?? "") : "",
+            thinkingPhase: /深度思考中|思考中/.test(body),
+          };
         });
 
       const sizeBefore = win.viewportSize();
@@ -240,10 +247,10 @@ export const floatingThemeCases = [
       let final = null;
       while (Date.now() < deadline) {
         const f = await readFloat();
-        const main = (await readMainLive()) || "";
+        const main = await readMainLive();
         if (f.status === "running") {
           sawRunning = true;
-          samples.push({ at: Date.now(), line: f.line, mainText: main, multiline: f.multiline });
+          samples.push({ at: Date.now(), line: f.line, mainText: main.lastText ?? "", thinkingPhase: !!main.thinkingPhase, multiline: f.multiline });
         } else {
           final = f.status;
           if (f.status !== "awaiting") break;
@@ -273,18 +280,25 @@ export const floatingThemeCases = [
       const distinct = new Set(lined.map((s) => s.line));
       if (distinct.size < 2) throw new Error(`那一行全程不变（${distinct.size} 种取值）——没有随输出更新`);
       if (samples.some((s) => s.multiline)) throw new Error("running 期间内容区出现了多行——窗口不止一行高");
-      // 一致性：每一拍有内容的行都要是同一时刻会话页直播区全文里的一行。
-      const mismatch = lined.filter((s) => !s.mainText.split(/\r?\n/).map((l) => l.trim()).includes(s.line));
+      // 一致性分相位：正文相位每一拍都要能在直播区末个气泡里找到那一行（markdown 渲染会把源码
+      // 换行并成空格、吃掉强调标记：两过都先空白归一化、剥常见标记再比子串）；思考相位主窗口不渲染思考
+      // 正文（懒渲染折叠），只记未核对不硬比（验收 #7 的思考半段口径见问题卡，等你裁）。
+      const norm = (s) => String(s ?? "").replace(/[*_`>#\[\]]/g, "").replace(/\s+/g, " ").trim();
+      const textPhase = lined.filter((s) => !s.thinkingPhase);
+      const thinkPhase = lined.filter((s) => s.thinkingPhase);
+      const mismatch = textPhase.filter((s) => !norm(s.mainText).includes(norm(s.line)));
       if (mismatch.length) {
-        throw new Error(`悬浮窗那一行与直播区对不上（${mismatch.length}/${lined.length} 拍）：悬浮「${mismatch[0].line.slice(0, 60)}」vs 直播区末条不含它`);
+        throw new Error(`正文相位悬浮窗那一行与直播区对不上（${mismatch.length}/${textPhase.length} 拍）：悬浮「${mismatch[0].line.slice(0, 60)}」vs 直播区末条不含它`);
       }
+      if (!textPhase.length) throw new Error(`全部 ${lined.length} 拍都在思考相位、没采到正文相位——正文一致性没核对到（模型答得太快或只出思考）`);
       if (sizeBefore && sizeAfter && (sizeBefore.width !== sizeAfter.width || sizeBefore.height !== sizeAfter.height)) {
         throw new Error(`回合期间窗口尺寸动了：${JSON.stringify(sizeBefore)} → ${JSON.stringify(sizeAfter)}`);
       }
       return {
         采样拍数: samples.length,
         行变化: `${distinct.size} 种`,
-        与直播区一致: `${lined.length - mismatch.length}/${lined.length} 拍`,
+        正文相位一致: `${textPhase.length - mismatch.length}/${textPhase.length} 拍`,
+        思考相位: thinkPhase.length ? `${thinkPhase.length} 拍随思考在变（未核对与直播区一致：主窗口思考期不渲染思考正文，见问题卡）` : "未采到（模型没先思考，不判）",
         仍只有一行: "是",
         终态: "任务已完成",
         思考段: lined.some((s) => s.line) ? "（思考半段以「先出转圈后出行」为凭，模型不先思考时不判）" : "",
