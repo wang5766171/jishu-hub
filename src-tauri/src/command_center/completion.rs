@@ -365,9 +365,8 @@ impl CommandCenterService {
         // （只要任务名单：真正的「查 + 写去重事件」挪进了 [`Self::claim_stop_report`]，
         // 与处置轮发起前的编排先到先得。）
         let mut tasks: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for (task_id, at, ..) in candidates {
+        for (task_id, ..) in candidates {
             tasks.insert(task_id);
-            let _ = at;
         }
         for task_id in tasks {
             // 先写去重事件再发：防巡检重复落话（发送失败只丢这一次转告，下次新的停下再问）。
@@ -414,7 +413,6 @@ impl CommandCenterService {
             self.now(),
         );
         self.push_event(event).await.ok()?;
-        eprintln!("[dbg-claim] written step_at={} task={}", row.0, task_id);
         Some(row)
     }
 
@@ -451,13 +449,16 @@ impl CommandCenterService {
         // 复用这份攢着的锁（lead_session.rs 的预拿分支）。
         self.lock_rt().lead_turns_preclaimed.insert(wanted.clone());
         let message = self.assemble_stop_report(task_id, row).await;
-        let relayed = message.is_some();
-        if let Some(message) = message {
-            // 送话（接入层的发送办法自己起任务做 IO，立刻返回）：后台的送话任务复用上面攢着的
-            // 锁，把转告发出去、主会话说明情况的回合收场后锁才放——处置考卷排在后面。
-            self.send_lead_messages(task_id, LeadMessageKind::StopReport, vec![message]);
-            self.task_changed(task_id);
-        }
+        let Some(message) = message else {
+            // 组装为空（情况变了、不打扰）：这一次本该什么都不发，送话任务不会来接预拿——
+            // 马上把锁与名额放手，别让紧跟着的处置考卷白等看门狗的 3 秒（评审 B-33-3）。
+            self.drop_preclaimed_turn(&wanted);
+            return false;
+        };
+        // 送话（接入层的发送办法自己起任务做 IO，立刻返回）：后台的送话任务复用上面攢着的
+        // 锁，把转告发出去、主会话说明情况的回合收场后锁才放——处置考卷排在后面。
+        self.send_lead_messages(task_id, LeadMessageKind::StopReport, vec![message]);
+        self.task_changed(task_id);
         // 看门狗：送话任务几毫秒内就会来复用这份锁（取走预拿标记）；万一它没来（测试的假发送
         // 不起后台任务 / 接入层没交发送办法），锁会一直攢着把处置考卷堵死——超时自己放手。
         // 真计时不用 [`Timer`]：测试的假时钟不推，那边的睡会永挂死。放手后处置考卷照发，
@@ -466,12 +467,24 @@ impl CommandCenterService {
         let watchdog = wanted.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            if svc.lock_rt().lead_turns_preclaimed.remove(&watchdog) {
+            if svc.drop_preclaimed_turn(&watchdog) {
                 log::info!("[command-center] {watchdog} 转告没接预拿锁，放手");
-                svc.release_lead_turn(&watchdog);
             }
         });
-        relayed
+        true
+    }
+
+    /// 预拿的锁与名额一次性放手（评审 B-33-3 抽出共用）：预拿标记清掉 + `lead_turns` 里的
+    /// 锁与名额一起 Drop。组装为空的分支（送话任务不会来接预拿）与看门狗（送话没来接）
+    /// 走同一条路——放手的语义只有一份。返回是否放了手：没有预拿标记 = 送话任务已接走 /
+    /// 已放过，不动（重复放会把别人刚拿的发言权拆掉）。
+    pub(super) fn drop_preclaimed_turn(&self, wanted: &str) -> bool {
+        if self.lock_rt().lead_turns_preclaimed.remove(wanted) {
+            self.release_lead_turn(wanted);
+            true
+        } else {
+            false
+        }
     }
 
     /// 前置检查 + 组装转告消息（v0.10.3 P-1 修复抽出，巡检与处置编排共用）：发送前确认情况
@@ -517,13 +530,13 @@ impl CommandCenterService {
         task_id: String,
         row: (i64, String, String, Option<String>, String, u32, String),
     ) {
-        eprintln!("[dbg-run] run_stop_report task={}", task_id);
         if let Some(message) = self.assemble_stop_report(&task_id, row).await {
-            eprintln!("[dbg-run] sending msg len={}", message.len());
             self.send_lead_messages(&task_id, LeadMessageKind::StopReport, vec![message]);
             self.task_changed(&task_id);
         } else {
-            eprintln!("[dbg-run] assemble=None");
+            // 组装为空（情况变了、不打扰）：分支决策落一条 debug，排查「为什么没转告」有迹可循
+            //（评审 P1-1：调试打印不入产品代码，观测走日志中心）。
+            log::debug!("[command-center] {task_id} 停住转告组装为空（情况已变，不打扰）");
         }
     }
 }

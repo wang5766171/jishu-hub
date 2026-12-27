@@ -144,10 +144,16 @@ describe("任务导航面板内容件", () => {
     const lastToggle = container.querySelector('[data-panel-batch-toggle="2"]') as HTMLElement;
     expect(lastToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(/步骤 3 · 补测试/)).toBeInTheDocument();
-    // 手动收起最后一批：能记住（记忆优先于默认）。
+    // 手动收起最后一批：能记住（记忆优先于默认）。折叠记忆走模块级 store + effect，
+    // 重渲染慢一拍（CPU 争抢下同步断言会抢读）——等它落地再断言（评审 F-33-3）。
     fireEvent.click(lastToggle);
-    expect(lastToggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText(/步骤 3 · 补测试/)).toBeNull();
+    await waitFor(() => {
+      expect(container.querySelector('[data-panel-batch-toggle="2"]')).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(screen.queryByText(/步骤 3 · 补测试/)).toBeNull();
+    });
     // 点开第 1 批见步骤。
     fireEvent.click(toggle);
     expect(screen.getByText(/步骤 1 · 写验证码组件/)).toBeInTheDocument();

@@ -578,8 +578,6 @@ mod tests {
         assert!(!s.has_update);
     }
 
-    /// partial failure 不丢失败项也不拦成功项。
-    #[test]
     /// 需求33 批次03：检查更新命令的目标口径——内置包取允许范围内最新正式版，
     /// 不再出现 npm latest；非内置包照旧 latest。这份用例锁的就是三处共用
     /// （检查更新 / 市场卡 / 插件中心卡都消费同一 ExtensionUpdateStatus）的那个源头。

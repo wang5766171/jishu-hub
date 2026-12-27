@@ -45,7 +45,8 @@ fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>) -> Re
 pub fn ensure_schema() -> Result<(), String> {
     with_conn(|conn| {
         conn.execute_batch(
-            r#"
+            &format!(
+                r#"
             CREATE TABLE IF NOT EXISTS extensions (
               source       TEXT NOT NULL,
               -- 同包恒一行（版本升级=source 刷新，不堆行）；停用态行保留
@@ -75,8 +76,9 @@ pub fn ensure_schema() -> Result<(), String> {
             );
             -- schema 版本记在 user_version 里：今后改表结构时递增，并在这里写迁移。
             -- v2：manual_version 见 record_manual_version
-            PRAGMA user_version = 2;
+            PRAGMA user_version = {SCHEMA_VERSION};
             "#,
+            )
         )?;
         migrate_v2(conn)
     })

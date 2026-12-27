@@ -79,6 +79,12 @@ const CODE_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".rs", "
  */
 const ALLOW = [
   { file: "scripts/recover-v081/**", reason: "一次性恢复脚本的文件清单和操作记录，记的是历史仓库和本机会话记录里的内容" },
+  {
+    file: "src/page-jump-probe-contract.test.ts",
+    kind: "仓库外路径",
+    pattern: /^develop\/$/,
+    reason: "探针产物在文档库（develop/ 不进 git）；frames.json 不在时整组跳过、在时才判——用例设计如此",
+  },
   { file: "src/features/command-center/task-artifacts.ts", kind: "不存在的文件", pattern: /^docs\/[ab]\.md$/, reason: "注释里举例的智能体命令（write docs/a.md、mv docs/a.md docs/b.md），是项目相对路径的例子，不是文档引用" },
   {
     file: "src/features/session-kernel/plugins/builtin/artifacts-ledger.test.ts",
