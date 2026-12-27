@@ -830,7 +830,9 @@
         "src-tauri/src/agent/jishu_self/integrity_assertions.rs::\"[pi-integrity] {dir} {} 与当前引擎（{host_ver}）不兼容（预检缺 {}），已放回上一份能装载的 {}\",",
         "src-tauri/src/agent/jishu_self/integrity_assertions.rs::\"[pi-integrity] {dir} 的 .last-good 副本（{}）也过不了预检，不放回\",",
         "src-tauri/src/command_center/completion.rs::log::debug!(\"[command-center] {task_id} 停住转告组装为空（情况已变，不打扰）\");",
-        "src-tauri/src/safe_delete.rs::\"条目超过 {} 个没数完（按超阈值处理）\","
+        "src-tauri/src/safe_delete.rs::\"条目超过 {} 个没数完（按超阈值处理）\",",
+        "src-tauri/src/memory_settings.rs::\"[memory-settings] 注入记录 {from} → {to}：全局表回改 {hits} 条（设置页「注入记录」按它找会话）\"",
+        "src-tauri/src/memory_settings.rs::log::warn!(\"[memory-settings] 注入记录 {from} → {to} 回改全局表失败（追踪照搬）：{e}\");"
       ]
     },
     "e2e-palette-selector": {
