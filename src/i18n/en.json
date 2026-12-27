@@ -884,6 +884,16 @@
     "extListUnreadable": "Couldn't read the list of installed extensions",
     "extListRetry": "Retry",
     "listUnreadable": "Couldn't read the plugin list",
+    "builtinHealth": {
+      "title": "Built-in extensions need attention",
+      "version": "installed {{installed}}, should be {{intent}} ({{source}})",
+      "sourceManual": "the version you updated to",
+      "sourcePin": "the version pinned with the app",
+      "hostCompat": "incompatible with the current engine — the background dispatch preflight is missing {{missing}}",
+      "incompatible": "{{version}} was found incompatible with engine {{host}}{{fellBack}}; it will not be reinstalled automatically on the same engine",
+      "fellBack": "; restored the working {{version}}",
+      "howTo": "What to do: open the plugin market's \u201cExtensions\u201d tab and update or reinstall it within the allowed range; Jishu Hub retries automatically after an engine upgrade. It never falls back to latest."
+    },
     "skillLedgerUnreadable": "Couldn't read the list of installed skills",
     "catSkill": "Skills",
     "identityCore": "Core",
