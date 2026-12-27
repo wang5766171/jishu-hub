@@ -493,7 +493,7 @@ pub fn rename_session_trace(from: &str, to: &str) {
     }
     let result = (|| -> Result<(), String> {
         let _guard = write_lock();
-        let moved = if is_transient_session_id(from) {
+        let mut moved = if is_transient_session_id(from) {
             transient_traces().remove(from).unwrap_or_default()
         } else {
             let old_path = trace_session_path(from);
@@ -506,6 +506,11 @@ pub fn rename_session_trace(from: &str, to: &str) {
         };
         if moved.is_empty() {
             return Ok(());
+        }
+        // 条目里的会话号跟着搬（评审 P1-3）：设置页「注入记录」按条目的 session_id 找会话标题、
+        // 点行进会话——只改文件壳的话，搬过来的每条在设置页上还是临时号、全是哑行。
+        for e in &mut moved {
+            e.session_id = to.to_string();
         }
         if is_transient_session_id(to) {
             let mut overlay = transient_traces();
@@ -1037,6 +1042,24 @@ mod tests {
         rename_session_trace(" ", "real-r12-2");
         assert_eq!(session_injections("real-r12-1").unwrap().len(), 2);
         assert!(session_injections("real-r12-2").unwrap().is_empty());
+    }
+
+    /// 搬家时条目里的会话号跟着搬（收尾01 评审 P1-3）：只改文件壳的话，设置页「注入记录」
+    /// 按条目的 session_id 找会话，搬过来的每条还是临时号——没标题、点行进会话走不通。
+    #[test]
+    fn rename_session_trace_rewrites_entry_session_ids() {
+        let _home = HubHome::new();
+        let mut entry = log_entry(1);
+        entry.session_id = "pending-r12-d".into();
+        entry.project_path = Some("D:/work/app".into());
+        push_inject_trace(&entry).unwrap();
+        rename_session_trace("pending-r12-d", "real-r12-3");
+        let moved = session_injections("real-r12-3").unwrap();
+        assert_eq!(moved.len(), 1, "迁移到真实号下");
+        assert_eq!(
+            moved[0].session_id, "real-r12-3",
+            "条目字段也回改成真实号（设置页按它找会话标题）"
+        );
     }
 
     #[test]
