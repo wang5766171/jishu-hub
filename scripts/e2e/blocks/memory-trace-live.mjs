@@ -32,7 +32,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect } from "../lib-pw.mjs";
 import { Skip } from "../kit.mjs";
-import { hubHome, readText } from "./common-v0100.mjs";
+import { hubHome, readText, fullIdOf } from "./common-v0100.mjs";
 
 const nonce = () => String(Date.now()).slice(-6);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -104,8 +104,9 @@ async function seedMemory(ctx, name, summary, content) {
   // 按钮的可访问名是「添加」（v0.10.3 UI 规范改造后不是「添加记忆」；CT2 取证截图实锥）。
   await ctx.page.getByRole("button", { name: /^添加$/ }).click();
   await ctx.page.getByLabel("文件名").fill(name);
-  await ctx.page.getByLabel("概要").fill(summary);
-  await ctx.page.getByLabel("内容").fill(content);
+  // 「摘要」「内容」的标题没做 label 关联（CT2 取证：getByLabel 落空、表单就在眼前）：按 placeholder 定位。
+  await ctx.page.getByPlaceholder(/一句话说明这条记忆/).fill(summary);
+  await ctx.page.getByPlaceholder(/记忆正文/).fill(content);
   await ctx.page.getByRole("button", { name: "保存" }).click();
   await expect(ctx.page.getByRole("option", { name: new RegExp(name) })).toBeVisible({ timeout: 8000 });
   return name;
@@ -129,6 +130,10 @@ async function forgetMemory(ctx, name) {
 
 /** 新对话发一句话等回合结束；返回完整会话号（等号解析）。 */
 async function chatOnce(ctx, text, { budget = 240000 } = {}) {
+  // 先回会话工作区（seed 后停在管理页；记忆表单的 textarea 会让 lib 的「有输入框=在工作区」误判——
+  // CT2 补跑取证，同 feedback8/D4 先例）：认「返回工作区」钮，在就点它。
+  await ctx.page.locator("[data-manage-back]").click({ timeout: 3000 }).catch(() => {});
+  await ctx.app.ensureWorkspace();
   await ctx.app.newConversation();
   ctx.since = Date.now();
   await ctx.app.send(text);
@@ -141,7 +146,9 @@ async function chatOnce(ctx, text, { budget = 240000 } = {}) {
     await ctx.app.waitSessionResolved(15000);
     head = await ctx.app.sessionHeader();
   }
-  return head?.id ?? null;
+  // 会话头返回的是显示短号（如 01a2b67e-9）；落盘（memory-inject-trace 等）按完整号记键——
+  // 回当前项目会话清单解析成完整号再返回（CT2 补跑取证）。
+  return (head?.id && (await fullIdOf(ctx, head.id))) ?? head?.id ?? null;
 }
 
 /** 再往当前会话发一句（同一会话的第二条消息）。 */
@@ -347,13 +354,19 @@ const traceCases = [
         const tb = trace[b] ?? [];
         if (!ta.length || !tb.length) throw new Error(`落盘里两个会话没有各自的串（甲 ${ta.length} 笔 / 乙 ${tb.length} 笔）`);
         if (ta.some((e) => e.session_id === b) || tb.some((e) => e.session_id === a)) throw new Error("落盘条目串了会话");
-        // 甲的面板：只有甲的笔
+        // 甲的面板：只有甲的笔（面板行是异步读落盘渲染的：轮询等它到齐，不抢读——CT2 补跑取证）。
         await ctx.app.openConversation?.(a);
         await openDialogMemory(ctx);
+        await expect
+          .poll(async () => traceSection(ctx).locator("[data-memory-trace-row]").count(), { timeout: 8000 })
+          .toBe(ta.length);
         const rowsA = await traceSection(ctx).locator("[data-memory-trace-row]").count();
         await closeDialogMemory(ctx);
         await ctx.app.openConversation?.(b);
         await openDialogMemory(ctx);
+        await expect
+          .poll(async () => traceSection(ctx).locator("[data-memory-trace-row]").count(), { timeout: 8000 })
+          .toBe(tb.length);
         const rowsB = await traceSection(ctx).locator("[data-memory-trace-row]").count();
         await ctx.shot(`R12-MT4-隔离-${n}`);
         await closeDialogMemory(ctx);
