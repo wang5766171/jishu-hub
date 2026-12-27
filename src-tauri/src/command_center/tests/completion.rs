@@ -781,6 +781,32 @@ async fn the_stop_report_is_sent_before_the_handle_round_asks() {
     let _ = n;
 }
 
+/// 单元（v0.10.3 收尾01 评审 B-33-3）：预拿的锁与名额一次性放手——组装为空的分支与看门狗
+/// 共用这一条路，放手 = 预拿标记清掉 + `lead_turns` 里这个任务的锁与名额一起 Drop；
+/// 没有标记时不动（重复放会把别人刚拿的发言权拆掉）。「认领成功但组装为空」在同步测试里
+/// 造不出来（认领的候选源 step_stops 与组装读的任务详情同源，变化只能来自并发写），
+/// 这里钉放手的语义本身；接线的完整性靠调用点只有两处 + 看门狗既有用例。
+#[tokio::test]
+async fn drop_preclaimed_turn_releases_lock_and_quota_together() {
+    let h = Harness::new();
+    let mut task = sample_task("t-b33", TaskStatus::Attention);
+    task.dispatcher_session_id = Some("lead-b33".into());
+    h.store.insert_task(&task, &TaskContext::default()).unwrap();
+    // 真发起一轮：`lead_turns` 里有了这个任务的锁与名额（与预拿同形状）。
+    h.svc
+        .begin_lead_turn_gated("lead-b33")
+        .await
+        .expect("发起一轮拿发言权");
+    h.svc.lock_rt().lead_turns_preclaimed.insert("t-b33".into());
+    assert!(h.svc.drop_preclaimed_turn("t-b33"), "有预拿标记 → 放手");
+    assert!(h.svc.lock_rt().lead_turns_preclaimed.is_empty(), "预拿标记清掉");
+    assert!(
+        h.svc.lock_rt().lead_turns.get("t-b33").is_none(),
+        "锁与名额一起放（随 Drop 归还）"
+    );
+    assert!(!h.svc.drop_preclaimed_turn("t-b33"), "没有标记 → 不动（不重复放）");
+}
+
 /// 场景：任务停下等人（步骤挂着系统 / 主会话落的说明、没有在跑的步骤）→ 巡检请主会话说明；
 /// 同一个停住事件只问一次；人自己停的不问。
 #[tokio::test]
