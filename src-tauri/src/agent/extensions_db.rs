@@ -157,8 +157,10 @@ pub fn manual_version_of(pkg_key: &str) -> Option<String> {
     .filter(|v| !v.trim().is_empty())
 }
 
-/// 清掉手动更新记录（自愈判定记录已失效——低于钉版或超出允许范围——时调；
-/// 之后意图版本回到清单钉版）。
+/// 清掉手动更新记录。两个生产调用点：自愈判定记录已失效（低于钉版或超出允许范围）；
+/// 用户回到钉版 = 撤销（批次04 D8：插件中心「卸载更新」经 hub 装回钉版的记账入口
+/// `settle_builtin_version_after_install`，以及 `intent_version_of` 的兜底支——有记录但装着与
+/// 注册串都已是钉版）。之后意图版本回到清单钉版。
 pub(crate) fn clear_manual_version(pkg_key: &str) -> Result<(), String> {
     with_conn(|conn| {
         conn.execute(

@@ -39,7 +39,7 @@ use std::path::PathBuf;
 pub(crate) use install::builtin_update_refusal;
 pub(crate) use install::builtin_update_target_of;
 pub(crate) use install::installed_package_version;
-pub(crate) use install::record_builtin_manual_update;
+pub(crate) use install::settle_builtin_version_after_install;
 
 pub struct JishuSelfAgent;
 

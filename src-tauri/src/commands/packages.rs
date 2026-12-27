@@ -703,11 +703,12 @@ pub(super) fn record_pi_install(source: &str, meta: &Option<agent::equipment_db:
         meta.title.as_deref(),
         meta.tags.as_deref(),
     );
-    // v0.10.3 需求33：装成功的是内置包 → 记成手动更新（意图版本从此是它，自愈不降级）。
+    // v0.10.3 需求33：装成功的是内置包 → 记成手动更新（意图版本从此是它，自愈不降级）；
+    // 批次04（D8）：装回的是钉版本身 = 插件中心「卸载更新」→ 撤销手动记录、意图回钉版。
     if source.starts_with("npm:") {
         let (pkg, ver) = agent::jishu_self::parse_npm_source(source);
         if !ver.is_empty() {
-            agent::jishu_self::record_builtin_manual_update(&pkg, &ver);
+            agent::jishu_self::settle_builtin_version_after_install(&pkg, &ver);
         }
     }
 }

@@ -401,10 +401,11 @@ pub async fn extension_update(packages: Option<Vec<String>>) -> Result<BatchUpda
             log::warn!("[piindex] 更新后核对未通过: {e}");
         }
     }
-    // v0.10.3 需求33：更新成功的内置包记成手动更新记录（之后自愈按它装回、不降级）。
+    // v0.10.3 需求33：更新成功的内置包记成手动更新记录（之后自愈按它装回、不降级）；
+    // 批次04：记账入口单一（装回钉版 = 撤销），市场更新只会装到比钉版新的版本，走的是记那支。
     for (pkg, result) in &results {
         if let Ok(version) = result {
-            crate::agent::jishu_self::record_builtin_manual_update(pkg, version);
+            crate::agent::jishu_self::settle_builtin_version_after_install(pkg, version);
         }
     }
     Ok(batch_report(results))
