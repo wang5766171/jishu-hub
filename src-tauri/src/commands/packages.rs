@@ -287,7 +287,7 @@ pub(crate) async fn pi_package_installed_versions(
 /// 还没核过 = `checked_at_ms` 为空。只读记录文件，不起引擎、不装包。
 #[tauri::command]
 pub(crate) fn pi_builtin_extensions_health() -> Result<serde_json::Value, String> {
-    let health = agent::jishu_self::integrity::health_snapshot();
+    let health = agent::jishu_self::integrity_assertions::health_snapshot();
     serde_json::to_value(&health).map_err(|e| format!("序列化健康快照失败: {e}"))
 }
 

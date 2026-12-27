@@ -7,6 +7,8 @@ pub(crate) mod install;
 pub(crate) mod install_gate;
 // v0.10.2 需求3：内置扩展包完整性核对（指纹 / 装完核对 / 修一次）。
 pub(crate) mod integrity;
+// v0.10.3 需求33：内置扩展断言层（宿主×预检探针 / 两条断言 / 收尾 / 横幅数据源）——从 integrity 按超线登记表 C-43 的拆分方案整段搬出，只搬位置不改逻辑。
+pub(crate) mod integrity_assertions;
 pub(crate) mod jishu_settings;
 pub(crate) mod paths;
 pub(crate) mod pi_health;
