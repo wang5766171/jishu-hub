@@ -137,6 +137,19 @@ fork 的存在意义是「上游还没有的缺口」，不是「我们自己的
 
 # 第二部分：改动记录
 
+## 2026-12-28 | 工作树状态修复：恢复 packages/coding-agent 的 901 个跟踪文件到 HEAD（未改任何已跟踪内容）——jishu-hub v0.10.3 需求33 收口打包步
+
+### 背景（发现）
+
+收口打包步（2026-12-28）首次跑需求33 批次02 的新版 pack-pi 全量重建路径（clean → build:offline）时，fork 的 build:offline 链走到最后一节 `cd ../coding-agent && npm run build`：`packages/coding-agent/` 目录在但里面是**空的**——`npm run` 向上找最近的 package.json 找到了 fork 根，把根的 `build`（含 `generate-models` 联网步）当成了这一节跑，联网拉 models.dev 失败、构建中断。查证：`packages/coding-agent` 的 901 个跟踪文件自 **2026-12-24 07:24** 起处于已删状态（目录 mtime 取证），PI_CHANGE 无任何记录；2026-12-27-01 包没踩中是因为旧版 pack-pi 在「pi commit 未变 + bundle 有效」时跳过 fork 重建，新守卫把带残根的旧 bundle 判无效强制全量重建后才暴露。
+
+### 处置
+
+- `git -C third_party/pi checkout -- packages/coding-agent`：把 901 个被删的跟踪文件按 submodule 钉住的提交 `74fdfff3`（release_v1.8.0-15）**原样恢复**，未改任何已跟踪文件的内容；untracked 构建产物（dist / node_modules）不涉及。恢复后 fork 跟踪状态全净（仅余 untracked 的 `nim/` 空目录，与本次无关，不动）。
+- 定性：这不是一次「fork 改动」，而是**回退一次未记录、意外发生的工作树损坏**（空包目录让 npm 向上解析、堵死 fork 全量重建）；按 §1.1 如实记录于此。
+- 同跑发现并清理了链外残根 dist 三处：`packages/{client,protocol,server}/dist`（2026-09-05 旧产物、包已不在工作区、无 package.json 不在 clean --workspaces 范围内，正是本需求要清的残根本体；safe-delete 走 permanent 带审计）。残根断言（本文件 2026-12-27 节的构建链断言）在旧树上首次跑真实拦下了它们。
+- 影响：无产品影响——12-24 之后没有跑过 fork 全量构建（旧 pack-pi 跳过重建路径），安装包带的 dist 均为更早构建的产物；本次恢复后 build:offline 首次真正跑通了含 coding-agent 在内的全链（后续构建日志可证）。
+
 ## 2026-12-27 | 流程与构建侧加固：合并复核内置钉版闸 + fork dist 残根清理——jishu-hub v0.10.3 需求33（批次02 流程与构建侧）
 
 D5 排查（2026-12-27 的问题档案，不入库；指针见需求33 首页与决策清单 D5 裁决记录）核出：内置清单钉的 pi-subagents@0.72.0 与宿主的版本耦合从 2026-10-08 起没人复核，fork 的 `packages/*/dist` 又只增不删——441 个残根（其中 pi-agent-core 的 `dist/harness` 432 文件、`dist/node.js` 转出口）随「pre-built dist」进 pi-runtime.zip 发货，还制造了「文件在、exports 不认」的假象盖住真实的不兼容。本次只动主仓脚本与流程，**不改 fork 源码**（fork 检出在 74fdfff3e6 = release_v1.8.0-15 不变）。
